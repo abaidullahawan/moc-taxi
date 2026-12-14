@@ -1,0 +1,300 @@
+<%#
+  Shared body for the three staff money screens — Dasti, Payable and
+  Receivable — on the Tailwind shell.
+
+  They were three near-identical Bootstrap templates (141 / 203 / 204 lines)
+  differing only in their heading, their sibling links and one row filter. The
+  filter now lives in StaffsController#load_staff_money_screen as a WHERE
+  clause, so this renders whatever the action selected and needs no per-screen
+  branching at all.
+
+  What replaces the old markup:
+
+    the `.hidden` body + $().removeClass  -> nothing; renders server-side
+    nav-tabs / data-bs-toggle             -> gone (there was one tab)
+    bootstrap-table + its own search box  -> crm table + one labelled filter
+    Chosen on the selects                 -> data-crm-single / crm-input
+    the floating absolute-positioned PDF  -> a toolbar button
+    the hand-rolled breadcrumb + h2       -> crm_page_header
+
+  Four things the old templates showed that were not true, all fixed in the
+  controller and noted there: the filter ran per-row AFTER pagination, so the
+  page count described the unfiltered set, pages could render empty, and the
+  "Total" row summed only the rows that survived on the page.
+
+  locals:
+    scope_key:  :advance | :payable | :receiveable — which screen this is
+    title:      page heading
+    icon:       font-awesome class
+    subtitle:   one line under the totals explaining what the screen lists
+%>
+<% can_pay = defined?(check_can_create) ? check_can_create(@module_permission) : false %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: icon,
+        title: title,
+        crumb: title,
+        actions: capture {
+          # The three screens are views of the same staff list, so each links to
+          # the other two rather than only back to Staff.
+          concat(link_to(staffs_path, class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-users", aria: { hidden: true })
+            concat "All staff"
+          end)
+          unless scope_key == :advance
+            concat(link_to(dasti_staffs_path, class: "crm-btn crm-btn--ghost") do
+              concat tag.i(nil, class: "fas fa-money-bill-wave", aria: { hidden: true })
+              concat "Dasti"
+            end)
+          end
+          unless scope_key == :payable
+            concat(link_to(payable_staffs_path, class: "crm-btn crm-btn--ghost") do
+              concat tag.i(nil, class: "fas fa-arrow-up", aria: { hidden: true })
+              concat "Payable"
+            end)
+          end
+          unless scope_key == :receiveable
+            concat(link_to(receiveable_staffs_path, class: "crm-btn crm-btn--ghost") do
+              concat tag.i(nil, class: "fas fa-arrow-down", aria: { hidden: true })
+              concat "Receivable"
+            end)
+          end
+          concat(link_to(advance_salaries_path, class: "crm-btn crm-btn--primary") do
+            concat tag.i(nil, class: "fas fa-hand-holding-dollar", aria: { hidden: true })
+            concat "Pay advance"
+          end)
+        } %>
+
+  <%# Totals over the whole filtered set. The old templates accumulated these
+      in the row loop, so they described the current page while being labelled
+      "Total". %>
+  <div class="crm-stats">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-users"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Staff</span>
+        <span class="crm-stat-hint"><%= subtitle %></span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(@staff_total.to_i) %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-coins"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Monthly / wage</span>
+        <span class="crm-stat-hint">Combined salary</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(@sum_monthly.round(2)) %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-hand-holding-dollar"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Advance</span>
+        <span class="crm-stat-hint">Outstanding advances</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(@sum_advance.round(2)) %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static crm-stat--rose">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-scale-balanced"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Balance</span>
+        <span class="crm-stat-hint">
+          <%= scope_key == :receiveable ? "Owed by the business" : "Owed to the business" %>
+        </span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(@sum_balance.abs.round(2)) %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel">
+    <%= search_form_for @q, url: url_for(action: action_name),
+          class: "crm-filters", method: "get" do |f| %>
+      <div class="crm-filter-grid">
+        <div class="crm-field">
+          <label class="crm-label">Staff</label>
+          <%= f.select :id_eq,
+                options_from_collection_for_select(@staff_names, "id",
+                  ->(st) { arrow_label(st.name, st.father, st.code) }, @name),
+                { include_blank: "All staff" },
+                { class: "crm-input crm-input--select", data: { crm_single: true } } %>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label">Department</label>
+          <%= f.select :department_id_eq,
+                options_from_collection_for_select(@departments, 'id', 'title', @department),
+                { include_blank: "All departments" },
+                { class: "crm-input crm-input--select", data: { crm_single: true } } %>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label">Status</label>
+          <%= f.select :staff_type_eq,
+                Staff.staff_types.map { |key, value| [key.humanize, value] },
+                { include_blank: "Any status" },
+                { class: "crm-input crm-input--select", data: { crm_single: true } } %>
+        </div>
+
+        <div class="crm-field crm-field--action">
+          <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+          </button>
+          <%= link_to "Reset", url_for(action: action_name), class: "crm-btn crm-btn--ghost" %>
+        </div>
+      </div>
+
+      <div class="crm-toolbar">
+        <div class="crm-toolbar-actions">
+          <% if check_can_download_pdf(@module_permission) %>
+            <%# Was a .row positioned `style="position: absolute"` over the
+                table's first header cell, which overlapped it at narrow
+                widths. Same submit name, so the PDF is unchanged. %>
+            <button class="crm-btn crm-btn--ghost crm-btn--sm" name="submit_pdf"
+                    type="submit" value="Full PDF A4" formtarget="_blank">
+              <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+            </button>
+          <% end %>
+          <% if check_can_download_csv(@module_permission) && scope_key != :advance %>
+            <button class="crm-btn crm-btn--ghost crm-btn--sm" name="submit_csv"
+                    type="submit" value="CSV">
+              <i class="fas fa-file-csv" aria-hidden="true"></i>CSV
+            </button>
+          <% end %>
+        </div>
+
+        <div class="crm-toolbar-filter">
+          <label class="crm-filter">
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+            <input type="search" data-crm-filter placeholder="Filter these results"
+                   aria-label="Filter the rows shown below">
+          </label>
+        </div>
+      </div>
+    <% end %>
+
+    <% if @staffs.any? %>
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-table--wide" data-crm-table>
+          <thead>
+            <tr>
+              <th scope="col">Code <%= crm_sort_link(@q, :code) %></th>
+              <th scope="col">Name <%= crm_sort_link(@q, :name) %></th>
+              <th scope="col">Department <%= crm_sort_link(@q, :department_id) %></th>
+              <th scope="col">Joined <%= crm_sort_link(@q, :date_of_joining) %></th>
+              <th class="crm-col-num" scope="col">Monthly / wage <%= crm_sort_link(@q, :monthly_salary) %></th>
+              <th class="crm-col-num" scope="col">Advance <%= crm_sort_link(@q, :advance_amount) %></th>
+              <th class="crm-col-num" scope="col">Short-pay <%= crm_sort_link(@q, :wage_debit) %></th>
+              <th class="crm-col-num crm-col-bal" scope="col">Balance <%= crm_sort_link(@q, :balance) %></th>
+              <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+            </tr>
+          </thead>
+
+          <tbody>
+            <% @staffs.each do |staff| %>
+              <tr id="row_<%= staff.id %>">
+                <td class="crm-tb-code"><%= staff.code %></td>
+                <td class="crm-cell-strong <%= urdu_class(staff.name) %>">
+                  <%= link_to staff.name, staff_path(staff), class: "crm-link" %>
+                  <%# Father's name identified the row in the old table's own
+                      column; as a caption it does that without a column of its
+                      own next to the name it qualifies. %>
+                  <% if staff.father.present? %>
+                    <span class="crm-note-line <%= urdu_class(staff.father) %>"><%= staff.father %></span>
+                  <% end %>
+                </td>
+                <td class="<%= urdu_class(staff.department&.title) %>">
+                  <% dept = staff.department&.title %>
+                  <% raw  = staff.staff_raw_products.present? ? staff.staff_raw_products_titles : nil %>
+                  <% if dept.present? || raw.present? %>
+                    <%= dept.presence %>
+                    <% if raw.present? %>
+                      <span class="crm-note-line"><%= raw %></span>
+                    <% end %>
+                  <% else %>
+                    <span class="crm-muted">—</span>
+                  <% end %>
+                </td>
+                <td class="crm-cell-muted">
+                  <%= staff.date_of_joining&.strftime("%d %b %y") ||
+                        content_tag(:span, "—", class: "crm-muted") %>
+                </td>
+                <td class="crm-col-num"><%= crm_amount(staff.staff_salary_or_wage) %></td>
+                <td class="crm-col-num<%= ' crm-fig-zero' if staff.advance_amount.to_f.zero? %>">
+                  <%= crm_amount(staff.advance_amount) %>
+                </td>
+                <td class="crm-col-num<%= ' crm-fig-zero' if staff.wage_debit.to_f.zero? %>">
+                  <%= crm_amount(staff.wage_debit) %>
+                </td>
+                <td class="crm-col-num crm-col-bal">
+                  <%# Same three states the ledger tables use, as words rather
+                      than a bare signed number. %>
+                  <span class="crm-balance">
+                    <% if staff.balance.to_f.negative? %>
+                      <span class="crm-pill crm-pill--danger" title="Benam / Receivable">Receivable</span>
+                    <% elsif staff.balance.to_f.positive? %>
+                      <span class="crm-pill crm-pill--info" title="Jama / Payable">Payable</span>
+                    <% else %>
+                      <span class="crm-pill crm-pill--muted">Nil</span>
+                    <% end %>
+                    <span class="crm-balance-figure<%= ' crm-fig-neg' if staff.balance.to_f.negative? %>">
+                      <%= crm_amount(staff.balance.to_f.abs) %>
+                    </span>
+                  </span>
+                </td>
+                <td class="crm-col-action">
+                  <details class="crm-row-menu dash-row-menu">
+                    <summary class="crm-iconbtn" title="Actions">
+                      <i class="fas fa-ellipsis" aria-hidden="true"></i>
+                    </summary>
+                    <div class="crm-menu crm-menu--right">
+                      <%= link_to "View staff", staff_path(staff), class: "crm-menu-item" %>
+                      <%= link_to "Pay advance", advance_salaries_path(staff_id: staff.id),
+                            class: "crm-menu-item" %>
+                      <%= link_to "Pay loan", loan_salaries_path(staff_id: staff.id),
+                            class: "crm-menu-item" %>
+                      <%= link_to "Ledger", staff_ledger_books_path("q[staff_id_eq]": staff.id),
+                            class: "crm-menu-item" %>
+                    </div>
+                  </details>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+
+          <%# Labelled "all matching", because it is: the controller sums the
+              filtered result set, not the page. %>
+          <tfoot>
+            <tr class="crm-tb-total-row">
+              <td colspan="4">
+                Total (all matching)
+                <span class="crm-note-line"><%= pluralize(@staff_total.to_i, 'staff member') %></span>
+              </td>
+              <td class="crm-col-num"><%= crm_amount(@sum_monthly) %></td>
+              <td class="crm-col-num"><%= crm_amount(@sum_advance) %></td>
+              <td class="crm-col-num"><%= crm_amount(@sum_short_pay) %></td>
+              <td class="crm-col-num crm-col-bal"><%= crm_amount(@sum_balance.abs) %></td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+
+        <div class="crm-nofilter" data-crm-empty hidden>
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+          No rows match that filter.
+        </div>
+      </div>
+
+      <%= render "v2/zerobase/shared/crm_pagination",
+            collection: @staffs, entry_name: "staff member" %>
+    <% else %>
+      <%= render "v2/zerobase/shared/crm_empty",
+            icon: icon, title: empty_title,
+            subtitle: empty_subtitle %>
+    <% end %>
+  </div>
+</div>

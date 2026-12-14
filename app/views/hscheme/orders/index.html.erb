@@ -1,0 +1,178 @@
+<%= render 'hscheme/orders/index_partial/booking_header' %>
+<% if params[:sale].present? %>
+  <div id="booking-stats-cards-container">
+    <%= render 'hscheme/orders/index_partial/booking_stats_cards' %>
+  </div>
+<% end %>
+<div class="hidden mx-4" id="order_list">
+ <div class="tabs-container">
+ <%= render partial: 'hscheme/orders/index_partial/tabs_navigation' %> 
+  <div class="tab-content tabs-content p-0 border-0">
+    <div class="tab-pane active no-tab-border mb-3 mt-2 p-3" id="search" role="tabpanel">
+      <%= search_form_for @q, url: hscheme_orders_path, class: "admin-controls", method: "get" do |f| %>
+        <%= render partial: 'hscheme/orders/index_partial/booking_search_section', locals: { f: f } %>
+        <%= render partial: 'hscheme/orders/index_partial/booking_table', locals: { f: f } %>
+      <% end %>
+    </div>
+    <%= render 'hscheme/orders/index_partial/booking_logs' %>
+    <%= render 'hscheme/orders/index_partial/b_differnce' %>
+  </div>
+ </div>
+</div>
+
+<script>
+  function mountBookingTableDownloads() {
+    $('.booking-table-section').each(function () {
+      var $section = $(this);
+      var $downloads = $section.children('.booking-table-downloads');
+      var $toolbar = $section.find('.fixed-table-toolbar').first();
+      if ($downloads.length && $toolbar.length && !$toolbar.children('.booking-table-downloads').length) {
+        $toolbar.prepend($downloads);
+      }
+    });
+  }
+
+  $(document).ready(function() {
+    if ($(".bootstrap-table").length == 0){
+      $("table").bootstrapTable();
+    }
+    mountBookingTableDownloads();
+    $("#order_list").removeClass('hidden');
+    FontAwesome.dom.i2svg();
+
+    $('#order_list [data-bs-toggle="tab"]').on('shown.bs.tab', function (e) {
+      var $target = $(e.target);
+      if ($target.hasClass('order-search-exp-tab')) {
+        $('.order-book-index-card').removeClass('d-none');
+      } else if ($target.hasClass('order-logs-tab')) {
+        $('.order-book-index-card').addClass('d-none');
+        $('#order-logs').click();
+      }
+    });
+
+    $('.accordion-toggle').on('click', function(){
+      $(this).toggleClass('rotate-icon')
+    });
+
+    $(document).on('click', '.booking-stats-period-tab', function(e) {
+      e.preventDefault();
+      var period = $(this).data('period');
+      var $container = $('#booking-stats-cards-container');
+      if (!$container.length) return;
+
+      $container.addClass('booking-stats-cards--loading');
+
+      $.ajax({
+        url: window.location.pathname,
+        method: 'GET',
+        data: $('.admin-controls').serialize() + '&sale=true&booking_stats_period=' + encodeURIComponent(period),
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        success: function(html) {
+          $container.html(html);
+          if (window.FontAwesome && FontAwesome.dom) {
+            FontAwesome.dom.i2svg({ node: $container.get(0) });
+          }
+          var url = new URL(window.location.href);
+          url.searchParams.set('booking_stats_period', period);
+          if (!url.searchParams.get('sale')) {
+            url.searchParams.set('sale', 'true');
+          }
+          history.replaceState({}, '', url.toString());
+        },
+        complete: function() {
+          $container.removeClass('booking-stats-cards--loading');
+        }
+      });
+    });
+
+    $(".copyQrBtn").on("click", function() {
+      var $button = $(this);
+      var textToCopy = $button.find('.qrForCopy').text() || $button.closest('td').find('.qrForCopy').text();
+      var textarea = $("<textarea></textarea>").val(textToCopy).css({position: "absolute", left: "-9999px"});
+      $("body").append(textarea);
+      textarea[0].select();
+      document.execCommand('copy');
+
+      textarea.remove();
+      var $tooltip = $button.find('.tooltip-content').add($button.parent().find('.my-tooltip')).first();
+      var originalText = $tooltip.text();
+      $tooltip.text('Copied');
+
+      setTimeout(function() {
+          $tooltip.text(originalText);
+      }, 1000);
+    });
+  });
+  $(document).ready(function() {
+    setTimeout(function(){
+      $(".chosen-select").chosen({
+  allow_single_deselect: true,
+  width: '100%'
+});
+    }, 50);
+  });
+
+  $(function() {
+    setTimeout(function() { $(".my-loader").fadeOut(1500); }, 5000)
+  })
+  $(function() {
+
+    var start = moment();
+    var end = moment();
+
+    function cb(start, end) {
+        $('#reportrange span').html(start.format('YYYY/MM/DD') + ' - ' + end.format('YYYY/MM/DD'));
+    }
+
+    var gteq = $('#q_created_at_gteq').val()
+    var lteq = $('#q_created_at_lteq').val()
+    if (gteq !== ''){
+      start = moment(new Date(gteq))
+    }
+    if(lteq !== ''){
+      end = moment(new Date(lteq))
+    }
+
+    $('#reportrange').daterangepicker({
+        startDate: start,
+        endDate: end,
+      ranges: {
+          'Select Date Range':[],
+           'Today': [moment(), moment()],
+           'Yesterday': [moment().subtract(1, 'days'), moment().subtract(1, 'days')],
+           'Last 7 Days': [moment().subtract(6, 'days'), moment()],
+           'Last 30 Days': [moment().subtract(29, 'days'), moment()],
+           '1 Year': [moment().subtract(1, 'years')],
+           '5 Year': [moment().subtract(5, 'years')],
+           'This Month': [moment().startOf('month'), moment().endOf('month')],
+           'Last Month': [moment().subtract(1, 'month').startOf('month'), moment().subtract(1, 'month').endOf('month')],
+           'This Month Last Year': [moment().subtract(1, 'years').startOf('month'), moment().subtract(1, 'years').endOf('month')],
+           'This Year': [moment().startOf('year'), moment().endOf('year')],
+           'Last Year': [moment().subtract(1, 'year').startOf('year'), moment().subtract(1, 'year').endOf('year')]
+        },
+        locale: {
+          format: 'YYYY/MM/DD'
+        }
+    }, cb);
+
+    cb(start, end);
+
+    $('#reportrange').on('change', function(){
+      var value = $(this).val()
+      var greater_eq = value.split(' - ')[0]
+      var less_eq = value.split(' - ')[1]
+      $('#q_created_at_gteq').val(greater_eq)
+      $('#q_created_at_lteq').val(less_eq)
+    })
+
+  });
+</script>
+
+<script>
+$('.accordian-body').on('show.bs.collapse', function () {
+    $(this).closest("table")
+        .find(".collapse.in")
+        .not(this)
+        .collapse('toggle')
+})
+</script>

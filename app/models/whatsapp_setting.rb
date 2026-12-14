@@ -1,0 +1,66 @@
+# frozen_string_literal: true
+
+# A company's WhatsApp settings, edited on Settings → WhatsApp
+# (WhatsappConnectionsController#update). One row per company, made on first
+# save; a company without one has every option off.
+#
+# lead_mode: what happens to a WhatsApp number that is not in the CRM yet
+# (no lead, customer or supplier has it as mobile):
+#   off     nothing
+#   manual  the chat in the WhatsApp inbox shows a "Create lead" button
+#   auto    the button, and a lead is made on the number's first message
+#           (WhatsappAutoLead → WhatsappLeadJob)
+# lead_source_id: the tenant's LeadSource those leads get; blank uses one
+# titled "WhatsApp" if the company has it.
+#
+# welcome_enabled / welcome_message: a reply sent on its own to someone's
+# first message to one of the company's numbers (WhatsappWelcome). The text
+# is kept when the welcome is switched off.
+#
+# cloud_api_enabled: the pilot switch for WhatsApp's official Cloud API.
+# Off for every company; only a developer can turn it on (Settings →
+# WhatsApp). With it on the company may add official numbers
+# (WhatsappNumber provider 'cloud'), and the Cloud API webhook
+# (WhatsappCloudEvents) accepts their events; with it off both are ignored and
+# the company keeps Evolution only, exactly as before.
+#
+# Central database, like WhatsappNumber: the webhook reads it without
+# switching tenant. `company` is the tenant's connection key.
+class WhatsappSetting < ApplicationRecord
+  establish_connection Rails.env.to_sym
+
+  LEAD_MODES = %w[off manual auto].freeze
+
+  validates :company, presence: true, uniqueness: true
+  # The chat dock's limit for a message too (WhatsappChatsController::MAX_TEXT).
+  MAX_WELCOME = 4000
+
+  validates :lead_mode, inclusion: { in: LEAD_MODES }
+  # The pilot switch decides whether calls ring on every page (WhatsappCallRingerHelper).
+  after_commit { WhatsappCallRingerHelper.forget(company) }
+  validates :welcome_message, length: { maximum: MAX_WELCOME }
+  validates :welcome_message, presence: { message: 'is needed to turn the welcome message on' }, if: :welcome_enabled?
+
+  # The company's settings; an unsaved row with the defaults if it has none.
+  def self.for(company)
+    find_or_initialize_by(company: company.to_s)
+  end
+
+  # The pilot switch, read without making a row.
+  def self.cloud_api?(company)
+    where(company: company.to_s, cloud_api_enabled: true).exists?
+  end
+
+  def leads_on?
+    lead_mode != 'off'
+  end
+
+  def auto_leads?
+    lead_mode == 'auto'
+  end
+
+  # A welcome message is on and has something to say.
+  def welcome?
+    welcome_enabled? && welcome_message.to_s.strip.present?
+  end
+end

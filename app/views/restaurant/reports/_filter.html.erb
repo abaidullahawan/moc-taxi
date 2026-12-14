@@ -1,0 +1,32 @@
+<%# The period: presets as links, a custom from / to and one opening of the
+    restaurant (Restaurant check-in) as GET forms, all to the report on screen
+    (keeping a Bills filter). All are requests -- the server works out every
+    figure for the period (Restaurant::Report::Period). %>
+<% keep = { filter: @filter } %>
+<% openings = Restaurant::Opening.latest_first.limit(30).to_a %>
+<div class="rst-filter" role="search" aria-label="Period">
+  <nav class="rst-filter-presets" aria-label="Quick periods">
+    <% Restaurant::Report::Period::PRESETS.each do |key, label| %>
+      <%= link_to label, rst_report_path(action_name, Restaurant::Report::Period.new(key, nil, nil), **keep),
+            class: "rst-chip#{' is-active' if period.key == key}", aria: { current: (period.key == key ? "page" : nil) } %>
+    <% end %>
+  </nav>
+  <%= form_tag request.path, method: :get, class: "rst-filter-custom#{' is-active' if period.key == 'custom'}" do %>
+    <% if @filter %><%= hidden_field_tag :filter, @filter %><% end %>
+    <label class="rst-sr" for="rst-from">From</label>
+    <%= date_field_tag :from, period.from, id: "rst-from", class: "crm-input", max: Date.current %>
+    <span class="rst-muted" aria-hidden="true">to</span>
+    <label class="rst-sr" for="rst-to">To</label>
+    <%= date_field_tag :to, period.to, id: "rst-to", class: "crm-input", max: Date.current %>
+    <button type="submit" class="crm-btn crm-btn--ghost">Apply</button>
+  <% end %>
+  <% if openings.any? %>
+    <%= form_tag request.path, method: :get, class: "rst-filter-custom#{' is-active' if period.opening}" do %>
+      <% if @filter %><%= hidden_field_tag :filter, @filter %><% end %>
+      <label class="rst-sr" for="rst-opening">One opening of the restaurant</label>
+      <%= select_tag :opening, options_for_select(openings.map { |o| [o.label, o.id] }, period.opening&.id),
+            prompt: "One opening…", id: "rst-opening", class: "crm-input crm-input--select" %>
+      <button type="submit" class="crm-btn crm-btn--ghost">Show</button>
+    <% end %>
+  <% end %>
+</div>

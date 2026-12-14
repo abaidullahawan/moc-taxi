@@ -1,0 +1,179 @@
+<% @time = Time.zone.now %>
+<% if @purchase_sale_details.blank? %>
+  <h2 style="text-align: center; margin-top: 100px;">No deposit records found for the selected DS No(s).</h2>
+<% else %>
+  <% ds_no_list = @purchase_sale_details.map(&:reference_no).uniq.join(', ') %>
+  <% total_amount = @purchase_sale_details.sum { |psd| psd.amount.to_f } %>
+  <%
+    installment_types = ['Monthly Installment', 'Six Month Installment']
+    # Same sequence as order installment check (Installment# 1, 2, 3...)
+    installments = @order.property_plans&.first&.property_installments
+                     &.select { |i| installment_types.include?(i.installment_type) }
+                     &.sort_by { |i| [i.due_date || Time.at(0), i.id] } || []
+
+    installment_display_no = {}
+    installments.each_with_index do |installment, index|
+      installment_display_no[installment.id] = index + 1
+    end
+
+    installment_no_by_psd_id = {}
+    payments = @order.purchase_sale_details.where(dispatched_to: installment_types).order(:created_at, :id)
+    payments.each_with_index do |payment, i|
+      matched = installments[i]
+      next unless matched
+
+      installment_no_by_psd_id[payment.id] = installment_display_no[matched.id]
+    end
+  %>
+  <% ["Customer Receipt", "Office Receipt"].each_with_index do |copy_type, copy_index| %>
+    <% if copy_index > 0 %>
+      <div style="display: block;clear: both;page-break-after: always;"></div>
+      <% if @pos_setting&.header.present? %>
+        <div class="header" style="height: 10px !important; ">
+          <div style="text-align: center;">
+            <h1 style="padding-top: 10px !important; " > <%=@pos_setting&.name if @pos_setting&.name.present?%></h1>
+          </div>
+        </div>
+      <% end %>
+    <% end %>
+    <hr style="margin: 30px 0;">
+    <table width="100%">
+      <tbody>
+        <tr class="brder_none">
+          <td width="33%" style="text-align: left; vertical-align: middle; white-space: nowrap;"><h3 class="h3-left" style="margin: 0; padding-top: 0;">DS No: <%= ds_no_list %></h3></td>
+          <td width="34%" style="text-align: center; vertical-align: middle; white-space: nowrap;"><h3 style="text-align: center; margin: 0; padding-top: 0; font-weight: bold;"><%= copy_type %></h3></td>
+          <td width="33%" style="text-align: right; vertical-align: middle; white-space: nowrap;"><h3 class="h3-right" style="margin: 0; padding-top: 0;">Print Time: <span><%= @time&.strftime("%d-%b-%y at %I:%M%p") %></span></h3></td>
+
+        </tr>
+      </tbody>
+    </table>
+    <h3 class="gb-black" style="margin: 0;text-align: center;">Client's Details</h3>
+    <table class="inner-table">
+      <tr>
+        <td class="t_bg text-bold small-td">Form No</td>
+        <td><%= @order.form_no %></td>
+        <td class="t_bg text-bold small-td td-border">Name</td>
+        <td class="td-border">
+          <% if @order.sys_user&.father.present? %>
+            <%= @order.sys_user&.name.to_s + ' ' + @order.sys_user&.suffix.to_s + ' ' + @order.sys_user&.father.to_s %>
+          <% else %>
+            <%= @order.sys_user&.name.to_s %>
+          <% end %>
+        </td>
+        <td class="t_bg text-bold small-td">CNIC</td>
+        <td><%= @order.sys_user&.cnic %></td>
+
+      </tr>
+    </table>
+    <table class="outer-table">
+      <tr>
+        <td width="50%" valign="top">
+          <h3 class="gb-black" style="margin: 0; text-align: center;">Property Details</h3>
+          <% if @order.order_items_names_and_quantity != 0 %>
+            <% @order.order_items_names_and_quantity&.each do |name_quantity| %>
+              <table class="inner-table">
+                <tr>
+                  <th class="t_bg">Block</th>
+                  <th class="t_bg">Size</th>
+                </tr>
+                <tr>
+                  <td><%= name_quantity[6] %></td>
+                  <td><%= name_quantity[8] %>-M <%= name_quantity[9] %>-Sqr</td>
+                </tr>
+                <tr>
+                  <th class="t_bg">Property No</th>
+                  <th class="t_bg">Type</th>
+                </tr>
+                <tr>
+                  <td><%= name_quantity.first %></td>
+                  <td><%= name_quantity[5] %></td>
+                </tr>
+              </table>
+            <% end %>
+          <% end %>
+        </td>
+        <td width="50%" valign="top">
+          <h3 class="gb-black" style="margin: 0; text-align: center;">Payment Details</h3>
+          <table class="inner-table">
+            <tr>
+              <th class="t_bg">Price</th>
+              <th class="t_bg">Due</th>
+              <th class="t_bg">Net Price</th>
+            </tr>
+            <tr>
+              <td><%= number_with_delimiter(@order.total_bill.to_i) %></td>
+              <td><%= number_with_delimiter(@order.sys_user&.balance.to_i) %></td>
+              <td><%= number_with_delimiter(@received = @order.amount.to_i + @order.purchase_sale_details.sum(:amount).to_i) %></td>
+            </tr>
+            <tr>
+              <th class="t_bg">Received %</th>
+              <th class="t_bg">Remaining</th>
+              <th class="t_bg"></th>
+            </tr>
+            <tr>
+              <td><% if @order.total_bill.present? && @order.total_bill > 0 %><%= ((@received / @order.total_bill.to_f) * 100).round(2) %><% end %></td>
+              <td><%= number_with_delimiter(@order.sys_user&.balance.to_i) %></td>
+              <td></td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+    <h3 class="gb-black" style="margin: 0; text-align: center;">Deposit Details</h3>
+    <table class="inner-table">
+      <tr>
+        <th class="t_bg">#</th>
+        <th class="t_bg">DS No</th>
+        <th class="t_bg">Paid Date</th>
+        <th class="t_bg">Type</th>
+        <th class="t_bg">Mode Pay</th>
+        <th class="t_bg" colspan="2">Amount</th>
+      </tr>
+      <% @purchase_sale_details.each_with_index do |psd, index| %>
+        <tr>
+          <td><%= index + 1 %></td>
+          <td><%= psd.reference_no %></td>
+          <td><%= psd.created_at&.strftime("%d-%b-%y at %I:%M %p") %></td>
+          <td>
+            <%= psd.dispatched_to %>
+            <% if installment_no_by_psd_id[psd.id].present? %>
+              # <%= installment_no_by_psd_id[psd.id] %>
+            <% end %>
+          </td>
+          <td><%= psd.account&.title %></td>
+          <td colspan="2"><%= number_with_delimiter(psd.amount.to_f) %></td>
+        </tr>
+      <% end %>
+      <tr>
+        <td class="text-bold t_bg" colspan="6" style="text-align: right;">Total:</td>
+        <td class="text-bold text-lg t_bg"><%= number_with_delimiter(total_amount) %></td>
+      </tr>
+    </table>
+    <% if @pos_setting&.is_qr.present? && @pos_setting&.website.present? && pos_setting_sys_type != "HousingScheme" %>
+      <p style="text-align: center; margin: 0;">
+        <img width="150" height="100" src=<%= "data:image/svg+xml;base64," + @str %> alt="QR Code" />
+      </p>
+    <% end %>
+    <div class="footer-section">
+      <table>
+        <tr>
+          <td><h3>Account Department:_______________________</h3></td>
+          <td></td>
+          <td style="text-align:right;">
+            <h3>Customer Signature:_______________________</h3>
+          </td>
+        </tr>
+      </table>
+      <p style="text-align:center; margin:0;">
+        <span><%= @pos_setting&.address if @pos_setting.present? %></span>
+      </p>
+      <p style="text-align:center; margin:0;">
+        <span><%= @pos_setting&.phone if @pos_setting.present? %></span>
+      </p>
+      <p class="urdu-font">
+        <%= @pos_setting&.extra_settings&.try(:[], 'deposit_slip_notice') %>
+      </p>
+      <div class="cutter"></div>
+    </div>
+  <% end %>
+<% end %>

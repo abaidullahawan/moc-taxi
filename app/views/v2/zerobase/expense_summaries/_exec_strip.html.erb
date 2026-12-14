@@ -1,0 +1,74 @@
+<%# The KPI cards under the hero, for the page's one date range (@range) and
+    compared with the period just before it.
+
+    Read on a CREDIT / DEBIT basis: the two sides lead, and the total beside
+    them is their sum, not a replacement for them.
+
+    Source is the expense ledger union in ExpenseDashboardPayload (Payment
+    rows for posted entries plus entries that never posted), NOT
+    ExpenseEntry.credit — that column is 0 on every row because
+    ExpenseEntry#create_max_expense zeroes it into max_credit.
+
+    Rendered wholly on the server: the charts fetch the same range, so there
+    is nothing for the script to repaint here.
+
+    Direction is coloured INVERTED for spend: a rise in debit or in the total
+    is bad news for the reader, so it renders red. %>
+<% cd = @expense_payload.credit_debit_cards %>
+<% committed = @expense_payload.committed_vouchers %>
+<section class="ss-strip" id="v2ea-strip" aria-label="Expense summary for <%= @range.phrase %>">
+  <div class="ss-strip-cell ss-strip-cell--lead">
+    <%= summary_kpi_icon(:arrow_down, :danger) %>
+    <span class="ss-f-label">Debit <b class="ss-unit">PKR</b></span>
+    <div class="ss-f-value ss-f-value--lead ss-nums"><%= number_with_delimiter(cd[:debit].round) %></div>
+    <div class="ss-f-meta"><%= summary_delta(cd[:debit], cd[:previous_debit], @range, invert: true) %></div>
+  </div>
+
+  <div class="ss-strip-cell ss-strip-cell--lead">
+    <%= summary_kpi_icon(:arrow_up, :success) %>
+    <span class="ss-f-label">Credit <b class="ss-unit">PKR</b></span>
+    <div class="ss-f-value ss-f-value--lead ss-nums"><%= number_with_delimiter(cd[:credit].round) %></div>
+    <div class="ss-f-meta"><%= summary_delta(cd[:credit], cd[:previous_credit], @range) %></div>
+  </div>
+
+  <div class="ss-strip-cell">
+    <%= summary_kpi_icon(:receipt, :ink) %>
+    <span class="ss-f-label">Total spend</span>
+    <div class="ss-f-value ss-nums"><%= number_with_delimiter(cd[:total].round) %></div>
+    <div class="ss-f-meta">
+      <% if @range.previous %>
+        <%= summary_delta(cd[:total], cd[:previous_total], @range, invert: true) %>
+      <% else %>
+        <span class="ss-f-vs">debit and credit, <%= @range.phrase %></span>
+      <% end %>
+    </div>
+  </div>
+
+  <div class="ss-strip-cell">
+    <%= summary_kpi_icon(:calendar) %>
+    <span class="ss-f-label">Daily average</span>
+    <div class="ss-f-value ss-nums"><%= number_with_delimiter(cd[:daily_average].round) %></div>
+    <div class="ss-f-meta">
+      <span class="ss-f-vs">over <%= pluralize(@range.days, 'day') %></span>
+    </div>
+  </div>
+
+  <%# Committed, not yet billed: expense vouchers with no bill raised yet. A
+      standing figure, not a dated one — it is what is outstanding now,
+      whatever the range. Deliberately OUTSIDE the Dr/Cr figures: a voucher
+      reaches the ledger only once "Add bill" creates the entry that posts it,
+      so adding it to credit would double-count it then. Hidden when nothing is
+      outstanding. See ExpenseDashboardPayload#committed_vouchers. %>
+  <% unless committed[:unbilled_count].to_i.zero? %>
+    <div class="ss-strip-cell" id="v2ea-committed-cell">
+      <%= summary_kpi_icon(:clock, :warning) %>
+      <span class="ss-f-label">Committed</span>
+      <div class="ss-f-value ss-nums"><%= number_with_delimiter(committed[:unbilled_credit].to_f.round) %></div>
+      <div class="ss-f-meta">
+        <span class="ss-f-vs">
+          <%= pluralize(committed[:unbilled_count], 'voucher') %> not yet billed, as of today
+        </span>
+      </div>
+    </div>
+  <% end %>
+</section>

@@ -1,0 +1,76 @@
+<%#
+  Response to load_defaults: puts the edit form's fields back without saving.
+  Rendered from the edit.js.erb of all three template modules.
+
+  csv_templates and pdf_templates carry a `default_content` column — the
+  snapshot #create writes — so for them this restores the definition the
+  template was created with. pdf_template_elements has no such column, so there
+  it resets the form to the record's saved values; the copy says which happened.
+
+  Three things changed in the port off jQuery, which is not loaded on this shell:
+
+  * It reads `default_content`. It used to re-read the record's CURRENT values,
+    so "Load default" filled the form with exactly what was already in it and
+    the button appeared to do nothing.
+
+  * The field it writes to matches the field it reads. csv_templates put
+    `header` into `#csv_template_content`, an id that does not exist on that
+    form — so the one field the CSV button really had to restore was the one it
+    silently dropped. pdf_template_elements was worse: it addressed
+    `#pdf_template_*` ids and read `header`, `method_name` and `table_name`,
+    none of which PdfTemplateElement has a column for, so the request raised
+    NoMethodError and rails-ujs swallowed it.
+
+  A record saved before `default_content` was populated has none; those fall
+  back to the record's own values rather than blanking the form.
+
+  locals:
+    prefix: the form's field-id prefix ("csv_template" / "pdf_template" /
+            "pdf_template_element")
+    attrs:  the attributes to restore, in the order they appear on the form
+%>
+<%
+  stored = @model_object.try(:default_content)
+  stored = stored.respond_to?(:with_indifferent_access) ? stored.with_indifferent_access : {}
+  restored = attrs.index_with do |attr|
+    value = stored[attr].presence
+    value = @model_object.public_send(attr) if value.nil?
+    json_field_value(value)
+  end
+  message = if attrs.any? { |attr| stored[attr].present? }
+              "Fields restored to the saved default. Press Update to keep it."
+            elsif @model_object.respond_to?(:default_content)
+              "This template has no saved default, so the fields were reset to its current values."
+            else
+              "Fields reset to the saved values."
+            end
+%>
+(function () {
+  var values = <%= raw restored.to_json %>;
+
+  Object.keys(values).forEach(function (attr) {
+    var field = document.getElementById('<%= j prefix %>_' + attr);
+    if (!field) return;
+    field.value = values[attr] == null ? '' : values[attr];
+    // Anything watching the field repaints: the custom select overlay, the
+    // required-field guard's invalid marking, an inline onchange.
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+
+  // Same toast as every other CRM message (see crm_scaffold.js). The static
+  // banner is kept only as a fallback for the case where this script is
+  // evaluated before crm_scaffold.js has defined the toast.
+  var message = <%= raw message.to_json %>;
+  if (typeof window.crmToast === 'function') {
+    window.crmToast(message, 'ok');
+  } else {
+    var box = document.getElementById('crm-flash');
+    if (box) {
+      box.textContent = message;
+      box.className = 'crm-flash crm-flash--ok';
+      box.hidden = false;
+      box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }
+})();

@@ -1,0 +1,107 @@
+<%#
+  The items summary (Pos::OrdersController#index ?items_pdf=, inside
+  index.pdf): one row per product, price and GST rate (product_figures'
+  @products_rates), over the ticked orders or, with none ticked, the period.
+  Drawn as the order invoices are (partials/_invoice_styles, _report_head):
+  Total is before GST and Total Amount adds the lines' GST, as the order's
+  own PDF; the GST columns show only when a row has GST, as the order lists'
+  Export PDF does. The band is the rows' total incl. GST.
+%>
+<%
+  rows      = @products_rates.to_a
+  sale      = sale_view?
+  order_ids = Array(@summary_order_ids)
+  gst_mode  = rows.any? { |row| row[4].to_f.nonzero? || row[5].to_f.nonzero? }
+  money     = ->(v) { number_with_precision(v.to_f, precision: 2, delimiter: ',') }
+  qty       = ->(v) { number_with_precision(v.to_f, precision: 2, delimiter: ',', strip_insignificant_zeros: true) }
+  # A unit price keeps the decimals it was saved with, as on the invoice.
+  unit      = lambda do |v|
+    v = v.to_f
+    (v - v.round(2)).abs < 0.00005 ? money.(v) : number_with_precision(v, precision: 4, delimiter: ',', strip_insignificant_zeros: true)
+  end
+  total_qty        = rows.sum { |row| row[2].to_f }
+  total_before_gst = rows.sum { |row| row[3].to_f }
+  total_gst        = rows.sum { |row| row[5].to_f }
+  grand_total      = total_before_gst + total_gst
+  edge = [@pos_setting&.pdf_margin_left.to_f, @pos_setting&.pdf_margin_right.to_f].max < 4
+  # The list's Product / Line Item search, which keeps the rows to its lines
+  # (Pos::OrdersController#load_product_report), named in the head.
+  facts = ([['Search', @order_line_search.label]] if @order_line_search&.any?)
+%>
+<div class="inv<%= ' inv-padded' if edge %>">
+  <% if order_ids.any? %>
+    <%= render partial: "v2/zerobase/purchases/partials/report_head",
+               locals: { title: "#{sale ? 'Sold' : 'Purchased'} items summary", label: 'Ticked orders',
+                         main: pluralize(order_ids.size, 'order'), sub: order_ids.map { |id| "##{id}" }.join(', '),
+                         facts: facts } %>
+  <% else %>
+    <%= render partial: "v2/zerobase/purchases/partials/report_head",
+               locals: { title: "#{sale ? 'Sold' : 'Purchased'} items summary", label: 'Period',
+                         main: "#{sale ? 'Sale' : 'Purchase'} orders", sub: report_period(@created_at_gteq, @created_at_lteq),
+                         facts: facts } %>
+  <% end %>
+
+  <table class="inv-items">
+    <tr>
+      <th class="idx">#</th>
+      <th>Item</th>
+      <% if gst_mode %>
+        <th class="num" style="width: 8%;">Qty</th>
+        <th class="num" style="width: 11%;"><%= sale ? 'Price' : 'Cost' %></th>
+        <th class="num" style="width: 13%;"><%= sale ? 'Total' : 'Total cost' %></th>
+        <th class="num" style="width: 8%;">GST %</th>
+        <th class="num" style="width: 11%;">Total GST</th>
+        <th class="num" style="width: 14%;">Total Amount</th>
+      <% else %>
+        <th class="num" style="width: 13%;">Qty</th>
+        <th class="num" style="width: 16%;"><%= sale ? 'Price' : 'Cost' %></th>
+        <th class="num" style="width: 19%;">Amount</th>
+      <% end %>
+    </tr>
+    <% if rows.empty? %>
+      <tr><td colspan="5" class="inv-empty">No <%= sale ? 'sold' : 'purchased' %> items in these orders.</td></tr>
+    <% end %>
+    <% rows.each_with_index do |(title, rate, quantity, line_total, gst, gst_amount), index| %>
+      <tr>
+        <td class="idx"><%= index + 1 %></td>
+        <td><span class="inv-item"><%= title %></span></td>
+        <td class="num"><%= qty.(quantity) %></td>
+        <td class="num"><%= unit.(rate) %></td>
+        <% if gst_mode %>
+          <td class="num"><%= money.(line_total) %></td>
+          <td class="num"><%= qty.(gst) %>%</td>
+          <td class="num"><%= money.(gst_amount) %></td>
+        <% end %>
+        <td class="num"><b><%= money.(line_total.to_f + (gst_mode ? gst_amount.to_f : 0)) %></b></td>
+      </tr>
+    <% end %>
+    <tr class="sum">
+      <td></td>
+      <td><%= pluralize(rows.size, 'item') %></td>
+      <td class="num"><%= qty.(total_qty) %></td>
+      <td></td>
+      <% if gst_mode %>
+        <td class="num"><%= money.(total_before_gst) %></td>
+        <td></td>
+        <td class="num"><%= money.(total_gst) %></td>
+      <% end %>
+      <td class="num"><b><%= money.(grand_total) %></b></td>
+    </tr>
+  </table>
+
+  <table class="inv-foot">
+    <tr>
+      <td class="inv-side" style="width: 54%;"></td>
+      <td style="width: 46%;">
+        <table class="inv-totals">
+          <tr><td class="k">Quantity</td><td class="v"><%= qty.(total_qty) %></td></tr>
+          <% if gst_mode %>
+            <tr><td class="k"><%= sale ? 'Total' : 'Total cost' %></td><td class="v"><%= money.(total_before_gst) %></td></tr>
+            <tr><td class="k">Total GST</td><td class="v"><%= money.(total_gst) %></td></tr>
+          <% end %>
+        </table>
+        <div class="inv-due"><span class="v"><%= money.(grand_total) %></span><span class="k"><%= sale ? 'Total sale' : 'Total purchase' %></span></div>
+      </td>
+    </tr>
+  </table>
+</div>

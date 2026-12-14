@@ -1,0 +1,137 @@
+<%# Sales summary: the period's figures against the same number of days
+    before, the charts, the split by order type, and every business day --
+    bills, sales before and after discount, service charge, paid and unpaid.
+    A day opens that day's bills. %>
+<% period = @period %>
+<% now = @report.totals %>
+<% before = @report.previous_totals %>
+<% against = if period.opening then "the opening before"
+              elsif period.single_day? then "the day before"
+              else "the #{period.days} days before" end %>
+<% type_labels = { "dine_in" => "Dine in", "takeaway" => "Takeaway", "delivery" => "Delivery", "walk_in" => "Walk-in" } %>
+<% days = @report.sales_days %>
+<% sum = ->(key) { days.sum { |day| day[key] } } %>
+<% unpaid = [sum.(:net) - sum.(:paid), 0].max %>
+
+<div class="crm-page rst-page rst-report">
+  <%= render "restaurant/reports/head", period: period, title: "Sales summary" %>
+
+  <% openings = @report.openings %>
+  <% if openings.any? && openings.size <= 7 %>
+    <%# When the restaurant was open (Restaurant check-in): a business day can
+        run past midnight. %>
+    <ul class="rst-openings" aria-label="Restaurant open">
+      <% openings.each do |opening| %>
+        <li>
+          <i class="fas <%= opening.open? ? 'fa-door-open' : 'fa-store' %>" aria-hidden="true"></i>
+          Open <strong><%= opening.label %></strong>
+          <span class="rst-muted">· <%= rst_duration(opening.length) %></span>
+          <% unless period.opening %><%= link_to "Only this", rst_report_path(:sales, Restaurant::Report::Period.for_opening(opening)), class: "rst-card-link" %><% end %>
+        </li>
+      <% end %>
+    </ul>
+  <% end %>
+
+  <dl class="rst-stats rst-stats--report">
+    <%= render "restaurant/reports/stat", label: "Net sales", value: rst_money(now[:net]), tone: "money",
+          delta: rst_delta(now[:net], before[:net], against: against) %>
+    <%= render "restaurant/reports/stat", label: "Bills", value: number_with_delimiter(now[:orders]), path: rst_report_path(:bills, period),
+          delta: rst_delta(now[:orders], before[:orders], against: against) %>
+    <%= render "restaurant/reports/stat", label: "Average bill", value: rst_money(now[:average]),
+          delta: rst_delta(now[:average], before[:average], against: against) %>
+    <%= render "restaurant/reports/stat", label: "Dishes sold", value: rst_qty(now[:dishes]), path: rst_report_path(:dishes, period),
+          delta: rst_delta(now[:dishes], before[:dishes], against: against) %>
+    <%= render "restaurant/reports/stat", label: "Discounts", value: rst_money(now[:discount]),
+          path: rst_report_path(:bills, period, filter: "discounted"),
+          delta: rst_delta(now[:discount], before[:discount], against: against, good: nil) %>
+    <%= render "restaurant/reports/stat", label: "Service charge", value: rst_money(now[:service]),
+          delta: rst_delta(now[:service], before[:service], against: against) %>
+  </dl>
+
+  <dl class="rst-stats rst-stats--report rst-stats--four">
+    <%= render "restaurant/reports/stat", label: "Paid", value: rst_money(sum.(:paid)), tone: "free", path: rst_report_path(:payments, period) %>
+    <%= render "restaurant/reports/stat", label: "Unpaid", value: rst_money(unpaid), tone: "busy",
+          path: rst_report_path(:bills, period, filter: "unpaid") %>
+    <% losses = @report.losses %>
+    <%= render "restaurant/reports/stat", label: "Cancelled orders", value: losses[:cancelled_orders],
+          small: rst_money(losses[:cancelled_value]), path: rst_report_path(:losses, period) %>
+    <%= render "restaurant/reports/stat", label: "Dishes removed", value: rst_qty(losses[:removed_dishes]),
+          small: rst_money(losses[:removed_value]), path: rst_report_path(:losses, period) %>
+  </dl>
+
+  <% if now[:orders].zero? %>
+    <div class="rst-empty rst-report-empty">
+      <p><strong>No bills in <%= period.label %>.</strong> Pick another period above.</p>
+    </div>
+  <% end %>
+
+  <% if now[:orders].positive? %>
+  <div class="rst-report-charts<%= ' is-single' if period.single_day? %>">
+    <% unless period.single_day? %>
+      <%= render "restaurant/reports/columns", id: "rst-by-day", title: "Sales by day", column: "Day",
+            sub: "Net sales for each business day", ticks_every: (days.size / 10.0).ceil.clamp(1..),
+            points: days.map { |day| { label: day[:date].strftime("%a %-d %b"), tick: day[:date].strftime(days.size > 31 ? "%-d %b" : "%-d"), value: day[:net] } } %>
+    <% end %>
+    <%= render "restaurant/reports/hours", report: @report %>
+  </div>
+  <% end %>
+
+  <%= render "restaurant/reports/bars", id: "rst-types", title: "Dine in, takeaway & delivery", empty: "No bills in this period.",
+        rows: @report.by_type.map { |row|
+          share = now[:net].positive? ? (row[:net] / now[:net] * 100).round : 0
+          { label: type_labels.fetch(row[:type].to_s, row[:type].to_s.humanize), value: row[:net], shown: rst_money(row[:net]),
+            sub: "#{pluralize(row[:orders], 'bill')} · #{share}% of sales" } } %>
+
+  <section class="crm-card rst-report-table" aria-labelledby="rst-sales-table">
+    <div class="rst-card-head"><h2 class="rst-chart-title" id="rst-sales-table">Day by day</h2></div>
+    <div class="crm-table-wrap">
+      <table class="crm-table">
+        <thead>
+          <tr>
+            <th scope="col">Day</th>
+            <th scope="col" class="crm-col-num">Bills</th>
+            <th scope="col" class="crm-col-num">Sales</th>
+            <th scope="col" class="crm-col-num">Discount</th>
+            <th scope="col" class="crm-col-num">Service charge</th>
+            <th scope="col" class="crm-col-num">Net sales</th>
+            <th scope="col" class="crm-col-num">Paid</th>
+            <th scope="col" class="crm-col-num">Unpaid</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% days.reverse_each do |day| %>
+            <tr class="<%= 'rst-row-quiet' if day[:orders].zero? %>">
+              <td class="crm-cell-strong">
+                <% if day[:orders].positive? %>
+                  <%= link_to day[:date].strftime(period.from.year == period.to.year ? "%a %-d %b" : "%a %-d %b %Y"),
+                        rst_report_path(:bills, Restaurant::Report::Period.new("custom", day[:date], day[:date])) %>
+                <% else %>
+                  <%= day[:date].strftime(period.from.year == period.to.year ? "%a %-d %b" : "%a %-d %b %Y") %>
+                <% end %>
+              </td>
+              <td class="crm-col-num"><%= day[:orders] %></td>
+              <td class="crm-col-num"><%= rst_money(day[:gross]) %></td>
+              <td class="crm-col-num"><%= rst_money(day[:discount]) %></td>
+              <td class="crm-col-num"><%= rst_money(day[:service]) %></td>
+              <td class="crm-col-num crm-cell-strong"><%= rst_money(day[:net]) %></td>
+              <td class="crm-col-num"><%= rst_money(day[:paid]) %></td>
+              <td class="crm-col-num"><%= rst_money([day[:net] - day[:paid], 0].max) %></td>
+            </tr>
+          <% end %>
+        </tbody>
+        <tfoot>
+          <tr class="crm-row-total">
+            <td>Total</td>
+            <td class="crm-col-num"><%= sum.(:orders) %></td>
+            <td class="crm-col-num"><%= rst_money(sum.(:gross)) %></td>
+            <td class="crm-col-num"><%= rst_money(sum.(:discount)) %></td>
+            <td class="crm-col-num"><%= rst_money(sum.(:service)) %></td>
+            <td class="crm-col-num"><%= rst_money(sum.(:net)) %></td>
+            <td class="crm-col-num"><%= rst_money(sum.(:paid)) %></td>
+            <td class="crm-col-num"><%= rst_money(unpaid) %></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </section>
+</div>

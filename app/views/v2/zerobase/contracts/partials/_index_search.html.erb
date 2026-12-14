@@ -1,0 +1,110 @@
+<%#
+  Contracts listing.
+
+  Rebuilt Bootstrap-free: no bootstrap-table (and so no duplicate search box or
+  red "No matching records found" row), no Chosen, no Alpine dropdowns. The
+  Ransack form, the tab hidden field, bulk delete and the report downloads all
+  post exactly as before.
+%>
+<%= search_form_for @q, url: contracts_search_url, class: "crm-filters", id: "search-form", method: "get" do |f| %>
+  <%= hidden_field_tag :sys_user_id, params[:sys_user_id] if params[:sys_user_id].present? %>
+  <%= hidden_field_tag :staff_id, params[:staff_id] if params[:staff_id].present? %>
+  <%= hidden_field_tag :tab, params[:tab] if params[:tab].present? %>
+  <div class="crm-filter-grid">
+    <%= render partial: "/v2/zerobase/contracts/partials/filter_fields",
+          locals: { f: f, records: @options_for_select, pagination_limit_id: "pagination-limit" } %>
+  </div>
+<% end %>
+
+<% if @model_listing.any? %>
+  <div data-crm-bulk>
+    <div class="crm-toolbar">
+      <div class="crm-toolbar-actions">
+        <% if check_can_delete(@module_permission) %>
+          <button type="button"
+                  class="crm-btn crm-btn--danger-ghost crm-btn--sm delete-selected"
+                  data-crm-needs-selection
+                  data-delete-type="soft"
+                  value="<%= @model_name %>">
+            <i class="fas fa-trash" aria-hidden="true"></i>Delete selected
+          </button>
+        <% end %>
+        <%= render "v2/zerobase/shared/crm_export_selected",
+              route: "v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path" %>
+
+        <%# Report downloads. Was an Alpine dropdown; a native <details> matches
+            the row menus and needs no JS on this shell. %>
+        <% if @reports.present? && (check_can_download_pdf(@module_permission) || check_can_download_csv(@module_permission)) %>
+          <details class="crm-row-menu dash-row-menu">
+            <summary class="crm-btn crm-btn--ghost crm-btn--sm">
+              <i class="fas fa-download" aria-hidden="true"></i>Download report
+            </summary>
+            <div class="crm-menu">
+              <% @reports.each do |report| %>
+                <div class="crm-menu-row">
+                  <span class="crm-menu-label"><%= report.title %></span>
+                  <span class="crm-menu-tags">
+                    <% if check_can_download_pdf(@module_permission) %>
+                      <%= link_to "PDF", v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+                                              params.to_unsafe_h.merge(pdf: 'index', report: report.id)),
+                                  title: "Download PDF", class: "crm-chip crm-chip--pdf" %>
+                    <% end %>
+                    <% if check_can_download_csv(@module_permission) %>
+                      <%= link_to "CSV", v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+                                              params.to_unsafe_h.merge(csv: 'index', report: report.id)),
+                                  title: "Download CSV", class: "crm-chip crm-chip--csv" %>
+                    <% end %>
+                  </span>
+                </div>
+              <% end %>
+            </div>
+          </details>
+        <% end %>
+      </div>
+      <div class="crm-toolbar-filter">
+        <label class="crm-filter">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+          <input type="search" data-crm-filter placeholder="Filter these results"
+                 aria-label="Filter the rows shown below">
+        </label>
+      </div>
+    </div>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--wide" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th class="crm-col-id" scope="col">ID <%= listing_sort_link(@q, :id, "", {}, class: 'crm-sort') %></th>
+            <th scope="col">Contract <%= listing_sort_link(@q, :title, "", {}, class: 'crm-sort') %></th>
+            <th scope="col">Type <%= listing_sort_link(@q, :contract_type_id, "", {}, class: 'crm-sort') %></th>
+            <th scope="col">Parties</th>
+            <th scope="col">Status <%= listing_sort_link(@q, :status, "", {}, class: 'crm-sort') %></th>
+            <th scope="col">Expires <%= listing_sort_link(@q, :expires_on, "", {}, class: 'crm-sort') %></th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <%= render partial: "/v2/zerobase/contracts/partials/model_object",
+                collection: @model_listing %>
+        </tbody>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination",
+          collection: @model_listing,
+          entry_name: t("system_type.#{@pos_setting_sys_type_downcase}.#{@i18n_model_segment}.title", default: "contract") %>
+  </div>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-file-contract",
+        title: "No contracts here",
+        subtitle: "Nothing matches this view. Try another tab or clear the filters above." %>
+<% end %>

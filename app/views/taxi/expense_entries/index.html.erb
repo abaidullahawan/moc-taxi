@@ -1,0 +1,217 @@
+<div class="hidden m-4" id="investment_list">
+  <div class="float-left">
+    <h2 class="ml-2 logo-back"><i class="fa fa-receipt mr-2"></i>Expense Entries</h2>
+    <ol class="breadcrumb">
+      <li class="breadcrumb-item">
+        <a href="<%= root_path %>">Dashboard</a>
+      </li>
+      <li class="breadcrumb-item active">
+        <a href="<%= taxi_expense_entries_path %>">Expense Entries</a>
+      </li>
+    </ol>
+  </div>
+  <% if check_can_create(@module_permission) %>
+    <%= link_to new_taxi_expense_path, style:"width: 150px;", class: "btn btn-success float-right mr-2 mt-4" do %>
+      <i class="fa fa-plus-circle" aria-hidden="true"></i>
+      Create
+    <% end %>
+  <% end %>
+  <%= link_to taxi_expenses_path, class: "btn btn-outline-primary float-right mr-1 mt-4" do %>
+    Expense
+  <% end %>
+  <div class="clearfix"></div>
+  <div class="row">
+    <ul class="nav nav-tabs mt-3 ml-3" role="tablist">
+      <li class="nav-item">
+        <a class="nav-link tab-label active expense-search-exp-tab" data-bs-toggle="tab" href="#search" role="tab"><i class="fa fa-search mr-2"></i>Search</a>
+      </li>
+      <li class="nav-item">
+        <a class="nav-link tab-label expense-logs-tab" data-bs-toggle="tab" href="#logs" role="tab"><i class="fa fa-history mr-2"></i>Logs</a>
+      </li>
+    </ul>
+  </div>
+  <div class="clearfix"></div>
+  <div class="tab-content">
+    <div class="tab-pane active no-tab-border  mt-2" id="search" role="tabpanel">
+      <%= search_form_for @q, url: taxi_expense_entries_path, class: "admin-controls", method: "get" do |f| %>
+        <div class="card shadow mb-3 p-3">
+          <div class="row ml-2 mt-4 mr-2">
+            <div class="col-lg-3 form-group float-left">
+              <%= f.select :expense_type_id_eq, options_from_collection_for_select(@expense_types, "id", ->(st){"#{st.id} \u{27F6} #{st.title} "},@expense_type),{:include_blank => "Select type"},:class=>"form-control chosen-select" %>
+            </div>
+            <div class="col-lg-2 form-group float-left">
+              <%= f.select :account_id_eq, options_from_collection_for_select(@accounts, "id", "title" ,@account),{:include_blank => "Select Account"},:class=>"form-control chosen-select" %>
+            </div>
+            <div class="col-lg-6 form-group float-left d-flex">
+              <% if @pos_setting.try(:extra_settings).try(:[], 'old_date_format').present? %>              
+                <div class="ml-1">
+                  <p>From:</p>
+                </div>
+                <div class="col-lg-5 form-group float-left">
+                  <%= f.search_field :created_at_gteq, value: @start_date, class: 'form-control input-sm datepicker', 'datepicker' => true, placeholder: "YYYY-MM-DD" %>
+                </div>
+                <div class="ml-1">
+                  <p>To:</p>
+                </div>
+                <div class="col-lg-5 form-group float-left">
+                  <%= f.search_field :created_at_lteq, value: @end_date, class: 'form-control input-sm datepicker', 'datepicker' => true, placeholder: "YYYY-MM-DD" %>
+                </div>
+              <% else %>
+                <div class="col-lg-6 form-group float-left d-flex">
+                  <%= f.search_field :created_at, id: "reportrange", class: 'form-control' %>
+                </div>
+                <div class="d-none">
+                  <%= f.search_field :created_at_gteq, class: 'form-control input-sm datepicker',placeholder: "YYYY-MM-DD" %>
+                  <%= f.search_field :created_at_lteq, class: 'form-control input-sm datepicker' ,placeholder: "YYYY-MM-DD"%>
+                </div>
+              <% end %>
+              <div class="col-lg-2 form-group float-left">
+                <button class="form-control btn btn-primary" name="search_submit" type="submit" value="Search"><i class="fa fa-search"></i></button>
+              </div>
+            </div>
+          </div>
+        </div> 
+        <div class="card shadow p-3">
+          <div class="row d-flex mt-2" style="position: absolute;">
+            <% if check_can_download_pdf(@module_permission) %>
+              <div class="dropdown my-dropdown float-left mr-2 ml-3">
+                <button type="button" class="form-control btn-danger file-btn-color ">PDF List</button>
+                <div class="dropdown-content my-dropdown-content p-2">
+                  <button class="form-control btn btn-danger file-btn-color  justify-content-center float-left" style="width: 90px;" name="submit_pdf_a4" type="submit" value="Total Expense PDF A4" formtarget="_blank">PDF_A4</button>
+                  <button class="form-control btn btn-danger file-btn-color justify-content-center float-left mt-2" style="width: 90px;" name="submit_pdf_a8" type="submit" value="Total Expense PDF A8" formtarget="_blank">PDF_A8</button>
+                </div>
+              </div>
+            <% end %>
+          </div>
+          <div class = "expense-book-index-card">
+            <table data-toggle="table" data-search="true" id="investment_table">
+              <thead>
+                <tr>
+                  <th><%= sort_link(@q, :expense_type_id, 'Type Wise') %></th>
+                  <th><%= sort_link(@q, :account_id, 'Account') %></th>
+                  <th><%= sort_link(@q, :amount) %></th>
+                  <th><%= sort_link(@q, :comment, 'Comment') %></th>
+                  <th><%= sort_link(@q, :created_at, 'Date') %></th>
+                  <th class="border_none">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                <%= render partial: 'expense_entry', collection: @expense_entries%>
+                <tr>
+                  <td><h5>Total</h5></td>
+                  <td><h5><%=number_with_delimiter(@expense_payment_total.to_f.round(2))%></h5></td>
+                  <td><h5><%=number_with_delimiter(@expense_total.to_f.round(2))%></h5></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="clearfix"></div>
+          <div class="col-lg-12 digg_pagination">
+           <div class="float-left page_info">
+             <%= page_entries_info @expense_entries %>
+           </div>
+           <div class="float-right">
+           <%= paginate @expense_entries, :container => false %>
+           </div>
+          </div>
+        </div>  
+      <% end %>
+    </div>
+    <div class="tab-pane card shadow-sm mt-2 " id="logs" role="tabpanel">
+      <p>
+        <div class="d-flex">
+          <%= link_to view_history_taxi_expense_entries_path, class: "btn btn-success d-none", id: "expense-logs", remote:true do %>
+            show logs
+          <% end %>
+          <div id = "show-logs"></div>
+        </div>
+        <div class="my-loader mx-auto"></div>
+      </p>
+    </div>
+  </div>
+  
+</div>
+<div class="show-data"></div>
+<script>
+  $(document).ready(function() {
+    if ($(".bootstrap-table").length == 0){
+      $("table").bootstrapTable();
+    }
+    $("#investment_list").removeClass('hidden');
+    FontAwesome.dom.i2svg();
+
+    $('.expense-logs-tab').on('click', function(){
+      $('#expense-logs').click();
+      $('.expense-book-index-card').addClass('d-none')
+    })
+
+
+    $('.expense-search-exp-tab').on('click', function(){
+      $('.expense-book-index-card').removeClass('d-none')
+    })
+  });
+  $(document).ready(function() {
+    setTimeout(function(){
+      $(".chosen-select").chosen({
+  allow_single_deselect: true,
+  width: '100%'
+});
+    }, 50);
+  });
+
+  $(function() {
+    setTimeout(function() { $(".my-loader").fadeOut(1500); }, 5000)
+  })
+   $(function() {
+
+    var start = moment();
+    var end = moment();
+
+    function cb(start, end) {
+        $('#reportrange span').html(start.format('YYYY/MM/DD') + ' - ' + end.format('YYYY/MM/DD'));
+    }
+
+    var gteq = $('#q_created_at_gteq').val()
+    var lteq = $('#q_created_at_lteq').val()
+    if (gteq !== ''){
+      start = moment(new Date(gteq))
+    }
+    if(lteq !== ''){
+      end = moment(new Date(lteq))
+    }
+
+    $('#reportrange').daterangepicker({
+        startDate: start,
+        endDate: end,
+      ranges: {
+          'Select Date Range':[],
+           'Today': [moment(), moment()],
+           'Yesterday': [moment().subtract(1, 'days'), moment().subtract(1, 'days')],
+           'Last 7 Days': [moment().subtract(6, 'days'), moment()],
+           'Last 30 Days': [moment().subtract(29, 'days'), moment()],
+           '1 Year': [moment().subtract(1, 'years')],
+           '5 Year': [moment().subtract(5, 'years')],
+           'This Month': [moment().startOf('month'), moment().endOf('month')],
+           'Last Month': [moment().subtract(1, 'month').startOf('month'), moment().subtract(1, 'month').endOf('month')],
+           'This Month Last Year': [moment().subtract(1, 'years').startOf('month'), moment().subtract(1, 'years').endOf('month')],
+           'This Year': [moment().startOf('year'), moment().endOf('year')],
+           'Last Year': [moment().subtract(1, 'year').startOf('year'), moment().subtract(1, 'year').endOf('year')]
+        },
+        locale: {
+          format: 'YYYY/MM/DD'
+        }
+    }, cb);
+
+    cb(start, end);
+
+    $('#reportrange').on('change', function(){
+      var value = $(this).val()
+      var greater_eq = value.split(' - ')[0]
+      var less_eq = value.split(' - ')[1]
+      $('#q_created_at_gteq').val(greater_eq)
+      $('#q_created_at_lteq').val(less_eq)
+    })
+
+  });
+
+</script>

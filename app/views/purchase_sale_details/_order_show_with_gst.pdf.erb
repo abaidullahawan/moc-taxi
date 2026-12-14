@@ -1,0 +1,203 @@
+<%#
+  The GST invoice, for a sale or a purchase (legacy PurchaseSaleDetail, or a
+  split voucher through VoucherHeader#transaction_type / #purchase_sale_items).
+
+  It was written for sales only, so a purchase printed as a "Sale Order" to a
+  Customer at sale prices, with an empty Total column. On both sides a line's
+  GST is on its own price x quantity and total_bill already includes it
+  (common.js / billing_totals.js costUpdateReturn).
+
+  The balances come from the voucher's own ledger entry, as on the split
+  vouchers' invoice (v2/zerobase/purchases/partials/_invoice_document). Pre
+  Balance used to be the party's balance now plus the bill, which is right only
+  for a sale printed at once; a purchase moves the balance the other way.
+%>
+<% @time = Time.zone.now %>
+<%
+  purchase_side = %w[Purchase PurchaseReturn InWard InwardReturn].include?(@purchase_sale_detail.transaction_type.to_s)
+  heading = if purchase_side
+              'Purchase Order'
+            else
+              @pos_setting.extra_settings.try(:[], 'purchase_sale_detail_content').presence || 'Delivery Order'
+            end
+  ledger_entry = @purchase_sale_detail.try(:ledger_book)
+  balance      = ledger_entry&.running_balance || @purchase_sale_detail.sys_user&.balance
+  pre_balance  = ledger_entry ? balance - (ledger_entry.credit.to_f - ledger_entry.debit.to_f) : balance
+  serials = Hash.new { |h, k| h[k] = [] }
+  @purchase_sale_detail.product_warranties.each do |w|
+    serials[w.product_id].concat(w.serial.to_s.split(/\r?\n/).map(&:strip).reject(&:blank?))
+  end
+%>
+<p style="margin-top: <%=@pos_setting.pdf_margin_top%>px;"></p>
+<p style="border-bottom: double 4px;  margin: 0;"></p>
+<h3 style="text-align: center; margin: 0;"><%= heading %> #<%=@purchase_sale_detail.voucher_id.present? ? @purchase_sale_detail.voucher_id.to_s+"/"+@purchase_sale_detail.id.to_s : @id.to_s+"/"+@purchase_sale_detail.id.to_s%></h3>
+<p style="border-bottom: double 4px;  margin: 0;"></p>
+<p style="text-align: center;margin: 0;">Cashier: <%=current_user.name%></p>
+<div>
+ <table >
+   <th></th>
+   <th></th>
+   <tr>
+     <td colspan="2" style="text-align: center; margin: 0;"><span> <%= purchase_side ? 'Supplier' : 'Customer' %>: <b><%=@purchase_sale_detail.sys_user.name %></b></span> <span>P.O# <b><%=@purchase_sale_detail.bill_no.to_s%></b></span></td>
+   </tr>
+   <tr>
+     <td>GST/VAT: <b><span><%= @pos_setting.gst%></span></b> </td>
+     <td style="text-align: right; margin: 0;">GST/VAT: <b><span><%= @purchase_sale_detail.sys_user&.gst%></span></b> </td>
+   </tr>
+   <tr>
+     <td>NTN/VAT: <b><span><%= @pos_setting.ntn%></span></b> </td>
+     <td style="text-align: right; margin: 0;">NTN/VAT: <b><span><%= @purchase_sale_detail.sys_user&.ntn%></span></b> </td>
+   </tr>
+   <tr>
+     <td>Print: <b><span><%= @time.strftime("%d")%>/<%=@time.strftime("%b")%>/<%= @time.strftime("%y")%></span>  Time: <span><%=@time.strftime("at %I:%M%p")%></span></b> </td>
+     <td style="text-align: right; margin: 0;">Created: <b><span><%= @purchase_sale_detail.created_at.strftime("%d")%>/<%=@purchase_sale_detail.created_at.strftime("%b")%>/<%= @purchase_sale_detail.created_at.strftime("%y")%></span></b> </td>
+   </tr>
+</table>
+</div>
+<p style="border-bottom: dotted 3px;  margin: 0;"></p>
+<div>
+<table data-toggle="table">
+  <tr class="lite-gray">
+    <th style="width:8vw;">SR #</th>
+    <th style="width:52vw;">Items</th>
+    <th style="width:8vw;">Qty</th>
+    <th style="width:8vw;">Price</th>
+    <th style="width:8vw;">Total</th>
+    <th style="width:8vw;">GST/VAT</th>
+    <th style="width:8vw;">Total GST/VAT</th>
+    <th>Total</th>
+  </tr>
+  <%i=1%>
+  <% @purchase_sale_detail.purchase_sale_items.each do |item|%>
+    <%
+      price = purchase_side ? item.cost_price.to_f : item.sale_price.to_f
+      line_total = purchase_side ? item.quantity.to_f * item.cost_price.to_f : item.total_sale_price.to_f
+      line_serials = serials.delete(item.product_id)
+    %>
+    <tr style="text-align:center" class="lite-gray">
+      <td style="border-bottom: 1px solid #000; "><%=i%><%i=i+1%></td>
+      <td style="text-align:left; border-bottom: 1px solid #000; "><b><%=item.purchase_sale_type=="Sale_type" ? "S-" : "R-"%> <%=item.product&.title || item.item&.title %></b></td>
+      <td style="border-bottom: 1px solid #000; "><b><%=item.quantity %></b></td>
+      <td style="border-bottom: 1px solid #000; "><b><%=price.round(2) %></b></td>
+      <td style="border-bottom: 1px solid #000; "><b><%=line_total.round(2) %></b></td>
+      <td style="border-bottom: 1px solid #000; "><b><%=item.gst.to_f.round(2) %>%</b></td>
+      <td style="border-bottom: 1px solid #000; "><b><%=item.gst_amount.to_f.round(2) %></b></td>
+      <td style="border-bottom: 1px solid #000; "><b><%=item.purchase_sale_type=="Sale_type" ? "" : "-"%><%=(line_total+item.gst_amount.to_f).round(2) %></b></td>
+    </tr>
+    <% if line_serials.present? %>
+      <tr>
+        <td style="border-bottom: 1px solid #000;" colspan="8"><%= line_serials.join(', ') %></td>
+      </tr>
+    <% end %>
+  <% end %>
+  <%if PosSetting.first.sys_type != "MobileShop"%>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td style="font-weight: bold;">Loading/Unloading: </td>
+      <td style="font-weight: bold;"><%=@purchase_sale_detail.loading%></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td style="font-weight: bold;">Carriage: </td>
+      <td style="font-weight: bold;"><%=@purchase_sale_detail.carriage%></td>
+    </tr>
+  <%end%>
+  <tr>
+    <td></td>
+    <td></td>
+    <td></td>
+    <td></td>
+    <td></td>
+    <td></td>
+    <td style="font-weight: bold;">GST/VAT:</td>
+    <td style="font-weight: bold;"><%=@purchase_sale_detail.purchase_sale_items.to_a.sum { |item| item.gst_amount.to_f }.round(2)%></td>
+  </tr>
+  <tr>
+    <td></td>
+    <td></td>
+    <td></td>
+    <td></td>
+    <td></td>
+    <td></td>
+    <td style="font-weight: bold;">Total:</td>
+    <td style="font-weight: bold;"><%=@purchase_sale_detail.total_bill%></td>
+  </tr>
+  <%if @purchase_sale_detail.amount.to_f>0%>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td style="font-weight: bold;">Received: </td>
+      <td style="font-weight: bold;"><%=@purchase_sale_detail.amount.to_f%></td>
+    </tr>
+  <%end%>
+  <%if @purchase_sale_detail.discount_price.present?%>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td style="font-weight: bold;">Discount: </td>
+      <td style="font-weight: bold;"><%=@purchase_sale_detail.discount_price.to_f%></td>
+    </tr>
+  <%end%>
+  <%if (@purchase_sale_detail.total_bill-(@purchase_sale_detail.amount.to_f)-(@purchase_sale_detail.discount_price.to_f))>0%>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td style="font-weight: bold;">Remaining:</td>
+      <td style="font-weight: bold;"><%=@purchase_sale_detail.total_bill-(@purchase_sale_detail.amount.to_f)-(@purchase_sale_detail.discount_price.to_f)%></td>
+    </tr>
+  <%end%>
+  <%if balance.present? and (balance.to_f.round(2).nonzero? || pre_balance.to_f.round(2).nonzero?)%>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td style="font-weight: bold;">Pre Balance:</td>
+      <td style="font-weight: bold;"><%=pre_balance.to_f.round(2)%></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td style="font-weight: bold;">Balance:</td>
+      <td style="font-weight: bold;"><%=balance.to_f.round(2) %></td>
+    </tr>
+  <%end%>
+</table>
+</div>
+<%if @purchase_sale_detail.comment.present?%>
+<p style="border-bottom: dotted 3px;  margin: 0;"></p>
+<p style="text-align: center;margin: 0;"><span>Comment: <%=@purchase_sale_detail.comment.titleize%></span></p>
+<%end%>
+<%if @pos_setting.present?%>
+<%# A <div>: simple_format wraps the note in <p>s, which cannot sit inside a <p>. %>
+<div style="font-weight: bold;"><%=simple_format(@pos_setting.invoice_note)%></div>
+<p style="border-bottom: double 4px;  margin: 0;"></p>
+<%end%>

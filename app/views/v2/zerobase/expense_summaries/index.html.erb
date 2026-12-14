@@ -1,0 +1,216 @@
+<script>
+  window.ExpensePageV2 = window.ExpensePageV2 || {};
+  window.ExpensePageV2.isV2 = function () {
+    return !!document.getElementById("v2expense-api-root");
+  };
+  window.ExpensePageV2.onReady = function (fn) {
+    if (window.ExpensePageV2.isV2()) {
+      document.addEventListener("v2expense:dashboard", function () {
+        fn(window.expenseDashboardPayload || null);
+      });
+    } else {
+      var run = function () { fn(null); };
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", run);
+      } else {
+        run();
+      }
+      document.addEventListener("turbolinks:load", run);
+    }
+  };
+</script>
+
+<%# Paging the reports tables is a full page load, so the panel the user was on
+    has to survive it — otherwise clicking page 2 silently throws them back to
+    Analytics. Any of the reports paginators' param names means "they were on
+    Reports". %>
+<% show_reports_panel = params[:page].present? || params[:paid_expense_page].present? || params[:unpaid_expense_page].present? %>
+
+<div id="v2expense-api-root" class="d-none" data-dashboard-url="<%= v2_namespaced_expense_dashboard_path(format: :json, **@range.to_param) %>" data-calendar-url="<%= v2_namespaced_expense_calendar_month_path(format: :json) %>"></div>
+
+<%# Converted to the shared ss-*/crm-* summary system (doc/design.md) so this
+    screen reads as the same product as Sales, Purchase, Products, CRM and
+    Inventory Summary.
+
+    The wrapper carries `sales-summary-page crm-summary-page` deliberately: the
+    ss-* overrides in dashboard.tailwind.css are keyed on those two class names
+    and the doc warns against copying those long selector lists for a new
+    wrapper. The third class is this page's own hook.
+
+    This screen reports on a CREDIT / DEBIT basis rather than on totals: the
+    strip and the Credit vs Debit panels split every figure by side of the
+    ledger, and no blended total is shown.
+
+    The source is the Payment ledger scoped to expense entries, NOT
+    ExpenseEntry.credit — that column is 0 on all 691 rows because
+    ExpenseEntry#create_max_expense zeroes it into max_credit, so a split built
+    on it is always 100/0 and says nothing (§5). Payment carries both sides as
+    posted (558 rows: debit 2,623,627, credit 100,250, checked 2026-09-08).
+
+    Still not shown: the account breakdown, which remains a single account and
+    so renders as one bar at 100%. %>
+<div class="sales-summary-page crm-summary-page v2-expense-summary-page mt-3 position-relative" id="v2-expense-summary-wrap">
+  <p id="v2expense-dashboard-error" class="ss-alert d-none" role="alert"></p>
+  <div id="v2expense-loader" class="ss-loading" role="status">Loading expense analytics&hellip;</div>
+
+  <%# One Expense Summary for both ledgers: the Ledger pills switch between
+      this bill-side screen and the voucher-side one. %>
+  <%= render layout: "v2/zerobase/shared/summary_hero",
+             locals: { title: "Expense Summary",
+                       tab_groups: [
+                         { label: "Ledger", tabs: [
+                           { label: "Bills", href: v2_namespaced_expense_summaries_path, active: true },
+                           { label: "Vouchers", href: v2_namespaced_expense_voucher_summaries_path, active: false }
+                         ] },
+                         { label: "Summary view", tabs: [
+                 { id: "v2expense-tab-analytics", label: "Analytics", onclick: "showExpenseAnalyticsPanel()", active: !show_reports_panel },
+                 { id: "v2expense-tab-reports", label: "Reports", onclick: "showExpenseReportsPanel()", active: show_reports_panel }
+             ] }],
+                       extra: summary_range_menu(@range, v2_namespaced_expense_summaries_path) } do %>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 2v20"/>
+      <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+    </svg>
+  <% end %>
+  <%# Outside both panes and directly after the hero, as on Accounts: the
+      headline figures stay up on Reports too, and being the hero's next
+      sibling is what floats the cards over the band. %>
+  <%= render partial: "v2/zerobase/expense_summaries/exec_strip" %>
+
+  <div class="<%= 'd-none' unless show_reports_panel %>" id="expense_reports">
+    <%= render partial: "v2/zerobase/expense_summaries/expense_details" %>
+  </div>
+
+  <div class="position-relative <%= 'd-none' if show_reports_panel %>" id="v2expense-analytics-wrap">
+    <%= render "v2/zerobase/shared/summary_skeleton", id: "v2expense-analytics-loader", label: "Loading charts and calendar…" %>
+
+    <%# Analytics composition, ordered by the questions a controller asks,
+        widest first:
+          how much did we spend (strip)
+          -> more or less than last period (performance + momentum)
+          -> on what (type breakdown + trend)
+          -> when (calendar).
+
+        Everything below the strip paints from window.expenseDashboardPayload
+        via v2_expense_analytics.js, and each panel reveals a written empty
+        state rather than an empty axis when the period has no data. %>
+    <div id="expense_analytics">
+      <%= render "v2/zerobase/shared/summary_section_head", title: "Credit & debit" %>
+      <%= render partial: "v2/zerobase/expense_summaries/credit_debit" %>
+      <%= render "v2/zerobase/shared/summary_section_head", title: "Spend performance" %>
+      <%= render partial: "v2/zerobase/expense_summaries/performance" %>
+      <%= render "v2/zerobase/shared/summary_section_head", title: "Spend breakdown" %>
+      <%= render partial: "v2/zerobase/expense_summaries/breakdown" %>
+
+      <%# Calendar keeps its own partial: it owns a separate fetch
+          (calendar_month) and its own month navigation. %>
+      <%= render partial: "v2/zerobase/expense_summaries/calender" %>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Selection state lives here so both entry points can only ever set it one
+  // way — the old pair of functions swapped the panes but never moved the lit
+  // class off the server-rendered default, so clicking Reports changed the
+  // content while Analytics stayed highlighted.
+  function setExpenseViewTab(view) {
+    var tabs = {
+      analytics: document.getElementById("v2expense-tab-analytics"),
+      reports: document.getElementById("v2expense-tab-reports")
+    };
+    Object.keys(tabs).forEach(function (key) {
+      var tab = tabs[key];
+      if (!tab) return;
+      var on = key === view;
+      tab.classList.toggle("active", on);
+      tab.setAttribute("aria-selected", String(on));
+    });
+  }
+
+  function showExpenseAnalyticsPanel() {
+    var r = document.getElementById("expense_reports");
+    var a = document.getElementById("v2expense-analytics-wrap");
+    if (r) r.classList.add("d-none");
+    if (a) a.classList.remove("d-none");
+    setExpenseViewTab("analytics");
+  }
+
+  function showExpenseReportsPanel() {
+    var r = document.getElementById("expense_reports");
+    var a = document.getElementById("v2expense-analytics-wrap");
+    if (a) a.classList.add("d-none");
+    if (r) r.classList.remove("d-none");
+    setExpenseViewTab("reports");
+  }
+</script>
+
+<script>
+  (function () {
+    // Bootstrap's .d-flex and .d-none both use !important and d-flex can win,
+    // keeping the overlay visible over a loaded page. Force-hide with an
+    // inline important display so the analytics overlay always goes away.
+    function v2EndExpenseLoad() {
+      var top = document.getElementById("v2expense-loader");
+      if (top) {
+        top.classList.add("d-none");
+        top.style.setProperty("display", "none", "important");
+      }
+      var inner = document.getElementById("v2expense-analytics-loader");
+      if (inner) {
+        inner.classList.add("d-none");
+        inner.classList.remove("d-flex", "flex-column", "align-items-center", "justify-content-center", "text-center");
+        inner.style.setProperty("display", "none", "important");
+        inner.style.setProperty("pointer-events", "none", "important");
+        inner.setAttribute("aria-busy", "false");
+        inner.setAttribute("aria-hidden", "true");
+      }
+    }
+    window.v2EndExpenseLoad = v2EndExpenseLoad;
+
+    var root = document.getElementById("v2expense-api-root");
+    if (!root) return;
+    // The URL already carries the page's date range (?range=…), so the charts
+    // cover the same window as the server-rendered strip above them.
+    var url = root.dataset.dashboardUrl;
+    if (!url || url === "#") {
+      v2EndExpenseLoad();
+      document.dispatchEvent(new CustomEvent("v2expense:dashboard", { detail: null }));
+      return;
+    }
+    var errEl = document.getElementById("v2expense-dashboard-error");
+    var token = document.querySelector('meta[name="csrf-token"]');
+    var headers = { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" };
+    if (token) headers["X-CSRF-Token"] = token.getAttribute("content");
+    headers["Cache-Control"] = "no-cache";
+    headers["Pragma"] = "no-cache";
+    function parseJsonResponse(r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.text().then(function (text) {
+        if (!text || !String(text).trim()) {
+          throw new Error("empty response body (often 304 + cached empty); retry with no-store");
+        }
+        return JSON.parse(text);
+      });
+    }
+    fetch(url, { credentials: "same-origin", headers: headers, cache: "no-store" })
+      .then(parseJsonResponse)
+      .then(function (data) {
+        window.expenseDashboardPayload = data;
+        if (errEl) errEl.classList.add("d-none");
+        document.dispatchEvent(new CustomEvent("v2expense:dashboard", { detail: data }));
+      })
+      .catch(function () {
+        if (errEl) {
+          errEl.textContent = "Could not load expense analytics. You can still browse; charts may be empty.";
+          errEl.classList.remove("d-none");
+        }
+        document.dispatchEvent(new CustomEvent("v2expense:dashboard", { detail: null }));
+      })
+      // After success or handled error, always hide loaders (.catch above
+      // keeps the chain fulfilled).
+      .then(function () {
+        v2EndExpenseLoad();
+      });
+  })();
+</script>

@@ -1,0 +1,139 @@
+<%#
+  Complaint form. Two modes, as before:
+    - create: the reporter fills in title / priority / category / description
+      and optionally attaches a file.
+    - manage (persisted): the record is shown read-only and the developer sets a
+      status and adds a response.
+
+  Same fields, same multipart form, same endpoints. What changed is that the
+  complaint-form__* BEM markup is gone: those styles live in
+  crms-status-cards.scss, which ships in application.css and is NOT loaded on
+  the Bootstrap-free shell these pages now run on. The crm components carry the
+  same structure — .crm-kv for the summary, .crm-subcard for each response.
+
+  locals:
+    complaint: the record
+    complaint_responses: optional preloaded responses
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+<% form_url = complaint.persisted? ? v2_route("v2_#{sys}_complaint_path", complaint) : v2_route("v2_#{sys}_complaints_path", via: :post) %>
+
+<%= bootstrap_form_for(complaint, url: form_url,
+      html: { multipart: true, class: "crm-form" }) do |f| %>
+
+  <% if complaint.errors.any? %>
+    <div id="error_explanation">
+      <h2><%= pluralize(complaint.errors.count, "error") %> prohibited this complaint from being saved:</h2>
+      <ul>
+        <% complaint.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <% if complaint.persisted? %>
+    <% responses = local_assigns[:complaint_responses] || complaint.complaint_responses.includes(:user) %>
+
+    <div class="crm-kv">
+      <div class="crm-kv-row">
+        <span class="crm-kv-key">Title</span>
+        <span class="crm-kv-val"><%= complaint.title %></span>
+      </div>
+      <div class="crm-kv-row">
+        <span class="crm-kv-key">Priority</span>
+        <span class="crm-kv-val"><%= complaint_priority_badge(complaint.priority) %></span>
+      </div>
+      <div class="crm-kv-row">
+        <span class="crm-kv-key">Status</span>
+        <span class="crm-kv-val"><%= complaint_status_badge(complaint.status) %></span>
+      </div>
+      <div class="crm-kv-row">
+        <span class="crm-kv-key">Category</span>
+        <span class="crm-kv-val"><span class="crm-code"><%= complaint.category.humanize %></span></span>
+      </div>
+      <div class="crm-kv-row">
+        <span class="crm-kv-key">Submitted by</span>
+        <span class="crm-kv-val"><%= complaint.user&.name || complaint.user&.email || '—' %></span>
+      </div>
+      <div class="crm-kv-row">
+        <span class="crm-kv-key">Company</span>
+        <span class="crm-kv-val"><%= complaint_company_name(complaint.company_type) %></span>
+      </div>
+      <div class="crm-kv-row">
+        <span class="crm-kv-key">Submitted at</span>
+        <span class="crm-kv-val"><%= complaint.created_at.strftime("%d %b %Y, %I:%M %p") %></span>
+      </div>
+      <div class="crm-kv-row">
+        <span class="crm-kv-key">Description</span>
+        <span class="crm-kv-val"><%= simple_format(complaint.description) %></span>
+      </div>
+      <% if complaint.attachment.attached? %>
+        <div class="crm-kv-row">
+          <span class="crm-kv-key">Attachment</span>
+          <span class="crm-kv-val">
+            <%= link_to rails_blob_path(complaint.attachment, disposition: "attachment"),
+                  target: "_blank", class: "crm-btn crm-btn--ghost crm-btn--sm" do %>
+              <i class="fas fa-paperclip" aria-hidden="true"></i><%= complaint.attachment.filename %>
+            <% end %>
+          </span>
+        </div>
+      <% end %>
+    </div>
+
+    <% if responses.any? %>
+      <div class="crm-form-section">
+        <h3 class="crm-form-section-title">Previous responses</h3>
+        <div class="crm-sublist">
+          <% responses.each do |response| %>
+            <article class="crm-subcard">
+              <div class="crm-subcard-head">
+                <span class="crm-subcard-value">
+                  <strong><%= response.user&.name || response.user&.email || 'Developer' %></strong>
+                </span>
+                <span class="crm-days"><%= response.created_at.strftime("%d %b %Y, %I:%M %p") %></span>
+              </div>
+              <div class="crm-subcard-value"><%= simple_format(response.body) %></div>
+            </article>
+          <% end %>
+        </div>
+      </div>
+    <% end %>
+
+    <div class="crm-form-section">
+      <h3 class="crm-form-section-title">Developer response</h3>
+      <div class="crm-form-grid">
+        <%= f.select :status, Complaint::STATUSES.map { |s| [s.humanize, s] }, {},
+              { class: "form-control", required: true } %>
+        <div class="crm-form-full">
+          <%= f.text_area :developer_response,
+                value: '',
+                rows: 5,
+                label: responses.any? ? 'Add another response' : 'Developer response',
+                placeholder: "Add response / notes for the reporter" %>
+        </div>
+      </div>
+    </div>
+  <% else %>
+    <div class="crm-form-grid">
+      <%= f.text_field :title, placeholder: "Enter title", required: true %>
+      <%= f.select :priority, Complaint::PRIORITIES.map { |p| [p.humanize, p] }, {},
+            { class: "form-control", required: true } %>
+      <%= f.select :category, Complaint::CATEGORIES.map { |c| [c.humanize, c] }, {},
+            { class: "form-control", required: true } %>
+      <div class="crm-form-full">
+        <%= f.text_area :description, rows: 5, placeholder: "Describe your complaint", required: true %>
+      </div>
+      <%= f.file_field :attachment %>
+    </div>
+  <% end %>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel",
+          (complaint.persisted? ? v2_route("v2_#{sys}_complaint_path", complaint) : v2_route("v2_#{sys}_complaints_path")),
+          class: "btn-outline-custom" %>
+    <%= f.submit(complaint.id.nil? ? "Submit Complaint" : "Update Complaint",
+          class: complaint.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: complaint.id.nil? ? "Submitting..." : "Updating..." }) %>
+  </div>
+<% end %>

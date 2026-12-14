@@ -1,0 +1,200 @@
+<%
+  # ---------------------------------------------------------------------------
+  # Reports tab.
+  #
+  # This used to duplicate the Analytics tab (same 3 KPI cards, same two rank
+  # lists) and then add two tables, so switching tabs barely changed the page.
+  # It is now a report view: a compact summary bar, then dense tables with the
+  # comparative columns a report actually needs (share, average, vs-previous).
+  #
+  # Figures are still the hardcoded samples that were here before — no data
+  # source is wired up for this page yet.
+  # ---------------------------------------------------------------------------
+
+  fmt = ->(n) { number_with_delimiter(n) }
+
+  # --- Top selling products, per period -------------------------------------
+  product_periods = {
+    "dayTable"   => { label: "Day",   rows: [
+      { name: "Product A", qty: 120,    price: 100 },
+      { name: "Product B", qty: 95,     price: 100 },
+      { name: "Product C", qty: 70,     price: 100 } ] },
+    "monthTable" => { label: "Month", rows: [
+      { name: "Product A", qty: 3_500,  price: 100 },
+      { name: "Product B", qty: 4_200,  price: 100 },
+      { name: "Product C", qty: 2_800,  price: 100 } ] },
+    "yearTable"  => { label: "Years", rows: [
+      { name: "Product A", qty: 45_000, price: 100 },
+      { name: "Product B", qty: 50_000, price: 100 },
+      { name: "Product C", qty: 38_000, price: 100 } ] }
+  }
+
+  # --- Sales overview, per period -------------------------------------------
+  overview_periods = {
+    "currentMonthTable" => { label: "Day",    unit: "Day",   rows: [
+      { name: "1 March", qty: 120, price: 100 },
+      { name: "2 March", qty: 200, price: 100 } ] },
+    "yearlyTable"       => { label: "Months", unit: "Month", rows: [
+      { name: "January",  qty: 3_500, price: 100 },
+      { name: "February", qty: 4_200, price: 100 } ] },
+    "pastYearsTable"    => { label: "Years",  unit: "Year",  rows: [
+      { name: "2020", qty: 45_000, price: 100 },
+      { name: "2021", qty: 50_000, price: 100 } ] }
+  }
+%>
+
+<%# --- Summary bar: the report's headline figures, one line, no card grid --- %>
+<div class="ss-rep-summary">
+  <div class="ss-rep-sum-item">
+    <span class="ss-rep-sum-label">Today Sale</span>
+    <span class="ss-rep-sum-value"><%= fmt.(1000) %></span>
+    <span class="ss-rep-sum-delta ss-up">&#9650; 14.1%</span>
+  </div>
+  <div class="ss-rep-sum-item">
+    <span class="ss-rep-sum-label">Sold Units</span>
+    <span class="ss-rep-sum-value"><%= fmt.(1000) %></span>
+    <span class="ss-rep-sum-delta ss-down">&#9660; 17.7%</span>
+  </div>
+  <div class="ss-rep-sum-item">
+    <span class="ss-rep-sum-label">Customers</span>
+    <span class="ss-rep-sum-value"><%= fmt.(1000) %></span>
+    <span class="ss-rep-sum-delta ss-down">&#9660; 4.2%</span>
+  </div>
+  <%# The weekly comparison was a broken 4th KPI card — three numbers jammed
+      together with no icon. As a report figure it reads as one delta. %>
+  <div class="ss-rep-sum-item ss-rep-sum-compare">
+    <span class="ss-rep-sum-label">This Week vs Last</span>
+    <span class="ss-rep-sum-value"><%= fmt.(15_200) %></span>
+    <span class="ss-rep-sum-delta ss-up">&#9650; 17.9%</span>
+    <span class="ss-rep-sum-sub">from <%= fmt.(12_500) %></span>
+  </div>
+</div>
+
+<%# --- Top selling products ------------------------------------------------ %>
+<div class="card ss-rep-card">
+  <div class="ss-chart-head">
+    <div>
+      <h6 class="ss-chart-title">Top Selling Products</h6>
+      <span class="ss-rep-sub">Ranked by quantity sold</span>
+    </div>
+    <div class="ss-seg">
+      <% product_periods.each_with_index do |(pane_id, cfg), i| %>
+        <button class="btn ss-seg-btn custom-btn report-filter-btn<%= ' active' if i.zero? %>"
+                data-target="<%= pane_id %>"><%= cfg[:label] %></button>
+      <% end %>
+    </div>
+  </div>
+
+  <% product_periods.each_with_index do |(pane_id, cfg), i| %>
+    <%
+      total_qty = cfg[:rows].sum { |r| r[:qty] }
+      rows = cfg[:rows].each_with_index.map do |r, idx|
+        revenue = r[:qty] * r[:price]
+        share   = total_qty.positive? ? (r[:qty].to_f / total_qty * 100) : 0
+        {
+          rank:    idx + 1,
+          name:    r[:name],
+          qty:     fmt.(r[:qty]),
+          price:   fmt.(r[:price]),
+          revenue: fmt.(revenue),
+          share:   "#{share.round}%",
+          _share:  share
+        }
+      end
+      total_revenue = cfg[:rows].sum { |r| r[:qty] * r[:price] }
+    %>
+    <%= render partial: "sales/report_table", locals: {
+      id: pane_id, hidden: !i.zero?,
+      cols: [
+        { key: :rank,    label: "#",       align: :left,  width: "48px" },
+        { key: :name,    label: "Product", align: :left },
+        { key: :qty,     label: "Qty",     align: :right, bar: true, width: "22%" },
+        { key: :price,   label: "Price",   align: :right, width: "12%" },
+        { key: :revenue, label: "Revenue", align: :right, width: "14%" },
+        { key: :share,   label: "Share",   align: :right, width: "10%" }
+      ],
+      rows: rows,
+      total: { rank: "", name: "Total", qty: fmt.(total_qty), price: "",
+               revenue: fmt.(total_revenue), share: "100%" }
+    } %>
+  <% end %>
+</div>
+
+<%# --- Sales overview ------------------------------------------------------ %>
+<div class="card ss-rep-card">
+  <div class="ss-chart-head">
+    <div>
+      <h6 class="ss-chart-title">Sales Overview</h6>
+      <span class="ss-rep-sub">Quantity and revenue by period</span>
+    </div>
+    <div class="ss-seg">
+      <% overview_periods.each_with_index do |(pane_id, cfg), i| %>
+        <button class="btn ss-seg-btn custom-btn report-filter-btn<%= ' active' if i.zero? %>"
+                data-target="<%= pane_id %>"><%= cfg[:label] %></button>
+      <% end %>
+    </div>
+  </div>
+
+  <% overview_periods.each_with_index do |(pane_id, cfg), i| %>
+    <%
+      total_qty = cfg[:rows].sum { |r| r[:qty] }
+      rows = cfg[:rows].each_with_index.map do |r, idx|
+        revenue = r[:qty] * r[:price]
+        share   = total_qty.positive? ? (r[:qty].to_f / total_qty * 100) : 0
+        {
+          rank:    idx + 1,
+          name:    r[:name],
+          qty:     fmt.(r[:qty]),
+          price:   fmt.(r[:price]),
+          revenue: fmt.(revenue),
+          share:   "#{share.round}%",
+          _share:  share
+        }
+      end
+      total_revenue = cfg[:rows].sum { |r| r[:qty] * r[:price] }
+    %>
+    <%= render partial: "sales/report_table", locals: {
+      id: pane_id, hidden: !i.zero?,
+      cols: [
+        { key: :rank,    label: "#",              align: :left,  width: "48px" },
+        { key: :name,    label: cfg[:unit],       align: :left },
+        { key: :qty,     label: "Qty",            align: :right, bar: true, width: "22%" },
+        { key: :price,   label: "Price",          align: :right, width: "12%" },
+        { key: :revenue, label: "Revenue",        align: :right, width: "14%" },
+        { key: :share,   label: "Share",          align: :right, width: "10%" }
+      ],
+      rows: rows,
+      total: { rank: "", name: "Total", qty: fmt.(total_qty), price: "",
+               revenue: fmt.(total_revenue), share: "100%" }
+    } %>
+  <% end %>
+</div>
+
+<script>
+  // Period switchers. Scoped per-card so the two cards don't fight over ids,
+  // and using .d-none (the page's convention) rather than inline display styles.
+  function initReportSwitchers() {
+    document.querySelectorAll('#sale_reports .ss-rep-card').forEach(function (card) {
+      if (card.dataset.repInit === 'true') return;   // avoid duplicate listeners
+      card.dataset.repInit = 'true';
+
+      var buttons = card.querySelectorAll('.report-filter-btn');
+      var panes   = card.querySelectorAll('.ss-rep-pane');
+
+      buttons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          panes.forEach(function (p) { p.classList.add('d-none'); });
+          var target = card.querySelector('#' + btn.getAttribute('data-target'));
+          if (target) target.classList.remove('d-none');
+
+          buttons.forEach(function (b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+        });
+      });
+    });
+  }
+  document.addEventListener('DOMContentLoaded', initReportSwitchers);
+  document.addEventListener('turbolinks:load', initReportSwitchers);
+  document.addEventListener('turbo:load', initReportSwitchers);
+  initReportSwitchers();
+</script>

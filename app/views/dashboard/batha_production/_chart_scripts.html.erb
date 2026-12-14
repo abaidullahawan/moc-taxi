@@ -1,0 +1,199 @@
+<%# ApexCharts renderer for the kiln throughput chart.
+
+    Same contract as dashboard/crm/_chart_scripts: ApexCharts and the
+    window.Apex theme (text, grid, tooltip) come from the Tailwind shell's
+    layout, and the loading skeleton is removed explicitly because Apex
+    appends to its host rather than replacing it.
+
+    The one exception is the series colours, set per mode below. Apex writes
+    them as inline SVG attributes the dark-mode tokens cannot reach, so they
+    are picked for the current mode at render time and re-picked when the
+    theme flips (the observer at the foot rebuilds the chart).
+
+    Vanilla JS: the Tailwind shell has no jQuery. %>
+<script>
+  (function () {
+    'use strict';
+
+    function parseData(el, key) {
+      try { return JSON.parse(el.getAttribute('data-' + key) || '[]'); }
+      catch (e) { return []; }
+    }
+
+    function dropSkeleton(el) {
+      var sk = el && el.querySelector('.dza-chart-sk');
+      if (sk) sk.remove();
+    }
+
+    function compact(v) {
+      var a = Math.abs(v);
+      if (a >= 1000000) return (v / 1000000).toFixed(1) + 'M';
+      if (a >= 1000) return (v / 1000).toFixed(a >= 10000 ? 0 : 1) + 'K';
+      return Math.round(v);
+    }
+
+    // Series colours, one set per mode, chosen for this chart and checked
+    // with the dataviz palette validator against the card surface of each
+    // mode (light #ffffff, dark #141d33): lightness band, chroma, CVD and
+    // normal-vision separation all pass. The light aqua is 2.8:1 on white,
+    // which is why the panel has a table view. Set here rather than taken
+    // from window.Apex.colors, whose first two slots (blue, navy) are too
+    // close for three lines read against each other.
+    //
+    // Order follows the kiln: moulded, carried, unloaded.
+    var SERIES_COLORS = {
+      light: ['#2563eb', '#eb6834', '#1baf7a'],
+      dark:  ['#5b8cf7', '#d95926', '#199e70']
+    };
+
+    function isDark() {
+      var attr = document.documentElement.getAttribute('data-theme');
+      return attr === 'dark' ||
+        (attr !== 'light' && window.matchMedia &&
+         window.matchMedia('(prefers-color-scheme: dark)').matches);
+    }
+
+    function renderThroughput() {
+      var el = document.querySelector('[data-batha-chart="throughput"]');
+      if (!el) return;
+
+      // No ApexCharts: the server-rendered table stays visible.
+      if (!window.ApexCharts) { dropSkeleton(el); return; }
+
+      if (el.__chart) { try { el.__chart.destroy(); } catch (e) {} el.__chart = null; }
+
+      var labels = parseData(el, 'labels');
+      if (!labels.length) { dropSkeleton(el); return; }
+
+      dropSkeleton(el);
+
+      // The actual day's figure for each series, shown in the tooltip under
+      // the average the line plots.
+      var daily = [parseData(el, 'moulded-day'), parseData(el, 'carried-day'), parseData(el, 'unloaded-day')];
+
+      var chart = new ApexCharts(el, {
+        chart: {
+          type: 'line', height: 268, parentHeightOffset: 0,
+          toolbar: { show: false }, animations: { enabled: false }, zoom: { enabled: false },
+          fontFamily: "'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif"
+        },
+        series: [
+          { name: 'Moulded (Pathair)', data: parseData(el, 'moulded') },
+          { name: 'Carried (Khakar)', data: parseData(el, 'carried') },
+          { name: 'Unloaded (Nakasi)', data: parseData(el, 'unloaded') }
+        ],
+        colors: SERIES_COLORS[isDark() ? 'dark' : 'light'],
+        stroke: { curve: 'smooth', width: 2 },
+        // Solid, overriding the layout's global gradient fill (meant for the
+        // area charts): Apex paints line strokes with the fill, so the
+        // inherited 0.30 → 0.04 gradient faded these lines almost to nothing.
+        fill: { type: 'solid', opacity: 1 },
+        dataLabels: { enabled: false },
+        // 8px markers on hover only: thirty permanent dots per line is
+        // clutter, but the hover target has to be findable.
+        markers: { size: 0, strokeWidth: 2, hover: { size: 4 } },
+        grid: {
+          strokeDashArray: 4,
+          xaxis: { lines: { show: false } },
+          padding: { left: 4, right: 12, top: 0, bottom: 0 }
+        },
+        xaxis: {
+          categories: labels,
+          tickAmount: 6,
+          axisBorder: { show: false }, axisTicks: { show: false },
+          crosshairs: { show: true, stroke: { width: 1, dashArray: 3 } },
+          tooltip: { enabled: false },
+          labels: { style: { fontSize: '11px' }, rotate: 0, hideOverlappingLabels: true }
+        },
+        yaxis: { labels: { style: { fontSize: '11px' }, formatter: compact } },
+        legend: {
+          show: true, position: 'top', horizontalAlign: 'left', fontSize: '12px',
+          markers: { width: 10, height: 3, radius: 2 },
+          itemMargin: { horizontal: 10, vertical: 0 }
+        },
+        tooltip: {
+          shared: true, intersect: false,
+          style: { fontSize: '12px' },
+          x: { formatter: function (v, o) { return labels[o.dataPointIndex] + ' · 7-day average'; } },
+          y: {
+            formatter: function (v, o) {
+              var day = daily[o.seriesIndex] && daily[o.seriesIndex][o.dataPointIndex];
+              var text = Math.round(v).toLocaleString();
+              return day == null ? text : text + '  (that day ' + Number(day).toLocaleString() + ')';
+            }
+          }
+        }
+      });
+
+      chart.render();
+      el.__chart = chart;
+
+      // Chart drawn: the table becomes the optional view behind the toggle.
+      var fallback = document.querySelector('[data-batha-chart-fallback]');
+      var toggle = document.querySelector('[data-batha-chart-toggle]');
+      var showingTable = toggle && toggle.getAttribute('aria-pressed') === 'true';
+      if (fallback) fallback.style.display = showingTable ? '' : 'none';
+      el.style.display = showingTable ? 'none' : '';
+      if (toggle) toggle.hidden = false;
+    }
+
+    // Chart / table switch. Only revealed once the chart has drawn — without
+    // the chart the table is already showing and there is nothing to switch.
+    document.addEventListener('click', function (e) {
+      var btn = e.target.closest && e.target.closest('[data-batha-chart-toggle]');
+      if (!btn) return;
+
+      var on = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.textContent = on ? 'Chart' : 'Table';
+      var el = document.querySelector('[data-batha-chart="throughput"]');
+      var fallback = document.querySelector('[data-batha-chart-fallback]');
+      if (el) el.style.display = on ? 'none' : '';
+      if (fallback) fallback.style.display = on ? '' : 'none';
+    });
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', renderThroughput);
+    } else {
+      renderThroughput();
+    }
+
+    // Rebuild on theme flip. window.Apex is computed once in the layout head
+    // and read when a chart is constructed, so it has to be recomputed for the
+    // new theme before the rebuild — a copy of the block in
+    // dashboard/crm/_chart_scripts, which mirrors the layout's.
+    function refreshApexTheme() {
+      if (!window.Apex) return;
+
+      var attr = document.documentElement.getAttribute('data-theme');
+      var dark = attr === 'dark' ||
+        (attr !== 'light' && window.matchMedia &&
+         window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+      var text = dark ? '#8e9dc0' : '#64748b';
+      var line = dark ? '#26314d' : '#e9edf5';
+
+      if (window.Apex.chart) window.Apex.chart.foreColor = text;
+      window.Apex.colors = dark
+        ? ['#5b8cf7', '#85aaff', '#2fbe86', '#e0a13c', '#f2686b', '#a78bfa']
+        : ['#2563eb', '#0f1d59', '#059669', '#f59e0b', '#dc2626', '#7c3aed'];
+      window.Apex.grid = { borderColor: line, strokeDashArray: 4 };
+      window.Apex.tooltip = { theme: dark ? 'dark' : 'light' };
+      if (window.Apex.xaxis) {
+        window.Apex.xaxis.axisBorder = { color: line };
+        window.Apex.xaxis.axisTicks = { color: line };
+      }
+    }
+
+    if (window.MutationObserver) {
+      new MutationObserver(function (muts) {
+        for (var i = 0; i < muts.length; i++) {
+          if (muts[i].attributeName === 'data-theme') {
+            setTimeout(function () { refreshApexTheme(); renderThroughput(); }, 0);
+            return;
+          }
+        }
+      }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    }
+  })();
+</script>

@@ -1,0 +1,90 @@
+<% @date = Date.today  %>
+<% @time = DateTime.now %>
+<% @time = Time.zone.now %>
+<span class="text-left">
+  <h3><span>From: <%= params[:q].present? && params[:q][:created_at_gteq].present? ? params[:q][:created_at_gteq]&.to_date&.strftime("%d-%b-%y") : 'start'%></span>
+  </h3>
+  <h3> <span>To: <%= params[:q].present? && params[:q][:created_at_lteq].present? ? params[:q][:created_at_lteq]&.to_date&.strftime("%d-%b-%y") : 'end' %></span>
+  </h3>
+</span>
+<p style="border-bottom: double 4px;  margin: 0;"></p>
+<h1 style="text-align: center; margin: 0;">Accounts details</h1>
+<p style="border-bottom: double 4px;  margin: 0;"></p>
+<p style="text-align: center;margin: 0;">Report by: <%=current_user.name%></p>
+<div >
+  <table data-toggle="table" data-search="true" id="country_table">
+    <thead>
+      <tr style="font-size:14px;,font-family: Arial Black, Gadget, sans-serif">
+
+        <th>Staff</th>
+        <th>Debit/Benam</th>
+        <th>credit/Jama</th>
+        <th>Balance</th>
+        <th>Comment</th>
+        <th>Product</th>
+        <th>Qty</th>
+        <th>kharcha</th>
+        <th>Type</th>
+        <th>Nakasi Date</th>
+      </tr>
+    </thead>
+
+    <tbody>
+      <% @staff_ledger_books_pdf.each do |staff_ledger_book| %>
+        <tr style="font-size:14px;,font-family: Arial Black, Gadget, sans-serif">
+          <td><%= staff_ledger_book.staff&.full_name %></td>
+          <td><%= staff_ledger_book.debit%></td>
+          <td><%= staff_ledger_book.credit%></td>
+          <td><%= staff_ledger_book.balance%></td>
+          <td>
+            <%= staff_ledger_book.comment %>
+            <% if staff_ledger_book.salary.present? %>
+              <p> Casher: <%= staff_ledger_book.salary&.account&.title %></p>
+              <p><%= staff_ledger_book.salary&.comment %></p>
+            <% end %>
+            <%if staff_ledger_book.salary_detail.present? %>
+              <p><%=staff_ledger_book.salary_detail&.comment%></p>
+              <%if staff_ledger_book.salary_detail&.staff&.department.present?%>
+                <%if staff_ledger_book&.salary_detail&.quantity.to_i>0%>
+                  <p>
+                    <span><%= staff_ledger_book.salary_detail.raw_product_title %></span>
+                    Qty: <span><%= staff_ledger_book.salary_detail.quantity.to_f.round(0) %></span>
+                  </p>
+                <%end%>
+              <%end%>
+            <%end%>
+          </td>
+          <% p_detail = VoucherQuery.headers.lazy.filter_map { |vouchers| vouchers.find_by(staff_id: staff_ledger_book.staff_id, loading: staff_ledger_book.credit.to_f, created_at: staff_ledger_book.created_at) }.first %>
+          <% if pos_setting_sys_type=="ColdStorage" && p_detail.present? %>
+            <td> <%= p_detail.line_items&.first&.product&.title %> </td>
+            <td> <%= p_qty = p_detail.line_items&.sum(:size_9) %> </td>
+            <td> <%= (staff_ledger_book.credit.to_f/p_qty.to_f).to_f %> </td>
+            <td> <%= p_detail.transaction_type %> </td>
+          <% end %>
+          <td>
+            <%= staff_ledger_book.created_at&.strftime("%d-%b-%y") %>
+            <% if staff_ledger_book.salary.present? && staff_ledger_book.created_at&.strftime("%d-%b-%y")!=staff_ledger_book.salary.created_at&.strftime("%d-%b-%y") %>
+              <br>
+              <%= staff_ledger_book.salary.created_at&.strftime("%d-%b-%y") %>
+            <%end%>
+            <%if staff_ledger_book.salary_detail.present? && staff_ledger_book.created_at&.strftime("%d-%b-%y")!=staff_ledger_book.salary_detail.created_at&.strftime("%d-%b-%y") %>
+              <br>
+              <%= staff_ledger_book.salary_detail.created_at&.strftime("%d-%b-%y") %>
+            <%end%>
+          </td>
+        </tr>
+      <% end %>
+      <tr style="font-size:20px;,font-family: Arial Black, Gadget, sans-serif">
+        <td><b>Total<b></td>
+        <td><b><%=@debit.to_i%></b></td>
+        <td><b><%=@credit.to_i%></b></td>
+        <td><b><%=@credit.to_i-@debit.to_i%></b></td>
+        <td><b><%=@staff_ledger_books_pdf.sum(:balance).to_f.round(2)%></b></td>
+        <td></td>
+        <td><b><%=@quantity.to_f.round(2)%></b></td>
+        <td></td>
+        <td></td>
+      </tr>
+    </tbody>
+  </table>
+</div>

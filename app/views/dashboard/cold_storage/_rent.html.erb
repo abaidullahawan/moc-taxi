@@ -1,0 +1,174 @@
+<%# SECTION — Rent.
+
+    Three money figures that must not be added together:
+
+      Billed        rent on the lots issued in the period — earned and invoiced
+      Received      paid against those issues at the time (the issue's amount)
+      Building up   an ESTIMATE of what the stock still held would bill if it
+                    were issued today (see DashboardColdStorage
+                    #store_rent_payload). Not income until the goods leave.
+
+    Parties: who is holding the most stock, how long their oldest lot has sat,
+    and the rent building up on it — the list to work through before the
+    season turns. Loading crew: carriage and loading owed on the documents in
+    the period. %>
+<%
+  rent    = store[:rent]
+  parties = store[:parties]
+  crew    = store[:crew]
+  delta   = rent[:billed_prev].zero? ? nil : (((rent[:billed] - rent[:billed_prev]) / rent[:billed_prev]) * 100).round(1)
+  period_label = DashboardColdStorage::STORE_PERIODS[store[:period]].downcase
+  costs   = store[:costs]
+  cost_max = costs[:rows].map { |r| r[:amount] }.max.to_f
+  cost_delta = costs[:prev_total].zero? ? nil : (((costs[:total] - costs[:prev_total]) / costs[:prev_total]) * 100).round(1)
+  margin  = rent[:billed] - costs[:total]
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Rent</h3>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-8">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Parties holding the most</h4>
+          <span class="dza-panel-sub">Stock held now</span>
+          <% if paths[:cold_storage_inwards] %>
+            <span class="dza-panel-tools"><%= link_to 'All receipts', paths[:cold_storage_inwards], class: 'dza-btn-ghost' %></span>
+          <% end %>
+        </div>
+        <div class="dza-panel-body dza-panel-body--flush">
+          <% if parties.any? %>
+            <div class="dza-table-wrap">
+              <table class="dza-table">
+                <thead>
+                  <tr>
+                    <th>Party</th>
+                    <th class="dza-num">Lots</th>
+                    <th class="dza-num">Held</th>
+                    <th class="dza-num" title="Days since this party's oldest lot still held came in">Oldest lot</th>
+                    <th class="dza-num" title="Estimate: rent if everything were issued today">Rent building up</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% parties.each do |p| %>
+                    <tr>
+                      <td class="dza-strong"><%= p[:name] %></td>
+                      <td class="dza-num"><%= number_with_delimiter(p[:lots]) %></td>
+                      <td class="dza-num"><%= number_with_delimiter(p[:held]) %></td>
+                      <td class="dza-num <%= 'dzs-old' if p[:oldest_days].to_i > 180 %>">
+                        <%= p[:oldest_days] ? "#{p[:oldest_days]} days" : '—' %>
+                      </td>
+                      <td class="dza-num" title="<%= "Rs. #{dashboard_amount(p[:accrued].round)}" if p[:accrued].positive? %>"><%= p[:accrued].positive? ? dza_money(p[:accrued]) : '—' %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">No party has stock in the rooms.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Rent</h4>
+          <span class="dza-panel-sub"><%= DashboardColdStorage::STORE_PERIODS[store[:period]] %></span>
+        </div>
+        <div class="dza-panel-body">
+          <dl class="dzs-figs">
+            <div class="dzs-fig">
+              <dt>Billed</dt>
+              <dd>Rs. <%= dashboard_amount(rent[:billed].round) %> <%= dza_delta(delta) if rent[:billed].positive? %></dd>
+              <dd class="dzs-fig-hint">On lots issued, <%= period_label %></dd>
+            </div>
+            <div class="dzs-fig">
+              <dt>Received at issue</dt>
+              <dd>Rs. <%= dashboard_amount(rent[:received].round) %></dd>
+              <dd class="dzs-fig-hint">Paid when the goods left</dd>
+            </div>
+            <div class="dzs-fig dzs-fig--est">
+              <dt>Building up <span class="dzs-est">estimate</span></dt>
+              <dd>Rs. <%= dashboard_amount(rent[:accrued].round) %></dd>
+              <dd class="dzs-fig-hint">
+                On stock held now, at each lot's rate<% if rent[:unpriced_lots].positive? %> · <%= pluralize(rent[:unpriced_lots], 'lot') %> with no rate left out<% end %>
+              </dd>
+            </div>
+          </dl>
+
+          <h5 class="dzs-subhead">Loading crew · <%= period_label %></h5>
+          <% if crew[:rows].any? %>
+            <div class="dza-bars">
+              <% crew_max = crew[:rows].map { |r| r[:wages] }.max.to_f %>
+              <% crew[:rows].each_with_index do |r, i| %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name" title="<%= r[:name] %>"><%= r[:name] %></span>
+                  <span class="dza-bar-value"><%= dza_money(r[:wages]) %> <span class="dza-bar-share"><%= pluralize(r[:docs], 'doc') %></span></span>
+                  <span class="dza-bar-track"><span class="dza-bar-fill <%= 'dza-bar-fill--muted' if i.positive? %>" style="width: <%= dza_bar_width(r[:wages], crew_max) %>%"></span></span>
+                </div>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="dza-empty">No carriage or loading recorded.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%# Running costs beside the rent they are paid from. Rent here is what was
+      BILLED in the period (not what was received) and costs are what was
+      spent; the difference is labelled as exactly that rather than as profit,
+      which would also need depreciation and the rent still building up. %>
+  <div class="dza-panel dzs-costs">
+    <div class="dza-panel-head">
+      <h4 class="dza-panel-title">Running costs</h4>
+      <span class="dza-panel-sub"><%= DashboardColdStorage::STORE_PERIODS[store[:period]] %></span>
+      <span class="dza-panel-tools"><%= link_to 'Expenses', expense_entries_path, class: 'dza-btn-ghost' %></span>
+    </div>
+    <div class="dza-panel-body">
+      <div class="dza-grid">
+        <div class="dza-col-4">
+          <dl class="dzs-figs">
+            <div class="dzs-fig">
+              <dt>Spent</dt>
+              <dd>Rs. <%= dashboard_amount(costs[:total].round) %> <%= dza_delta(cost_delta, invert: true) if costs[:total].positive? %></dd>
+              <dd class="dzs-fig-hint">All expenses entered, <%= period_label %></dd>
+            </div>
+            <div class="dzs-fig">
+              <dt>Rent billed less costs</dt>
+              <dd class="<%= 'dzk-neg' if margin.negative? %>"><%= margin.negative? ? '−' : '' %>Rs. <%= dashboard_amount(margin.abs.round) %></dd>
+              <dd class="dzs-fig-hint">Before rent still building up on held stock</dd>
+            </div>
+          </dl>
+        </div>
+        <div class="dza-col-8">
+          <% if costs[:rows].any? %>
+            <div class="dza-bars">
+              <% costs[:rows].first(6).each_with_index do |r, i| %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name" title="<%= r[:title] %>"><%= r[:title] %></span>
+                  <span class="dza-bar-value">
+                    Rs. <%= dashboard_amount(r[:amount].round) %>
+                    <span class="dza-bar-share"><%= (r[:amount] / costs[:total] * 100).round(1) %>%</span>
+                  </span>
+                  <span class="dza-bar-track">
+                    <span class="dza-bar-fill <%= 'dza-bar-fill--muted' if i.positive? %>" style="width: <%= dza_bar_width(r[:amount], cost_max) %>%"></span>
+                  </span>
+                </div>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="dza-empty">No expenses entered in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

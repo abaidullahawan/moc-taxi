@@ -1,0 +1,257 @@
+<%#
+  Records table for products, on the Tailwind shell.
+
+  One table for both listing tabs. They used to share a row partial but carry
+  their own <thead>, and the archived one had an extra "Raw Product" header the
+  rows never filled — so every cell from Item type rightwards sat under the
+  wrong heading on that tab.
+
+  data-toggle="table" is gone: bootstrap-table is not loaded on this shell, and
+  it was what produced the second search box floating above the table. Sorting is
+  the same server-side Ransack links; the in-page filter is the one in the
+  toolbar, wired to crm_scaffold.js.
+
+  The totals row is rebuilt. The old one opened with a <td>Total</td> and five
+  empty cells, then printed the stock sum in the sixth — three columns to the
+  left of the Stock column it was meant to sit under — and totalled nothing
+  else. Cost and Sale are per-unit, so they stay blank; stock and the two
+  extended values are what add up.
+
+  In / Out sit before Stock, so a row reads In - Out = Stock. Their figures
+  are @stock_movements (ProductStockMovement, built in the controller for both
+  tabs' rows); hovering or focusing one opens a card of what made it up. The
+  card's data rides in data-crm-breakdown rather than as hidden markup, or the
+  toolbar filter (which matches a row's text) would find "Purchases" in every
+  row. A Stock figure that In - Out does not explain gets a warning mark with
+  its own card. So does a product tracked by serial whose serials in stock
+  (@serial_in_stock, the warranty pages' Remaining) are not its stock, in
+  the Serial column; it links to that product's serial reconciliation.
+
+  On the Mismatch tab a Buffer column follows Stock: the quantity that would
+  make the row match (saved buffer + the difference still unexplained), with
+  Save posting it to apply_buffer. The product then counts it on the In side
+  and moves to Stock OK.
+
+  locals:
+    collection: paginated records
+    search:     Ransack object, for the sort links
+    tab:        'search' or 'archived'
+%>
+<% archived    = (tab == 'archived') %>
+<% show_buffer = !archived && @stock_tab == 'mismatch' %>
+<% can_buffer  = show_buffer && check_can_update(@module_permission) %>
+
+<% if collection.any? %>
+  <div data-crm-bulk>
+    <%# With stock lists only products with stock on hand; Without stock lists
+        every product. The With stock PDF is Title + Stock only; its
+        CSV adds stock and stock value to the product columns. Without stock
+        drops those (a list to share as a price list). The columns are
+        ProductsController::EXPORT_* and products/pdf/_index_export. %>
+    <%= render "v2/zerobase/shared/crm_toolbar", archived: archived, reports: @reports,
+          report_variants: [{ label: "With stock",    params: { stock: "with" } },
+                            { label: "Without stock", params: { stock: "without" } }] %>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--wide" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th class="crm-col-id" scope="col">ID <%= crm_sort_link(search, :id, tab: tab) %></th>
+            <th scope="col">Image</th>
+            <th scope="col">Item type <%= crm_sort_link(search, :item_type_title, tab: tab) %></th>
+            <th scope="col">Code <%= crm_sort_link(search, :code, tab: tab) %></th>
+            <%# The legacy header sorted on :tile — a typo for :title, so this
+                column never actually sorted. %>
+            <th scope="col">Title <%= crm_sort_link(search, :title, tab: tab) %></th>
+            <th scope="col">Category <%= crm_sort_link(search, :product_category_title, tab: tab) %></th>
+            <th scope="col">Sub-category <%= crm_sort_link(search, :product_sub_category_title, tab: tab) %></th>
+            <th class="crm-col-num" scope="col">In</th>
+            <th class="crm-col-num" scope="col">Out</th>
+            <th class="crm-col-num" scope="col">Stock <%= crm_sort_link(search, :stock, tab: tab) %></th>
+            <% if show_buffer %>
+              <th class="crm-col-num" scope="col">Buffer</th>
+            <% end %>
+            <th class="crm-col-num" scope="col">Cost <%= crm_sort_link(search, :cost, tab: tab) %></th>
+            <th class="crm-col-num" scope="col">Sale <%= crm_sort_link(search, :sale, tab: tab) %></th>
+            <th class="crm-col-num" scope="col">Total cost</th>
+            <th class="crm-col-num" scope="col">Total sale</th>
+            <th scope="col">Serial <%= crm_sort_link(search, :with_serial, tab: tab) %></th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% stock_total = cost_total = sale_total = in_total = out_total = 0.0 %>
+          <% collection.each do |record| %>
+            <%# From the saved cost and sale (Cost shows up to 4 decimals of
+                it), so Cost x Stock on the row is its Total cost, and the
+                rows add up to the Stock value card. %>
+            <%# Narrowed to the branches the page reads (@branch_scope_stock),
+                with two or more branches and not all of them picked. %>
+            <% shown_stock = @branch_scope_stock ? @branch_scope_stock.fetch(record.id, 0.0) : record.stock.to_f %>
+            <% line_cost = @branch_scope_stock ? Product.stock_value(shown_stock, record.cost) : record.stock_cost_value %>
+            <% line_sale = @branch_scope_stock ? Product.stock_value(shown_stock, record.sale) : record.stock_sale_value %>
+            <% figures   = @stock_movements&.[](record.id) %>
+            <% stock_total += shown_stock %>
+            <% cost_total  += line_cost %>
+            <% sale_total  += line_sale %>
+            <% if figures %>
+              <% in_total  += figures.in_total %>
+              <% out_total += figures.out_total %>
+            <% end %>
+            <tr id="row_<%= record.id %>">
+              <td class="crm-col-check">
+                <%= render "v2/zerobase/shared/crm_checkbox", record: record %>
+              </td>
+              <td class="crm-col-id">
+                <%= link_to record.id, v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record),
+                      class: "crm-id-link" %>
+              </td>
+              <td>
+                <% if record.profile_image.attached? %>
+                  <%= image_tag url_for(record.profile_image), class: "crm-avatar", alt: "" %>
+                <% else %>
+                  <span class="crm-avatar crm-avatar--empty" aria-hidden="true"><i class="fas fa-box"></i></span>
+                <% end %>
+              </td>
+              <td><%= record.item_type&.title.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td>
+                <% if record.code.present? %>
+                  <span class="crm-code"><%= record.code %></span>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <td class="crm-cell-strong urdu-font">
+                <%= link_to record.title, v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record) %>
+              </td>
+              <td class="urdu-font"><%= record.product_category&.title.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td class="urdu-font"><%= record.product_sub_category&.title.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <% if figures %>
+                <% %i[in out].each do |side| %>
+                  <td class="crm-col-num">
+                    <%= tag.span product_stock_qty(side == :in ? figures.in_total : figures.out_total),
+                          class: "crm-breakdown-trigger", tabindex: 0,
+                          data: { crm_breakdown: product_movement_card(figures, side) } %>
+                  </td>
+                <% end %>
+              <% else %>
+                <td class="crm-col-num crm-muted">—</td>
+                <td class="crm-col-num crm-muted">—</td>
+              <% end %>
+              <td class="crm-col-num">
+                <% if figures && !figures.matches? %>
+                  <%= tag.span class: "crm-breakdown-trigger crm-stock-flag", tabindex: 0,
+                        aria: { label: "Stock mismatch" },
+                        data: { crm_breakdown: product_stock_check_card(figures) } do %>
+                    <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                  <% end %>
+                <% end %>
+                <% if (by_branch = @branch_breakdowns&.[](record.id)) %>
+                  <%= tag.span number_with_delimiter(shown_stock.round(2)), class: "crm-breakdown-trigger", tabindex: 0,
+                        data: { crm_breakdown: branch_stock_card(by_branch, record.stock) } %>
+                <% else %>
+                  <%= number_with_delimiter(record.stock.to_f.round(2)) %>
+                <% end %>
+              </td>
+              <% if show_buffer %>
+                <td class="crm-col-num">
+                  <% if figures && can_buffer %>
+                    <%= form_with url: v2_route("apply_buffer_v2_#{@pos_setting_sys_type_downcase}_product_path", record, via: :patch),
+                          method: :patch, local: true, class: "crm-buffer-form" do %>
+                      <%= number_field_tag :buffer, figures.suggested_buffer.round(4), step: "any", required: true,
+                            id: "buffer_#{record.id}", class: "crm-input crm-buffer-input",
+                            title: "Saved buffer: #{product_stock_qty(figures[:buffer])}",
+                            aria: { label: "Buffer for #{record.title}" } %>
+                      <button type="submit" class="crm-btn crm-btn--primary crm-btn--sm">Save</button>
+                    <% end %>
+                  <% elsif figures %>
+                    <%= product_stock_qty(figures[:buffer]) %>
+                  <% end %>
+                </td>
+              <% end %>
+              <td class="crm-col-num"><%= product_unit_price(record.cost.to_f) %></td>
+              <td class="crm-col-num"><%= product_unit_price(record.sale.to_f) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(line_cost) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(line_sale) %></td>
+              <td>
+                <% if record.with_serial %>
+                  <span class="crm-pill crm-pill--ok">Yes</span>
+                  <% in_stock = @serial_in_stock&.fetch(record.id, 0) %>
+                  <% if !archived && in_stock && serial_stock_off?(in_stock, record.stock) %>
+                    <%= link_to product_warranties_path(q: { product_id_eq: record.id }),
+                          class: "crm-breakdown-trigger crm-stock-flag", aria: { label: "Serials do not match stock" },
+                          data: { crm_breakdown: serial_stock_check_card(in_stock, record.stock) } do %>
+                      <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                    <% end %>
+                  <% end %>
+                <% else %>
+                  <span class="crm-pill crm-pill--off">No</span>
+                <% end %>
+              </td>
+              <td class="crm-col-action">
+                <%# Duplicate: the new-product form filled from this one
+                    (ProductsController#new, duplicate_of). %>
+                <%= render "v2/zerobase/shared/crm_row_menu", record: record, archived: archived,
+                      extra_items: [(if check_can_create(@module_permission)
+                                       { label: "Duplicate", icon: "fa-copy",
+                                         path: v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", duplicate_of: record.id) }
+                                     end)] %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="8">Total (this page)</td>
+            <td class="crm-col-num"><%= product_stock_qty(in_total) %></td>
+            <td class="crm-col-num"><%= product_stock_qty(out_total) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(stock_total.round(2)) %></td>
+            <% if show_buffer %><td></td><% end %>
+            <td colspan="2"></td>
+            <td class="crm-col-num"><%= number_with_delimiter(cost_total.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(sale_total.round(2)) %></td>
+            <td colspan="2"></td>
+          </tr>
+        </tfoot>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination",
+          collection: collection, entry_name: "product",
+          page_params: (archived ? { tab: 'archived' } : nil) %>
+  </div>
+<% elsif archived %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-archive", title: "Nothing archived",
+        subtitle: "Deleted products appear here and can be restored." %>
+<% elsif @stock_tab == 'stock_ok' %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-scale-balanced", title: ["No products with matching stock", (product_stock_branch_text if @stock_branch_ids)].compact.join(' '),
+        subtitle: "None of these products' stock equals what the vouchers moved in less what they moved out." %>
+<% elsif @stock_tab == 'mismatch' %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-circle-check", title: ["No stock mismatches", (product_stock_branch_text if @stock_branch_ids)].compact.join(' '),
+        subtitle: "Every product's stock equals what the vouchers moved in less what they moved out." %>
+<% elsif @stock_tab == 'zero_stock' %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-open", title: ["No products at zero stock", (product_stock_branch_text if @stock_branch_ids)].compact.join(' '),
+        subtitle: "Every product here has stock on hand (or below zero)." %>
+<% elsif @hides_zero_stock && @stock_tab_counts[:zero_stock].to_i.positive? %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-open", title: ["No products with stock", (product_stock_branch_text if @stock_branch_ids)].compact.join(' '),
+        subtitle: "Every product matching these filters is at zero stock#{" #{product_stock_branch_text}" if @stock_branch_ids}: they are on the Zero stock tab." %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box", title: "No products yet",
+        subtitle: "Create your first one, or adjust the filters above.",
+        new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") : nil),
+        new_label: "Create product" %>
+<% end %>

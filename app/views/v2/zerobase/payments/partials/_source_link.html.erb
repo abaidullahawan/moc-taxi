@@ -1,0 +1,55 @@
+<%#
+  The "Source" cell: a link back to whatever document raised this payment.
+
+  Lifted out of the row partial with the same destinations and conditions;
+  only the drawing changed, from a stack of bare links to one chip so the
+  column reads at a glance. Invoices link to the split tables, which hold the
+  legacy vouchers since VoucherSplit::Backfill.
+
+  locals:
+    record: the payment
+%>
+<%
+  source = safe_polymorphic(record)
+  type   = record.paymentable_type
+  link =
+    if source.blank?
+      nil
+    elsif source.is_a?(OrderHeader) && source.sale_side?
+      ["Sale order", order_record_path(source, product: true)]
+    elsif source.is_a?(OrderHeader)
+      ["Purchase order", order_record_path(source, product: true)]
+    # The split invoices (and the legacy vouchers copied into them).
+    elsif (invoice = { "Sale" => ["Sale", "sales_invoice"], "SaleReturn" => ["Sale return", "sale_return"],
+                       "Purchase" => ["Purchase", "purchase"], "PurchaseReturn" => ["Purchase return", "purchase_return"] }[type])
+      [invoice.first, v2_route("v2_#{@pos_setting_sys_type_downcase}_#{invoice.last}_path", source)]
+    elsif type == "ExpenseEntry" && source.expense.present?
+      ["Expense", expense_path(source.expense.id)]
+    elsif type == "ExpenseEntry" && source.expenseable.present?
+      ["P-Expense", voucher_record_path(source.expenseable)]
+    elsif type == "Salary" && source.paid_salary.present?
+      ["Salary", edit_salary_path(source)]
+    elsif type == "Salary" && source.advance.present?
+      ["Wage salary", show_advance_salary_path(source)]
+    elsif type == "Investment"
+      ["Investment", investment_path(source)]
+    elsif type == "LedgerBook"
+      ["Ledger book", ledger_book_path(source)]
+    elsif type == "SalaryDetail"
+      ["Staff credit", salary_detail_path(source)]
+    elsif type == "SaleClose"
+      ["Sale close", sale_close_path(source.id)]
+    elsif type == "StaffLedgerBook"
+      ["Staff ledger book", staff_ledger_book_path(source)]
+    end
+%>
+
+<% if link %>
+  <%= link_to link.first, link.last, class: "crm-pill crm-pill--info" %>
+<% elsif record.paymentable_type.present? %>
+  <%# Recorded against something whose model does not exist (see
+      safe_polymorphic), so there is nowhere to link to. %>
+  <span class="crm-pill crm-pill--muted" title="No record found for this type"><%= record.paymentable_type %></span>
+<% else %>
+  <span class="crm-muted">—</span>
+<% end %>

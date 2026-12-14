@@ -1,0 +1,309 @@
+<%# CRM Summary — Lead Response (/crm-summary/lead-response).
+
+    Which leads were handed from one agent to the next because nobody
+    answered in time, who misses leads, and what is waiting right now.
+    Figures: V2::Analytics::LeadResponsePayload, built in
+    CrmSummaryController#lead_response for the period and member in the query
+    string. Every control submits the GET form; nothing is filtered in JS. %>
+<% r = @routing %>
+<div class="<%= 'm-1 m-sm-3' unless tailwind_shell? %> dashboard-page ctp-page lr-page">
+  <div class="dz-page-head ctp-hero">
+    <span class="dz-page-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+    </span>
+    <div class="ctp-hero-text">
+      <h2 class="dz-page-title">Lead Response</h2>
+      <p class="dz-page-subtitle">
+        <% if @payload %>
+          <%= ctp_range_label(@range) %> · <%= @member ? @roster[@member] : 'Whole team' %> ·
+        <% end %>
+        Leads nobody answered, and how fast each agent responds
+      </p>
+    </div>
+    <div class="ctp-hero-tools">
+      <div class="ctp-hero-row">
+        <%= render 'crm_summary/tabs', active: :response %>
+        <%= link_to crm_summary_lead_routing_path, class: 'ctp-hero-btn', title: 'Response time, office hours and who leads move to' do %>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68 1.65 1.65 0 0 0 10 3.17V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          Routing settings
+        <% end %>
+      </div>
+
+      <% if @payload %>
+        <%= form_with url: crm_summary_lead_response_path, method: :get, local: true,
+                      class: 'ctp-filter', id: 'ctp-filter' do %>
+          <label class="ctp-filter-field">
+            <span class="ctp-sr">Period</span>
+            <%= select_tag :period, options_for_select(CrmSummaryController::PERIODS.invert, @period),
+                           class: 'ctp-select', 'data-ctp-period': true %>
+          </label>
+          <span class="ctp-filter-dates" <%= 'hidden' unless @period == 'custom' %> data-ctp-dates>
+            <label class="ctp-filter-field">
+              <span class="ctp-sr">From</span>
+              <%= date_field_tag :from, @range.first, class: 'ctp-select ctp-date' %>
+            </label>
+            <span class="ctp-filter-sep" aria-hidden="true">–</span>
+            <label class="ctp-filter-field">
+              <span class="ctp-sr">To</span>
+              <%= date_field_tag :to, @range.last, class: 'ctp-select ctp-date' %>
+            </label>
+          </span>
+          <label class="ctp-filter-field">
+            <span class="ctp-sr">Team member</span>
+            <%= select_tag :member, options_for_select([['All members', '']] + @roster.map { |id, name| [name, id] }, @member),
+                           class: 'ctp-select' %>
+          </label>
+          <%= hidden_field_tag :view, @payload.view, id: nil %>
+          <noscript><button type="submit" class="ctp-hero-btn">Apply</button></noscript>
+        <% end %>
+      <% end %>
+    </div>
+  </div>
+
+  <% unless @available %>
+    <p class="ctp-notice">
+      Lead routing needs the <code>lead_assignments</code> table, which this company's database does not have yet.
+      Run the pending migration to enable it.
+    </p>
+  <% else %>
+    <div class="lr-status <%= r.enabled? ? 'is-on' : 'is-off' %>">
+      <span class="lr-status-dot" aria-hidden="true"></span>
+      <% if r.enabled? %>
+        <span><strong>Routing is on.</strong>
+          A lead not answered within <strong><%= r.timeout_minutes %> min</strong> of office time moves to the next pool member
+          · <%= r.office_label %> · up to <%= pluralize(r.max_attempts, 'agent') %> per lead<%= ' · new leads only' if r.only_new_stage? %>.</span>
+      <% else %>
+        <span><strong>Routing is off.</strong> Leads stay with whoever they are assigned to. Hand-offs are still recorded below.</span>
+      <% end %>
+      <%= link_to(r.enabled? ? 'Change' : 'Turn on', crm_summary_lead_routing_path, class: 'lr-status-link') %>
+    </div>
+
+    <% k = @payload.kpis %>
+    <%
+      cards = [
+        { label: 'Routed hand-offs', value: k[:routed], meta: 'Assignments with a response clock', tone: '' },
+        { label: 'Answered in time', value: k[:on_time], meta: "#{lr_rate(k[:response_rate])} of closed hand-offs", tone: 'success' },
+        { label: 'Not answered', value: k[:missed], meta: 'Agent let the clock run out', tone: 'danger' },
+        { label: 'Leads moved on', value: k[:bounced_leads], meta: 'Leads missed at least once', tone: 'ink' },
+        { label: 'Nobody answered', value: k[:escalated], meta: 'Every agent tried missed it', tone: 'danger' },
+        { label: 'Avg. response', value: lr_duration(k[:avg_response]), meta: 'Office time to first action', tone: '' }
+      ]
+    %>
+    <div class="dz-kpi-grid ctp-kpi-grid lr-kpi-grid">
+      <% cards.each do |c| %>
+        <div class="dz-kpi-card ctp-kpi-card <%= "dz-kpi-card--#{c[:tone]}" if c[:tone].present? %>">
+          <div class="dz-kpi-top"><span class="dz-kpi-label"><%= c[:label] %></span></div>
+          <div class="dz-kpi-value"><%= c[:value].is_a?(Numeric) ? number_with_delimiter(c[:value]) : c[:value] %></div>
+          <div class="dz-kpi-meta ctp-kpi-meta"><span class="ctp-kpi-meta-text"><%= c[:meta] %></span></div>
+        </div>
+      <% end %>
+    </div>
+
+    <% waiting = @payload.waiting_now %>
+    <% if waiting.any? %>
+      <section class="dza-section">
+        <div class="dza-section-head">
+          <h3 class="dza-section-title">Waiting for a response now</h3>
+          <span class="dza-section-rule"></span>
+        </div>
+        <div class="dza-panel">
+          <div class="dza-panel-body dza-panel-body--flush">
+            <div class="dza-table-wrap ctp-table-wrap">
+              <table class="dza-table ctp-table">
+                <thead><tr><th class="ctp-sticky">Lead</th><th>With</th><th>Assigned</th><th>Respond by</th><th>Hand-off</th></tr></thead>
+                <tbody>
+                  <% waiting.each do |w| %>
+                    <% overdue = w[:row].due_at <= Time.current %>
+                    <tr>
+                      <td class="ctp-sticky"><%= link_to w[:lead_name].presence || "Lead ##{w[:lead_id]}", flattened_lead_path(w[:lead_id]), class: 'ctp-member-link' %></td>
+                      <td><%= w[:agent] %></td>
+                      <td><%= lr_time(w[:row].assigned_at) %></td>
+                      <td><span class="lr-pill lr-pill--<%= overdue ? 'bad' : 'wait' %>"><%= lr_due(w[:row].due_at) %></span></td>
+                      <td><%= w[:row].attempt == 1 ? 'First' : "#{w[:row].attempt.ordinalize} agent" %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    <% end %>
+
+    <section class="dza-section">
+      <div class="dza-section-head">
+        <h3 class="dza-section-title">Leads</h3>
+        <span class="dza-section-rule"></span>
+      </div>
+      <div class="dza-panel">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title"><%= pluralize(number_with_delimiter(@lead_page.total_count), 'lead') %></h4>
+          <span class="dza-panel-sub"><%= V2::Analytics::LeadResponsePayload::VIEWS[@payload.view] %>, assigned in this period</span>
+          <div class="dza-panel-tools lr-views">
+            <% V2::Analytics::LeadResponsePayload::VIEWS.each do |key, label| %>
+              <%= link_to label, crm_summary_lead_response_path(ctp_filter_params(view: key)),
+                          class: "lr-view #{'is-active' if @payload.view == key}",
+                          'aria-current': (@payload.view == key ? 'page' : nil) %>
+            <% end %>
+          </div>
+        </div>
+        <div class="dza-panel-body dza-panel-body--flush">
+          <% if @timelines.any? %>
+            <div class="dza-table-wrap ctp-table-wrap">
+              <table class="dza-table ctp-table lr-leads">
+                <thead>
+                  <tr>
+                    <th class="ctp-sticky">Lead</th>
+                    <th class="dza-num">Assigned</th>
+                    <th class="dza-num">Missed</th>
+                    <th>Now with</th>
+                    <th>Journey</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% @timelines.each do |t| %>
+                    <% lead = t[:lead] %>
+                    <tr class="<%= 'lr-row--escalated' if t[:escalated] %>">
+                      <td class="ctp-sticky">
+                        <%= link_to lead.name.presence || lead.code || "Lead ##{lead.id}", flattened_lead_path(lead), class: 'ctp-member-link' %>
+                        <span class="lr-sub"><%= [lead.code, lead.lead_project&.title, lead.lead_status&.title].compact_blank.join(' · ') %></span>
+                      </td>
+                      <td class="dza-num"><%= t[:steps].size %>×</td>
+                      <td class="dza-num"><strong class="<%= 'lr-bad' if t[:missed].positive? %>"><%= t[:missed] %></strong></td>
+                      <td>
+                        <%= t[:holder] || 'Unassigned' %>
+                        <% if t[:escalated] %><span class="lr-pill lr-pill--bad">Nobody responded</span><% end %>
+                      </td>
+                      <td class="lr-journey-cell">
+                        <details class="lr-journey">
+                          <summary>
+                            <ol class="lr-chain">
+                              <% t[:steps].each do |s| %>
+                                <% o = s[:row].outcome %>
+                                <li class="lr-chip lr-chip--<%= LeadResponseHelper::LR_TONES.fetch(o, 'muted') %>" title="<%= s[:row].outcome_label %>">
+                                  <span class="lr-chip-mark" aria-hidden="true"><%= { 'responded' => '✓', 'timed_out' => '✕', 'escalated' => '✕', 'open' => '…' }[o] || '·' %></span>
+                                  <%= s[:agent] %>
+                                </li>
+                              <% end %>
+                            </ol>
+                          </summary>
+                          <table class="lr-steps">
+                            <thead><tr><th>#</th><th>Agent</th><th>How</th><th>Assigned</th><th>Deadline</th><th>Result</th></tr></thead>
+                            <tbody>
+                              <% t[:steps].each_with_index do |s, i| %>
+                                <% row = s[:row] %>
+                                <tr>
+                                  <td><%= i + 1 %></td>
+                                  <td><%= s[:agent] %></td>
+                                  <td><%= row.source_label %><%= " by #{s[:by]}" if s[:by] %></td>
+                                  <td><%= lr_time(row.assigned_at) %></td>
+                                  <td><%= row.due_at ? lr_time(row.due_at) : 'No clock' %></td>
+                                  <td>
+                                    <%= lr_pill(row) %>
+                                    <% if row.responded_at %>
+                                      <span class="lr-sub"><%= row.response_label %> after <%= lr_duration(s[:response_seconds]) %></span>
+                                    <% end %>
+                                  </td>
+                                </tr>
+                              <% end %>
+                            </tbody>
+                          </table>
+                        </details>
+                      </td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+            <div class="crm-page ctp-pagefoot">
+              <%= render 'v2/zerobase/shared/crm_pagination', collection: @lead_page, entry_name: 'lead' %>
+            </div>
+          <% else %>
+            <p class="dza-empty">
+              <% if @payload.view == 'all' %>
+                No leads were routed in this period<%= ' — routing is off' unless r.enabled? %>.
+              <% else %>
+                No lead went unanswered in this period.
+              <% end %>
+            </p>
+          <% end %>
+        </div>
+      </div>
+    </section>
+
+    <% agents = @payload.agents %>
+    <section class="dza-section">
+      <div class="dza-section-head">
+        <h3 class="dza-section-title">Agents</h3>
+        <span class="dza-section-rule"></span>
+      </div>
+      <div class="dza-panel">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Response by agent</h4>
+          <span class="dza-panel-sub">Routed hand-offs assigned in this period · most missed first</span>
+        </div>
+        <div class="dza-panel-body dza-panel-body--flush">
+          <% if agents.any? %>
+            <div class="dza-table-wrap ctp-table-wrap">
+              <table class="dza-table ctp-table">
+                <thead>
+                  <tr>
+                    <th class="ctp-sticky">Agent</th>
+                    <th class="dza-num">Received</th>
+                    <th class="dza-num">Answered in time</th>
+                    <th class="dza-num">Answered late</th>
+                    <th class="dza-num">Missed</th>
+                    <th class="dza-num">Waiting</th>
+                    <th class="dza-num">In-time rate</th>
+                    <th class="dza-num">Avg. response</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% agents.each do |a| %>
+                    <tr>
+                      <td class="ctp-sticky"><%= link_to a[:name], crm_summary_lead_response_path(ctp_filter_params(member: a[:id], view: 'all')), class: 'ctp-member-link', title: "Show #{a[:name]}'s leads" %></td>
+                      <td class="dza-num"><%= a[:routed] %></td>
+                      <td class="dza-num"><%= a[:on_time] %></td>
+                      <td class="dza-num"><%= a[:responded] - a[:on_time] %></td>
+                      <td class="dza-num"><strong class="<%= 'lr-bad' if a[:missed].positive? %>"><%= a[:missed] %></strong></td>
+                      <td class="dza-num"><%= a[:waiting] %></td>
+                      <td class="dza-num"><%= lr_rate(a[:rate]) %></td>
+                      <td class="dza-num"><%= lr_duration(a[:avg_response]) %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">No routed hand-offs in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </section>
+
+    <p class="lr-footnote">
+      <strong>What counts as a response:</strong> the assigned agent adds a note or a follow-up, logs a call, or changes the
+      deal or client status of the lead. Opening the lead does not count, and neither does someone else working it.
+      Response times count office hours only.
+    </p>
+  <% end %>
+</div>
+
+<script>
+  (function () {
+    var form = document.getElementById('ctp-filter');
+    if (!form) return;
+    var period = form.querySelector('[data-ctp-period]');
+    var dates = form.querySelector('[data-ctp-dates]');
+    form.addEventListener('change', function (e) {
+      if (e.target === period && period.value === 'custom') {
+        if (dates) dates.hidden = false;
+        return;
+      }
+      if (period && period.value !== 'custom' && dates) {
+        dates.querySelectorAll('input').forEach(function (i) { i.disabled = true; });
+      }
+      form.submit();
+    });
+  })();
+</script>

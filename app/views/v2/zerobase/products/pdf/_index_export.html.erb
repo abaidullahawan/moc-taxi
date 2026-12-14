@@ -1,0 +1,128 @@
+<%#
+  The products list's Download report PDF, With stock or Without stock.
+  Not rendered as a partial: ProductsController#export_pdf_template reads this
+  file, puts `show_stock = true|false` in front, and PdfExportService renders
+  it in place of the tenant's pdf_templates row (keeping that row's page
+  settings). Same locals as a seeded template: data (the products as JSON
+  hashes), current_user. stock_branch_text ("Sub branch", "Your branches",
+  or blank for the company) names the branch whose stock it lists.
+
+  With stock is a stock count sheet of the products with stock on hand: Title
+  and Stock only, two products to a row with a line between them, and the
+  total. The list runs down the left half, then down the right.
+  Without stock is laid out like the seeded "Products Details" template minus
+  its stock columns, with names looked up once rather than three queries per
+  row.
+%>
+<% @time = Time.zone.now %>
+<% batamega = show_stock && current_user&.superAdmin&.company_type == "batamega" %>
+
+<%# The left cell held "Report by" with the user's name and email; kept empty
+    so the title stays centred. %>
+<table style="width:100%; border-collapse:collapse; margin:4px 0 18px 0; border-bottom:1px solid #E5E7EB;">
+  <tr>
+    <td style="width:34%; vertical-align:middle; padding:10px 12px 12px 10px;"></td>
+    <td style="width:32%; vertical-align:middle; text-align:center; padding:10px 8px;">
+      <div style="font-size:17px; color:#111827; font-weight:600; letter-spacing:0.2px;">Products Details</div>
+      <div style="font-size:10px; color:#6B7280; margin-top:3px;"><%= show_stock ? "With stock" : "Without stock" %><%= " · #{stock_branch_text}" if stock_branch_text.present? %></div>
+    </td>
+    <td style="width:34%; vertical-align:middle; text-align:right; padding:10px 4px 12px 8px;">
+      <div style="font-size:10px; color:#6B7280;">Date &nbsp;<span style="color:#111827; font-weight:600;"><%= @time.strftime("%d/%b/%Y") %></span></div>
+      <div style="font-size:10px; color:#6B7280; margin-top:4px;">Time &nbsp;<span style="color:#111827; font-weight:600;"><%= @time.strftime("%I:%M %p") %></span></div>
+    </td>
+  </tr>
+</table>
+
+<% if show_stock %>
+  <%# Batamega keeps stock per size; the seeded template printed the sizes
+      after the total, so this does too. %>
+  <% stock_text = lambda do |product|
+       if batamega
+         "#{product['stock']} || #{(1..13).map { |i| product["size_#{i}"] }.join(',')}"
+       else
+         number_with_delimiter(product["stock"].to_f.round(2))
+       end
+     end %>
+  <% half = (data.size / 2.0).ceil %>
+  <% left, right = data.first(half), data.drop(half) %>
+  <% divider = "border-right:2px solid #9CA3AF;" %>
+  <div>
+    <table class="custom-table">
+      <thead class="t_bg">
+        <tr>
+          <th style="width:38%;">Title</th>
+          <th style="width:12%; <%= divider %>">Stock</th>
+          <th style="width:38%;">Title</th>
+          <th style="width:12%;">Stock</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% left.each_with_index do |product, i| %>
+          <tr>
+            <td class="urdu-font"><%= product["title"] %></td>
+            <td style="<%= divider %>"><%= stock_text.call(product) %></td>
+            <% if (other = right[i]) %>
+              <td class="urdu-font"><%= other["title"] %></td>
+              <td><%= stock_text.call(other) %></td>
+            <% else %>
+              <td></td>
+              <td></td>
+            <% end %>
+          </tr>
+        <% end %>
+      </tbody>
+      <tfoot>
+        <tr style="font-weight:700;">
+          <td colspan="3" style="padding:8px;">Total</td>
+          <td style="padding:8px;"><%= number_with_delimiter(data.sum { |p| p["stock"].to_f }.round(2)) %></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+<% else %>
+  <% item_types     = ItemType.where(id: data.map { |p| p["item_type_id"] }.compact.uniq).pluck(:id, :title).to_h %>
+  <% categories     = ProductCategory.where(id: data.map { |p| p["product_category_id"] }.compact.uniq).pluck(:id, :title).to_h %>
+  <% sub_categories = ProductSubCategory.where(id: data.map { |p| p["product_sub_category_id"] }.compact.uniq).pluck(:id, :title).to_h %>
+  <% batha = @pos_setting_sys_type_downcase == "batha" %>
+  <% raw_products = batha ? RawProduct.where(id: data.map { |p| p["raw_product_id"] }.compact.uniq).pluck(:id, :title).to_h : {} %>
+  <div>
+    <table class="custom-table">
+      <thead class="t_bg">
+        <tr>
+          <th>Item Type</th>
+          <th>Code</th>
+          <th>Title</th>
+          <th>Pdt-ctgy</th>
+          <th>Pdt-sub-ctgy</th>
+          <th>Cost</th>
+          <th>Sale</th>
+          <% if batha %><th>Raw Product</th><% end %>
+          <th>GST</th>
+          <th>VAT</th>
+          <th>HST</th>
+          <th>PST</th>
+          <th>QST</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% data.each do |product| %>
+          <tr>
+            <td class="urdu-font"><%= item_types[product["item_type_id"]] %></td>
+            <td><%= product["code"] %></td>
+            <td class="urdu-font"><%= product["title"] %></td>
+            <td class="urdu-font"><%= categories[product["product_category_id"]] %></td>
+            <td class="urdu-font"><%= sub_categories[product["product_sub_category_id"]] %></td>
+            <td><%= number_with_delimiter(product["cost"].to_f.round(4)) %></td>
+            <td><%= number_with_delimiter(product["sale"].to_f.round(4)) %></td>
+            <% if batha %><td><%= raw_products[product["raw_product_id"]] %></td><% end %>
+            <td><%= product["gst"] %></td>
+            <td><%= product["vat"] %></td>
+            <td><%= product["hst"] %></td>
+            <td><%= product["pst"] %></td>
+            <td><%= product["qst"] %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>

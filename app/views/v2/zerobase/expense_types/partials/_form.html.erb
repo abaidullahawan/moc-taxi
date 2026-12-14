@@ -1,0 +1,98 @@
+<%#
+  New / edit form for expense_types, on the Tailwind shell.
+
+  Same fields, same names, same required flags, same endpoint. What changed:
+
+    stacked full-width divs -> crm-form-grid
+    Chosen selects          -> data-crm-single / data-crm-multi (crm_scaffold.js)
+    .modal-footer           -> crm-form-foot, which is not a modal's border and
+                               padding on a page that is not a modal
+%>
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      html: { class: "crm-form" }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prohibited this
+        <%= t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.title") %>
+        from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <%# Neither list may offer a choice that makes a loop. As parent: not this type
+      itself, nor anything already filed under it. As child: not this type, nor
+      anything it is already filed under. Both used to list every type, and a
+      type saved as its own parent sent the tree views into endless recursion
+      (ExpenseType#parent_must_not_form_a_loop now rejects it as well). %>
+  <% option_for   = ->(p) { [arrow_label(p.title, p.code), p.id] } %>
+  <% own_id       = f.object.persisted? ? f.object.id : nil %>
+  <% not_parents  = own_id ? [own_id, *f.object.all_descendants.map(&:id)] : [] %>
+  <% not_children = own_id ? [own_id, *f.object.all_ancestors.map(&:id)] : [] %>
+  <% parent_options = @all_expense_types.reject { |p| not_parents.include?(p.id) }.map(&option_for) %>
+  <% child_options  = @all_expense_types.reject { |p| not_children.include?(p.id) }.map(&option_for) %>
+
+  <div class="crm-form-grid">
+    <%# Unchanged from the old form: next id, zero-padded to four digits. %>
+    <%= f.text_field :code, placeholder: "Enter the code", required: true,
+          value: (f.object.code.presence ||
+                  format("AGC-%04d", (@model_name.constantize.maximum(:id) || 0) + 1)) %>
+    <%= f.text_field :title, placeholder: "Enter Title", required: true,
+          autofocus: true, class: "urdu-font required" %>
+    <%= f.select :parent_id,
+          options_for_select(parent_options, f.object.parent_id),
+          { include_blank: "No parent" },
+          { data: { crm_single: true } } %>
+  </div>
+
+  <div class="crm-form-section">
+    <div class="crm-form-section-head">
+      <h3 class="crm-form-section-title">Child expense types</h3>
+      <p class="crm-form-section-note">
+        Types filed underneath this one. Deselecting a type clears its parent link.
+      </p>
+    </div>
+
+    <% if f.object.persisted? %>
+      <%= f.select :child_ids,
+            options_for_select(child_options, f.object.child_ids),
+            { label: "Child expense types", hide_label: true },
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "Select child expense types" } } %>
+    <% else %>
+      <p class="crm-callout">
+        Save this expense type first, then edit it to assign child expense types.
+      </p>
+    <% end %>
+  </div>
+
+  <%# Its own section: as a bare grid after the one above it had no gap, and the
+      Comment label sat against the child picker. %>
+  <div class="crm-form-section">
+    <div class="crm-form-grid">
+      <%= crm_comment_history(ExpenseType, class: "crm-form-full") do %>
+        <%= f.text_area :comment, placeholder: "Enter Comment", rows: 4,
+              data: { crm_history_target: true } %>
+      <% end %>
+    </div>
+  </div>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

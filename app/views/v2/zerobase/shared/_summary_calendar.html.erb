@@ -1,0 +1,135 @@
+<%# The month calendar every summary page shares — one design for Sales,
+    Products, Purchase, Expense, Accounts, Staff, User and Contract summaries.
+    Styles: app/assets/tailwind/summary_calendar.css.
+
+    The shell only. Each page renders this, then its own <script>, which
+    fetches that page's figures and draws the days into #dashboardCalendarBody.
+    Those scripts bind by id, so every id below is a contract with them:
+
+      #dashboardPrevMonth  #dashboardNextMonth  #dashboardMonthYear
+      #dashboardMonthSelect  #dashboardYearSelect
+      #dashboardCalendarBody  #dashboardSelectedDate
+      plus one id per figure (figures[:id])
+
+    The scripts scope every query to root_id, so two calendars never collide.
+
+    locals:
+      root_id  — id of the root element; the page script's CALENDAR_ROOT_ID
+      lede     — one line under the month: what a day's figures are
+      figures  — [{ label:, id:, abbr:, tone: }], in the order the page's
+                 script prints them in a cell. The first is the headline and
+                 is the only one given size in the inspector. abbr is the
+                 marker the script writes before each figure in a cell
+                 ("<i>S</i>1,234"), spelled out by the legend. tone is
+                 :credit, :debit or :muted (derived positions), or nil.
+      root_data — optional data-* attributes for the root element %>
+<% root_data = local_assigns.fetch(:root_data, {}) %>
+<%= content_tag :section, class: "sc", id: root_id, data: root_data,
+                aria: { labelledby: "#{root_id}-period" } do %>
+  <header class="sc-head">
+    <div>
+      <p class="sc-kicker">Calendar</p>
+      <h2 class="sc-period" id="<%= root_id %>-period"><span id="dashboardMonthYear"></span></h2>
+      <p class="sc-lede"><%= lede %></p>
+    </div>
+
+    <div class="sc-nav" role="group" aria-label="Month">
+      <button type="button" class="sc-step" id="dashboardPrevMonth" aria-label="Previous month">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+      </button>
+      <select id="dashboardMonthSelect" class="sc-select" aria-label="Month"></select>
+      <select id="dashboardYearSelect" class="sc-select" aria-label="Year"></select>
+      <button type="button" class="sc-step" id="dashboardNextMonth" aria-label="Next month">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="sc-body">
+    <div class="sc-cal">
+      <table class="sc-table">
+        <thead>
+          <tr>
+            <% %w[Sun Mon Tue Wed Thu Fri Sat].each do |d| %><th scope="col"><%= d %></th><% end %>
+          </tr>
+        </thead>
+        <tbody id="dashboardCalendarBody"></tbody>
+      </table>
+
+      <div class="sc-legend">
+        <% figures.each do |f| %>
+          <span class="sc-key<%= " sc-tone--#{f[:tone]}" if f[:tone].in?([:credit, :debit]) %>"><i><%= f[:abbr] %></i><%= f[:label] %></span>
+        <% end %>
+        <span class="sc-key sc-key--dot">Has activity</span>
+        <span class="sc-key sc-key--today">Today</span>
+      </div>
+    </div>
+
+    <aside class="sc-side" id="dashboardCalendarMenu" aria-live="polite">
+      <p class="sc-kicker">Figures for</p>
+      <p class="sc-side-date" id="dashboardSelectedDate">Select a date</p>
+      <dl class="sc-figs">
+        <% figures.each do |f| %>
+          <div class="sc-fig<%= " sc-fig--#{f[:tone]}" if f[:tone] %>">
+            <dt><%= f[:label] %></dt>
+            <dd id="<%= f[:id] %>">&mdash;</dd>
+          </div>
+        <% end %>
+      </dl>
+      <p class="sc-side-hint">Select a day for its figures. Changing the month shows that month's totals.</p>
+    </aside>
+  </div>
+<% end %>
+<script>
+  /* Shared finishing for every summary calendar, so the page scripts only
+     have to draw days:
+       - pad the month's last row out to seven cells, so the grid's hairlines
+         close instead of stopping mid-row;
+       - mark today (accent rule) and expose it as aria-current;
+       - make each day reachable by keyboard — Enter/Space selects it through
+         the page script's own click handler.
+     Runs after each redraw: the page scripts replace the tbody's rows
+     wholesale, which is a childList mutation on the tbody. */
+  (function () {
+    var root = document.getElementById(<%= raw root_id.to_json %>);
+    var body = root && root.querySelector("#dashboardCalendarBody");
+    if (!body || typeof MutationObserver === "undefined") return;
+
+    function todayKey() {
+      var n = new Date();
+      return n.getFullYear() + "-" +
+        String(n.getMonth() + 1).padStart(2, "0") + "-" +
+        String(n.getDate()).padStart(2, "0");
+    }
+
+    var observer = new MutationObserver(finish);
+
+    function finish() {
+      observer.disconnect();
+      var today = todayKey();
+      Array.prototype.forEach.call(body.rows, function (tr) {
+        while (tr.cells.length < 7) tr.appendChild(document.createElement("td"));
+      });
+      Array.prototype.forEach.call(body.querySelectorAll("td.calendar-day"), function (td) {
+        var isToday = td.dataset.date === today;
+        td.classList.toggle("is-today", isToday);
+        if (isToday) td.setAttribute("aria-current", "date");
+        else td.removeAttribute("aria-current");
+        td.tabIndex = 0;
+      });
+      observer.observe(body, { childList: true });
+    }
+
+    body.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      var td = e.target.closest && e.target.closest("td.calendar-day");
+      if (!td) return;
+      e.preventDefault();
+      td.click();
+    });
+
+    finish();
+  })();
+</script>

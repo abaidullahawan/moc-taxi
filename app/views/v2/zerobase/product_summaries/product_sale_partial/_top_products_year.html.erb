@@ -1,0 +1,127 @@
+<div class="card p-3">
+  <h6 class="mb-3">Yearly Performance</h6>
+  <div id="topProductsYearChart" style="min-height: 500px;"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initTopProductsYearChart(payload) {
+    var el = document.querySelector("#topProductsYearChart");
+    if (!el) return;
+
+    var yearsData = [];
+    var hasV2Data = false;
+
+    if (payload && payload.sales_overview && payload.sales_overview.by_year && payload.sales_overview.by_year.length) {
+      hasV2Data = true;
+      yearsData = payload.sales_overview.by_year.map(function (r) {
+        return {
+          year: r.year != null ? r.year : r.label,
+          sales: r.sales != null ? r.sales : (r.amount || 0),
+          cost: r.cost || 0,
+          stock: r.stock || 0,
+          quantity: r.quantity != null ? r.quantity : (r.qty || 0)
+        };
+      });
+    } else if (typeof SalesPageV2 !== "undefined" && SalesPageV2.isV2 && SalesPageV2.isV2()) {
+      yearsData = [];
+      hasV2Data = true;
+    }
+
+    if (!yearsData.length) {
+      if (hasV2Data) {
+        yearsData = [{ year: "—", sales: 0, cost: 0, stock: 0, quantity: 0 }];
+      } else {
+        var demoYear = new Date().getFullYear();
+        yearsData = [0, 1, 2, 3, 4].map(function (i) {
+          return {
+            year: demoYear - 4 + i,
+            sales: 12000 + i * 2500,
+            cost: 8000 + i * 1800,
+            stock: 5000 + i * 900,
+            quantity: 400 + i * 60
+          };
+        });
+      }
+    }
+
+    var section = el.closest(".sale-section");
+    if (section && section.classList.contains("d-none")) {
+      el.dataset.pendingInit = "true";
+      return;
+    }
+
+    if (el._topProductsYearChart) {
+      el._topProductsYearChart.destroy();
+      el._topProductsYearChart = null;
+    }
+
+    var categories = yearsData.map(function (r) {
+      return String(r.year);
+    });
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 500,
+        toolbar: { show: false }
+      },
+      zoom: {
+        enabled: false
+      },
+      selection: {
+        enabled: false
+      },
+      markers: {
+        size: 0
+      },
+      animation: {
+        enabled: false
+      },
+      series: [
+        { name: "Sales", data: yearsData.map(function (r) { return r.sales || 0; }) },
+        { name: "Cost", data: yearsData.map(function (r) { return r.cost || 0; }) },
+        { name: "Stock", data: yearsData.map(function (r) { return r.stock || 0; }) },
+        { name: "Units Sold", data: yearsData.map(function (r) { return r.quantity || 0; }) }
+      ],
+      xaxis: {
+        categories: categories,
+        title: { text: "Year" }
+      },
+      
+      colors: ["#31572c", "#4361ee", "#ff7d00", "#dc2f02"],
+      legend: { position: "top" },
+      dataLabels: { enabled: false },
+      tooltip: { shared: true, intersect: false },
+      grid: { borderColor: "#eee" }
+    };
+
+    el._topProductsYearChart = new ApexCharts(el, options);
+    el._topProductsYearChart.render();
+    el.dataset.initialized = "true";
+    delete el.dataset.pendingInit;
+  }
+
+  window.initTopProductsYearChartWhenVisible = function (payload) {
+    var el = document.querySelector("#topProductsYearChart");
+    if (!el) return;
+    delete el.dataset.initialized;
+    initTopProductsYearChart(payload || window.salesDashboardPayload || null);
+  };
+
+  (function () {
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.onReady) {
+      SalesPageV2.onReady(function (p) {
+        initTopProductsYearChart(p);
+      });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () {
+        initTopProductsYearChart(null);
+      });
+      document.addEventListener("turbolinks:load", function () {
+        initTopProductsYearChart(null);
+      });
+    }
+  })();
+</script>

@@ -1,0 +1,80 @@
+<%# Inventory Notes — computed from the figures above, emitted only when the
+    data supports them. No advice, no invented insights. %>
+<%
+  pos = @position
+  f = @flow
+  notes = []
+  total = pos[:cost_value]
+
+  if pos[:out].positive?
+    notes << {
+      tone: 'down',
+      body: "#{pluralize(pos[:out], 'product is', plural: "products are")} out of stock."
+    }
+  end
+
+  if pos[:low].positive?
+    soonest = @reorder.find { |p| p[:status] == :low }
+    body = "#{pluralize(pos[:low], 'product has', plural: 'products have')} " \
+           "under #{InventorySummaryAnalytics::LOW_STOCK_DAYS} days of cover left"
+    body += soonest ? ", soonest #{soonest[:name]} at #{number_with_precision(soonest[:cover_days], precision: 0)} days." : "."
+    notes << { tone: 'down', body: body }
+  end
+
+  if (lead = @categories.first) && total.positive?
+    top_two = @categories.first(2).sum { |c| c[:cost_value] } / total * 100
+    notes << {
+      tone: top_two >= 70 ? 'down' : nil,
+      body: "#{lead[:name]} holds #{number_with_precision(lead[:share], precision: 1)}% of stock " \
+            "capital; the top 2 categories hold #{number_with_precision(top_two, precision: 1)}%."
+    }
+  end
+
+  if pos[:slow_value].positive?
+    notes << {
+      tone: 'down',
+      body: "#{sales_money(pos[:slow_value])} of capital is in stock that is not moving."
+    }
+  end
+
+  # Net movement is the one line that reads against the period, so it names it.
+  if f[:units_in].positive? || f[:units_out].positive?
+    direction = f[:net_units] >= 0 ? 'grew' : 'shrank'
+    notes << {
+      tone: nil,
+      body: "Over #{@period_label.downcase}, the shelf #{direction} by " \
+            "#{sales_number(f[:net_units].abs)} units — #{sales_number(f[:units_in])} in " \
+            "against #{sales_number(f[:units_out])} out."
+    }
+  end
+
+  if pos[:retail_value].positive?
+    notes << {
+      tone: nil,
+      body: "#{sales_money(pos[:cost_value])} at cost is worth #{sales_money(pos[:retail_value])} " \
+            "at list price — #{sales_money(pos[:potential_margin])} of margin if it all clears."
+    }
+  end
+%>
+
+<% if notes.any? %>
+  <section class="ss-panel">
+    <div class="ss-panel-head">
+      <div>
+        <h3 class="ss-panel-title">Inventory Notes</h3>
+        <p class="ss-panel-sub">Derived from the figures shown above</p>
+      </div>
+    </div>
+
+    <div class="ss-panel-body">
+      <div class="ss-notes">
+        <% notes.each do |note| %>
+          <div class="ss-note">
+            <i class="ss-note-mark <%= "ss-note-mark--#{note[:tone]}" if note[:tone] %>"></i>
+            <p><%= note[:body] %></p>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </section>
+<% end %>

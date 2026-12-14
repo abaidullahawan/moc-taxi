@@ -1,0 +1,127 @@
+<%#
+  Serial picker (sale side only): the product's in-stock serials, from its
+  warranty_list less what was sold since (SerialStock.listed_in_stock).
+  Picking one appends it to the Serials box, which checks it — the picker has no
+  name and never submits. set_sale refills it when the row's product is picked
+  on a line; this render covers an edit. A purchase enters NEW serials and a
+  sale return takes back SOLD ones, so both get the box alone.
+
+  A purchase, a sales invoice and both returns take serials as the legacy
+  screen took a purchase's and a sale's (purchase_sale_details/
+  _product_warranties_fields): a count of serials against the lines'
+  quantity, and the box checked on Enter (a scan), a pause in typing, change
+  and Save: a serial already entered, or one this side may not take, is taken
+  out of the box and named under it, so the next scan is the only one —
+  billing_totals.js, "Serials, as the legacy screen took them". data-serial-entry names the side
+  SerialStock checks: a sale return takes back only serials sold, a purchase
+  return sends back only serials in stock. A Damage / Settlement checks as its
+  direction's return: the customer side takes back serials sold, the supplier
+  side sends back serials in stock. A purchase also gets the generator
+  (prefix + From..To), whose inputs have no name and never submit.
+
+  The box is required on each of those, as on the legacy purchase and sale,
+  so a voucher with a serial row left blank is not saved. billing_totals.js
+  lifts it on a removed row (data-serial-required).
+
+  A sale or purchase return takes its serials by ticks alone: one for each
+  serial of the row's product it may take back (SerialStock.returnable,
+  asked of <returns>/returnable_serials) — a purchase return never offers one
+  sold since — and the box and its count are hidden. Nothing is ticked on a
+  new return, not even one made from an invoice: the user ticks, finds or
+  scans what comes back (a serial typed or scanned into any row's finder is
+  ticked as it matches, in the row that lists it, and the finder empties for
+  the next), or checks / unchecks them all. A tick writes the serial
+  into the box, which is still what is saved, and the line's quantity
+  follows; what is left unticked stays where it is. The ticks, the finder
+  and its buttons have no name and never submit. The hidden box is not `required` (the browser cannot
+  point at it): billing_totals.js refuses the save of a row with nothing
+  ticked instead (returnSerialsTicked), and shows the box only if the list
+  cannot be fetched.
+
+  Phones (Product#imei?, data-serial-kind="imei" on the row and on the
+  product's options): the box takes IMEI 1s, one per line, and says so. On a
+  purchase each one is checked as an IMEI (15 digits, check digit), and the
+  generator is hidden: IMEIs are not a running number. Under the box,
+  billing_totals.js lists the phones entered, each with optional IMEI 2,
+  serial number and EID inputs (data-unit-list, Imei::UNIT_FIELDS), written
+  into the hidden unit_details field as JSON keyed by IMEI 1 (Imei.details).
+  Anywhere else, a phone scanned by any of those numbers is swapped for its
+  IMEI 1 when the box is checked (products#serial_check aliases), and again on
+  save (VoucherSerials#resolve_phone_numbers).
+%>
+<%# The in-stock picker is a sale's alone: a customer-side settlement takes
+    serials back, as a sale return does, so it is not offered stock. %>
+<% sale_picker     = @table_name.to_s == 'sales_invoices' %>
+<% purchase_entry  = @table_name.to_s == 'purchases' %>
+<% serial_entry    = { 'purchases' => 'purchase', 'sales_invoices' => 'sale',
+                       'sale_returns' => 'sale_return', 'purchase_returns' => 'purchase_return',
+                       'sale_settlements' => 'sale_settlement',
+                       'purchase_settlements' => 'purchase_settlement' }[@table_name.to_s] %>
+<%# Returns and Damage / Settlement list the serials that can come back. %>
+<% serial_checks   = %w[purchase_returns sale_returns sale_settlements purchase_settlements].include?(@table_name.to_s) %>
+<% serial_required = (sale_picker || serial_entry.present?) && !serial_checks %>
+<% if sale_picker %>
+  <% entered  = f.object.serial.to_s.split(/\r?\n/).map(&:strip) %>
+  <% in_stock = (f.object.product ? SerialStock.listed_in_stock(f.object.product) : []) - entered %>
+<% end %>
+<% imei_row     = !!f.object.product&.imei? %>
+<%# A phone's other numbers are recorded where it comes in; a tenant not yet
+    migrated has no column for them, and then no field (an unknown attribute
+    would 500). %>
+<% unit_details = purchase_entry && f.object.has_attribute?(:unit_details) %>
+<tr class="nested-fields product-warranty-row"<%= ' data-serial-kind="imei"'.html_safe if imei_row %>>
+  <td>
+    <%= f.select :product_id, options_for_select(voucher_product_options, f.object.product_id),
+          { include_blank: 'Select Product', hide_label: true },
+          { class: 'product-warranty chosen-select crm-input crm-input--select', data: { crm_single: true } } %>
+  </td>
+  <td>
+    <div style="display: grid; gap: 0.5rem;">
+    <% if sale_picker %>
+      <select class="product_serial_no crm-input crm-input--select" data-serial-picker aria-label="Add an in-stock serial">
+        <option value=""><%= f.object.product && in_stock.empty? ? 'No serials in stock' : 'Pick an in-stock serial' %></option>
+        <% in_stock.each do |serial| %>
+          <option value="<%= serial %>"><%= serial %></option>
+        <% end %>
+      </select>
+    <% end %>
+    <% if purchase_entry %>
+      <div class="crm-serial-gen" data-serial-gen>
+        <input type="text" class="crm-input" data-gen-prefix placeholder="Serial prefix" aria-label="Serial prefix" autocomplete="off">
+        <input type="text" class="crm-input crm-input--num" data-gen-from placeholder="From" aria-label="From number" inputmode="numeric" autocomplete="off">
+        <input type="text" class="crm-input crm-input--num" data-gen-to placeholder="To" aria-label="To number" inputmode="numeric" autocomplete="off">
+        <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-gen-run>
+          <i class="fa fa-plus-circle" aria-hidden="true"></i>Generate
+        </button>
+      </div>
+    <% end %>
+    <% if serial_checks %>
+      <div class="crm-serial-checks" data-serial-checks
+           data-url="<%= v2_route("returnable_serials_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>">
+        <div class="crm-serial-checks-head">
+          <span data-serial-checks-note aria-live="polite"></span>
+          <input type="search" class="crm-input crm-serial-checks-filter" data-serial-checks-filter hidden
+                 placeholder="Find or scan a serial" aria-label="Find or scan a serial to tick it"
+                 autocomplete="off" spellcheck="false">
+          <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-serial-checks-all hidden>Check all</button>
+          <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-serial-checks-none hidden>Uncheck all</button>
+        </div>
+        <div class="crm-serial-checks-list" data-serial-checks-list></div>
+      </div>
+    <% end %>
+    <%= f.text_area :serial, rows: 2, class: 'serial_no crm-input',
+          placeholder: imei_row ? 'One IMEI per line (IMEI 1)' : 'One serial per line',
+          hide_label: true, aria: { label: imei_row ? 'IMEIs, one per line' : 'Serials, one per line' },
+          required: serial_required, hidden: serial_checks,
+          data: { serial_entry: serial_entry, serial_required: (true if serial_required) } %>
+    <% if serial_entry %>
+      <p class="crm-serial-count" data-serial-count aria-live="polite"<%= ' hidden'.html_safe if serial_checks %>></p>
+    <% end %>
+    <% if unit_details %>
+      <%= f.hidden_field :unit_details, data: { unit_details_field: true } %>
+      <div class="crm-unit-ids" data-unit-list<%= ' hidden'.html_safe unless imei_row %>></div>
+    <% end %>
+    </div>
+  </td>
+  <td><%= link_to_remove_association 'Remove', f, class: 'crm-btn crm-btn--ghost crm-btn--sm crm-btn--danger-text' %></td>
+</tr>

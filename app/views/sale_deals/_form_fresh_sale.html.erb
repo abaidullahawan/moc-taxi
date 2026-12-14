@@ -1,0 +1,239 @@
+<%#
+  The Fresh Sale deal form (sale_deals#new / #edit with type=NewSaleDeal).
+
+  Rebuilt on the .crm-* layer. What it was: sixteen fields in one undivided
+  `row` of col-lg-6 cells — client, plot, money and paperwork reading as a
+  single list — with two `blinker-index` spans whose stylesheet is not loaded
+  here, a bottom bar of a red "Close" next to a green "Create" (danger styling
+  on a plain navigation link), and an inline jQuery submit handler.
+
+  What changed, beyond styling:
+
+    * the fields are grouped into the four things a deal actually records —
+      Client, Property, Money, Paperwork — so the form is scannable and the
+      money section reads as a unit;
+    * Remaining Balance is marked as derived — filled background, bold, out of
+      the tab order, with a "Calculated" note. It is computed, never typed, and
+      looked identical to the three amounts beside it that ARE typed. It stays
+      an <input> rather than becoming an <output> because the value is POSTED:
+      remaining_balance is a real column;
+    * the two `blinker-index` markers are gone. They flagged an empty MS # /
+      Allotment Letter with a CSS-animated dot from blinker.css, which this
+      shell does not load, so they rendered as nothing. The same meaning is
+      carried by a field note that reads on either shell;
+    * the footer is a Cancel (ghost) and a Save (primary), rather than red
+      next to green.
+
+  What is deliberately unchanged, because other code binds to it:
+
+    * every field name and the ids #total-field, #rebate-own-field,
+      #received-field, #balance-field — sale_deal_form.js reads and writes
+      them by id;
+    * .ms_no and .form_no — the duplicate check reads those classes;
+    * the hidden transaction_type / user_name / account_id / status fields,
+      which are what the create action keys off.
+
+  The jQuery that used to live at the bottom of this file is ported to
+  app/assets/dashboard/sale_deal_form.js. `data-sale-deal-form` is what
+  activates it, and `data-sale-deal-id` replaces the `.id-span` it read the
+  record id out of.
+%>
+<% list_path = local_assigns[:list_path] || sale_deals_path(q: { transaction_type_eq: 9 }) %>
+<% type_key  = local_assigns[:type_key] || params[:type] %>
+<% new_deal  = @sale_deal.new_record? %>
+
+<%# scope: deals are split Sale rows now (kind ReSaleDeal / NewSaleDeal), and
+    SaleDealsController still reads params[:purchase_sale_detail], as do the
+    field ids the labels and the deal script point at. %>
+<%= bootstrap_form_with(model: @sale_deal, scope: :purchase_sale_detail, method: method, url: url, local: true,
+      class: "crm-form sale_deals_form",
+      data: { sale_deal_form: true, sale_deal_id: @sale_deal.id },
+      disable_with: false) do |f| %>
+
+  <% if @sale_deal.errors.any? %>
+    <div id="error_explanation" class="crm-form-errors">
+      <h2><%= pluralize(@sale_deal.errors.count, "error") %> prohibited this deal from being saved:</h2>
+      <ul>
+        <% @sale_deal.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <%= f.hidden_field :transaction_type, value: type_key %>
+  <%= f.hidden_field :user_name, value: current_user.id %>
+  <%= f.hidden_field :account_id, value: Account.first.id %>
+  <%# The posted value is a default only. SaleDealsController#create sets the
+      status itself — Clear for a super admin or developer, UnClear for
+      everyone else — because :status is permitted by sale_deal_params and a
+      hidden field can be edited by whoever submits it. %>
+  <%= f.hidden_field :status, value: (auto_approve_deals? ? 'Clear' : 'UnClear') if params[:action] == 'new' %>
+
+  <section class="crm-form-section">
+    <h2 class="crm-form-section-title">Client</h2>
+    <div class="crm-form-grid">
+      <%# The nested sys_users fields, rendered INSIDE this grid: the partial
+          emits bare .crm-field cells so its two fields share a row with the
+          ID card below rather than sitting in a grid of their own. %>
+      <%= f.fields_for :sys_users do |sys_user| %>
+        <%= render 'sys_users_fields_new', f: sys_user %>
+      <% end %>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_destination">Client ID card #</label>
+        <%= f.text_field :destination, hide_label: true, class: "crm-input",
+              placeholder: "Enter Client ID Card #" %>
+      </div>
+    </div>
+  </section>
+
+  <section class="crm-form-section">
+    <h2 class="crm-form-section-title">Property</h2>
+    <div class="crm-form-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_l_c">Project name</label>
+        <%= f.select :l_c, options_for_select(@project_name, f.object.l_c),
+              { include_blank: "Select Project Name", hide_label: true },
+              class: "crm-input crm-input--select disable-sys-users",
+              data: { crm_single: true } %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_bill_no">Plot size</label>
+        <%= f.text_field :bill_no, hide_label: true, class: "crm-input",
+              placeholder: "Enter Plot Size" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_g_d">Category</label>
+        <%= f.text_field :g_d, hide_label: true, class: "crm-input",
+              placeholder: "File / Plot / Villa" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_g_d_type">Plot type</label>
+        <%= f.text_field :g_d_type, hide_label: true, class: "crm-input",
+              placeholder: "Res / Com" %>
+      </div>
+    </div>
+  </section>
+
+  <section class="crm-form-section">
+    <div class="crm-form-section-head">
+      <h2 class="crm-form-section-title">Money</h2>
+    </div>
+    <p class="crm-form-section-note">Remaining balance is booking price plus
+      rebate, less what has been received. It updates as you type.</p>
+    <%# --pairs, not the default three columns: there are four amounts, and on
+        a 3-col grid they wrap 3 + 1, stranding the derived balance alone on a
+        second row away from the figures it is computed from. %>
+    <div class="crm-form-grid crm-form-grid--pairs">
+      <div class="crm-field">
+        <label class="crm-label" for="total-field">Booking price</label>
+        <%= f.number_field :total_bill, hide_label: true, step: :any,
+              class: "crm-input crm-input--num text-field", id: "total-field",
+              value: f.object&.total_bill || 0, placeholder: "0" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="rebate-own-field">Rebate / own</label>
+        <%= f.number_field :carriage, hide_label: true, step: :any,
+              class: "crm-input crm-input--num", id: "rebate-own-field",
+              placeholder: "0" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="received-field">Received amount</label>
+        <%= f.number_field :amount, hide_label: true, step: :any,
+              class: "crm-input crm-input--num text-field", id: "received-field",
+              value: f.object&.amount || 0, placeholder: "0" %>
+      </div>
+
+      <%# Computed by sale_deal_form.js, never typed. It stays an <input> —
+          not an <output> — because its value is POSTED: remaining_balance is
+          a real column the create action saves. readonly keeps it out of the
+          tab order's editable fields while still submitting. %>
+      <div class="crm-field">
+        <label class="crm-label" for="balance-field">Remaining balance</label>
+        <%= f.number_field :remaining_balance, hide_label: true, step: :any,
+              class: "crm-input crm-input--num crm-input--derived text-field",
+              id: "balance-field", readonly: true, tabindex: -1,
+              placeholder: "0" %>
+        <p class="crm-field-note"><i class="fas fa-calculator" aria-hidden="true"></i>Calculated</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="crm-form-section">
+    <h2 class="crm-form-section-title">Paperwork</h2>
+    <div class="crm-form-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_dispatched_to">Form #</label>
+        <%= f.text_field :dispatched_to, hide_label: true,
+              class: "crm-input form_no", placeholder: "Enter Form #" %>
+      </div>
+
+      <%# MS # and Allotment Letter are the two fields the old form marked with
+          a blinking dot when empty — they are filled in later, once the
+          paperwork comes back. The note says that instead of animating. %>
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_job_no">MS #</label>
+        <%= f.text_field :job_no, hide_label: true,
+              class: "crm-input ms_no", placeholder: "Enter MS #" %>
+        <% if f.object.job_no.blank? %>
+          <p class="crm-field-note"><i class="fas fa-circle-exclamation" aria-hidden="true"></i>Not yet issued</p>
+        <% end %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_reference_no">Allotment letter</label>
+        <%= f.text_field :reference_no, hide_label: true, class: "crm-input",
+              placeholder: "Enter Allotment Letter" %>
+        <% if f.object.reference_no.blank? %>
+          <p class="crm-field-note"><i class="fas fa-circle-exclamation" aria-hidden="true"></i>Not yet issued</p>
+        <% end %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_staff_id">Agent</label>
+        <%= f.select :staff_id,
+              options_from_collection_for_select(@staffs, 'id', 'name', f.object&.staff_id),
+              { prompt: "Select Agent Name", hide_label: true },
+              class: "crm-input crm-input--select", data: { crm_single: true } %>
+      </div>
+
+      <div class="crm-field crm-form-full">
+        <label class="crm-label" for="purchase_sale_detail_purchase_sale_images">Images</label>
+        <%= render "shared/crm_gallery_field",
+              f: f, attr: :purchase_sale_images,
+              attachments: @sale_deal.purchase_sale_images,
+              accept: "image/*",
+              hint: "Up to 10 files." %>
+      </div>
+    </div>
+  </section>
+
+  <section class="crm-form-section">
+    <h2 class="crm-form-section-title">Remarks</h2>
+    <div class="crm-form-grid crm-form-grid--pairs">
+      <%= crm_comment_history(Sale.where(kind: SaleDealsController::DEAL_KINDS), class: "crm-field") do %>
+        <label class="crm-label" for="purchase_sale_detail_comment">External remarks</label>
+        <%= f.text_area :comment, rows: 3, hide_label: true, class: "crm-input",
+              placeholder: "Visible on the deal record", data: { crm_history_target: true } %>
+      <% end %>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_payment_detail">Internal remarks</label>
+        <%= f.text_area :payment_detail, rows: 3, hide_label: true, class: "crm-input",
+              placeholder: "For your team" %>
+      </div>
+    </div>
+  </section>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", list_path, class: "crm-btn crm-btn--ghost" %>
+    <%= f.submit(new_deal ? "Create deal" : "Save changes",
+          class: "crm-btn crm-btn--primary submit-btn") %>
+  </div>
+<% end %>

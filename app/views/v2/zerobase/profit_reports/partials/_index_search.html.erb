@@ -1,0 +1,105 @@
+<% sys = @pos_setting_sys_type_downcase %>
+<% label_text = t("system_type.#{sys}.#{@model_name.downcase}.title", default: "Profit Report") %>
+<%= search_form_for @q, url: v2_route("v2_#{sys}_#{@table_name}_path"), class: "admin-controls", id: "search-form", method: "get" do |f| %>
+  <div class="p-3">
+    <div class="row m-0">
+      <div class="col-lg-3 col-md-6 col-12 pb-lg-0 pb-3 pr-3 pl-0">
+        <%= f.select :id_in,
+          options_for_select(@options_for_select.map { |r| ["#{arrow_label(r.display_code, r.sale_from&.strftime('%d-%b-%Y') || 'Beginning')} - #{r.sale_to&.strftime('%d-%b-%Y') || 'Onwards'}", r.id] }, f.object.id_in),
+          { include_blank: "Select the #{label_text}" },
+          { multiple: true, class: "form-control chosen-select", data: { placeholder: "Select the #{label_text}" } } %>
+      </div>
+      <div class="col-lg-2 col-md-6 col-12 pb-lg-0 pb-3 pr-3 pl-0">
+        <%= f.search_field :code_or_comment_cont, class: "form-control", placeholder: "Search #{label_text} by columns" %>
+      </div>
+      <div class="col-lg-2 col-md-6 col-12 pb-lg-0 pb-3 pr-3 pl-0">
+        <%= f.date_field :sale_from_gteq, class: "form-control", title: "Sale range from" %>
+      </div>
+      <div class="col-lg-2 col-md-6 col-12 pb-lg-0 pb-3 pr-3 pl-0">
+        <%= f.date_field :sale_to_lteq, class: "form-control", title: "Sale range to" %>
+      </div>
+      <div class="col-lg-2 col-md-6 col-12 pb-md-0 pb-3 pr-3 pl-0">
+        <div class="pagination-limit">
+          <span class="label-text">Show</span>
+          <div class="select-wrapper">
+            <%= select_tag :limit, options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+              class: "limit-select", id: "pagination-limit", style: "cursor: pointer;" %>
+          </div>
+          <span class="label-text">entries</span>
+        </div>
+      </div>
+      <div class="col-lg-1 col-md-6 col-12 px-md-3 p-0">
+        <button class="search-btn" title="search" name="search_submit" type="submit" value="Search"><i class="fa fa-search"></i>Search</button>
+        <button type='submit' class='dynamic-submit-btn d-none' formtarget='_blank'></button>
+      </div>
+    </div>
+  </div>
+<% end %>
+
+<div class="p-3 border-top position-relative">
+  <div class="d-flex flex-wrap mb-3 border-bottom pb-3">
+    <% if check_can_delete(@module_permission) %>
+      <button class="delete-selected btn-outline-custom" type='button' value="<%= @model_name %>" data-delete-type="soft">Bulk Delete</button>
+    <% end %>
+    <% if @reports.present? && @reports.any? %>
+      <div x-data="{ open: false }" class="custom-dropdown-wrapper ml-3">
+        <span @click="open = !open" @click.away="open = false" type="button" class="btn-outline-custom" :aria-expanded="open.toString()">Download Report</span>
+        <div x-show="open" x-transition class="custom-dropdown-menu">
+          <% @reports.each do |report| %>
+            <div class="custom-dropdown-item d-flex justify-content-between align-items-center">
+              <span><%= report.title %></span>
+              <div class="d-flex ml-2">
+                <% if check_can_download_pdf(@module_permission) %>
+                  <%= link_to "PDF", v2_route("v2_#{sys}_#{@table_name}_path", params.to_unsafe_h.merge(pdf: 'index', report: report.id)), title: 'Download PDF', class: "badge badge-danger px-2 py-1 text-xs fw-light" %>
+                <% end %>
+                <% if check_can_download_csv(@module_permission) %>
+                  <%= link_to "CSV", v2_route("v2_#{sys}_#{@table_name}_path", params.to_unsafe_h.merge(csv: 'index', report: report.id)), title: 'Download CSV', class: "badge badge-success px-2 py-1 text-xs fw-light ml-1" %>
+                <% end %>
+              </div>
+            </div>
+          <% end %>
+        </div>
+      </div>
+    <% end %>
+  </div>
+  <div>
+    <table data-toggle="table" data-search="true" id="<%= @object_name %>_table" class="content-table">
+      <thead>
+        <tr>
+          <th>
+            <label for="master" class="custom-checkbox">
+              <input type="checkbox" id="master" class="hidden-checkbox select-all-checkbox">
+              <div class="checkbox-box checkbox-checked">
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M11.6666 3.5L5.24992 9.91667L2.33325 7" stroke="white" stroke-width="1.94437" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              </div>
+              <div class="checkbox-box checkbox-unchecked"></div>
+            </label>
+          </th>
+          <th>ID <%= listing_sort_link(@q, :id, "", {}, class: "sorting-button float-right") %></th>
+          <th>Code <%= listing_sort_link(@q, :code, "", {}, class: "sorting-button float-right") %></th>
+          <th>Sale</th>
+          <th>COGS</th>
+          <th>Purchase</th>
+          <th>Expense</th>
+          <th>Salary</th>
+          <th>Misc.</th>
+          <th>Profit / Loss</th>
+          <th class="border_none">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/model_object", collection: @model_listing %>
+      </tbody>
+    </table>
+  </div>
+  <div class="border-top pt-4">
+    <div class="d-flex flex-column flex-xl-row align-items-xl-center justify-content-xl-between">
+      <p class="pb-3 pb-xl-0 text-center text-sm-start fw-medium text-muted mb-0 fs-1">
+        <%= page_entries_info @model_listing, entry_name: label_text %>
+      </p>
+      <div class="d-flex align-items-center justify-content-center justify-content-xl-end pt-3 pt-xl-0">
+        <%= paginate @model_listing, outer_window: 0, window: 1 %>
+      </div>
+    </div>
+  </div>
+</div>

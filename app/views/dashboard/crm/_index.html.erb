@@ -1,0 +1,73 @@
+<%# The CRM-catalogue dashboard body.
+
+    Reached from dashboard/index.html.erb whenever dashboard_view_scope
+    resolves to 'crm' (see DashboardHelper::DASHBOARD_CATALOGUE_BY_SYS_TYPE).
+
+    Structure mirrors dashboard/pos/_index: the same page chrome, the same
+    m-1/m-sm-3 gutter rule for the Bootstrap shell, the same financial calendar
+    at the foot. What differs is the subject — pipeline rather than money — so
+    none of the POS money partials are rendered here.
+
+    @crm is built by DashboardCrm#crm_dashboard_payload for HTML requests only.
+    The guard below matters: dashboard.js.erb and dashboard.pdf.erb reach the
+    dashboard through other templates, but a future format that lands here with
+    @crm nil would otherwise raise on the first dig. %>
+<div class="<%= 'm-1 m-sm-3' unless tailwind_shell? %> dashboard-page">
+  <% if @crm.present? %>
+    <%# Order is deliberate: the standing shape of the pipeline first (what it
+        is), then how it is being worked (how it is going). Activity sits last
+        because it is the only section that is meaningless without the totals
+        above it for context. %>
+    <%# title / head_extra: CRM Summary renders this same body under its own
+        heading, with its tab strip in the hero. %>
+    <%= render 'dashboard/crm/summary_cards', crm: @crm, title: local_assigns[:title],
+                                              head_extra: local_assigns[:head_extra] %>
+    <%# One layout per DashboardCrm#crm_dashboard_role. The payload only
+        carries what its layout renders, so a partial must not be moved into a
+        layout whose payload lacks its key. %>
+    <% case crm_dashboard_role %>
+    <% when :team_lead %>
+      <%# Their agenda (which covers the team), then the team itself — whose
+          follow-ups those are — then their own book. %>
+      <%= render 'dashboard/crm/agenda', crm: @crm %>
+      <%= render 'dashboard/crm/agents', crm: @crm, title: 'My team' if @crm[:agents] %>
+      <%= render 'dashboard/crm/funnel', crm: @crm, title: 'My pipeline' %>
+      <%= render 'dashboard/crm/personal_work', crm: @crm %>
+    <% when :agent %>
+      <%# Their own work, agenda first. No manager panels in the payload. %>
+      <%= render 'dashboard/crm/agenda', crm: @crm %>
+      <%= render 'dashboard/crm/funnel', crm: @crm, title: 'My pipeline' %>
+      <%= render 'dashboard/crm/personal_work', crm: @crm %>
+    <% when :manager %>
+      <%# The team first: who is drowning is the question an admin opens this
+          with. Lead origin (_segments) is the owner's, and is not built. %>
+      <%= render 'dashboard/crm/agents', crm: @crm %>
+      <%= render 'dashboard/crm/funnel', crm: @crm %>
+      <%= render 'dashboard/crm/quality', crm: @crm %>
+      <%= render 'dashboard/crm/activity', crm: @crm %>
+    <% else %>
+      <%= render 'dashboard/crm/funnel', crm: @crm %>
+      <%= render 'dashboard/crm/segments', crm: @crm %>
+      <%= render 'dashboard/crm/quality', crm: @crm %>
+      <%= render 'dashboard/crm/agents', crm: @crm %>
+      <%= render 'dashboard/crm/activity', crm: @crm %>
+    <% end %>
+
+    <%# Draws the intake line chart. After the markup it targets, so the host
+        element exists when the script runs. %>
+    <%= render 'dashboard/crm/chart_scripts' %>
+  <% end %>
+
+  <%# Shell-agnostic and reads dashboard/calendar.json, which every tenant
+      already serves — kept so the CRM dashboard keeps the same date navigation
+      as every other one. Not on the personal layouts: it is the company's
+      cash, and DashboardController#calendar refuses those roles its figures. %>
+  <% unless crm_personal_dashboard? %>
+    <%= render 'dashboard/shared/financial_calendar' %>
+    <%= render 'dashboard/shared/financial_calendar_scripts' %>
+  <% end %>
+</div>
+
+<% unless tailwind_shell? %>
+  <%= render 'dashboard/shared/dashboard_index_scripts' %>
+<% end %>

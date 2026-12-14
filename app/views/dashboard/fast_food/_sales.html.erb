@@ -1,0 +1,170 @@
+<%# SECTION — Sales.
+
+    The period's bills (Restaurant::Report, the Reports screen's figures) and
+    the same number of business days before, for the deltas.
+
+    Left: when the orders come in. By hour is the rush — when to have the
+    fryer staffed — and is always there; over more than one day the panel
+    can also switch to day by day. Bars are takings, the line is bills, so a
+    busy hour of small takeaway bills and a quiet hour of big tables read
+    differently. Drawn by dashboard/fast_food/_chart_scripts; the table is the
+    fallback when ApexCharts does not load.
+
+    Right: the headline figures, and how the takings split across dine-in,
+    takeaway and delivery. %>
+<%
+  t = rst[:totals]
+  p = rst[:previous]
+  pct = ->(cur, prev) { prev.to_f.zero? ? nil : (((cur.to_f - prev.to_f) / prev.to_f) * 100).round(1) }
+  keep = request.query_parameters.slice('period', 'kiln_period')
+
+  hours = rst[:by_hour]
+  active = hours.select { |_, (n, _)| n.positive? }.keys
+  shown_hours = active.any? ? (active.min..active.max).to_a : []
+  hour_label = ->(h) { Time.zone.parse("#{h}:00").strftime('%-l %p') }
+  peak = active.max_by { |h| hours[h][1] }
+
+  daily = rst[:daily]
+  has_daily = daily.present? && daily.any? { |d| d[:orders].positive? }
+
+  types = rst[:by_type]
+  type_total = types.sum { |r| r[:net] }
+  type_max = types.map { |r| r[:net] }.max.to_f
+  type_names = { 'dine_in' => 'Dine-in', 'takeaway' => 'Takeaway', 'delivery' => 'Delivery', 'walk_in' => 'Walk-in' }
+  tt = rst[:table_time]
+  # The Reports screen takes the same preset keys; today is its default.
+  range_param = rst[:period] == 'today' ? nil : rst[:period]
+%>
+
+<section class="dza-section" id="restaurant-sales">
+  <div class="dza-section-head dzk-head">
+    <h3 class="dza-section-title">Sales</h3>
+    <span class="dza-section-sub"><%= rst[:label] %> · against the <%= rst[:days] == 1 ? 'day' : "#{rst[:days]} days" %> before</span>
+    <span class="dza-section-rule"></span>
+    <div class="dza-seg" role="group" aria-label="Sales period">
+      <% DashboardFastFood::RESTAURANT_PERIODS.each do |key, label| %>
+        <%= link_to label,
+              dashboard_path(keep.symbolize_keys.merge(rst_period: key, anchor: 'restaurant-sales')),
+              class: "dza-seg-btn #{'is-active' if key == rst[:period]}",
+              'aria-current': (key == rst[:period] ? 'true' : nil) %>
+      <% end %>
+    </div>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-8">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">When orders come in</h4>
+          <span class="dza-panel-sub" data-rst-chart-sub>
+            <%= peak ? "busiest at #{hour_label.(peak)}" : 'by the hour each order was opened' %>
+          </span>
+          <% if shown_hours.any? %>
+            <span class="dza-panel-tools">
+              <% if has_daily %>
+                <span class="dza-seg" role="group" aria-label="Chart grain">
+                  <button type="button" class="dza-seg-btn is-active" data-rst-chart-mode="hours" aria-pressed="true">By hour</button>
+                  <button type="button" class="dza-seg-btn" data-rst-chart-mode="days" aria-pressed="false">By day</button>
+                </span>
+              <% end %>
+              <button type="button" class="dza-btn-ghost" data-rst-chart-toggle aria-pressed="false" hidden>Table</button>
+            </span>
+          <% end %>
+        </div>
+        <div class="dza-panel-body">
+          <% if shown_hours.any? %>
+            <div class="dza-chart dzf-chart" data-rst-chart="sales"
+                 data-hour-labels="<%= shown_hours.map { |h| hour_label.(h) }.to_json %>"
+                 data-hour-net="<%= shown_hours.map { |h| hours[h][1].to_f.round }.to_json %>"
+                 data-hour-orders="<%= shown_hours.map { |h| hours[h][0] }.to_json %>"
+                 <% if has_daily %>
+                 data-day-labels="<%= daily.map { |d| d[:date].strftime('%-d %b') }.to_json %>"
+                 data-day-net="<%= daily.map { |d| d[:net].to_f.round }.to_json %>"
+                 data-day-orders="<%= daily.map { |d| d[:orders] }.to_json %>"
+                 <% end %>>
+              <div class="dza-chart-sk" aria-hidden="true">
+                <% 12.times do %><span></span><% end %>
+              </div>
+            </div>
+            <div class="dza-table-wrap" data-rst-chart-fallback style="max-height: 220px; overflow-y: auto;">
+              <table class="dza-table">
+                <thead>
+                  <tr><th>Hour</th><th class="dza-num">Bills</th><th class="dza-num">Takings</th></tr>
+                </thead>
+                <tbody>
+                  <% shown_hours.each do |h| %>
+                    <tr class="<%= 'dza-strong' if h == peak %>">
+                      <td><%= hour_label.(h) %></td>
+                      <td class="dza-num"><%= hours[h][0] %></td>
+                      <td class="dza-num">Rs. <%= number_with_delimiter(hours[h][1].round) %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">No bills in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Takings</h4>
+          <span class="dza-panel-sub">net of discount</span>
+          <span class="dza-panel-tools">
+            <%= link_to 'Report', sales_restaurant_report_path(range: range_param), class: 'dza-btn-ghost' %>
+          </span>
+        </div>
+        <div class="dza-panel-body">
+          <div class="dzf-figures">
+            <div class="dza-figure">
+              <span class="dza-figure-label">Net sales</span>
+              <span class="dza-figure-value"><i>Rs.</i><%= number_with_delimiter(t[:net].round) %></span>
+              <span class="dza-figure-meta"><%= dza_delta(pct.(t[:net], p[:net])) %> was Rs. <%= number_with_delimiter(p[:net].round) %></span>
+            </div>
+            <div class="dza-figure">
+              <span class="dza-figure-label">Bills</span>
+              <span class="dza-figure-value"><%= number_with_delimiter(t[:orders]) %></span>
+              <span class="dza-figure-meta"><%= dza_delta(pct.(t[:orders], p[:orders])) %> was <%= number_with_delimiter(p[:orders]) %></span>
+            </div>
+            <div class="dza-figure">
+              <span class="dza-figure-label">Average bill</span>
+              <span class="dza-figure-value"><i>Rs.</i><%= number_with_delimiter(t[:average].round) %></span>
+              <span class="dza-figure-meta"><%= dza_delta(pct.(t[:average], p[:average])) %> was Rs. <%= number_with_delimiter(p[:average].round) %></span>
+            </div>
+            <div class="dza-figure">
+              <span class="dza-figure-label">Dishes sold</span>
+              <span class="dza-figure-value"><%= rst_qty(t[:dishes]) %></span>
+              <span class="dza-figure-meta"><%= dza_delta(pct.(t[:dishes], p[:dishes])) %> was <%= rst_qty(p[:dishes]) %></span>
+            </div>
+          </div>
+
+          <% if types.any? %>
+            <div class="dzs-subhead">How it was ordered</div>
+            <div class="dza-bars">
+              <% types.each do |r| %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name"><%= type_names[r[:type]] || r[:type].to_s.humanize %></span>
+                  <span class="dza-bar-value">
+                    Rs. <%= number_with_delimiter(r[:net].round) %>
+                    <span class="dza-bar-share"><%= type_total.positive? ? (r[:net] / type_total * 100).round : 0 %>% · <%= pluralize(r[:orders], 'bill') %></span>
+                  </span>
+                  <span class="dza-bar-track"><span class="dza-bar-fill" style="width: <%= dza_bar_width(r[:net], type_max) %>%"></span></span>
+                </div>
+              <% end %>
+            </div>
+          <% end %>
+
+          <% if tt[:bills].positive? %>
+            <div class="dzk-note">
+              A table took <b><%= rst_duration(tt[:average]) %></b> on average from order to bill<% if tt[:longest] %>, longest <b><%= rst_duration(tt[:longest]) %></b><% end %>.
+            </div>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

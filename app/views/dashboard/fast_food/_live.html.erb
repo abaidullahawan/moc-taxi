@@ -1,0 +1,102 @@
+<%# SECTION — Right now.
+
+    The floor and the kitchen this minute, read on every load (not cached and
+    not tied to the Sales period): an owner glancing at the dashboard during
+    service wants the room, not yesterday. Each tile opens the screen that
+    acts on it — the floor, the kitchen board, check-in.
+
+    The kitchen tile warns when a ticket has waited longer than
+    DashboardFastFood::KITCHEN_SLOW_MINUTES for a dish that is not yet ready. %>
+<%
+  live = rst[:live]
+  now = Time.current
+  busy_share = live[:tables].positive? ? (live[:busy] * 100.0 / live[:tables]).round : 0
+  k = live[:kitchen]
+  in_kitchen = k[:sent] + k[:preparing] + k[:ready]
+  type_words = { 'dine_in' => 'dine-in', 'takeaway' => 'takeaway', 'delivery' => 'delivery', 'walk_in' => 'walk-in' }
+  type_split = live[:by_type].select { |_, n| n.positive? }.map { |t, n| "#{n} #{type_words[t]}" }
+%>
+
+<section class="dza-section" id="restaurant-live">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Right now</h3>
+    <span class="dza-section-sub"><%= now.strftime('%I:%M %p') %></span>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dzf-live">
+    <%# --- open / closed --- %>
+    <%= link_to restaurant_opening_path, class: "dzf-tile" do %>
+      <span class="dzf-tile-label">Restaurant</span>
+      <% if live[:opening] %>
+        <span class="dzf-tile-value"><span class="dza-status dza-status--healthy">Open</span></span>
+        <span class="dzf-tile-meta">since <%= live[:opening][:since].strftime('%I:%M %p') %> · <%= rst_duration(now - live[:opening][:since]) %></span>
+        <% if live[:opening][:auto] %>
+          <span class="dzf-tile-meta">Opened by the first order</span>
+        <% end %>
+      <% else %>
+        <span class="dzf-tile-value"><span class="dza-status dzf-status--off">Closed</span></span>
+        <span class="dzf-tile-meta">
+          <%= live[:last_closed] ? "closed #{time_ago_in_words(live[:last_closed])} ago" : 'not opened yet' %>
+        </span>
+      <% end %>
+    <% end %>
+
+    <%# --- tables --- %>
+    <%= link_to restaurant_root_path, class: "dzf-tile" do %>
+      <span class="dzf-tile-label">Tables in use</span>
+      <span class="dzf-tile-value"><%= live[:busy] %><i> of <%= live[:tables] %></i></span>
+      <span class="dza-bar-track dzf-tile-bar"><span class="dza-bar-fill" style="width: <%= busy_share %>%"></span></span>
+      <span class="dzf-tile-meta">
+        <%= live[:guests].positive? ? "#{pluralize(live[:guests], 'guest')} seated" : "#{live[:tables] - live[:busy]} free" %>
+      </span>
+    <% end %>
+
+    <%# --- open orders --- %>
+    <%= link_to restaurant_root_path, class: "dzf-tile" do %>
+      <span class="dzf-tile-label">Open orders</span>
+      <span class="dzf-tile-value"><%= live[:orders] %></span>
+      <span class="dzf-tile-meta">
+        <% if live[:orders].positive? %>
+          Rs. <%= number_with_delimiter(live[:running].round) %> running
+        <% else %>
+          None open
+        <% end %>
+      </span>
+      <% if type_split.any? %>
+        <span class="dzf-tile-meta"><%= type_split.join(' · ') %></span>
+      <% end %>
+      <% if live[:oldest_order] %>
+        <span class="dzf-tile-meta">oldest <%= rst_duration(now - live[:oldest_order]) %></span>
+      <% end %>
+    <% end %>
+
+    <%# --- kitchen --- %>
+    <%= link_to restaurant_kitchen_path, class: "dzf-tile #{'dzf-tile--warn' if live[:slow_tickets].positive?}" do %>
+      <span class="dzf-tile-label">Kitchen</span>
+      <span class="dzf-tile-value"><%= rst_qty(in_kitchen) %><i> <%= in_kitchen == 1 ? 'dish' : 'dishes' %></i></span>
+      <span class="dzf-kitchen">
+        <span><b><%= rst_qty(k[:sent]) %></b> waiting</span>
+        <span><b><%= rst_qty(k[:preparing]) %></b> cooking</span>
+        <span><b><%= rst_qty(k[:ready]) %></b> ready</span>
+      </span>
+      <% if live[:slow_tickets].positive? %>
+        <span class="dzf-tile-meta dzf-warn">
+          <%= pluralize(live[:slow_tickets], 'ticket') %> over <%= DashboardFastFood::KITCHEN_SLOW_MINUTES %> min · oldest <%= rst_duration(now - live[:waiting_since]) %>
+        </span>
+      <% elsif live[:waiting_since] %>
+        <span class="dzf-tile-meta">oldest ticket <%= rst_duration(now - live[:waiting_since]) %></span>
+      <% end %>
+      <% if live[:not_sent].positive? %>
+        <span class="dzf-tile-meta"><%= rst_qty(live[:not_sent]) %> not sent to the kitchen yet</span>
+      <% end %>
+    <% end %>
+
+    <%# --- staff --- %>
+    <%= link_to restaurant_attendance_path, class: "dzf-tile" do %>
+      <span class="dzf-tile-label">Staff on shift</span>
+      <span class="dzf-tile-value"><%= live[:on_shift] %></span>
+      <span class="dzf-tile-meta"><%= live[:on_shift].positive? ? 'checked in, not out' : 'nobody checked in' %></span>
+    <% end %>
+  </div>
+</section>

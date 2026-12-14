@@ -1,0 +1,89 @@
+<%#
+  One voucher entry line, rendered both for the rows already on the form and as
+  the template cocoon's Add entry button clones.
+
+  The old version had two branches, new and edit, that laid the same four
+  fields out at different widths (col-md-2/4/5/1 against col-md-6 x 4), so a row
+  changed shape the moment it was saved. One layout now, with just the amount
+  field varying.
+
+  Its edit branch also decided which side to show with
+  `f.object.amount.present? && f.object.debit.to_f > 0` — the presence check
+  read `amount`, a column this form never writes, so a saved debit entry fell
+  through to the else and was drawn as a debit only by luck of the ordering.
+  It now tests the field it is about to render.
+
+  data-crm-amount is what the running total in the form's side panel adds up
+  (initLineTotals in crm_scaffold.js), replacing the
+  onchange="expenseVoucherUpdate()" handlers and the jQuery behind them.
+
+  Laid out as one ledger line (.crm-ledger-row): number, expense type,
+  narration, amount, remove -- the order a voucher is read in, with the money
+  last so every amount sits in one right-aligned column over the total. The
+  column captions live once in the form's .crm-ledger-head; each field keeps
+  its own <label>, which is visually hidden on wide screens and shown again on
+  a phone, where the line stacks into a card and there is no caption strip.
+
+  locals:
+    f:         the fields_for builder for this entry
+    is_credit / is_debit: the mode the parent voucher was opened in
+%>
+<% entry       = f.object %>
+<% has_credit  = entry.credit.to_f.positive? %>
+<% has_debit   = entry.debit.to_f.positive? %>
+<% credit_side = has_credit || (!has_debit && local_assigns[:is_credit]) %>
+
+<div class="nested-fields crm-ledger-row">
+  <%= f.hidden_field :expense_voucher_id %>
+  <%= f.hidden_field :id %>
+
+  <div class="crm-ledger-grid">
+    <%# Filled by a CSS counter, so a removed line renumbers the rest. %>
+    <span class="crm-ledger-num" aria-hidden="true"></span>
+
+    <%= f.select :expense_type_id,
+          options_from_collection_for_select(@expense_types, 'id', 'title', entry.expense_type_id),
+          { prompt: "Select expense type", label: "Expense type" },
+          { required: true, class: "expense-entry-type", data: { crm_single: true, crm_history_key: true } } %>
+
+    <%# One cell (the grid places it by its textarea): the Comment and the
+        comments last added for this line's expense type under it. %>
+    <div>
+      <%= f.text_area :comment, label: "Comment", rows: 1,
+            placeholder: "Narration for this line (optional)",
+            class: "expense-entry-comment", data: { crm_history_target: true } %>
+      <%= crm_comment_history_list %>
+    </div>
+
+    <%# number_field, not text_field: these were free text, so the browser
+        accepted anything and the model (which had no validations at all)
+        cast "abc" to 0.0 and saved it. min/step now mirror
+        ExpenseEntryVoucher's rules, so the same input is rejected on both
+        sides rather than only after a round trip.
+
+        min is a small positive rather than 0 because a 0.00 line is not a
+        commitment — it is the empty row that shows up on the expense summary
+        as money. inputmode=decimal keeps a numeric keypad on mobile. %>
+    <% amount_opts = { required: true, placeholder: "0.00",
+                       class: "crm-amount", min: 0.01,
+                       max: ExpenseEntryVoucher::MAX_AMOUNT, step: 0.01,
+                       inputmode: "decimal",
+                       data: { crm_amount: true } } %>
+    <% if credit_side %>
+      <%= f.number_field :credit, label: "Credit", **amount_opts %>
+    <% else %>
+      <%= f.number_field :debit, label: "Debit", **amount_opts %>
+    <% end %>
+
+    <div class="crm-ledger-del">
+      <% if entry.id.nil? || check_can_delete(@module_permission) %>
+        <%= link_to_remove_association f,
+              class: "crm-ledger-remove",
+              title: "Remove this entry",
+              aria: { label: "Remove this entry" } do %>
+          <i class="fas fa-trash" aria-hidden="true"></i><span class="crm-ledger-remove-text">Remove</span>
+        <% end %>
+      <% end %>
+    </div>
+  </div>
+</div>

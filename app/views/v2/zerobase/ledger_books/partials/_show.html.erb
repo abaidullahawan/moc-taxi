@@ -1,0 +1,136 @@
+<%#
+  Detail body for a ledger entry.
+
+  Was a stack of Bootstrap <h6>/<p class="text-muted"> pairs, which only looked
+  like anything because the page was served by the Bootstrap shell. Now that the
+  record screens run on the same shell as the index there is no Bootstrap to
+  style them, so this uses .crm-kv, with the money figures in tiles above it.
+
+  The three @t_debit / @t_credit / @t_balance ivars the old copy set are gone —
+  they were initialised to 0, incremented once by this record's own values, and
+  never read by anything.
+
+  Rows the old copy did not show and this one does: the customer/supplier the
+  entry is posted against (the whole point of the module), the code, and the
+  document it came from. The old "Date" row printed created_at, or created_at
+  and updated_at side by side when they fell on different days; they are two
+  labelled rows here.
+
+  locals:
+    model_object: the ledger entry
+    party_label:  "Customer / Supplier" or "Staff"
+    party:        the record it is posted against, or nil
+    party_path:   where to link that record, or nil
+    voucher:      the source document's label, or nil
+%>
+<% debit   = model_object.debit.to_f %>
+<% credit  = model_object.credit.to_f %>
+<% balance = model_object.balance.to_f %>
+<% party       = local_assigns[:party] %>
+<% party_label = local_assigns[:party_label] || "Customer / Supplier" %>
+<% party_path  = local_assigns[:party_path] %>
+
+<div class="crm-stats crm-stats--tiles">
+  <% [
+       { label: "Credit / Jama", icon: "fa-arrow-up",   tone: "teal", value: credit },
+       { label: "Debit / Benam", icon: "fa-arrow-down", tone: "rose", value: debit },
+       { label: "Balance",       icon: "fa-scale-balanced",
+         tone: (balance.negative? ? "rose" : "accent"), value: balance,
+         hint: (balance.negative? ? "Benam / Receivable" : balance.positive? ? "Jama / Payable" : "Nil") }
+     ].each do |tile| %>
+    <div class="crm-stat crm-stat--<%= tile[:tone] %> crm-stat--static">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas <%= tile[:icon] %>"></i></span>
+      <span class="crm-stat-body">
+        <span class="crm-stat-label"><%= tile[:label] %></span>
+        <% if tile[:hint].present? %>
+          <span class="crm-stat-hint"><%= tile[:hint] %></span>
+        <% end %>
+      </span>
+      <span class="crm-stat-count"><%= number_with_delimiter(tile[:value].round(2)) %></span>
+    </div>
+  <% end %>
+</div>
+
+<div class="crm-kv" id="show_model">
+  <div class="crm-kv-row">
+    <span class="crm-kv-key">ID</span>
+    <span class="crm-kv-val"><%= model_object.id %></span>
+  </div>
+
+  <div class="crm-kv-row">
+    <span class="crm-kv-key">Code</span>
+    <span class="crm-kv-val">
+      <% if model_object.code.present? %>
+        <span class="crm-code"><%= model_object.code %></span>
+      <% else %>
+        <span class="crm-muted">—</span>
+      <% end %>
+    </span>
+  </div>
+
+  <div class="crm-kv-row">
+    <span class="crm-kv-key"><%= party_label %></span>
+    <span class="crm-kv-val urdu-font">
+      <% if party.present? && party_path.present? %>
+        <%= link_to (party.try(:coded_full_name) || party.try(:full_name) || party.try(:name)),
+              party_path, class: "crm-link" %>
+      <% elsif party.present? %>
+        <%= party.try(:coded_full_name) || party.try(:full_name) || party.try(:name) %>
+      <% else %>
+        <span class="crm-muted">—</span>
+      <% end %>
+    </span>
+  </div>
+
+  <div class="crm-kv-row">
+    <span class="crm-kv-key">Account</span>
+    <span class="crm-kv-val urdu-font">
+      <% if model_object.account.present? %>
+        <%= link_to model_object.account.title,
+              v2_route("v2_#{@pos_setting_sys_type_downcase}_account_path", model_object.account),
+              class: "crm-link" %>
+      <% else %>
+        <span class="crm-muted">—</span>
+      <% end %>
+    </span>
+  </div>
+
+  <div class="crm-kv-row">
+    <span class="crm-kv-key">Voucher</span>
+    <span class="crm-kv-val">
+      <% if local_assigns[:voucher].present? %>
+        <span class="crm-pill crm-pill--info"><%= voucher %></span>
+      <% else %>
+        <span class="crm-muted">—</span>
+      <% end %>
+    </span>
+  </div>
+
+  <div class="crm-kv-row">
+    <span class="crm-kv-key">Posted</span>
+    <span class="crm-kv-val"><%= model_object.created_at.strftime("%d %b %Y at %I:%M %p") %></span>
+  </div>
+
+  <div class="crm-kv-row">
+    <span class="crm-kv-key">Updated</span>
+    <span class="crm-kv-val"><%= model_object.updated_at.strftime("%d %b %Y at %I:%M %p") %></span>
+  </div>
+
+  <div class="crm-kv-row">
+    <span class="crm-kv-key">Comment</span>
+    <span class="crm-kv-val urdu-font">
+      <%= model_object.comment.presence || content_tag(:span, "—", class: "crm-muted") %>
+    </span>
+  </div>
+</div>
+
+<% if model_object.images.attached? %>
+  <div class="crm-form-section">
+    <h3 class="crm-form-section-title">Images</h3>
+    <div class="crm-upload-row">
+      <% model_object.images.each do |img| %>
+        <%= image_tag img.variant(resize_to_limit: [150, 150]), class: "crm-file-preview", alt: "" %>
+      <% end %>
+    </div>
+  </div>
+<% end %>

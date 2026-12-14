@@ -1,0 +1,236 @@
+<%#
+  Pay Advance / Pay Loan form, on the Tailwind shell.
+
+  Replaces the Bootstrap _advance_form (bootstrap_form_for, col-lg-12 stacks,
+  Chosen selects, inline onchange="set_staff_advance_info(...)") for the two
+  screens that render it standalone — salaries#advance and salaries#loan.
+
+  The old _advance_form is KEPT and still used by salaries#edit_advance,
+  #show_advance, #edit_loan and #show_loan, which are on the Bootstrap shell
+  and were not part of this conversion. Deleting it would have broken those
+  four screens.
+
+  set_staff_advance_info lived in common.js and is jQuery ($.ajax, $().text).
+  Neither jQuery nor common.js is loaded on this shell, so the selected staff's
+  figures are fetched with fetch() at the bottom of this file, hitting the same
+  /staffs/:id/salary_info endpoint and filling the same fields.
+
+  locals:
+    salary:      the Salary being built
+    title:       "Pay Advance" / "Pay Loan"
+    icon:        font-awesome class
+    kind_label:  the word for the amount field ("advance" / "loan")
+%>
+<% posting_to = params[:salary_sheet].present? %>
+
+<div class="crm-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: icon,
+        title: title,
+        crumb: title,
+        actions: capture {
+          concat(link_to(dasti_staffs_path, class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-money-bill-wave", aria: { hidden: true })
+            concat "Dasti staff"
+          end)
+          concat(link_to(salaries_path, class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-list", aria: { hidden: true })
+            concat "All salaries"
+          end)
+        } %>
+
+  <%= form_with model: salary, local: true, class: "crm-form", id: "salary-form" do |f| %>
+    <% if salary.errors.any? %>
+      <div class="crm-tb-proof crm-tb-proof--off" role="alert">
+        <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+        <span>
+          <strong><%= pluralize(salary.errors.count, "error") %></strong>
+          prevented this from being saved:
+          <%= safe_join(salary.errors.full_messages, ", ") %>.
+        </span>
+      </div>
+    <% end %>
+
+    <div class="crm-form-grid">
+      <div class="crm-card">
+        <div class="crm-card-head"><h2 class="crm-card-title">Payment</h2></div>
+        <div class="crm-card-body">
+          <div class="crm-field">
+            <label class="crm-label" for="salary_staff_id">Staff</label>
+            <%# data-staff-select is what the script at the bottom binds to;
+                the old markup used an inline onchange handler calling into
+                common.js. data-crm-searchable keeps the search box on a
+                short staff list too. %>
+            <%= f.select :staff_id,
+                  options_from_collection_for_select(@staffs_list, "id",
+                    ->(st) { arrow_label(st.name, st.father, st.code) },
+                    f.object.staff_id),
+                  { prompt: "Select the staff member" },
+                  { class: "crm-input crm-input--select", required: true,
+                    data: { crm_single: true, crm_searchable: true, staff_select: true } } %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label" for="salary_advance">New <%= kind_label %> amount</label>
+            <%= f.number_field :advance, step: "any", min: 0, required: true,
+                  class: "crm-input", data: { amount_field: true } %>
+            <span class="crm-field-note">
+              In words: <strong data-words>0.0</strong>
+            </span>
+          </div>
+
+          <% unless posting_to %>
+            <div class="crm-field">
+              <label class="crm-label" for="salary_account_id">Paid from</label>
+              <%= f.select :account_id,
+                    options_from_collection_for_select(@accounts, 'id', 'title',
+                      f.object.account_id.presence || @account),
+                    { prompt: "Select the account" },
+                    { class: "crm-input crm-input--select", required: true,
+                      data: { crm_single: true } } %>
+            </div>
+          <% end %>
+
+          <div class="crm-field">
+            <label class="crm-label" for="salary_created_at">Date</label>
+            <%= f.datetime_field :created_at,
+                  value: (f.object.created_at || Time.current).strftime("%Y-%m-%dT%H:%M"),
+                  class: "crm-input" %>
+          </div>
+
+          <%= crm_comment_history(Salary, class: "crm-field") do %>
+            <label class="crm-label" for="salary_comment">Comment</label>
+            <%= f.text_area :comment, rows: 3, class: "crm-input", data: { crm_history_target: true } %>
+          <% end %>
+        </div>
+      </div>
+
+      <%# The figures for whoever is selected. The old page put these in a
+          floating <h2> in the card header, where they were easy to miss and
+          read as part of the page title. %>
+      <div class="crm-card">
+        <div class="crm-card-head"><h2 class="crm-card-title">This staff member</h2></div>
+        <div class="crm-card-body">
+          <div class="crm-kv">
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Already advanced</span>
+              <span class="crm-kv-val" data-field="advance_amount">—</span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Short-pay</span>
+              <span class="crm-kv-val" id="wage_debit" data-field="wage_debit">—</span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Outstanding balance</span>
+              <span class="crm-kv-val" id="balance" data-field="balance">—</span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Monthly salary</span>
+              <span class="crm-kv-val" data-field="monthly_salary">—</span>
+            </div>
+          </div>
+          <p class="crm-note-line" data-empty-note>
+            Select a staff member to see their current figures.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <%# The hidden fields the controller writes through. balance/total_balance
+        are filled by the script from salary_info, exactly as the jQuery did. %>
+    <%= f.hidden_field :balance, id: "salary_balance" %>
+    <%= f.hidden_field :total_balance, id: "salary_total_balance" %>
+    <%= f.hidden_field :payment_type %>
+    <% if posting_to %>
+      <%= f.hidden_field :account_id, value: Account.find_by(title: 'SalaryLoan')&.id %>
+    <% end %>
+
+    <div class="crm-form-foot">
+      <%= link_to "Cancel", salaries_path, class: "crm-btn crm-btn--ghost" %>
+      <%# Save comes first in the markup because Enter in a field submits
+          through the form's FIRST submit button -- when that was the print
+          button, typing the amount and pressing Enter printed. order: 1
+          still shows it last.
+          SalariesController#create keys off params[:commit] == "Save with
+          Print" exactly; this button said "Save with print", so it never
+          printed. It also opened a new tab (formtarget), leaving this one
+          still filled in to be saved a second time. %>
+      <%= f.submit (salary.persisted? ? "Update" : "Save"), class: "crm-btn crm-btn--primary", style: "order: 1" %>
+      <%= f.submit "Save with Print", class: "crm-btn crm-btn--ghost" %>
+    </div>
+  <% end %>
+</div>
+
+<script>
+  // Plain DOM port of common.js's set_staff_advance_info, which is jQuery and
+  // is not loaded on this shell. Same endpoint, same fields.
+  (function () {
+    var form = document.getElementById('salary-form');
+    if (!form) return;
+
+    var select = form.querySelector('[data-staff-select]');
+    var amount = form.querySelector('[data-amount-field]');
+    var words  = form.querySelector('[data-words]');
+    var note   = form.querySelector('[data-empty-note]');
+
+    function put(name, value) {
+      var el = form.querySelector('[data-field="' + name + '"]');
+      if (!el) return;
+      var n = parseFloat(value);
+      el.textContent = isNaN(n) ? '0.00' : n.toLocaleString(undefined, {
+        minimumFractionDigits: 2, maximumFractionDigits: 2
+      });
+    }
+
+    function loadStaff(id) {
+      if (!id) return;
+      fetch('/staffs/' + encodeURIComponent(id) + '/salary_info', {
+        credentials: 'same-origin',
+        headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+      })
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then(function (d) {
+          put('advance_amount', d.advance_amount);
+          put('wage_debit', d.wage_debit);
+          put('balance', d.balance);
+          put('monthly_salary', d.monthly_salary);
+          // The two hidden fields the controller persists.
+          var bal = document.getElementById('salary_balance');
+          var tot = document.getElementById('salary_total_balance');
+          if (bal) bal.value = d.wage_debit || 0;
+          if (tot) tot.value = d.balance || 0;
+          if (note) note.hidden = true;
+        })
+        .catch(function () {
+          // A failed lookup must not leave stale figures from the previously
+          // selected staff member on screen next to a new name.
+          ['advance_amount', 'wage_debit', 'balance', 'monthly_salary']
+            .forEach(function (k) { put(k, NaN); });
+          if (note) {
+            note.hidden = false;
+            note.textContent = "Could not load this staff member's figures. Save is still possible; the balance will be recalculated server-side.";
+          }
+        });
+    }
+
+    if (select) {
+      select.addEventListener('change', function () { loadStaff(this.value); });
+      if (select.value) loadStaff(select.value);
+    }
+
+    // The old form called price_in_words() inline on keyup and change.
+    if (amount && words) {
+      var show = function () {
+        var n = parseFloat(amount.value);
+        if (isNaN(n)) { words.textContent = '0.0'; return; }
+        words.textContent = (typeof window.priceInWords === 'function')
+          ? window.priceInWords(n)
+          : n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      };
+      amount.addEventListener('input', show);
+      show();
+    }
+  })();
+</script>

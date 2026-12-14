@@ -1,0 +1,140 @@
+<%#
+  One payment as a printed voucher, in the sales invoice's design
+  (v2/zerobase/purchases/partials/_invoice_styles, the .inv classes): the
+  account card (label | account | date and time); the payment as one line;
+  its note beside the amounts, the account's summary under them; signature
+  lines. Drawn by bulk_vouchers, the list's Export PDF of ticked rows.
+
+  A credit is money into the account (Jama), a debit money out (Benam), as
+  the voucher forms book them (VoucherHeader#cash_side). The balance
+  is the account's running balance just after this payment (Payment#amount,
+  the list's Balance column); the previous one is that less this payment.
+
+  locals:
+    doc: the Payment
+%>
+<%
+  debit    = doc.debit.to_f
+  credit   = doc.credit.to_f
+  movement = credit - debit
+  incoming = movement.positive?
+  balance  = doc.amount.to_f
+  previous = balance - movement
+  transfer = doc.part_of_transfer?
+  other_account = doc.transfer_counterpart&.account&.title if transfer
+  title    = if transfer then 'Transfer Voucher'
+             elsif incoming then 'Receipt Voucher'
+             else 'Payment Voucher'
+             end
+  # Who the money came from or went to: the other account of a transfer, else
+  # the party on the document it was raised against (Payment#counterparty).
+  other_side = other_account.presence || doc.counterparty
+  other_label = if transfer then (incoming ? 'Transfer from' : 'Transfer to')
+                else (incoming ? 'Received from' : 'Paid to')
+                end
+  source   = "#{doc.paymentable_type.titleize} #{doc.paymentable.try(:code_or_number) || "##{doc.paymentable_id}"}" if doc.paymentable_type.present? && doc.paymentable_id.present?
+  note     = doc.note
+  posted   = doc.created_at
+  dated    = doc.transaction_at || posted
+  money    = ->(v) { number_with_precision(v.to_f, precision: 2, delimiter: ',') }
+  signed   = ->(v) { "#{'−' if v.negative?}#{money.(v.abs)}" }
+  standing = ->(v) { v.negative? ? 'Payable' : v.positive? ? 'Receivable' : 'Nil' }
+
+  # As _invoice_document: a page printed with no margin of its own still gets
+  # some white around the document.
+  edge = [@pos_setting&.pdf_margin_left.to_f, @pos_setting&.pdf_margin_right.to_f].max < 4
+
+  # When this copy was printed, under the date and time, as on the invoices.
+  printed_at = Time.zone.now
+  reprint    = posted.present? && printed_at - posted > 10.minutes
+%>
+<div class="inv<%= ' inv-padded' if edge %>">
+  <div class="inv-title">
+    <div class="inv-title-name"><%= title %></div>
+  </div>
+
+  <table class="inv-cards">
+    <tr>
+      <td class="inv-card inv-card-party">
+        <table class="inv-party-row">
+          <tr>
+            <td class="inv-party-label">
+              <div class="inv-label">Account</div>
+            </td>
+            <td class="inv-party-main">
+              <div class="inv-party"><%= doc.account&.title.presence || '—' %></div>
+              <% if doc.code.present? %><div class="inv-sub">Code <%= doc.code %></div><% end %>
+            </td>
+            <td class="inv-party-when">
+              <table class="inv-kv">
+                <tr><td class="k">Date</td><td class="v"><%= dated&.strftime('%d %b %Y') %></td></tr>
+                <tr><td class="k">Time</td><td class="v"><%= dated&.strftime('%I:%M %p') %></td></tr>
+                <tr><td class="k">Voucher #</td><td class="v"><%= doc.id %></td></tr>
+                <%# The transaction date is the one the form was given; when it
+                    is not the day the payment was entered, both are shown. %>
+                <% if doc.transaction_at.present? && posted && doc.transaction_at.to_date != posted.to_date %>
+                  <tr><td class="k">Posted</td><td class="v"><%= posted.strftime('%d %b %Y') %></td></tr>
+                <% end %>
+                <tr><td class="k"><%= reprint ? 'Reprinted' : 'Printed' %></td><td class="v"><%= printed_at.strftime('%d %b %Y, %I:%M %p') %></td></tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+
+  <table class="inv-items">
+    <tr>
+      <th class="idx">#</th>
+      <th>Details</th>
+      <th class="num" style="width: 19%;">Debit / Benam</th>
+      <th class="num" style="width: 19%;">Credit / Jama</th>
+    </tr>
+    <tr>
+      <td class="idx">1</td>
+      <td>
+        <span class="inv-item"><%= other_side.present? ? "#{other_label} #{other_side}" : (incoming ? 'Received' : 'Paid') %></span>
+        <% if source %><div class="inv-serial">Source: <%= source %></div><% end %>
+      </td>
+      <td class="num"><%= debit.nonzero? ? money.(debit) : '—' %></td>
+      <td class="num"><%= credit.nonzero? ? money.(credit) : '—' %></td>
+    </tr>
+  </table>
+
+  <table class="inv-foot">
+    <tr>
+      <td class="inv-side" style="width: 54%;">
+        <% if note.present? %>
+          <div class="inv-block">
+            <div class="inv-label">Comment</div>
+            <div class="inv-text"><%= note %></div>
+          </div>
+        <% end %>
+      </td>
+      <td style="width: 46%;">
+        <table class="inv-totals">
+          <tr><td class="k">Credit / Jama</td><td class="v"><%= money.(credit) %></td></tr>
+          <tr><td class="k">Debit / Benam</td><td class="v"><%= money.(debit) %></td></tr>
+        </table>
+        <div class="inv-due"><span class="v"><%= money.(movement.abs) %></span><span class="k"><%= incoming ? 'Received' : 'Paid' %></span></div>
+        <div class="inv-card inv-card-summary">
+          <div class="inv-label">Account summary</div>
+          <table class="inv-kv inv-summary">
+            <tr><td class="k">Previous balance</td><td class="v"><%= signed.(previous) %> <%= standing.(previous) %></td></tr>
+            <tr><td class="k">This payment</td><td class="v"><%= movement.negative? ? '−' : '+' %><%= money.(movement.abs) %></td></tr>
+            <tr class="end"><td class="k">Balance after</td><td class="v"><%= signed.(balance) %> <%= standing.(balance) %></td></tr>
+          </table>
+        </div>
+      </td>
+    </tr>
+  </table>
+
+  <table class="inv-sign">
+    <tr>
+      <td><div class="line"><%= incoming ? 'Paid by' : 'Received by' %></div></td>
+      <td class="inv-sign-gap"></td>
+      <td><div class="line">Authorised signature</div></td>
+    </tr>
+  </table>
+</div>

@@ -1,0 +1,68 @@
+<div class="card h-100">
+  <h6 class="mb-0 pt-3 pl-3">Customers</h6>
+  <div id="customerChart"></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  function initCustomerChart(payload) {
+    var el = document.querySelector("#customerChart");
+    if (!el) return;
+
+    if (el._v2CustomerTimer) {
+      clearTimeout(el._v2CustomerTimer);
+      el._v2CustomerTimer = null;
+    }
+    if (el._v2CustomerApex) {
+      try { el._v2CustomerApex.destroy(); } catch (e) {}
+      el._v2CustomerApex = null;
+    }
+    el.innerHTML = "";
+
+    var oldVal = 150;
+    var newVal = 60;
+    var isV2 = typeof SalesPageV2 !== "undefined" && SalesPageV2.isV2 && SalesPageV2.isV2();
+    if (isV2) {
+      if (payload && payload.customers) {
+        oldVal = Number(payload.customers.old_customers) || 0;
+        newVal = Number(payload.customers.new_customers) || 0;
+      } else {
+        oldVal = 0;
+        newVal = 0;
+      }
+    }
+
+    // Apex donut with all-zero series often renders blank; match empty / no-account sales case.
+    if (oldVal + newVal === 0) {
+      el.innerHTML = '<p class="text-muted small p-3 mb-0 text-center">No returning vs new customers today (needs sales linked to accounts).</p>';
+      return;
+    }
+
+    el._v2CustomerTimer = setTimeout(function () {
+      if (!document.body.contains(el)) return;
+      var options = {
+        chart: { type: "donut", height: 170 },
+        series: [oldVal, newVal],
+        labels: ["Old Customers", "New Customers"],
+        colors: ["#2c7da0", "#90e0ef"],
+        legend: { show: false },
+        dataLabels: { enabled: true },
+        plotOptions: {
+          pie: {
+            donut: { size: "10%" }
+          }
+        }
+      };
+      var chart = new ApexCharts(el, options);
+      el._v2CustomerApex = chart;
+      chart.render();
+    }, 100);
+  }
+  (function () {
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.onReady) {
+      SalesPageV2.onReady(function (payload) { initCustomerChart(payload); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initCustomerChart(null); });
+      document.addEventListener("turbolinks:load", function () { initCustomerChart(null); });
+    }
+  })();
+</script>

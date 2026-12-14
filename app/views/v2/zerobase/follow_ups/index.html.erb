@@ -1,0 +1,99 @@
+<%#
+  Follow-ups index, rebuilt Bootstrap-free for the Tailwind shell.
+
+  The first five tabs (All / Past / Today / Future / Completed) are server-side
+  filters and stay real links; the rest switch panes client-side via
+  crm_scaffold.js. The old page hid the whole list behind `.hidden` until jQuery
+  removed the class, and drove its date fields with the jQuery datetimepicker —
+  both gone (see partials/_filter_fields for the native date inputs).
+%>
+<% listing_tabs = %w[search overdue today future complete] %>
+<% current_tab  = (params[:tab].presence || 'search') %>
+<% listing_on   = listing_tabs.include?(current_tab) %>
+<% page_title   = t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.title", default: "Follow Ups") %>
+
+<div class="crm-page crm-index-page">
+  <%# Target for the flash messages crm_scaffold.js raises (bulk actions). %>
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-bell",
+        title: page_title,
+        crumb: t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.breadcrumb", default: page_title) %>
+
+  <%= render partial: "/v2/zerobase/follow_ups/partials/records_summary" %>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= listing_on ? 'listing' : current_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: (listing_on ? 'listing' : current_tab),
+          active_scope: current_tab,
+          tabs: [
+            # These five all render the `listing` pane — the server just
+            # re-queries — so they highlight on params[:tab], not the pane key.
+            { key: 'listing',  label: 'All records', count: @model_listing_all_total,
+              url: follow_up_filtered_tab_url(:search),   active_when: 'search' },
+            { key: 'listing',  label: 'Past',        count: @follow_up_tab_counts[:overdue],
+              url: follow_up_filtered_tab_url(:overdue),  active_when: 'overdue' },
+            { key: 'listing',  label: 'Today',       count: @follow_up_tab_counts[:today],
+              url: follow_up_filtered_tab_url(:today),    active_when: 'today' },
+            { key: 'listing',  label: 'Future',      count: @follow_up_tab_counts[:future],
+              url: follow_up_filtered_tab_url(:future),   active_when: 'future' },
+            { key: 'listing',  label: 'Completed',   count: @follow_up_tab_counts[:complete],
+              url: follow_up_filtered_tab_url(:complete), active_when: 'complete' },
+            { key: 'archived', label: 'Archived',    count: @deleted_total },
+            { key: 'reports',  label: 'Reports' },
+            { key: 'analytics',label: 'Analytics' },
+            ( check_can_import_export(@module_permission) ? { key: 'import', label: 'Import / Export' } : nil ),
+            { key: 'logs',     label: 'Logs' },
+            { key: 'templates',label: 'Templates' },
+            { key: 'links',    label: 'Related links' }
+          ].compact %>
+
+    <section data-crm-pane="listing" role="tabpanel"<%= ' hidden'.html_safe unless listing_on %>>
+      <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/index_search" %>
+    </section>
+
+    <section data-crm-pane="archived" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/index_archived" %>
+    </section>
+
+    <section data-crm-pane="reports" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/index_reports" %>
+    </section>
+
+    <section data-crm-pane="analytics" role="tabpanel" hidden>
+      <%= link_to 'Load analytics',
+            send("v2_#{@pos_setting_sys_type_downcase}_analytics_path", model: @model_name),
+            remote: true, id: "analytics-content", class: 'crm-lazy-link',
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-analytics"></div>
+      <div class="loader mx-auto hidden"></div>
+    </section>
+
+    <% if check_can_import_export(@module_permission) %>
+      <section data-crm-pane="import" role="tabpanel" hidden>
+        <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/index_import_export" %>
+      </section>
+    <% end %>
+
+    <section data-crm-pane="logs" role="tabpanel" hidden>
+      <%= link_to 'Load history',
+            send("v2_#{@pos_setting_sys_type_downcase}_logs_path",
+                 q: { item_type_in: ["", @model_name], item_id_eq: params.dig(:q, :item_id_eq) }.compact),
+            remote: true, class: 'crm-lazy-link', id: "follow-ups-logs",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-logs"></div>
+      <div class="loader mx-auto hidden"></div>
+    </section>
+
+    <section data-crm-pane="templates" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/index_templates" %>
+    </section>
+
+    <section data-crm-pane="links" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/related_links" %>
+    </section>
+  </div>
+
+  <%= render partial: "/v2/zerobase/shared/download_files" %>
+</div>

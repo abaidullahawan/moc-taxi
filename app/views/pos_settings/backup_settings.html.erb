@@ -1,0 +1,298 @@
+<%#
+  DEVELOPER TOOLS — Backup Settings (pos_settings#backup_settings)
+
+  Where the database backups go (AWS S3, entered here by hand), when they run,
+  which companies they cover and how long S3 keeps them, plus each company's
+  latest backup and the history. Each company's own backups -- download,
+  restore, delete -- are on System Settings > Import/Export (bd_backups).
+
+  Same shell and layout classes as email_settings.html.erb (.settings-email-*),
+  so the two Developer Tools pages look and behave alike.
+%>
+<%
+  when_fmt = ->(time) { time&.in_time_zone(EmailSchedule::ZONE)&.strftime('%d %b %Y, %-I:%M %p') }
+  run_time = Time.zone.parse(@backup[:time]).strftime('%-I:%M %p')
+  chosen = @companies.count { |company| company[:chosen] }
+  statuses = { 'uploaded' => 'crm-pill--ok', 'local' => 'crm-pill--warn', 'failed' => 'crm-pill--danger',
+               'deleted' => 'crm-pill--muted', 'restored' => 'crm-pill--muted' }
+  example_key = "#{[@backup[:prefix].presence, 'aazestate'].compact.join('/')}/#{Time.zone.today.strftime(BackupStore::DATE_FORMAT)}/" \
+                "aazestate_#{Time.zone.today.strftime(BackupStore::DATE_FORMAT)}_#{@backup[:time].tr(':', '-')}-00_dump.sql.gz"
+%>
+<div class="crm-page settings-email settings-backup">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <header class="crm-head">
+    <div class="crm-head-main">
+      <span class="crm-head-icon" aria-hidden="true"><i class="fas fa-cloud-arrow-up"></i></span>
+      <div class="crm-head-text">
+        <h1 class="crm-head-title">Backup Settings</h1>
+        <nav class="crm-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="<%= root_path %>">Dashboard</a></li>
+            <li>Developer Tools</li>
+            <li aria-current="page">Backup Settings</li>
+          </ol>
+        </nav>
+      </div>
+    </div>
+    <div class="crm-head-actions">
+      <%= button_to run_backup_pos_settings_path, method: :post, class: 'crm-btn crm-btn--primary', form_class: 'crm-menu-form',
+                    data: { turbo: false }, disabled: chosen.zero? do %>
+        <i class="fas fa-play" aria-hidden="true"></i> Back up all chosen now
+      <% end %>
+    </div>
+  </header>
+
+  <section class="crm-stats crm-stats--tiles" aria-label="Status">
+    <div class="crm-stat crm-stat--static <%= @aws_ready ? 'crm-stat--teal' : 'crm-stat--amber' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-cloud"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Stored in</span>
+        <span class="crm-stat-hint"><%= @aws_ready ? "s3://#{@backup[:bucket]} (#{@backup[:region]})" : 'AWS not set up: this server only' %></span>
+      </div>
+      <span class="crm-stat-count"><%= @aws_ready ? 'AWS S3' : 'Server' %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static <%= @backup[:enabled] ? 'crm-stat--teal' : 'crm-stat--amber' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-clock"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Nightly backup</span>
+        <span class="crm-stat-hint"><%= @backup[:enabled] ? "Next: #{when_fmt.call(@next_run)}" : 'Switched off' %></span>
+      </div>
+      <span class="crm-stat-count"><%= @backup[:enabled] ? run_time : 'Off' %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static <%= chosen.positive? ? 'crm-stat--teal' : 'crm-stat--amber' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-building"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Companies</span>
+        <span class="crm-stat-hint">Backed up each night</span>
+      </div>
+      <span class="crm-stat-count"><%= chosen %> / <%= @companies.size %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-box-archive"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Kept in S3</span>
+        <span class="crm-stat-hint"><%= @backup[:retention_days].zero? ? 'Never deleted automatically' : 'Then deleted; the newest is always kept' %></span>
+      </div>
+      <span class="crm-stat-count"><%= @backup[:retention_days].zero? ? 'Forever' : "#{@backup[:retention_days]} days" %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static <%= @sidekiq_processes.positive? ? 'crm-stat--teal' : 'crm-stat--rose' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-gears"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Sidekiq</span>
+        <span class="crm-stat-hint"><%= @sidekiq_processes.positive? ? 'Runs the backups' : 'Not running: no backup will run' %></span>
+      </div>
+      <span class="crm-stat-count"><%= @sidekiq_processes.positive? ? 'Running' : 'Down' %></span>
+    </div>
+  </section>
+
+  <div class="settings-email-grid">
+    <%# ---- AWS ----------------------------------------------------------- %>
+    <section class="crm-card">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">AWS S3</h2>
+        <% if @aws_ready %><span class="crm-pill crm-pill--ok">Set up</span><% else %><span class="crm-pill crm-pill--warn">Not set up</span><% end %>
+      </div>
+      <div class="crm-card-body">
+        <%= form_with url: update_backup_settings_pos_settings_path, method: :patch, local: true, class: 'settings-email-form' do %>
+          <input type="hidden" name="section" value="aws">
+          <div class="crm-field">
+            <label class="crm-label" for="backup-region">Region</label>
+            <input type="text" id="backup-region" name="region" class="crm-input" list="backup-regions"
+                   value="<%= @backup[:region] %>" placeholder="ap-south-1" autocomplete="off" spellcheck="false">
+            <datalist id="backup-regions">
+              <% BackupSettings::REGIONS.each do |region| %><option value="<%= region %>"><% end %>
+            </datalist>
+          </div>
+          <div class="crm-field">
+            <label class="crm-label" for="backup-bucket">Bucket</label>
+            <input type="text" id="backup-bucket" name="bucket" class="crm-input" value="<%= @backup[:bucket] %>"
+                   placeholder="munshionclick-backups" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="crm-field">
+            <label class="crm-label" for="backup-prefix">Folder in the bucket</label>
+            <input type="text" id="backup-prefix" name="prefix" class="crm-input" value="<%= @backup[:prefix] %>"
+                   placeholder="Leave empty for the bucket root" autocomplete="off" spellcheck="false">
+            <p class="crm-field-note">Files are stored company first, then by date, e.g. <code class="settings-backup-path"><%= example_key %></code></p>
+          </div>
+          <div class="crm-field">
+            <label class="crm-label" for="backup-key-id">Access key ID</label>
+            <input type="text" id="backup-key-id" name="access_key_id" class="crm-input" value="<%= @backup[:access_key_id] %>"
+                   placeholder="AKIA…" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="crm-field">
+            <label class="crm-label" for="backup-secret">Secret access key</label>
+            <input type="password" id="backup-secret" name="secret_access_key" class="crm-input" autocomplete="new-password"
+                   placeholder="<%= @backup[:secret_access_key].present? ? 'Saved. Leave empty to keep it' : 'Paste the secret key' %>">
+            <p class="crm-field-note">
+              Stored encrypted and never shown again. Use an IAM user that can only reach this bucket:
+              <code>s3:PutObject</code>, <code>s3:GetObject</code>, <code>s3:DeleteObject</code> and <code>s3:ListBucket</code>.
+            </p>
+          </div>
+          <div class="settings-email-actions">
+            <button type="submit" class="crm-btn crm-btn--primary">Save</button>
+          </div>
+        <% end %>
+
+        <div class="settings-email-inline">
+          <div class="settings-email-actions">
+            <%= button_to 'Test connection', test_backup_connection_pos_settings_path, method: :post,
+                          class: 'crm-btn crm-btn--ghost', form_class: 'crm-menu-form', disabled: !@aws_ready, data: { turbo: false } %>
+            <% if @backup[:access_key_id] || @backup[:secret_access_key] %>
+              <%= button_to 'Remove keys', clear_backup_aws_pos_settings_path, method: :post,
+                            class: 'crm-btn crm-btn--danger-ghost', form_class: 'crm-menu-form',
+                            data: { turbo: false, confirm: 'Remove the AWS keys? Backups will stay on this server only until new keys are saved. Files already in S3 are not touched.' } %>
+            <% end %>
+          </div>
+          <p class="crm-field-note">Writes, reads and deletes a tiny test file in the bucket, right now.</p>
+        </div>
+      </div>
+    </section>
+
+    <%# ---- Schedule ------------------------------------------------------ %>
+    <section class="crm-card">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">Schedule</h2>
+      </div>
+      <div class="crm-card-body">
+        <%= form_with url: update_backup_settings_pos_settings_path, method: :patch, local: true,
+                      id: 'backup-schedule-form', class: 'settings-email-form' do %>
+          <input type="hidden" name="section" value="schedule">
+          <%# Keeps "none chosen" distinct from "field not sent". %>
+          <input type="hidden" name="companies[]" value="">
+          <div class="crm-field">
+            <label class="crm-label" for="backup-time">Backup time (Pakistan time)</label>
+            <input type="time" id="backup-time" name="time" class="crm-input settings-email-time"
+                   value="<%= @backup[:time] %>" step="300" required>
+            <p class="crm-field-note">Pick a quiet hour: the dump reads every table of every chosen company.</p>
+          </div>
+          <div class="crm-field">
+            <label class="crm-label" for="backup-retention">Days to keep in S3</label>
+            <input type="number" id="backup-retention" name="retention_days" class="crm-input settings-email-time"
+                   value="<%= @backup[:retention_days] %>" min="0" max="3650" step="1" required>
+            <p class="crm-field-note">0 keeps every backup. Older ones are deleted after each night's upload; a company's newest backup is never deleted.</p>
+          </div>
+
+          <label class="crm-check-row">
+            <input type="hidden" name="enabled" value="0">
+            <input type="checkbox" name="enabled" value="1" <%= 'checked' if @backup[:enabled] %>>
+            Back up every night
+          </label>
+          <label class="crm-check-row">
+            <input type="hidden" name="keep_local" value="0">
+            <input type="checkbox" name="keep_local" value="1" <%= 'checked' if @backup[:keep_local] %>>
+            Also keep a copy on this server (uses its disk; S3 is the copy that matters)
+          </label>
+          <p class="crm-field-note">The companies to back up are ticked in the table below; this Save button saves them too.</p>
+
+          <div class="settings-email-actions">
+            <button type="submit" class="crm-btn crm-btn--primary">Save</button>
+            <span class="crm-muted">
+              <% if @cron_job %>
+                In Sidekiq: <code><%= @cron_job.cron %></code> (<%= @cron_job.status %>)
+              <% else %>
+                Not loaded in Sidekiq yet. Saving loads it.
+              <% end %>
+            </span>
+          </div>
+        <% end %>
+      </div>
+    </section>
+  </div>
+
+  <%# ---- Companies ----------------------------------------------------- %>
+  <section class="crm-card settings-email-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Companies</h2>
+      <span class="crm-muted">Each company's files are on its own System Settings &gt; Import/Export page</span>
+    </div>
+    <div class="crm-table-wrap">
+      <table class="crm-table">
+        <thead>
+          <tr>
+            <th scope="col">Nightly</th>
+            <th scope="col">Company</th>
+            <th scope="col">Last run</th>
+            <th scope="col">Last good backup</th>
+            <th scope="col"><span class="crm-sr">Back up now</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @companies.each do |company| %>
+            <tr>
+              <td>
+                <input type="checkbox" name="companies[]" value="<%= company[:key] %>" form="backup-schedule-form"
+                       aria-label="Back up <%= company[:key] %> every night" <%= 'checked' if company[:chosen] %>>
+              </td>
+              <td class="crm-cell-strong"><%= company[:key] %></td>
+              <td>
+                <% if (entry = company[:last]) %>
+                  <span class="crm-pill <%= statuses.fetch(entry.status, 'crm-pill--muted') %>"><%= entry.status %></span>
+                  <div class="crm-cell-muted"><%= when_fmt.call(entry.at) %></div>
+                <% else %>
+                  <span class="crm-muted">&mdash;</span>
+                <% end %>
+              </td>
+              <td class="settings-email-detail">
+                <% if (entry = company[:last_ok]) %>
+                  <%= when_fmt.call(entry.at) %>
+                  <div class="crm-cell-muted"><%= entry.detail %></div>
+                <% else %>
+                  <span class="crm-muted">None recorded yet</span>
+                <% end %>
+              </td>
+              <td>
+                <%= button_to 'Back up now', run_backup_pos_settings_path(company: company[:key]), method: :post,
+                              class: 'crm-btn crm-btn--ghost crm-btn--sm', form_class: 'crm-menu-form', data: { turbo: false } %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <%# ---- History ------------------------------------------------------- %>
+  <section class="crm-card settings-email-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">History</h2>
+      <span class="crm-muted">Last <%= BackupLog::LIMIT %> events</span>
+    </div>
+    <% if @log.empty? %>
+      <div class="crm-empty-state">
+        <span class="crm-empty-icon" aria-hidden="true"><i class="fas fa-box-archive"></i></span>
+        <h3 class="crm-empty-title">No backups recorded yet</h3>
+        <p class="crm-empty-sub">Each backup, upload, failure, restore and delete shows up here.</p>
+      </div>
+    <% else %>
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              <th scope="col">Company</th>
+              <th scope="col">Status</th>
+              <th scope="col">Details</th>
+              <th scope="col">By</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @log.each do |entry| %>
+              <tr>
+                <td class="crm-cell-muted settings-email-nowrap"><%= when_fmt.call(entry.at) %></td>
+                <td><%= entry.company %></td>
+                <td><span class="crm-pill <%= statuses.fetch(entry.status, 'crm-pill--muted') %>"><%= entry.status %></span></td>
+                <td class="settings-email-detail"><%= entry.detail %></td>
+                <td class="crm-cell-muted"><%= entry.by.presence || 'Schedule' %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </section>
+</div>

@@ -1,0 +1,179 @@
+<div id="custom-alert" class="alert alert-danger d-none">
+  <span class="custom-alert-text"></span>
+  <button type="button" class="close" data-bs-dismiss="alert" aria-label="Close">
+    <span aria-hidden="true">×</span>
+  </button>
+</div>
+<div class="row-lg-12 m-5">
+  <div class="float-left">
+    <h2 class="ml-2 logo-back"><i class="fas fa-users mr-2"></i>Team Members</h2>
+    <ol class="breadcrumb">
+      <li class="breadcrumb-item">
+        <a href="<%= root_path %>">Dashboard</a>
+      </li>
+      <li class="breadcrumb-item active">
+        <a href="<%= team_members_path %>">Team Members</a>
+      </li>
+    </ol>
+  </div>
+  <% if current_user.admin? || current_user.super_admin? || current_user.has_team_members? || current_user.staff? %>
+    <div class="float-right mt-3">
+      <button class="btn btn-success mt-3 ml-2" type="button" data-bs-toggle="modal" data-bs-target="#addTeamMembersModal">
+        <i class="fa fa-user-plus"></i> Add Team Members
+      </button>
+    </div>
+  <% end %>
+</div>
+
+<div class="row-lg-12 m-5">
+  <div class=" float-left col-lg-12 card shadow p-4">
+    <h4 class="mb-4">My Team Members</h4>
+    <% if @team_members.any? %>
+      <div class="row">
+        <% @team_members.each do |member| %>
+          <% counts = @team_member_counts[member.id] || { crm_leads: 0, follow_ups: 0 } %>
+          <div class="col-md-4 mb-3">
+            <div class="card">
+              <div class="card-body">
+                <h5 class="card-title"><%= member.name %></h5>
+                <p class="card-text">
+                  <strong>Email:</strong> <%= member.email %><br>
+                  <strong>Role:</strong> <%= member.roles.join(', ') %>
+                  <% if member.manager %>
+                    <br>
+                    <strong>Manager:</strong> <%= member.manager.name %><br>
+                  <% end %>
+                </p>
+                <div class="mb-3">
+                  <div class="row">
+                    <div class="col-6">
+                      <div class="text-center p-2" style="background-color: #f8f9fa; border-radius: 5px;">
+                        <i class="fa fa-users text-primary" style="font-size: 20px;"></i>
+                        <div class="mt-1">
+                          <strong style="font-size: 18px; color: #007bff;"><%= counts[:crm_leads] %></strong>
+                        </div>
+                        <small class="text-muted">CRM Leads</small>
+                      </div>
+                    </div>
+                    <div class="col-6">
+                      <div class="text-center p-2" style="background-color: #f8f9fa; border-radius: 5px;">
+                        <i class="fa fa-tasks text-info" style="font-size: 20px;"></i>
+                        <div class="mt-1">
+                          <strong style="font-size: 18px; color: #17a2b8;"><%= counts[:follow_ups] %></strong>
+                        </div>
+                        <small class="text-muted">Follow-ups</small>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="btn-group" role="group">
+                  <%= link_to 'View CRM Data', crm_data_team_members_path(team_member_id: member.id), class: 'btn btn-primary btn-sm' %>
+                  <%= link_to 'View Follow-ups', follow_ups_team_members_path(team_member_id: member.id), class: 'btn btn-info btn-sm' %>
+                </div>
+              </div>
+            </div>
+          </div>
+        <% end %>
+      </div>
+      <div class="mt-4">
+        <%= link_to 'View All Team CRM Data', crm_data_team_members_path, class: 'btn btn-success' %>
+        <%= link_to 'View All Team Follow-ups', follow_ups_team_members_path, class: 'btn btn-info' %>
+      </div>
+    <% else %>
+      <div class="alert alert-info">
+        <i class="fa fa-info-circle mr-2"></i>You don't have any team members assigned yet.
+      </div>
+    <% end %>
+  </div>
+</div>
+
+<!-- Add Team Members Modal -->
+<% if current_user.admin?  || current_user.super_admin? || current_user.has_team_members? || current_user.staff? %>
+  <div class="modal fade" id="addTeamMembersModal" tabindex="-1" role="dialog" aria-labelledby="addTeamMembersModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="addTeamMembersModalLabel">
+            <i class="fa fa-user-plus mr-2"></i>Add Team Members
+          </h5>
+          <button type="button" class="close" data-bs-dismiss="modal" aria-label="Close">
+            <span aria-hidden="true">&times;</span>
+          </button>
+        </div>
+        <%= form_with url: add_team_members_team_members_path, method: :post, id: "addTeamMembersForm", remote: true do |f| %>
+          <div class="modal-body">
+            <div class="alert alert-info" id="addTeamMembersInfo">
+              <i class="fa fa-info-circle mr-2"></i>Select one or more users to add as team members.
+            </div>
+            <div id="addTeamMembersMessage" class="alert d-none"></div>
+            <div class="form-group">
+              <label for="teamMemberSelect">Select Users <span class="text-danger">*</span></label>
+              <%= select_tag :user_ids, options_from_collection_for_select(@available_users, 'id', 'name', nil), 
+                  { multiple: true, class: "form-control chosen-select", id: "teamMemberSelect", required: true, 
+                    data: { placeholder: "Select Users" } } %>
+              <small class="form-text text-muted">You can select multiple users. Users already in your team are not shown.</small>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="confirmAddTeamMembers">
+              <i class="fa fa-check mr-2"></i>Add Team Members
+            </button>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </div>
+<% end %>
+
+<script>
+  $(document).ready(function() {
+    // Initialize chosen select for multi-select
+    setTimeout(function(){
+      $("#teamMemberSelect").chosen({
+        allow_single_deselect: true,
+        width: '100%',
+        placeholder_text_multiple: "Select Users"
+      });
+    }, 50);
+
+    // Handle form submission
+    $('#addTeamMembersForm').on('ajax:success', function(event, data) {
+      var messageDiv = $('#addTeamMembersMessage');
+      if (data.status === 'ok') {
+        messageDiv.removeClass('alert-danger').addClass('alert-success');
+        messageDiv.html('<i class="fa fa-check-circle mr-2"></i>' + data.message);
+        messageDiv.removeClass('d-none');
+        
+        // Reload page after 1.5 seconds to show updated team members
+        setTimeout(function() {
+          window.location.reload();
+        }, 1500);
+      } else {
+        messageDiv.removeClass('alert-success').addClass('alert-danger');
+        messageDiv.html('<i class="fa fa-exclamation-circle mr-2"></i>' + data.message);
+        messageDiv.removeClass('d-none');
+      }
+    });
+
+    $('#addTeamMembersForm').on('ajax:error', function(event, xhr) {
+      var messageDiv = $('#addTeamMembersMessage');
+      var errorMessage = 'An error occurred while adding team members.';
+      
+      if (xhr.responseJSON && xhr.responseJSON.message) {
+        errorMessage = xhr.responseJSON.message;
+      }
+      
+      messageDiv.removeClass('alert-success').addClass('alert-danger');
+      messageDiv.html('<i class="fa fa-exclamation-circle mr-2"></i>' + errorMessage);
+      messageDiv.removeClass('d-none');
+    });
+
+    // Reset form when modal is closed
+    $('#addTeamMembersModal').on('hidden.bs.modal', function () {
+      $('#addTeamMembersForm')[0].reset();
+      $('#teamMemberSelect').trigger('chosen:updated');
+      $('#addTeamMembersMessage').addClass('d-none').html('');
+    });
+  });
+</script>

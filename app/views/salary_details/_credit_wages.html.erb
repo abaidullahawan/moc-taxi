@@ -1,0 +1,374 @@
+<%#
+  Credit wages (salary_details#advance_all) on the Tailwind shell, for every
+  tenant. It replaced _staff_advance_all / _staff_advance_all_for_jr, which
+  were the same page on Bootstrap. What differs by tenant:
+    * batha: "workers", the list defaults to staff on a monthly salary
+      (SalaryDetailsController#advance_all), breadcrumb back to the wage books;
+    * everyone else: "staff", the list is every active staff member,
+      breadcrumb back to Payroll's Salary credit;
+    * jr: agents left out by the controller, any status listable (the old
+      page's Status filter is kept for jr only — elsewhere the controller
+      lists active staff whatever is picked), comment "Salary Paid".
+
+  What the old page was: one bootstrap_form per worker, laid out with floats,
+  each posting `remote: true` to salary_details#create and fading its row out
+  from create.js.erb (jQuery). Neither rails-ujs nor jQuery loads on this
+  shell. Its search required a Status even though the list is always active
+  staff only (any other status returned nothing), and the per-row worker
+  select let you credit a different worker from the row you were on.
+
+  What it is: the same one-entry-per-worker posts, as a table. Each row posts
+  salary_details#create as JSON (the action already answers JSON) and turns
+  into "Credited" with a link to the entry, so nothing disappears and the
+  balance updates in place. A date for the whole run, shown before anything
+  is saved (the old page always used "now"). A "Last credit" column, because
+  crediting a monthly salary twice was one misclick away. "Credit all" asks
+  first, with the total.
+
+  Posted per row, as before: staff_id, wage_rate, quantity, amount, comment
+  (+ created_at from the date field).
+
+  Each row's inputs belong to a form outside the table via the `form`
+  attribute — a <form> cannot wrap a <tr> — so the browser still validates
+  required/min and a no-JS submit still posts.
+%>
+<%
+  staff    = @staffs_list.to_a
+  ids      = staff.map(&:id)
+  balances = wage_book_balances(ids)
+  dept_of  = @departments.to_a.index_by(&:id)
+  jr       = current_user.company_type.eql?('jr')
+  batha    = pos_setting_sys_type == 'batha'
+  who      = batha ? 'Worker' : 'Staff'
+  comment  = jr ? 'Salary Paid' : 'Payment Credit From all'
+  rate_of  = ->(s) { s.monthly_salary.to_f.positive? ? s.monthly_salary.to_f : s.wage_rate.to_f }
+  # An input value without a trailing ".0"; blank for no rate (piece-rate
+  # crew), so the amount is typed rather than a 0 that cannot be saved.
+  field_num = ->(v) { v.to_f.zero? ? nil : (v.to_f % 1).zero? ? v.to_i : v.to_f.round(2) }
+  # The last entry made here or on "Return from staff": standalone lines, not
+  # ones a daily book wrote.
+  standalone = SalaryDetail.where(staff_id: ids, daily_book_id: nil).where('amount > 0')
+  credits    = standalone.where.not(comment: 'Return From Staff').or(standalone.where(comment: nil))
+  last_by    = credits.where(id: credits.group(:staff_id).select('MAX(id)')).index_by(&:staff_id)
+  month      = Date.current.beginning_of_month.beginning_of_day..Time.current.end_of_day
+  this_month = credits.where(created_at: month).distinct.count(:staff_id)
+  to_credit  = staff.sum { |s| rate_of.(s) }
+  advances   = balances.values.select(&:negative?).sum.abs
+  filtered   = params[:q].present?
+  q_raw      = params[:q] || {}
+%>
+
+<div class="crm-page crm-index-page dbk-page wsb-page wsb-credit" data-credit-wages
+     data-entry-base="<%= salary_details_path %>">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "daily_books/page_head", icon: "fa-hand-holding-dollar",
+        title: "Credit wages", list_path: salary_details_path,
+        list_label: (batha ? "Wage books" : "Salary credit"), crumb: "Credit wages",
+        actions: link_to(new_salary_detail_path, class: "crm-btn crm-btn--ghost") {
+          tag.i(nil, class: "fas fa-rotate-left", aria: { hidden: true }) + "Return from staff"
+        } %>
+
+  <div class="crm-stats crm-stats--4up">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-users"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label"><%= batha ? 'Workers' : 'Staff' %></span>
+        <span class="crm-stat-hint"><%= filtered ? 'Matching the filters' : batha ? 'On a monthly salary' : jr ? 'Agents left out' : 'Active staff' %></span></div>
+      <span class="crm-stat-count"><%= number_with_delimiter(staff.size) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-coins"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">One period</span>
+        <span class="crm-stat-hint">Salary or rate × 1, all listed</span></div>
+      <span class="crm-stat-count"><%= wage_amount(to_credit) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-calendar-check"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Credited this month</span>
+        <span class="crm-stat-hint">Of the <%= who.downcase %> listed</span></div>
+      <span class="crm-stat-count"><span data-credit-month><%= this_month %></span> / <%= staff.size %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--rose">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-scale-unbalanced"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Advances out</span>
+        <span class="crm-stat-hint">Owed by the <%= who.downcase %> listed</span></div>
+      <span class="crm-stat-count"><%= wage_amount(advances.round) %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel">
+    <%= search_form_for @q, url: advance_all_salary_details_path, class: "crm-filters", method: "get" do |f| %>
+      <div class="crm-filter-grid">
+        <div class="crm-field">
+          <label class="crm-label" for="q_id_in"><%= who %></label>
+          <%= f.select :id_in,
+                options_from_collection_for_select(@staffs, "id", ->(st) { [st.name, st.father.presence, st.code].compact_blank.join(' · ') }, f.object.id_in),
+                {}, { multiple: true, class: "crm-select", id: "q_id_in", data: { crm_multi: true, placeholder: (batha ? "All workers" : "All staff") } } %>
+        </div>
+        <div class="crm-field">
+          <label class="crm-label" for="q_department_id_eq">Department</label>
+          <%= f.select :department_id_eq,
+                options_from_collection_for_select(@departments, 'id', 'title', f.object.department_id_eq),
+                { include_blank: "All departments" }, class: "crm-input crm-input--select", id: "q_department_id_eq" %>
+        </div>
+        <% if jr %>
+          <%# jr lists staff of every status (the controller only leaves out
+              agents), so the old Status filter still does something here. %>
+          <div class="crm-field">
+            <label class="crm-label" for="q_staff_type_eq">Status</label>
+            <%= f.select :staff_type_eq, Staff.staff_types.map { |key, value| [key.humanize, value] },
+                  { include_blank: "Any status" }, class: "crm-input crm-input--select", id: "q_staff_type_eq" %>
+          </div>
+        <% else %>
+          <%# Kept so a search is always "params present" — the controller only
+              drops its salaried-staff default when q is sent. %>
+          <div class="crm-hidden"><%= f.hidden_field :staff_type_eq, value: q_raw[:staff_type_eq].presence || Staff.staff_types['active'], data: { crm_filter_ignore: true } %></div>
+        <% end %>
+        <div class="crm-field crm-field--action">
+          <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+          </button>
+          <%= link_to "Reset", advance_all_salary_details_path, class: "crm-btn crm-btn--ghost" %>
+        </div>
+      </div>
+    <% end %>
+
+    <% if staff.any? %>
+      <div class="wsb-credit-bar">
+        <div class="crm-field wsb-credit-date">
+          <label class="crm-label" for="credit_date">Credit date</label>
+          <input type="datetime-local" id="credit_date" class="crm-input" data-credit-date
+                 value="<%= Time.current.strftime('%Y-%m-%dT%H:%M') %>">
+        </div>
+        <p class="wsb-credit-note">
+          <% if batha && !filtered %>Showing staff on a monthly salary. Pick a worker or department to list anyone else.<% end %>
+          Each row is saved on its own; nothing is credited until you press Credit.
+          Credit all skips rows with no amount.
+        </p>
+        <button type="button" class="crm-btn crm-btn--primary" data-credit-all>
+          <i class="fas fa-check-double" aria-hidden="true"></i>Credit all
+        </button>
+      </div>
+
+      <div class="crm-hidden">
+        <% staff.each do |s| %>
+          <%= form_with model: SalaryDetail.new, url: salary_details_path, local: true,
+                id: "credit_form_#{s.id}", data: { credit_form: s.id } do |f| %>
+            <%= f.hidden_field :staff_id, value: s.id %>
+            <%= f.hidden_field :wage_rate, value: rate_of.(s) %>
+          <% end %>
+        <% end %>
+      </div>
+
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-table--wide wsb-credit-table">
+          <thead>
+            <tr>
+              <th scope="col"><%= who %></th>
+              <th scope="col">Balance</th>
+              <th scope="col">Last credit</th>
+              <th class="crm-col-num" scope="col">Salary / rate</th>
+              <th class="crm-col-num" scope="col">Qty / days</th>
+              <th class="crm-col-num" scope="col">Amount</th>
+              <th scope="col">Comment</th>
+              <th class="crm-col-action" scope="col"><span class="crm-sr">Credit</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <% staff.each do |s| %>
+              <% bal = balances[s.id].to_f; rate = rate_of.(s); last = last_by[s.id]; fid = "credit_form_#{s.id}" %>
+              <tr id="create_<%= s.id %>" data-credit-row="<%= s.id %>" data-rate="<%= rate %>" data-balance="<%= bal.round(2) %>"
+                  data-this-month="<%= last && month.cover?(last.created_at) ? 1 : 0 %>">
+                <td>
+                  <span class="crm-t-strong"><%= s.name %></span>
+                  <span class="crm-note-line"><%= [s.code.presence, dept_of[s.department_id]&.title].compact.join(' · ') %></span>
+                </td>
+                <td data-credit-balance>
+                  <% if bal.negative? %>
+                    <span class="crm-pill crm-pill--danger" title="Advance the worker still owes">Advance <%= wage_amount(bal.abs.round) %></span>
+                  <% elsif bal.positive? %>
+                    <span class="crm-pill crm-pill--ok" title="Wages owed to the worker">Owed <%= wage_amount(bal.round) %></span>
+                  <% else %>
+                    <span class="crm-pill crm-pill--muted">Settled</span>
+                  <% end %>
+                </td>
+                <td class="crm-t-nowrap" data-credit-last>
+                  <% if last %>
+                    <%= link_to last.created_at.strftime('%-d %b %Y'), salary_detail_path(last) %>
+                    <span class="crm-note-line"><%= wage_amount(last.amount) %></span>
+                  <% else %>
+                    <span class="crm-muted">None yet</span>
+                  <% end %>
+                </td>
+                <td class="crm-col-num"><%= rate.zero? ? tag.span('—', class: 'crm-muted', title: 'No salary or wage rate set') : wage_amount(rate) %></td>
+                <td class="crm-col-num">
+                  <input type="number" name="salary_detail[quantity]" form="<%= fid %>" value="1" min="0" step="any" required
+                         class="crm-input crm-input--num wsb-credit-qty" data-credit-qty aria-label="Quantity or days for <%= s.name %>">
+                </td>
+                <td class="crm-col-num">
+                  <input type="number" name="salary_detail[amount]" form="<%= fid %>" value="<%= field_num.(rate) %>" placeholder="0" min="0.01" step="any" required
+                         class="crm-input crm-input--num wsb-credit-amount" data-credit-amount aria-label="Amount for <%= s.name %>">
+                </td>
+                <td>
+                  <input type="text" name="salary_detail[comment]" form="<%= fid %>" value="<%= comment %>"
+                         class="crm-input wsb-credit-comment urdu-font" aria-label="Comment for <%= s.name %>">
+                </td>
+                <td class="crm-col-action" data-credit-action>
+                  <button type="submit" form="<%= fid %>" class="crm-btn crm-btn--ghost crm-btn--sm" data-credit-submit>
+                    <i class="fas fa-check" aria-hidden="true"></i>Credit
+                  </button>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="5">Total to credit</td>
+              <td class="crm-col-num" data-credit-total><%= wage_amount(staff.sum { |s| rate_of.(s).round(2) }) %></td>
+              <td colspan="2"></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    <% else %>
+      <% if batha %>
+        <%= render "v2/zerobase/shared/crm_empty", icon: "fa-users",
+              title: (filtered ? "No active workers match" : "No one is on a monthly salary"),
+              subtitle: (filtered ? "Clear the worker or department filter." : "Pick a worker or a department above to credit piece-rate crew.") %>
+      <% else %>
+        <%= render "v2/zerobase/shared/crm_empty", icon: "fa-users",
+              title: (filtered ? "No staff match" : "No active staff"),
+              subtitle: (filtered ? "Clear the staff, department or status filter." : "Add staff, or mark them active, to credit their wages here.") %>
+      <% end %>
+    <% end %>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var page = document.querySelector('[data-credit-wages]');
+    if (!page) return;
+    var dateInput = page.querySelector('[data-credit-date]');
+    var base = page.getAttribute('data-entry-base');
+    var nf = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+
+    function fmtDate(d) { return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); }
+    function rowOf(el) { return el.closest('[data-credit-row]'); }
+    function formOf(row) { return document.getElementById('credit_form_' + row.getAttribute('data-credit-row')); }
+    function toast(msg, kind) { if (window.crmToast) window.crmToast(msg, kind); }
+    function csrf() { var m = document.querySelector('meta[name="csrf-token"]'); return m ? m.content : ''; }
+
+    function pill(bal) {
+      if (bal < 0) return '<span class="crm-pill crm-pill--danger" title="Advance the worker still owes">Advance ' + nf.format(Math.round(-bal)) + '</span>';
+      if (bal > 0) return '<span class="crm-pill crm-pill--ok" title="Wages owed to the worker">Owed ' + nf.format(Math.round(bal)) + '</span>';
+      return '<span class="crm-pill crm-pill--muted">Settled</span>';
+    }
+
+    function total() {
+      var sum = 0;
+      page.querySelectorAll('[data-credit-row]:not(.is-credited) [data-credit-amount]').forEach(function (i) { sum += Number(i.value) || 0; });
+      page.querySelector('[data-credit-total]').textContent = nf.format(sum);
+      return sum;
+    }
+
+    // Amount follows rate × quantity (wage_rate_generat in common.js did this);
+    // it stays editable for a one-off figure.
+    page.addEventListener('input', function (e) {
+      if (e.target.matches('[data-credit-qty]')) {
+        var row = rowOf(e.target);
+        var amt = row.querySelector('[data-credit-amount]');
+        amt.value = Math.round(Number(row.getAttribute('data-rate')) * (Number(e.target.value) || 0) * 100) / 100;
+      }
+      if (e.target.matches('[data-credit-qty], [data-credit-amount]')) total();
+    });
+
+    function credit(row) {
+      var form = formOf(row);
+      if (!form.reportValidity()) return Promise.resolve(false);
+      var btn = row.querySelector('[data-credit-submit]');
+      btn.disabled = true;
+      var data = new FormData(form);
+      if (dateInput && dateInput.value) data.set('salary_detail[created_at]', dateInput.value);
+      return fetch(form.action, {
+        method: 'POST', body: data, credentials: 'same-origin',
+        headers: { 'Accept': 'application/json', 'X-CSRF-Token': csrf() }
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (body) { return { ok: r.ok, body: body }; });
+      }).then(function (res) {
+        if (!res.ok || !res.body.id) {
+          btn.disabled = false;
+          var errs = res.body && typeof res.body === 'object' ? Object.keys(res.body).map(function (k) { return k + ' ' + [].concat(res.body[k]).join(', '); }) : [];
+          toast('Could not credit ' + row.querySelector('.crm-t-strong').textContent + (errs.length ? ': ' + errs.join('; ') : '.'), 'bad');
+          return false;
+        }
+        var amount = Number(row.querySelector('[data-credit-amount]').value) || 0;
+        var bal = Number(row.getAttribute('data-balance')) + amount;
+        row.setAttribute('data-balance', bal);
+        row.querySelector('[data-credit-balance]').innerHTML = pill(bal);
+        row.classList.add('is-credited');
+        row.querySelectorAll('input').forEach(function (i) { i.disabled = true; });
+        var when = dateInput && dateInput.value ? new Date(dateInput.value) : new Date();
+        row.querySelector('[data-credit-last]').innerHTML =
+          '<a href="' + base + '/' + res.body.id + '">' + fmtDate(when) + '</a>' +
+          '<span class="crm-note-line">' + nf.format(amount) + '</span>';
+        row.querySelector('[data-credit-action]').innerHTML =
+          '<a class="crm-pill crm-pill--ok" href="' + base + '/' + res.body.id + '"><i class="fas fa-check" aria-hidden="true"></i> Credited</a>';
+        var now = new Date();
+        if (row.getAttribute('data-this-month') !== '1' && when.getFullYear() === now.getFullYear() && when.getMonth() === now.getMonth()) {
+          row.setAttribute('data-this-month', '1');
+          var m = page.querySelector('[data-credit-month]');
+          m.textContent = Number(m.textContent) + 1;
+        }
+        total();
+        return true;
+      }).catch(function () {
+        btn.disabled = false;
+        toast('Could not reach the server. Nothing was credited for ' + row.querySelector('.crm-t-strong').textContent + '.', 'bad');
+        return false;
+      });
+    }
+
+    document.addEventListener('submit', function (e) {
+      var form = e.target;
+      if (!form.matches || !form.matches('[data-credit-form]')) return;
+      e.preventDefault();
+      var row = page.querySelector('[data-credit-row="' + form.getAttribute('data-credit-form') + '"]');
+      credit(row).then(function (ok) {
+        if (ok) toast(row.querySelector('.crm-t-strong').textContent + ' credited.', 'ok');
+      });
+    });
+
+    var allBtn = page.querySelector('[data-credit-all]');
+    if (allBtn) allBtn.addEventListener('click', function () {
+      // Rows with no amount (piece-rate crew with no rate) are left alone.
+      var rows = Array.prototype.slice.call(page.querySelectorAll('[data-credit-row]:not(.is-credited)'))
+        .filter(function (r) { return Number(r.querySelector('[data-credit-amount]').value) > 0; });
+      if (!rows.length) {
+        toast(page.querySelector('[data-credit-row]:not(.is-credited)') ? 'Enter an amount on the rows to credit.' : 'Everyone listed has been credited.', 'info');
+        return;
+      }
+      for (var i = 0; i < rows.length; i++) { if (!formOf(rows[i]).reportValidity()) return; }
+      var sum = rows.reduce(function (t, r) { return t + (Number(r.querySelector('[data-credit-amount]').value) || 0); }, 0);
+      var already = rows.filter(function (r) { return r.getAttribute('data-this-month') === '1'; }).length;
+      var ask = window.crmConfirm || function (o) { return Promise.resolve(window.confirm(o.text)); };
+      ask({
+        title: 'Credit ' + rows.length + (rows.length === 1 ? ' worker' : ' workers') + '?',
+        text: nf.format(sum) + ' in total will be credited to their accounts' + (dateInput && dateInput.value ? ', dated ' + fmtDate(new Date(dateInput.value)) : '') + '.',
+        sub: already ? already + ' of them already had a credit this month.' : undefined,
+        commit: 'Credit all', icon: 'fa-check-double', danger: false
+      }).then(function (yes) {
+        if (!yes) return;
+        allBtn.disabled = true;
+        var done = 0, failed = 0;
+        // One at a time: each create also rewrites the worker's cached
+        // balance and ledger, and the old page never posted in parallel.
+        rows.reduce(function (p, row) {
+          return p.then(function () { return credit(row).then(function (ok) { ok ? done++ : failed++; }); });
+        }, Promise.resolve()).then(function () {
+          allBtn.disabled = false;
+          toast(done + ' credited' + (failed ? ', ' + failed + ' failed — see the rows still open.' : '.'), failed ? 'bad' : 'ok');
+        });
+      });
+    });
+  })();
+</script>

@@ -1,0 +1,212 @@
+<script>
+  window.AccountsPageV2 = window.AccountsPageV2 || {};
+  window.AccountsPageV2.isV2 = function () {
+    return !!document.getElementById("v2accounts-api-root");
+  };
+  window.AccountsPageV2.onReady = function (fn) {
+    if (window.AccountsPageV2.isV2()) {
+      document.addEventListener("v2accounts:dashboard", function () {
+        fn(window.accountsDashboardPayload || null);
+      });
+    } else {
+      var run = function () { fn(null); };
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", run);
+      } else {
+        run();
+      }
+      document.addEventListener("turbolinks:load", run);
+    }
+  };
+</script>
+
+<div id="v2accounts-api-root" class="d-none" data-dashboard-url="<%= v2_namespaced_accounts_dashboard_path(format: :json, **@range.to_param) %>" data-calendar-url="<%= v2_namespaced_accounts_calendar_month_path(format: :json) %>"></div>
+
+<%# Converted to the shared ss-*/crm-* summary system (doc/design.md) so this
+    screen reads as the same product as Sales, Purchase, Products, Expense, CRM
+    and Inventory Summary.
+
+    The wrapper carries `sales-summary-page crm-summary-page` deliberately: the
+    ss-* overrides in dashboard.tailwind.css are keyed on those two class names
+    and the doc warns against copying those long selector lists for a new
+    wrapper. The third class is this page's own hook.
+
+    WHAT THIS SCREEN DELIBERATELY DOES NOT SHOW (doc/design.md §5, "don't render
+    a dimension the data doesn't have"). Checked against the live payload
+    2026-09-07:
+
+      * Top accounts, and Top by account type. There is exactly ONE account
+        ("Company Cash") in every period the payload covers — day, month and
+        year overviews all return a single distinct account_title — and the
+        account-type rollup returns the literal placeholder row
+        {name: "No activity today", value: 0.0}. Six of the nineteen partials
+        this page used to render (top_credit_partial/*, top_debit_partial/*)
+        existed only to draw those two dimensions, so each could only ever
+        paint one bar at 100% or the words "No activity". The payload still
+        carries top_credit_accounts_month / top_debit_accounts_month and both
+        account-type keys; renderAccounts() in v2_accounts_analytics.js brings
+        the panel back on its own the moment a second account appears.
+
+      * "Today" as the headline. today_credit, today_debit and today_balance
+        are all 0.0, and both hourly series are 0 across every one of their
+        eight buckets. The old page led with three Today panels (Today Credit,
+        Today Debit, All Records) filling the first screenful with three empty
+        charts. Today is still reported — in the strip, where a zero reads as
+        "nothing yet today" rather than as a broken chart. %>
+<div class="sales-summary-page crm-summary-page v2-accounts-summary-page mt-3 position-relative" id="v2-accounts-summary-wrap">
+  <p id="v2accounts-dashboard-error" class="ss-alert d-none" role="alert"></p>
+  <div id="v2accounts-loader" class="ss-loading" role="status">Loading accounts analytics&hellip;</div>
+
+  <%= render layout: "v2/zerobase/shared/summary_hero",
+             locals: { title: "Accounts Summary",
+                       tab_groups: [{ label: "Summary view", tabs: [
+                 { id: "v2acc-tab-analytics", label: "Analytics", onclick: "showAccountsSummaryAnalyticsPanel()", active: true },
+                 { id: "v2acc-tab-reports", label: "Reports", onclick: "showAccountsSummaryReportsPanel()", active: false }
+             ] }],
+                       extra: summary_range_menu(@range, v2_namespaced_accounts_summaries_path) } do %>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M3 10h18"/>
+    <path d="M5 6h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/>
+    <path d="M7 15h3"/>
+    </svg>
+  <% end %>
+  <%# The strip sits OUTSIDE both panes, so the headline figures stay on screen
+      whichever view is open. That is what lets the Reports view drop the four
+      KPI cards it used to carry — they restated these same five payload keys in
+      a second visual language (see the note in _accounts_details). It must stay
+      the hero's next sibling: that is what floats the cards over the band. %>
+  <%= render partial: "v2/zerobase/accounts_summaries/exec_strip" %>
+
+  <div class="d-none" id="accounts_summary_reports">
+    <%= render partial: "v2/zerobase/accounts_summaries/accounts_details" %>
+  </div>
+
+  <div class="position-relative" id="v2accounts-analytics-wrap">
+    <%= render "v2/zerobase/shared/summary_skeleton", id: "v2accounts-analytics-loader", label: "Loading charts and calendar…" %>
+
+    <%# Analytics composition, ordered by the questions a controller asks,
+        widest first. The strip above answers the first of them for both views:
+          what came in and went out (strip, above)
+          -> is that better or worse than before (movement + momentum)
+          -> credit against debit over time (balance + flow)
+          -> on which days (calendar).
+
+        Everything here paints from window.accountsDashboardPayload via
+        v2_accounts_analytics.js, and each panel reveals a written empty state
+        rather than an empty axis when the period has no data. %>
+    <div id="accounts_analytics">
+      <%= render "v2/zerobase/shared/summary_section_head", title: "Money movement" %>
+      <%= render partial: "v2/zerobase/accounts_summaries/movement" %>
+      <%= render "v2/zerobase/shared/summary_section_head", title: "Balances & cash flow" %>
+      <%= render partial: "v2/zerobase/accounts_summaries/flow" %>
+
+      <%# Calendar keeps its own partial: it owns a separate fetch
+          (calendar_month) and its own month navigation. %>
+      <%= render partial: "v2/zerobase/accounts_summaries/calender" %>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Selection state lives here so both entry points can only ever set it one
+  // way — the old pair of functions swapped the panes but never moved the lit
+  // class off the server-rendered default, so clicking Reports changed the
+  // content while Analytics stayed highlighted.
+  function setAccountsViewTab(view) {
+    var tabs = {
+      analytics: document.getElementById("v2acc-tab-analytics"),
+      reports: document.getElementById("v2acc-tab-reports")
+    };
+    Object.keys(tabs).forEach(function (key) {
+      var tab = tabs[key];
+      if (!tab) return;
+      var on = key === view;
+      tab.classList.toggle("active", on);
+      tab.setAttribute("aria-selected", String(on));
+    });
+  }
+
+  function showAccountsSummaryAnalyticsPanel() {
+    var r = document.getElementById("accounts_summary_reports");
+    var a = document.getElementById("v2accounts-analytics-wrap");
+    if (r) r.classList.add("d-none");
+    if (a) a.classList.remove("d-none");
+    setAccountsViewTab("analytics");
+  }
+
+  function showAccountsSummaryReportsPanel() {
+    var r = document.getElementById("accounts_summary_reports");
+    var a = document.getElementById("v2accounts-analytics-wrap");
+    if (a) a.classList.add("d-none");
+    if (r) r.classList.remove("d-none");
+    setAccountsViewTab("reports");
+  }
+</script>
+
+<script>
+  (function () {
+    // Bootstrap's .d-flex and .d-none both use !important and d-flex can win,
+    // keeping the overlay visible over a loaded page. Force-hide with an
+    // inline important display so the analytics overlay always goes away.
+    function v2EndAccountsLoad() {
+      var top = document.getElementById("v2accounts-loader");
+      if (top) {
+        top.classList.add("d-none");
+        top.style.setProperty("display", "none", "important");
+      }
+      var inner = document.getElementById("v2accounts-analytics-loader");
+      if (inner) {
+        inner.classList.add("d-none");
+        inner.classList.remove("d-flex", "flex-column", "align-items-center", "justify-content-center", "text-center");
+        inner.style.setProperty("display", "none", "important");
+        inner.style.setProperty("pointer-events", "none", "important");
+        inner.setAttribute("aria-busy", "false");
+        inner.setAttribute("aria-hidden", "true");
+      }
+    }
+    window.v2EndAccountsLoad = v2EndAccountsLoad;
+
+    var root = document.getElementById("v2accounts-api-root");
+    if (!root) return;
+    var url = root.dataset.dashboardUrl;
+    if (!url || url === "#") {
+      v2EndAccountsLoad();
+      document.dispatchEvent(new CustomEvent("v2accounts:dashboard", { detail: null }));
+      return;
+    }
+    var errEl = document.getElementById("v2accounts-dashboard-error");
+    var token = document.querySelector('meta[name="csrf-token"]');
+    var headers = { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" };
+    if (token) headers["X-CSRF-Token"] = token.getAttribute("content");
+    headers["Cache-Control"] = "no-cache";
+    headers["Pragma"] = "no-cache";
+    function parseJsonResponse(r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.text().then(function (text) {
+        if (!text || !String(text).trim()) {
+          throw new Error("empty response body (often 304 + cached empty); retry with no-store");
+        }
+        return JSON.parse(text);
+      });
+    }
+    fetch(url, { credentials: "same-origin", headers: headers, cache: "no-store" })
+      .then(parseJsonResponse)
+      .then(function (data) {
+        window.accountsDashboardPayload = data;
+        if (errEl) errEl.classList.add("d-none");
+        document.dispatchEvent(new CustomEvent("v2accounts:dashboard", { detail: data }));
+      })
+      .catch(function () {
+        if (errEl) {
+          errEl.textContent = "Could not load accounts analytics. You can still browse; charts may be empty.";
+          errEl.classList.remove("d-none");
+        }
+        document.dispatchEvent(new CustomEvent("v2accounts:dashboard", { detail: null }));
+      })
+      // After success or handled error, always hide loaders (.catch above
+      // keeps the chain fulfilled).
+      .then(function () {
+        v2EndAccountsLoad();
+      });
+  })();
+</script>

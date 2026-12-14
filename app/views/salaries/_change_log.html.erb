@@ -1,0 +1,110 @@
+<%#
+  Change log for salary payments (PaperTrail versions), rendered in the page
+  rather than fetched — the old Logs tab's view_history.js.erb was jQuery,
+  which this shell does not load. Same shape as salary_details/_change_log:
+  plain GET params with a log_ prefix so they do not collide with q[].
+  LogsHelper#log_changeset decodes the stored changes (Version#changeset
+  returns {} on this data).
+%>
+<%
+  log_from  = params[:log_from].presence
+  log_to    = params[:log_to].presence
+  log_event = %w[create update destroy].include?(params[:log_event]) ? params[:log_event] : nil
+  log_id    = params[:log_id].to_s[/\A\d+\z/]
+  logs = PaperTrail::Version.where(item_type: 'Salary').order(id: :desc)
+  as_date = ->(v) { v && (Date.iso8601(v) rescue nil) }
+  from_d, to_d = as_date.(log_from), as_date.(log_to)
+  logs = logs.where(created_at: from_d.beginning_of_day..) if from_d
+  logs = logs.where(created_at: ..to_d.end_of_day) if to_d
+  logs = logs.where(event: log_event) if log_event
+  logs = logs.where(item_id: log_id) if log_id
+  logs = logs.page(params[:log_page]).per(50)
+  users = User.where(id: logs.map(&:whodunnit).compact.uniq).pluck(:id, :name).to_h.transform_keys(&:to_s)
+  live  = Salary.where(id: logs.map(&:item_id).uniq).pluck(:id).to_set
+  type_names = Salary.payment_types.invert
+%>
+<%= form_tag salaries_path, method: :get, class: "crm-filters" do %>
+  <%= hidden_field_tag :tab, 'logs' %>
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label" for="log_id">Payment ID</label>
+      <%= number_field_tag :log_id, log_id, class: "crm-input", placeholder: "Any", min: 1 %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="log_from">From</label>
+      <%= date_field_tag :log_from, log_from, class: "crm-input" %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="log_to">To</label>
+      <%= date_field_tag :log_to, log_to, class: "crm-input" %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="log_event">Change</label>
+      <%= select_tag :log_event, options_for_select([['Any', ''], ['Created', 'create'], ['Updated', 'update'], ['Deleted', 'destroy']], log_event),
+            class: "crm-input crm-input--select" %>
+    </div>
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" type="submit"><i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search</button>
+      <%= link_to "Reset", salaries_path(tab: 'logs'), class: "crm-btn crm-btn--ghost" %>
+    </div>
+  </div>
+<% end %>
+
+<% if logs.any? %>
+  <div class="crm-table-wrap">
+    <table class="crm-table crm-table--wide">
+      <thead>
+        <tr>
+          <th scope="col">Change</th>
+          <th scope="col">When</th>
+          <th scope="col">By</th>
+          <th scope="col">Payment</th>
+          <th scope="col">Type</th>
+          <th class="crm-col-num" scope="col">Salary paid</th>
+          <th class="crm-col-num" scope="col">Advance</th>
+          <th scope="col">Comment</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% logs.each do |log| %>
+          <% ch = log_changeset(log) %>
+          <% arrow = ->(key, fmt = true) { pair = ch[key]; pair.is_a?(Array) ? [pair.first, pair.last].map { |v| fmt ? wage_amount(v) : v.to_s }.uniq.join(' → ') : nil } %>
+          <% type_pair = ch['payment_type'] %>
+          <tr>
+            <td>
+              <span class="crm-pill <%= { 'create' => 'crm-pill--ok', 'update' => 'crm-pill--info', 'destroy' => 'crm-pill--danger' }[log.event] %>">
+                <%= { 'create' => 'Created', 'update' => 'Updated', 'destroy' => 'Deleted' }[log.event] || log.event %>
+              </span>
+            </td>
+            <td class="crm-t-nowrap"><%= log.created_at&.strftime('%-d %b %Y, %H:%M') %></td>
+            <td><%= users[log.whodunnit.to_s] || tag.span('—', class: 'crm-muted') %></td>
+            <td>
+              <% if log.event != 'destroy' && live.include?(log.item_id) %>
+                <%= link_to "##{log.item_id}", salary_path(log.item_id), target: "_blank", rel: "noopener" %>
+              <% else %>
+                #<%= log.item_id %>
+              <% end %>
+            </td>
+            <td>
+              <% if type_pair.is_a?(Array) %>
+                <%= type_pair.map { |v| v.is_a?(Integer) ? type_names[v] : v }.compact.uniq.join(' → ') %>
+              <% else %>
+                <span class="crm-muted">—</span>
+              <% end %>
+            </td>
+            <td class="crm-col-num"><%= arrow.('paid_salary') || tag.span('—', class: 'crm-muted') %></td>
+            <td class="crm-col-num"><%= arrow.('advance') || tag.span('—', class: 'crm-muted') %></td>
+            <td class="crm-cell-comment urdu-font"><%= arrow.('comment', false) || tag.span('—', class: 'crm-muted') %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+  <div class="crm-pagefoot">
+    <p class="crm-pagefoot-info"><%= page_entries_info logs, entry_name: 'change' %></p>
+    <div class="crm-pagefoot-nav"><%= paginate logs, param_name: :log_page, outer_window: 0, window: 1 %></div>
+  </div>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty", icon: "fa-clock-rotate-left", title: "No changes match",
+        subtitle: "Clear the filters to see every change." %>
+<% end %>

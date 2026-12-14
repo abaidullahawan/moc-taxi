@@ -1,0 +1,238 @@
+<%#
+  New / edit form for expenses, on the Tailwind shell.
+
+  Same fields, same names, same required flags, same endpoint. What changed and
+  what drives it now:
+
+    Alpine x-data/x-show tabs -> data-crm-tabs, variant "form" (crm_scaffold.js)
+    the Alpine file widget    -> shared/crm_gallery_field (initFileField)
+    Chosen selects            -> data-crm-single
+    .row / .col-lg-*          -> crm-form-grid and crm-form-split
+    .modal-footer             -> crm-form-foot
+    the inline expenseUpdate  -> data-crm-total / data-crm-amount
+      jQuery, plus the
+      price_in_words in
+      common.js
+
+  price_in_words lives in the Bootstrap bundle, so the "Payment in words" line
+  printed nothing at all once this page moved shells; crm_scaffold.js carries a
+  port of it with the same Lakh/Crore wording.
+
+  The cocoon:after-insert handler that renamed an inserted row's [amount] field
+  to [credit] is gone too — link_to_add_association renders the row partial with
+  the same is_credit / is_debit locals, so the template already carries the
+  right field name.
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{sys}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{sys}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      # novalidate hands validation to initRequiredGuard: the browser cannot
+      # focus a required field sitting on a hidden pane, so native constraint
+      # validation blocks the submit and reports it only to the console, with
+      # nothing shown on screen.
+      html: { class: "crm-form", novalidate: true, data: { crm_validate: true } }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2><%= pluralize(model_object.errors.count, "error") %> prevented this expense from being saved:</h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <%# The scope initLineTotals sums within: every [data-crm-amount] inside it
+      adds up into #expense_amount and into the readouts in the aside. No
+      in-words line here any more: each entry row spells its own amount. %>
+  <div class="crm-form-split"
+       data-crm-total
+       data-crm-total-input="expense_amount"
+       data-crm-total-out=".crm-total-value">
+
+    <div class="crm-form-main" data-crm-tabs data-active-tab="details">
+      <%# The expense's own fields and the entries that make up its total used
+          to be two tabs, so the figure in the aside moved as you typed on a
+          pane you could not see, and you had to leave the header to check what
+          you had booked. They are one pane now — the entries are what the
+          expense IS, not a separate step — and Follow ups, which is genuinely a
+          different job, stays a tab of its own. %>
+      <%= render "v2/zerobase/shared/crm_tabs",
+            active: "details",
+            variant: "form",
+            tabs: [
+              { key: 'details',    label: 'Expense details' },
+              { key: 'follow_ups', label: 'Follow ups' }
+            ] %>
+
+      <%# ---------------- Expense details ---------------- %>
+      <section data-crm-pane="details" role="tabpanel">
+        <%# Raised from a voucher (/expenses/new?expense_id=N): the code, the
+            narration and every entry below were copied off that voucher, but
+            the only trace of it on the page was a hidden field — so the form
+            looked like a blank new bill that had mysteriously pre-filled
+            itself. Say where it came from, and link back to it. %>
+        <% if @source_voucher.present? %>
+          <div class="crm-form-callout" role="note">
+            <i class="fas fa-link" aria-hidden="true"></i>
+            <div>
+              <p class="crm-form-callout-title">
+                Raised against voucher
+                <%= link_to (@source_voucher.code.presence || "##{@source_voucher.id}"),
+                      v2_route("v2_#{sys}_expense_voucher_path", @source_voucher) %>
+              </p>
+              <p class="crm-form-callout-note">
+                The details and entries below were copied from it. Edit anything before saving.
+              </p>
+            </div>
+          </div>
+        <% end %>
+
+        <div class="crm-form-grid">
+          <%= render "v2/zerobase/shared/crm_voucher_code_field", f: f, document: "expense",
+                default: format("EXP-%04d", (Expense.maximum(:id) || 0) + 1),
+                options: { label: "Expense code", placeholder: "Enter expense code", required: true } %>
+          <%= f.datetime_select :created_at, { label: "Expense date" }, {} %>
+        </div>
+
+        <%# Folded away by default, as most expenses are booked without one. It
+            opens on its own when there is already a narration (an edit, or one
+            copied off a voucher), so saved text is never hidden. %>
+        <details class="crm-form-advanced" <%= "open" if f.object.comment.present? %>>
+          <summary>Summary / narration</summary>
+          <div class="crm-form-grid">
+            <%= crm_comment_history(Expense, class: "crm-form-full") do %>
+              <%= f.text_area :comment, label: "Summary / narration", hide_label: true,
+                    placeholder: "Enter summary / narration", class: "urdu-font",
+                    data: { crm_history_target: true } %>
+            <% end %>
+          </div>
+        </details>
+
+        <div class="crm-form-section">
+          <div class="crm-form-section-head">
+            <h3 class="crm-form-section-title">Images</h3>
+            <p class="crm-form-section-note">Bills or receipts to file against this expense.</p>
+          </div>
+          <%= render "v2/zerobase/shared/crm_gallery_field",
+                f: f, attr: :images, attachments: model_object.images,
+                accept: "image/*", hint: "PNG, JPG or JPEG",
+                remove_url: ->(img) { delete_image_attachment_application_path(img.signed_id) } %>
+          <%= f.hidden_field :table_name, value: @model_name %>
+        </div>
+
+        <% if params['expense_id'].present? %>
+          <%= f.hidden_field :expense_voucher_id, value: params['expense_id'].to_i %>
+        <% end %>
+
+        <%# data-crm-history: the comments last written on expense entries,
+            which each row lists under its Comment — for its expense type once
+            one is picked (comment_history.js). %>
+        <div class="crm-form-section" data-crm-nested
+             data-crm-history="<%= recent_comments(ExpenseEntry, key: :expense_type_id).to_json %>">
+          <div class="crm-nested-head">
+            <div>
+              <h3 class="crm-form-section-title">Expense entries</h3>
+              <p class="crm-form-section-note">Each line books an amount to one expense type and account.</p>
+            </div>
+          </div>
+
+          <div id="expense-line-items" class="crm-nested-rows" data-crm-nested-rows>
+            <%= f.fields_for :expense_entries do |entry_form| %>
+              <%= render partial: "/v2/zerobase/expenses/partials/expense_entries_new",
+                    locals: { f: entry_form, is_credit: @is_credit, is_debit: @is_debit } %>
+            <% end %>
+          </div>
+          <p class="crm-nested-empty">No entries yet — use Add entry below.</p>
+
+          <div class="crm-nested-foot">
+            <%= link_to_add_association f, :expense_entries,
+                  partial: "/v2/zerobase/expenses/partials/expense_entries_new",
+                  render_options: { locals: { is_credit: @is_credit, is_debit: @is_debit } },
+                  class: "crm-btn crm-btn--ghost crm-btn--sm",
+                  data: {
+                    association_insertion_node: '#expense-line-items',
+                    association_insertion_method: 'append'
+                  } do %>
+              <i class="fas fa-plus" aria-hidden="true"></i>Add entry
+            <% end %>
+          </div>
+        </div>
+      </section>
+
+      <%# ---------------- Follow ups ---------------- %>
+      <section data-crm-pane="follow_ups" role="tabpanel" hidden>
+        <div class="crm-form-section" data-crm-nested>
+          <div class="crm-nested-head">
+            <div>
+              <h3 class="crm-form-section-title">Follow ups</h3>
+              <p class="crm-form-section-note">Reminders to raise against this expense.</p>
+            </div>
+            <%= link_to_add_association f, :follow_ups,
+                  partial: 'crms/crm_follow_up_fields',
+                  class: "crm-btn crm-btn--ghost crm-btn--sm",
+                  data: {
+                    association_insertion_node: '#expense-follow-ups',
+                    association_insertion_method: 'append'
+                  } do %>
+              <i class="fas fa-plus" aria-hidden="true"></i>Add follow up
+            <% end %>
+          </div>
+
+          <div id="expense-follow-ups" class="crm-nested-rows" data-crm-nested-rows>
+            <%= f.fields_for :follow_ups do |follow_form| %>
+              <%= render 'crms/crm_follow_up_fields', f: follow_form %>
+            <% end %>
+          </div>
+          <p class="crm-nested-empty">No follow ups yet.</p>
+        </div>
+      </section>
+    </div>
+
+    <aside class="crm-form-aside">
+      <div class="crm-total-card">
+        <span class="crm-total-label">Expense total</span>
+        <span class="crm-total-value">0.00</span>
+        <%# The field that actually carries the total. Which one it is depends on
+            the side the expense was opened on, exactly as before. %>
+        <%= f.hidden_field :credit,  id: "expense_amount" if @is_credit %>
+        <%= f.hidden_field :expense, id: "expense_amount" if @is_debit %>
+
+        <%# This month's expenses on this side, with this one's running total
+            added live while its Expense date is in this month (paintTotal:
+            data-crm-overall-base, -period and -date). %>
+        <% month = Time.zone.now %>
+        <div class="crm-total-split"
+             data-crm-overall-base="<%= overall_expense_base %>"
+             data-crm-overall-period="<%= month.year %>-<%= month.month %>"
+             data-crm-overall-date="<%= f.object_name %>[created_at">
+          <span class="crm-total-label"><%= month.strftime("%B %Y") %> <%= @is_credit ? "credit" : "expense" %> total</span>
+          <span class="crm-total-overall" data-crm-overall-out><%= number_with_precision(overall_expense_base, precision: 2, delimiter: ",") %></span>
+          <span class="crm-total-hint" data-crm-overall-hint
+                data-in="Booked this month, including this one"
+                data-out="Booked this month. This expense is dated in another month, so it is not included.">Booked this month, including this one</span>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="crm-form-foot">
+    <button type="button" class="crm-btn crm-btn--ghost" data-crm-step="prev" hidden>
+      <i class="fas fa-arrow-left" aria-hidden="true"></i>Previous
+    </button>
+    <button type="button" class="crm-btn crm-btn--ghost" data-crm-step="next" hidden>
+      Next<i class="fas fa-arrow-right" aria-hidden="true"></i>
+    </button>
+    <%= link_to "Cancel", v2_route("v2_#{sys}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(f.object.new_record? ? "Create" : "Update",
+          class: f.object.new_record? ? "create-btn" : "update-btn",
+          data: { disable_with: f.object.new_record? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

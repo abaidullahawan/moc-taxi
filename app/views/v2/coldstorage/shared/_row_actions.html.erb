@@ -1,0 +1,73 @@
+<%#
+  Row dropdown shared by the four documents' _model_object partials.
+  locals: model_object, counter, extra_actions (array of [label, path, options])
+%>
+<% extra_actions = local_assigns.fetch(:extra_actions, []) %>
+<div
+  x-data="{
+    openDropDown: false,
+    positionClass: 'mt-2',
+    toggle($el) {
+      this.openDropDown = !this.openDropDown;
+      if (this.openDropDown) {
+        const tableBody = $el.closest('.fixed-table-body');
+        if (!tableBody) { this.positionClass = 'top-full mt-2'; return; }
+        const tableRect = tableBody.getBoundingClientRect();
+        const rect = $el.getBoundingClientRect();
+        const spaceBelow = tableRect.bottom - rect.bottom;
+        const spaceAbove = rect.top - tableRect.top;
+        this.positionClass = (spaceBelow < 200 && spaceAbove > spaceBelow)
+          ? 'bottom-full top-unset mb-2' : 'top-full mt-2';
+      }
+    }
+  }"
+  class="custom-dropdown-wrapper relative"
+  data-index="<%= counter %>"
+>
+  <span @click="toggle($el)" class="custom-dropdown-toggle cursor-pointer">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+      <path fill-rule="evenodd" clip-rule="evenodd"
+        d="M6 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S4.25 12.972 4.25 12v-.01c0-.967.783-1.745 1.75-1.745Zm12 0c.967 0 1.75.783 1.75 1.75v.01c0 .967-.783 1.75-1.75 1.75S16.25 12.972 16.25 12v-.01c0-.967.783-1.745 1.75-1.745ZM12 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S10.25 12.972 10.25 12v-.01c0-.967.783-1.745 1.75-1.745Z"
+        fill="currentColor"/>
+    </svg>
+  </span>
+
+  <div x-show="openDropDown && activeTab === 'search'" @click.outside="openDropDown = false"
+       :class="positionClass" x-transition class="custom-dropdown-menu" style="display: none;">
+    <% if check_can_read(@module_permission) %>
+      <%= link_to 'View More', send("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", model_object),
+                  class: "custom-dropdown-item" %>
+    <% end %>
+
+    <% if check_can_update(@module_permission) %>
+      <%= link_to 'Edit', send("edit_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", model_object),
+                  class: "custom-dropdown-item" %>
+    <% end %>
+
+    <% extra_actions.each do |label, path, options| %>
+      <%= link_to label, path, (options || {}).merge(class: "custom-dropdown-item") %>
+    <% end %>
+
+    <% if check_can_delete(@module_permission) %>
+      <%= link_to 'Delete', send("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", model_object),
+                  method: :delete,
+                  data: { title: 'Confirmation',
+                          confirm: "Are you sure you want to delete ##{model_object.id}?",
+                          commit: 'Confirm', turbo: false },
+                  remote: true, class: 'delete custom-dropdown-item' %>
+    <% end %>
+  </div>
+
+  <div x-show="openDropDown && activeTab === 'archived'" @click.outside="openDropDown = false"
+       :class="positionClass" x-transition class="custom-dropdown-menu" style="display: none;">
+    <%= link_to 'Restore', send("restore_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", model_object),
+                method: :patch, remote: true, data: { turbo: false }, class: "custom-dropdown-item" %>
+    <% if check_can_delete(@module_permission) %>
+      <%= link_to 'Delete Permanently',
+                  send("really_destroy_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", model_object),
+                  method: :delete,
+                  data: { confirm: "This will permanently delete ##{model_object.id}. Are you sure?", turbo: false },
+                  remote: true, class: "delete custom-dropdown-item" %>
+    <% end %>
+  </div>
+</div>

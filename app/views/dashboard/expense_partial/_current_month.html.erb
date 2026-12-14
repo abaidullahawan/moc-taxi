@@ -1,0 +1,104 @@
+<!-- Monthly Expenses Chart -->
+<div id="monthlyExpensesChart"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+function renderMonthlyExpensesChart() {
+  const chartEl = document.querySelector("#monthlyExpensesChart");
+  if (!chartEl) return;
+
+  if (chartEl._chart) chartEl._chart.destroy();
+
+  // Demo data (for now, will show if backend is not ready)
+  const demoMonths = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const demoExpenses = [120,150,130,170,180,200,220,210,190,230,240,250];
+
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const expensePayload = <%= raw (@expense_chart_data || { daily: [], monthly: [], yearly_labels: [], yearly_totals: [] }).to_json %>;
+  const monthlyExpenses = Array.isArray(expensePayload.monthly)
+    ? expensePayload.monthly.map(Number)
+    : months.map(() => 0);
+
+  // ApexCharts configuration
+  const options = {
+    chart: {
+      type: 'area',
+      height: 400,
+      zoom: { enabled: false },
+      background: 'transparent',
+      toolbar: {
+        show: true,
+        tools: {
+          download: true, 
+          selection: false,
+          zoom: false,
+          zoomin: false,
+          zoomout: false,
+          pan: false,
+          reset: false
+        }
+      },
+      animations: { enabled: true }
+    },
+    series: [{
+      name: 'Monthly Expenses',
+      data: monthlyExpenses
+    }],
+    xaxis: { categories: months },
+    stroke: { curve: 'smooth', width: 2.5 },
+    markers: { size: 0 },
+    dataLabels: { enabled: false },
+    tooltip: {
+      y: {
+        formatter: (val) =>
+          Number(val).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+      }
+    },
+    title: {
+      text: 'Current Year Monthly Expenses',
+      align: 'center',
+      style: { fontSize: '14px', fontWeight: 600, color: '#6f1b16' }
+    },
+    grid: { borderColor: '#e7dcc2', strokeDashArray: 4 },
+    theme: { mode: 'light' }
+  };
+  chartEl._chart = new ApexCharts(chartEl, options);
+  chartEl._chart.render();
+}
+
+// Cleanup before page cache
+document.addEventListener("turbolinks:before-cache", function() {
+  const chartEl = document.querySelector("#monthlyExpensesChart");
+  if (chartEl && chartEl._chart) {
+    try {
+      chartEl._chart.destroy();
+    } catch (e) {
+      // Ignore errors if element already removed
+    }
+    chartEl._chart = null;
+  }
+});
+document.addEventListener("turbo:before-cache", function() {
+  const chartEl = document.querySelector("#monthlyExpensesChart");
+  if (chartEl && chartEl._chart) {
+    try {
+      chartEl._chart.destroy();
+    } catch (e) {
+      // Ignore errors if element already removed
+    }
+    chartEl._chart = null;
+  }
+});
+
+// Run chart on page load and SPA navigation
+document.addEventListener("DOMContentLoaded", renderMonthlyExpensesChart);
+document.addEventListener("turbo:load", renderMonthlyExpensesChart);
+document.addEventListener("turbolinks:load", renderMonthlyExpensesChart);
+
+// Handle browser back/forward cache so chart re-renders
+window.addEventListener("pageshow", function(event) {
+  if (event.persisted || (performance.getEntriesByType("navigation")[0] || {}).type === "back_forward") {
+    renderMonthlyExpensesChart();
+  }
+});
+</script>

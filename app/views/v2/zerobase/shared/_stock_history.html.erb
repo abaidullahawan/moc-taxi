@@ -1,0 +1,99 @@
+<%#
+  "Stock history" card for a product's, raw item's or Stock Detail row's page:
+  its latest stock changes from product_stock_logs (ProductStockLog) — when,
+  by how much, the stock before and after, who, and what caused it. A Stock
+  Detail row's changes are logged against its product, so the product's card
+  lists them too, with the row as the cause ("Stock detail #12") and the
+  row's own figures as before/after. "View all" opens the log filtered to this
+  record: a raw item's is the Raw Material Stock Log, the others' Stock Logs
+  (a Stock Detail row, to its product).
+
+  locals:
+    record: the Product, Item or ProductStock
+    logs:   its latest ProductStockLog rows, newest first (the controller loads
+            them with the source preloaded)
+%>
+<% logs = local_assigns[:logs].to_a %>
+<% by_branch = branches_enabled? && record.respond_to?(:branch_stocks) %>
+
+<%# With two or more branches: how much of the stock each holds. %>
+<% if by_branch %>
+  <section class="crm-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Stock by branch</h2>
+    </div>
+    <div class="crm-card-body crm-card-body--flush">
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <tbody>
+            <% BranchStock.breakdown(record).each do |branch, qty| %>
+              <tr>
+                <td class="crm-cell-strong"><%= branch.title %><% if branch.main? %><span class="crm-cell-sub">Main branch</span><% end %></td>
+                <td class="crm-t-num crm-t-right"><%= stock_log_figure(qty) %></td>
+              </tr>
+            <% end %>
+            <tr>
+              <td class="crm-cell-strong">All branches</td>
+              <td class="crm-t-num crm-t-right"><strong><%= stock_log_figure(record.stock) %></strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+<% end %>
+
+<section class="crm-card">
+  <div class="crm-card-head">
+    <h2 class="crm-card-title">
+      Stock history <span class="crm-card-note">(last <%= logs.size %>)</span>
+    </h2>
+    <%= link_to "View all",
+          (record.is_a?(Item) ? raw_materials_stock_logs_path(**stock_log_filter_params(record))
+                              : v2_route("v2_#{@pos_setting_sys_type_downcase}_product_stock_logs_path",
+                                         **stock_log_filter_params(record))),
+          class: "crm-link" %>
+  </div>
+
+  <% if logs.any? %>
+    <div class="crm-card-body crm-card-body--flush">
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              <th class="crm-t-right" scope="col">Change</th>
+              <th class="crm-t-right" scope="col">Stock</th>
+              <th scope="col">By</th>
+              <th scope="col">Cause</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% logs.each do |log| %>
+              <% cause, cause_path = stock_log_cause(log) %>
+              <% detail = [stock_log_action(log), log.note.presence,
+                           (Branch.title_for(log[:branch_id]) if by_branch && log.has_attribute?(:branch_id))].compact.join(' · ') %>
+              <tr>
+                <td class="crm-cell-muted"><%= log.created_at.strftime('%d %b %y, %I:%M %p') %></td>
+                <td class="crm-t-right"><%= stock_log_change(log) %></td>
+                <td class="crm-t-num crm-t-right">
+                  <span class="crm-t-muted"><%= stock_log_figure(log.stock_before) %> →</span>
+                  <%= stock_log_figure(log.stock_after) %>
+                </td>
+                <td><%= log.user_name %></td>
+                <td>
+                  <%= cause_path ? link_to(cause, cause_path, class: "crm-link") : cause %>
+                  <% if detail.present? %><div class="crm-cell-sub"><%= detail %></div><% end %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  <% else %>
+    <div class="crm-card-body">
+      <p class="crm-muted">No stock changes recorded yet. Every change from now on is logged here, with who made it.</p>
+    </div>
+  <% end %>
+</section>

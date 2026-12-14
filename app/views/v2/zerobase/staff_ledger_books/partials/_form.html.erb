@@ -1,0 +1,265 @@
+<%#
+  New / edit form for staff ledger books, on the Tailwind shell.
+
+  Same fields, same names, same required flags, same endpoint, same branching on
+  the query flags. The mirror of ledger_books/partials/_form, against a Staff
+  rather than a SysUser; what changed and what drives it now:
+
+    Alpine x-data/x-show tabs -> data-crm-tabs, variant "form" (crm_scaffold.js)
+    the Alpine file widget    -> shared/crm_gallery_field (initFileField)
+    Chosen                    -> data-crm-single
+    .row / .col-lg-*          -> crm-form-grid and crm-form-split
+    .modal-footer             -> crm-form-foot
+    set_staff_balance,        -> two data-crm-balance cards (initBalancePreview).
+      set_account_balance,       They call the same two endpoints
+      newBalance,                (/v2/<sys>/staffs/staff_balance and
+      price_in_words and         /accounts/account_balance), apply the same
+      updateLedgerCreditLimit-   formula new = old + (credit − debit), and the
+      Remaining, in common.js    same credit-limit headroom, new balance + limit.
+    the inline <script> that   -> gone with them; the cards load their own
+      re-fired them on load        opening balances
+
+  All of those live in the Bootstrap bundle, so once this page moved shells both
+  balance panels would have sat at 0.0, the in-words line would have printed
+  nothing and the credit-limit row would never have appeared.
+
+  The nested follow-up rows render crms/_crm_follow_up_fields rather than
+  crms/_v2_follow_ups_new. The latter is Bootstrap markup and is still rendered
+  by screens that have not been converted, so it must not be touched; this is
+  the Tailwind row the other converted forms use.
+
+  locals:
+    model_object: the staff ledger entry
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+<%# Unchanged: Sjama/Sbenam pick the supplier list, benam is the credit-only
+    "Udhar" variant, Sjama opens on the credit side and Sbenam on the debit
+    side. Note this module has no "edit shows both amounts" branch — the
+    ledger_books copy grew one and this one did not, and that difference is
+    preserved here rather than quietly harmonised. %>
+<% supplier_side = params[:Sbenam].present? || params[:Sjama].present? %>
+
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{sys}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{sys}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      # novalidate hands validation to initRequiredGuard: the browser cannot
+      # focus a required field sitting on a hidden pane, so native constraint
+      # validation blocks the submit and reports it only to the console.
+      html: { class: "crm-form", novalidate: true, data: { crm_validate: true } }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prohibited this
+        <%= t("system_type.#{sys}.#{@model_name.downcase}.title") %> from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="crm-form-split">
+    <div class="crm-form-main" data-crm-tabs data-active-tab="details">
+      <%= render "v2/zerobase/shared/crm_tabs",
+            active: "details",
+            variant: "form",
+            tabs: [
+              { key: 'details',    label: 'Ledger details' },
+              { key: 'follow_ups', label: 'Follow ups' }
+            ] %>
+
+      <%# ---------------- Ledger details ---------------- %>
+      <section data-crm-pane="details" role="tabpanel">
+        <div class="crm-form-grid">
+          <%= render "v2/zerobase/shared/crm_voucher_code_field", f: f, document: "staff_ledger_book",
+                default: format("AGC-%04d", (@model_name.constantize.maximum(:id) || 0) + 1),
+                options: { placeholder: "Enter the code", required: true } %>
+
+          <%= f.select :staff_id,
+                options_from_collection_for_select(
+                  supplier_side ? @suppliers : @customers, 'id', 'name', f.object.staff_id),
+                { label: (supplier_side ? "Supplier" : "Customer / Supplier"),
+                  prompt: "Select the Customer/Supplier" },
+                { required: true,
+                  data: { crm_single: true, crm_balance_account: "party" } } %>
+
+          <%= f.select :account_id,
+                options_from_collection_for_select(@accounts, 'id', 'title',
+                  f.object.account_id.presence || @account),
+                { prompt: "Select the Account" },
+                { required: true,
+                  data: { crm_single: true, crm_balance_account: "account" } } %>
+
+          <%# Each amount field has its figure spelled out under it
+              (shared/_crm_amount_words). %>
+          <% if params[:benam].present? %>
+            <div class="crm-amount-field">
+              <%= f.number_field :credit, step: :any, label: "Credit/Udhar", required: true,
+                    autocomplete: "off", class: "credit", data: { crm_balance_credit: true } %>
+              <%= render "v2/zerobase/shared/crm_amount_words", f: f, attr: :credit, label: "Credit" %>
+            </div>
+          <% elsif params[:Sjama].present? %>
+            <div class="crm-amount-field">
+              <%= f.number_field :credit, step: :any, label: "Credit", placeholder: "Enter Credit",
+                    required: true, autocomplete: "off", class: "credit",
+                    data: { crm_balance_credit: true } %>
+              <%= render "v2/zerobase/shared/crm_amount_words", f: f, attr: :credit, label: "Credit" %>
+            </div>
+          <% elsif params[:Sbenam].present? %>
+            <div class="crm-amount-field">
+              <%= f.number_field :debit, step: :any, label: "Debit", placeholder: "Enter Debit",
+                    required: true, autocomplete: "off", class: "debit",
+                    data: { crm_balance_debit: true } %>
+              <%= render "v2/zerobase/shared/crm_amount_words", f: f, attr: :debit, label: "Debit" %>
+            </div>
+          <% else %>
+            <div class="crm-amount-field">
+              <%= f.number_field :debit, step: :any, label: "Debit/Wasool", placeholder: "Debit/Wasool",
+                    required: true, autocomplete: "off", class: "debit",
+                    data: { crm_balance_debit: true } %>
+              <%= render "v2/zerobase/shared/crm_amount_words", f: f, attr: :debit, label: "Debit" %>
+            </div>
+          <% end %>
+
+          <%# See the note in ledger_books/partials/_form: the picker is an
+              overlay on Rails' dropdowns, which still post created_at(1i)..(5i)
+              exactly as before. %>
+          <div data-crm-datetime>
+            <%= f.datetime_select :created_at, { label: "Entry date" }, {} %>
+          </div>
+
+          <%# Chips from entries typed in by hand, not the ones salaries book. %>
+          <%= crm_comment_history(StaffLedgerBook.where(salary_id: nil, salary_detail_id: nil), class: "crm-form-full") do %>
+            <%= f.text_area :comment, label: StaffLedgerBook.human_attribute_name(:comment),
+                  class: "urdu-font", data: { crm_history_target: true } %>
+          <% end %>
+        </div>
+
+        <div class="crm-form-section">
+          <div class="crm-form-section-head">
+            <h3 class="crm-form-section-title">Images</h3>
+            <p class="crm-form-section-note">Slips or receipts to file against this entry.</p>
+          </div>
+          <%= render "v2/zerobase/shared/crm_gallery_field",
+                f: f, attr: :images, attachments: model_object.images,
+                accept: "image/*", hint: "PNG, JPG or JPEG",
+                remove_url: ->(img) { delete_image_attachment_application_path(img.signed_id) } %>
+          <%= f.hidden_field :table_name, value: @model_name %>
+        </div>
+      </section>
+
+      <%# ---------------- Follow ups ---------------- %>
+      <section data-crm-pane="follow_ups" role="tabpanel" hidden>
+        <div class="crm-form-section" data-crm-nested>
+          <div class="crm-nested-head">
+            <div>
+              <h3 class="crm-form-section-title">Follow ups</h3>
+              <p class="crm-form-section-note">Reminders to raise against this entry.</p>
+            </div>
+            <%= link_to_add_association f, :follow_ups,
+                  partial: 'crms/crm_follow_up_fields',
+                  class: "crm-btn crm-btn--ghost crm-btn--sm",
+                  data: {
+                    association_insertion_node: '#staff-ledger-book-follow-ups',
+                    association_insertion_method: 'append'
+                  } do %>
+              <i class="fas fa-plus" aria-hidden="true"></i>Add follow up
+            <% end %>
+          </div>
+
+          <div id="staff-ledger-book-follow-ups" class="crm-nested-rows" data-crm-nested-rows>
+            <%= f.fields_for :follow_ups do |follow_form| %>
+              <%= render 'crms/crm_follow_up_fields', f: follow_form %>
+            <% end %>
+          </div>
+          <p class="crm-nested-empty">No follow ups yet.</p>
+        </div>
+      </section>
+    </div>
+
+    <aside class="crm-form-aside">
+      <%# The staff member's own running balance, and the headroom left under
+          their credit limit. Same endpoint, same two figures. %>
+      <div class="crm-total-card"
+           data-crm-balance
+           data-crm-balance-for="party"
+           data-crm-balance-param="staff_id"
+           data-crm-balance-url="<%= v2_route("staff_balance_v2_#{sys}_staffs_path") %>"
+           data-crm-balance-old=".crm-balance-old"
+           data-crm-balance-new=".crm-balance-new"
+           data-crm-balance-cap=".crm-limit-cap"
+           data-crm-balance-remaining=".crm-limit-remaining"
+           data-crm-balance-words=".crm-total-words">
+        <span class="crm-total-label">Staff — old balance</span>
+        <span class="crm-total-value crm-balance-old">0.0</span>
+
+        <div class="crm-total-split">
+          <span class="crm-total-label">New balance</span>
+          <span class="crm-total-value crm-balance-new">0.00</span>
+        </div>
+
+        <div class="crm-total-split crm-total-pair">
+          <div>
+            <span class="crm-total-label">Credit limit</span>
+            <span class="crm-total-value crm-limit-cap">—</span>
+          </div>
+          <div>
+            <span class="crm-total-label">Remaining</span>
+            <span class="crm-total-value crm-limit-remaining">—</span>
+          </div>
+        </div>
+
+        <div class="crm-total-split">
+          <span class="crm-total-label">Payment in words</span>
+          <span class="crm-total-words"></span>
+        </div>
+      </div>
+
+      <%# The cash / bank account the entry settles through. %>
+      <div class="crm-total-card"
+           data-crm-balance
+           data-crm-balance-for="account"
+           data-crm-balance-url="<%= account_balance_accounts_path %>"
+           data-crm-balance-old=".crm-balance-old"
+           data-crm-balance-new=".crm-balance-new">
+        <span class="crm-total-label">Account — old balance</span>
+        <span class="crm-total-value crm-balance-old">0.0</span>
+
+        <div class="crm-total-split">
+          <span class="crm-total-label">New balance</span>
+          <span class="crm-total-value crm-balance-new">0.00</span>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="crm-form-foot">
+    <button type="button" class="crm-btn crm-btn--ghost" data-crm-step="prev" hidden>
+      <i class="fas fa-arrow-left" aria-hidden="true"></i>Previous
+    </button>
+    <button type="button" class="crm-btn crm-btn--ghost" data-crm-step="next" hidden>
+      Next<i class="fas fa-arrow-right" aria-hidden="true"></i>
+    </button>
+    <%= link_to "Cancel", v2_route("v2_#{sys}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%# Only a new entry offers the receipt. The controller keys off
+        params[:commit] == 'Save with Print' and renders the A8 PDF.
+        Create / Update comes first in the markup because Enter in a field
+        submits through the form's FIRST submit button -- when that was Save
+        with Print, typing the amount and pressing Enter saved and printed.
+        order: 1 still shows it last. %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn", style: "order: 1",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+    <% if model_object.new_record? %>
+      <%= f.submit "Save with Print", class: "crm-btn crm-btn--ghost",
+            value: "Save with Print", data: { disable_with: "Saving…" } %>
+    <% end %>
+  </div>
+<% end %>

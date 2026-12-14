@@ -1,0 +1,135 @@
+<%#
+  Server-side (Ransack) filter bar for payments.
+
+  One bar for all four listing tabs — All records, Only credit, Only debit and
+  Archived — so the fields, order, labels and predicates are identical on each.
+  Before, the archived copy had a different (smaller) set of fields, and the two
+  ledger copies had their own again.
+
+  Only two things vary, and neither is visible:
+
+    url     the tab's own action (index, or only_credit / only_debit)
+    remote  the ledger tabs answer with a .js.erb that re-renders the pane in
+            place, so their form goes out remote and crm_scaffold.js handles it
+
+  Chosen and the jQuery datepicker are not loaded on this shell; the selects
+  carry data-crm-multi / data-crm-single and the date range is
+  shared/crm_date_range, which writes the same hidden q[created_at_gteq] /
+  q[created_at_lteq] values. Ransack sees no difference.
+
+  locals:
+    tab:    'records' | 'archived' | 'only_credit' | 'only_debit'
+    search: the Ransack object for that tab
+    as:     nil, or :d on archived
+%>
+<% as       = local_assigns[:as] %>
+<% archived = (tab == 'archived') %>
+<% ledger   = %w[only_credit only_debit].include?(tab) %>
+<% prefix   = archived ? 'd' : 'q' %>
+<% url      = ledger ? send("#{tab}_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path")
+                     : v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>
+<%
+  raw_q = params[archived ? :d : :q]
+  date_part = lambda do |key, fallback|
+    raw = raw_q&.dig(key.to_s).presence || fallback
+    next '' if raw.blank?
+    begin
+      (raw.respond_to?(:strftime) ? raw : Time.zone.parse(raw.to_s)).strftime('%Y-%m-%d')
+    rescue StandardError
+      ''
+    end
+  end
+%>
+
+<%= search_form_for search,
+      **( as ? { as: as } : {} ),
+      url: url,
+      class: "crm-filters",
+      id: "search-form-#{tab}",
+      remote: ledger,
+      method: "get" do |f| %>
+
+  <% if archived %><%= hidden_field_tag :tab, 'archived' %><% end %>
+
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label">Account</label>
+      <%= f.select :account_id_in,
+            options_from_collection_for_select(@accounts, "id", ->(a) { arrow_label(a.title, a.bank_name) },
+                                               f.object.account_id_in),
+            {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "All accounts" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Type</label>
+      <%= f.select :paymentable_type_eq,
+            options_for_select(Payment.transaction_types.map { |key, _| [key, key] }, f.object.paymentable_type_eq),
+            { include_blank: "Any type" },
+            { class: "crm-input crm-input--select", data: { crm_single: true } } %>
+    </div>
+
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label">ID</label>
+      <%= f.search_field :id_eq, class: "crm-input", placeholder: "Payment ID" %>
+    </div>
+
+    <% if Payment.codes_in_use? %>
+      <div class="crm-field crm-field--narrow">
+        <label class="crm-label">Code</label>
+        <%= f.search_field :code_cont, class: "crm-input",
+              placeholder: "e.g. #{PosSetting.first&.voucher_prefix('payment')}-0001" %>
+      </div>
+    <% end %>
+
+    <%= render "v2/zerobase/shared/crm_date_range",
+          label: "Posted date", id_prefix: "payment_created_range_#{tab}",
+          gteq_id: "#{prefix}_created_at_gteq_#{tab}", lteq_id: "#{prefix}_created_at_lteq_#{tab}",
+          from_value: date_part.call(:created_at_gteq, @start_date),
+          to_value: date_part.call(:created_at_lteq, @end_date) %>
+
+    <%# The fields Ransack actually reads; the range widget above writes them. %>
+    <div class="crm-hidden">
+      <%= f.search_field :created_at_gteq, id: "#{prefix}_created_at_gteq_#{tab}", value: @start_date %>
+      <%= f.search_field :created_at_lteq, id: "#{prefix}_created_at_lteq_#{tab}", value: @end_date %>
+    </div>
+
+    <div class="crm-field crm-field--range">
+      <label class="crm-label">Debit between</label>
+      <div class="crm-range">
+        <%= f.search_field :debit_gteq, class: "crm-input crm-range-input", placeholder: "From" %>
+        <span class="crm-range-sep" aria-hidden="true">→</span>
+        <%= f.search_field :debit_lteq, class: "crm-input crm-range-input", placeholder: "To" %>
+      </div>
+    </div>
+
+    <div class="crm-field crm-field--range">
+      <label class="crm-label">Credit between</label>
+      <div class="crm-range">
+        <%= f.search_field :credit_gteq, class: "crm-input crm-range-input", placeholder: "From" %>
+        <span class="crm-range-sep" aria-hidden="true">→</span>
+        <%= f.search_field :credit_lteq, class: "crm-input crm-range-input", placeholder: "To" %>
+      </div>
+    </div>
+
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit-<%= tab %>">Per page</label>
+      <%= select_tag :limit,
+            options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+            class: "crm-input crm-input--select", id: "pagination-limit-#{tab}" %>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+      <%# The export proxy that initDownloadButtons clicks. It is found with a
+          single querySelector, so exactly one may exist on the page — it stays
+          on the live-records tab. %>
+      <% if tab == 'records' %>
+        <button type="submit" class="dynamic-submit-btn crm-hidden" formtarget="_blank"></button>
+      <% end %>
+    </div>
+  </div>
+<% end %>

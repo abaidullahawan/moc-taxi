@@ -1,0 +1,204 @@
+<%#
+  Sale Report, on the Tailwind shell.
+
+  What it replaced: a Bootstrap Search/Analytics .nav-tabs pair, a
+  bootstrap-table daily grid and a jQuery block that clicked a hidden
+  `remote: true` link to load the analytics pane. The analytics tab is a
+  [data-crm-lazy] pane now, and its Chart.js chart is ApexCharts (see
+  sale_report_analytics.js.erb for why).
+
+  THE ROW FIGURES DID NOT ADD UP TO THE TOTAL. Stock and both Profit columns
+  were computed with `purchase.to_i`, `expense.to_i`, `salary.to_i` and
+  `investment.to_i` — truncating each day's decimals — while the totals row
+  used the full values. Every day silently lost up to one unit per term, so a
+  month's rows could drift ~30 from the total printed beneath them. The rows
+  now use the same precision as the total and reconcile with it.
+
+  The 10 columns are wide, so the table scrolls inside its own container rather
+  than pushing the page sideways.
+%>
+<% active_tab = params[:tab].presence || 'search' %>
+<% pcts = @pos_setting&.extra_settings&.try(:[], 'profit_percentages') %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-chart-line",
+        title: "Sale Report",
+        crumb: "Sale Report" %>
+
+  <%= search_form_for @q, url: reports_sale_report_path, method: :get,
+        html: { class: "crm-filters" } do |f| %>
+    <div class="crm-filter-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="q_created_at_gteq">From date</label>
+        <%= f.search_field :created_at_gteq, value: crm_date_value(@created_at_gteq), type: "date",
+              class: "crm-input", id: "q_created_at_gteq" %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="q_created_at_lteq">To date</label>
+        <%= f.search_field :created_at_lteq, value: crm_date_value(@created_at_lteq), type: "date",
+              class: "crm-input", id: "q_created_at_lteq" %>
+      </div>
+      <div class="crm-field crm-field--action">
+        <button type="submit" name="search_submit" value="Search" class="crm-btn crm-btn--primary">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+        </button>
+        <%= link_to "Reset", reports_sale_report_path, class: "crm-btn crm-btn--ghost" %>
+        <button type="submit" name="submit_pdf" value="submit_pdf"
+                formtarget="_blank" class="crm-btn crm-btn--ghost">
+          <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+        </button>
+      </div>
+    </div>
+  <% end %>
+
+  <%# Sale, cost and the resulting profit — the three figures the table exists
+      to produce, stated before the day-by-day detail. %>
+  <% net_sale     = (@sale_total.to_f - @sale_discount_total.to_f).round(2) %>
+  <% net_purchase = (@purchase_total.to_f - @purchase_discount_total.to_f).round(2) %>
+  <% net_salary   = (@salary_total.to_f + @advance_total.to_f).round(2) %>
+  <% grand_profit = (net_sale - (@investment_total.to_f + net_purchase + net_salary + @expense_total.to_f)).round(2) %>
+  <div class="crm-stats">
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-cart-shopping"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Sale</span>
+        <span class="crm-stat-hint">Net of discount</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(net_sale) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-truck"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Purchase</span>
+        <span class="crm-stat-hint">Net of discount</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(net_purchase) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static <%= grand_profit.negative? ? 'crm-stat--rose' : 'crm-stat--accent' %>">
+      <span class="crm-stat-icon" aria-hidden="true">
+        <i class="fas <%= grand_profit.negative? ? 'fa-arrow-trend-down' : 'fa-arrow-trend-up' %>"></i>
+      </span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Profit</span>
+        <span class="crm-stat-hint">Sale less all costs</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(grand_profit) %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          tabs: [
+            { key: 'search',    label: 'Daily detail' },
+            { key: 'analytics', label: 'Analytics' }
+          ] %>
+
+    <div class="crm-panel-section" data-crm-pane="search">
+      <% days = (@created_at_gteq..@created_at_lteq).to_a rescue [] %>
+      <% if days.blank? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-chart-line", title: "No period selected",
+              subtitle: "Choose a date range above and search." %>
+      <% else %>
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--xwide crm-tb-table" data-crm-table>
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                <th class="crm-col-num" scope="col">Investment</th>
+                <th class="crm-col-num" scope="col">Purchase</th>
+                <th class="crm-col-num" scope="col">Salary</th>
+                <th class="crm-col-num" scope="col">Expense</th>
+                <th class="crm-col-num" scope="col">Sale</th>
+                <th class="crm-col-num" scope="col">Stock</th>
+                <th class="crm-col-num" scope="col">Profit</th>
+                <th class="crm-col-num" scope="col">Profit (Sale − I+P+S+E)</th>
+                <th class="crm-col-num" scope="col">Profit (Sale − P+S+E)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% days.each do |date| %>
+                <% d          = date.to_date %>
+                <% investment = @investment[d].to_f %>
+                <% purchase   = (@purchase[d].to_f - @purchase_discount[d].to_f) %>
+                <% salary     = (@salary[d].to_f + @advance[d].to_f) %>
+                <% expense    = @expense[d].to_f %>
+                <% sale       = (@sale[d].to_f - @sale_discount[d].to_f) %>
+                <%# Full precision throughout, so a row's own arithmetic holds
+                    and the column sums match the totals beneath. %>
+                <% stock      = (purchase - sale).round(2) %>
+                <% profit     = (stock + sale).round(2) %>
+                <% profit_ipse = (sale - (expense + salary + purchase + investment)).round(2) %>
+                <% profit_pse  = (sale - (expense + salary + purchase)).round(2) %>
+                <tr>
+                  <td class="crm-cell-strong"><%= d.strftime("%d %b %Y") %></td>
+                  <td class="crm-col-num<%= ' crm-fig-zero' if investment.zero? %>"><%= crm_amount(investment) %></td>
+                  <td class="crm-col-num<%= ' crm-fig-zero' if purchase.zero? %>"><%= crm_amount(purchase) %></td>
+                  <td class="crm-col-num<%= ' crm-fig-zero' if salary.zero? %>"><%= crm_amount(salary) %></td>
+                  <td class="crm-col-num<%= ' crm-fig-zero' if expense.zero? %>"><%= crm_amount(expense) %></td>
+                  <td class="crm-col-num<%= ' crm-fig-zero' if sale.zero? %>"><%= crm_amount(sale) %></td>
+                  <td class="crm-col-num<%= ' crm-fig-neg' if stock.negative? %>"><%= crm_amount(stock) %></td>
+                  <td class="crm-col-num<%= ' crm-fig-neg' if profit.negative? %>"><%= crm_amount(profit) %></td>
+                  <td class="crm-col-num<%= ' crm-fig-neg' if profit_ipse.negative? %>"><%= crm_amount(profit_ipse) %></td>
+                  <td class="crm-col-num<%= ' crm-fig-neg' if profit_pse.negative? %>"><%= crm_amount(profit_pse) %></td>
+                </tr>
+              <% end %>
+            </tbody>
+            <tfoot>
+              <% stock_total  = (net_purchase - net_sale).round(2) %>
+              <% profit_total = (stock_total + net_sale).round(2) %>
+              <% profit_pse_total = (net_sale - (net_purchase + net_salary + @expense_total.to_f)).round(2) %>
+              <tr class="crm-tb-total-row">
+                <td>Total</td>
+                <td class="crm-col-num"><%= crm_amount(@investment_total.to_f) %></td>
+                <td class="crm-col-num"><%= crm_amount(net_purchase) %></td>
+                <td class="crm-col-num"><%= crm_amount(net_salary) %></td>
+                <td class="crm-col-num"><%= crm_amount(@expense_total.to_f) %></td>
+                <td class="crm-col-num"><%= crm_amount(net_sale) %></td>
+                <td class="crm-col-num<%= ' crm-fig-neg' if stock_total.negative? %>"><%= crm_amount(stock_total) %></td>
+                <td class="crm-col-num<%= ' crm-fig-neg' if profit_total.negative? %>"><%= crm_amount(profit_total) %></td>
+                <td class="crm-col-num<%= ' crm-fig-neg' if grand_profit.negative? %>"><%= crm_amount(grand_profit) %></td>
+                <td class="crm-col-num<%= ' crm-fig-neg' if profit_pse_total.negative? %>"><%= crm_amount(profit_pse_total) %></td>
+              </tr>
+              <%# The configured profit percentages, on their own row rather
+                  than pipe-separated inside the total cells — where they read
+                  as part of the figure above them. %>
+              <% if pcts.present? %>
+                <tr class="crm-tb-subtotal">
+                  <td colspan="7">Profit at configured percentages</td>
+                  <td class="crm-col-num">
+                    <% pcts.each do |p| %>
+                      <div><%= number_to_percentage(p.to_f * 100, precision: 0) %>:
+                        <%= crm_amount((profit_total * p.to_f).round(2)) %></div>
+                    <% end %>
+                  </td>
+                  <td class="crm-col-num">
+                    <% pcts.each do |p| %>
+                      <div><%= number_to_percentage(p.to_f * 100, precision: 0) %>:
+                        <%= crm_amount((grand_profit * p.to_f).round(2)) %></div>
+                    <% end %>
+                  </td>
+                  <td class="crm-col-num">
+                    <% pcts.each do |p| %>
+                      <div><%= number_to_percentage(p.to_f * 100, precision: 0) %>:
+                        <%= crm_amount((profit_pse_total * p.to_f).round(2)) %></div>
+                    <% end %>
+                  </td>
+                </tr>
+              <% end %>
+            </tfoot>
+          </table>
+        </div>
+      <% end %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="analytics" hidden>
+      <a href="<%= reports_sale_report_analytics_path %>" class="crm-lazy-link" data-crm-lazy>Loading…</a>
+      <div id="show-analytics"></div>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,78 @@
+<div class="card p-3">
+  <h6 class="mb-0">Credit Group</h6>
+  <div id="staffCreditGroupChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  function defaultStaffCreditByGroup() {
+    return { categories: ["No activity today"], amounts: [0] };
+  }
+  function v2StaffCreditGroupBarSeries(payload) {
+    if (!payload || !payload.credit_by_group) return defaultStaffCreditByGroup();
+    var g = payload.credit_by_group;
+    if (!g.labels || !g.labels.length) return defaultStaffCreditByGroup();
+    return { categories: g.labels, amounts: g.series || [] };
+  }
+  var STAFF_CREDIT_GROUP_CHART_COLORS = ["#bf0603", "#001427", "#414833", "#f85e00", "#3a5a40", "#005f73", "#669bbc", "#33415c", "#5e6472", "#780116"];
+  window.initStaffCreditGroupChart = function (payload) {
+    var el = document.getElementById("staffCreditGroupChart");
+    if (!el || !document.getElementById("v2-staff-summary-wrap")) return;
+
+    if (el._v2StaffCreditGroupTimer) {
+      clearTimeout(el._v2StaffCreditGroupTimer);
+      el._v2StaffCreditGroupTimer = null;
+    }
+    if (el._v2StaffCreditGroupApex) {
+      try { el._v2StaffCreditGroupApex.destroy(); } catch (e) {}
+      el._v2StaffCreditGroupApex = null;
+    }
+    el.innerHTML = "";
+
+    var series = v2StaffCreditGroupBarSeries(payload);
+    var categories = series.categories;
+    var amounts = series.amounts;
+    var barColors = [];
+    for (var i = 0; i < amounts.length; i++) {
+      barColors.push(STAFF_CREDIT_GROUP_CHART_COLORS[i % STAFF_CREDIT_GROUP_CHART_COLORS.length]);
+    }
+
+    var renderGen = (el._v2StaffCreditGroupGen = (el._v2StaffCreditGroupGen || 0) + 1);
+
+    el._v2StaffCreditGroupTimer = setTimeout(function () {
+      if (!document.getElementById("staffCreditGroupChart") || el._v2StaffCreditGroupGen !== renderGen) return;
+
+      var options = {
+        chart: { type: "bar", height: 400, toolbar: { show: false } },
+        series: [{ name: "Credit", data: amounts }],
+        xaxis: { categories: categories },
+        colors: barColors,
+        plotOptions: {
+          bar: {
+            distributed: true,
+            columnWidth: "30%",
+            dataLabels: { position: "top" }
+          }
+        },
+        dataLabels: {
+          enabled: true,
+          formatter: function (val) {
+            return Number(val || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+          },
+          offsetY: -17,
+          style: { fontSize: "12px", colors: ["#000"] }
+        },
+        tooltip: {
+          y: { formatter: function (val) { return Number(val || 0).toLocaleString(); } }
+        }
+      };
+      var chart = new ApexCharts(el, options);
+      el._v2StaffCreditGroupApex = chart;
+      chart.render();
+    }, 0);
+  };
+
+  if (typeof StaffPageV2 !== "undefined" && StaffPageV2.onReady) {
+    StaffPageV2.onReady(function (payload) { window.initStaffCreditGroupChart(payload); });
+  }
+</script>

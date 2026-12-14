@@ -1,0 +1,73 @@
+<%#
+  KPI strip above the returns list.
+
+  The controller already computed these four sums over the FULL filtered result
+  (@total_bil / @total_dis / @total_vat / @total_am — see
+  PurchaseReturnsController#index), but the page had nowhere to show them: the
+  only place they surfaced was a totals row at the foot of the current page of
+  the table, which is easy to miss and reads as a per-page figure.
+
+  Shown here they answer the question the screen is actually for — how much has
+  been returned, and how much of it is still outstanding — before you read a
+  single row. They follow the active filters, so narrowing the search below
+  narrows these too.
+
+  Balance is total bill minus amount settled, the same subtraction the Balance
+  column does per row.
+
+  The purchases and sales invoices indexes render this too; their wording comes
+  from voucher_index_labels.
+%>
+<% labels    = voucher_index_labels %>
+<% returned  = @total_bil.to_f %>
+<% settled   = @total_am.to_f %>
+<%# Less the discount too, as the legacy list and the ledger both do. %>
+<% balance   = returned - @total_dis.to_f - settled %>
+<% deducted  = @total_dis.to_f + @total_vat.to_f %>
+<% filtered  = params[:q].present? && params[:q].values.any?(&:present?) %>
+<% scope_hint = filtered ? "matching the current filters" : "across all records" %>
+
+<%# No .crm-stats--tiles: that modifier zeroes the strip's bottom margin for
+    tiles inside a padded .crm-stats-section, and here the strip sits directly
+    above the tabs panel, which it then touched. %>
+<div class="crm-stats crm-stats--4up">
+  <div class="crm-stat crm-stat--accent crm-stat--static">
+    <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-receipt"></i></span>
+    <span class="crm-stat-body">
+      <span class="crm-stat-label"><%= labels[:total] %></span>
+      <span class="crm-stat-hint"><%= pluralize(@model_listing_total.to_i, 'voucher') %> <%= scope_hint %></span>
+    </span>
+    <span class="crm-stat-count"><%= number_with_delimiter(returned.round(2)) %></span>
+  </div>
+
+  <div class="crm-stat crm-stat--teal crm-stat--static">
+    <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-circle-check"></i></span>
+    <span class="crm-stat-body">
+      <span class="crm-stat-label"><%= labels[:settled] %></span>
+      <span class="crm-stat-hint"><%= labels[:settled_hint] %></span>
+    </span>
+    <span class="crm-stat-count"><%= number_with_delimiter(settled.round(2)) %></span>
+  </div>
+
+  <%# Outstanding money is the one figure worth flagging, so it takes the warm
+      tone when there is any and the neutral one when the books are clear. %>
+  <div class="crm-stat crm-stat--<%= balance.abs < 0.01 ? 'teal' : 'amber' %> crm-stat--static">
+    <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-scale-unbalanced"></i></span>
+    <span class="crm-stat-body">
+      <span class="crm-stat-label">Balance</span>
+      <span class="crm-stat-hint">
+        <%= balance.abs < 0.01 ? "Nothing outstanding" : labels[:balance_hint] %>
+      </span>
+    </span>
+    <span class="crm-stat-count"><%= number_with_delimiter(balance.round(2)) %></span>
+  </div>
+
+  <div class="crm-stat crm-stat--rose crm-stat--static">
+    <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-tags"></i></span>
+    <span class="crm-stat-body">
+      <span class="crm-stat-label"><%= labels[:adjustments] %></span>
+      <span class="crm-stat-hint">Adjustments on these vouchers</span>
+    </span>
+    <span class="crm-stat-count"><%= number_with_delimiter(deducted.round(2)) %></span>
+  </div>
+</div>

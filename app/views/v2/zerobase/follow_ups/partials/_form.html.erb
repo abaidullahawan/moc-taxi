@@ -1,0 +1,79 @@
+<%#
+  Follow-up form.
+
+  Same fields and routes as before, on the crm form grid. The `.text-black`
+  divs around each field are gone (bootstrap_form emits its own wrapper) and
+  the footer is .crm-form-foot rather than Bootstrap's .modal-footer, which
+  drew a modal's top border and padding on a full page.
+
+  The three pickers no longer carry `chosen-select`. This page is served by the
+  Bootstrap-free shell now (see ApplicationController::TAILWIND_CRM_ACTIONS),
+  where jQuery and Chosen are not loaded, so the class was inert markup that
+  only invited a half-skinned widget — they are native <select>s styled like
+  every other field, the same as the lead form's pickers.
+%>
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      html: { class: "crm-form" }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prohibited this
+        Follow Up from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <%# data-crm-history: the comments last written on follow ups, listed under
+      the Comment for the task type picked (comment_history.js). %>
+  <div class="crm-form-grid"
+       data-crm-history="<%= recent_comments(FollowUp, key: :task_type_id).to_json %>">
+    <%= f.select :followable_id,
+          options_for_select(SysUser.all.map { |p| [p.name, p.id] }, f.object.followable_id),
+          { include_blank: "Select CRM User" },
+          class: "form-control" %>
+
+    <%= f.select :assigned_to_id,
+          options_for_select(User.all.map { |u| [u.name, u.id] }, f.object.assigned_to_id),
+          { include_blank: "Select Assignee" },
+          class: "form-control" %>
+
+    <%= f.select :task_type_id,
+          options_from_collection_for_select(TaskType.all, 'id', 'title', f.object.task_type_id),
+          { include_blank: "Select Task Type" },
+          class: "form-control", data: { crm_history_key: true } %>
+
+    <%= f.select :priority,
+          FollowUp.priorities.keys.map { |p| [p.titleize, p] },
+          { include_blank: "Select Priority" },
+          class: "form-control" %>
+
+    <div class="crm-form-full">
+      <%= f.datetime_select :date, {}, hide_label: true, class: "form-control" %>
+    </div>
+
+    <div class="crm-form-full">
+      <%= f.text_area :comment, placeholder: "Enter Comment", class: "urdu-font",
+            data: { crm_history_target: true } %>
+      <%= crm_comment_history_list %>
+    </div>
+  </div>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

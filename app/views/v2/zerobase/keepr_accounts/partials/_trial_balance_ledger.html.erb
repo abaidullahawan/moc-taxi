@@ -1,0 +1,94 @@
+<%#
+  The postings behind one trial balance line.
+
+  The running balance STARTS at the account's opening balance, so the final row
+  equals the closing balance the report printed for this account. If the two
+  ever disagree the drill-down is wrong — that reconciliation is the reason the
+  opening row is rendered rather than starting the running total at zero.
+%>
+<% account = @ledger[:account] %>
+<% lines   = @ledger[:lines] %>
+
+<div class="crm-panel crm-tb-ledger">
+  <div class="crm-section-head">
+    <div>
+      <h2 class="crm-tb-title">
+        <span class="crm-tb-code"><%= account.code.presence || account.number %></span>
+        <%= account.name %>
+      </h2>
+      <p class="crm-note-line">
+        Ledger for <%= format_report_date(@start_date) %> to <%= format_report_date(@end_date) %>
+      </p>
+    </div>
+    <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-crm-close-ledger>
+      <i class="fas fa-xmark" aria-hidden="true"></i>Close
+    </button>
+  </div>
+
+  <% if lines.empty? %>
+    <%= render "v2/zerobase/shared/crm_empty",
+          icon: "fa-list-ul", title: "No transactions in this period",
+          subtitle: "This account's balance is entirely carried forward from before the start date." %>
+  <% else %>
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--wide" data-crm-table>
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Reference</th>
+            <th scope="col">Description</th>
+            <th class="crm-col-num" scope="col">Debit</th>
+            <th class="crm-col-num" scope="col">Credit</th>
+            <th class="crm-col-num" scope="col">Running Balance</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          <%# The opening balance is a row, not a caption, so the running
+              balance column has a visible starting point and each subsequent
+              figure can be checked against the one above it. %>
+          <tr class="crm-tb-opening">
+            <td><%= format_report_date(@start_date) %></td>
+            <td>—</td>
+            <td class="crm-cell-muted">Opening balance</td>
+            <td class="crm-col-num crm-fig-zero">0.00</td>
+            <td class="crm-col-num crm-fig-zero">0.00</td>
+            <td class="crm-col-num<%= ' crm-fig-neg' if @ledger[:opening].negative? %>">
+              <%= crm_amount(@ledger[:opening]) %>
+            </td>
+          </tr>
+
+          <% lines.each do |line| %>
+            <tr>
+              <td class="crm-cell-muted"><%= line.date&.strftime("%d %b %Y") %></td>
+              <td>
+                <% if line.number.present? %>
+                  <span class="crm-pill crm-pill--info"><%= line.number %></span>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <td class="<%= urdu_class(line.subject) %>">
+                <%= line.subject.presence || content_tag(:span, "—", class: "crm-muted") %>
+              </td>
+              <td class="crm-col-num<%= ' crm-fig-zero' if line.debit.zero? %>"><%= crm_amount(line.debit) %></td>
+              <td class="crm-col-num<%= ' crm-fig-zero' if line.credit.zero? %>"><%= crm_amount(line.credit) %></td>
+              <td class="crm-col-num<%= ' crm-fig-neg' if line.running.negative? %>"><%= crm_amount(line.running) %></td>
+            </tr>
+          <% end %>
+        </tbody>
+
+        <tfoot>
+          <tr class="crm-tb-total-row">
+            <td colspan="3">Closing balance</td>
+            <td class="crm-col-num"><%= crm_amount(@ledger[:total_debit]) %></td>
+            <td class="crm-col-num"><%= crm_amount(@ledger[:total_credit]) %></td>
+            <td class="crm-col-num<%= ' crm-fig-neg' if @ledger[:closing].negative? %>">
+              <%= crm_amount(@ledger[:closing]) %>
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  <% end %>
+</div>

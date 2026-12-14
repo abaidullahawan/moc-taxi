@@ -1,0 +1,50 @@
+<%#
+  Group breakdown - same story as the Status card: it used to plot a fixed
+  Admin/User/Guest pie on every model. Grouped off the report scope now, and
+  skipped entirely when the model has no group column.
+%>
+<% group_column = %w[user_group group category].detect do |c|
+     @model.respond_to?(:column_names) && @model.column_names.include?(c)
+   end %>
+<% group_counts =
+     begin
+       group_column ? @q.result.group(group_column.to_sym).count
+                          .transform_keys { |k| k.to_s.presence || "Ungrouped" }
+                          .reject { |_, v| v.to_i.zero? }
+                    : {}
+     rescue StandardError
+       {}
+     end %>
+
+<% if group_counts.any? %>
+  <div class="crm-chart-card">
+    <h3 class="crm-card-title"><%= group_column.to_s.humanize.presence || "Group" %></h3>
+    <div id="userGroupChart"
+         data-series="<%= { labels: group_counts.keys, values: group_counts.values }.to_json %>"></div>
+  </div>
+  <script>
+    function initUserGroupChart() {
+      var el = document.querySelector("#userGroupChart");
+      if (!el || el.dataset.initialized === "true") return;
+      if (typeof ApexCharts === "undefined") return;
+      if (el.offsetParent === null) return;
+
+      var data;
+      try { data = JSON.parse(el.dataset.series || "{}"); } catch (e) { return; }
+      if (!data.labels || !data.labels.length) return;
+
+      el.dataset.initialized = "true";
+      new ApexCharts(el, {
+        chart: { type: "donut", height: 280 },
+        labels: data.labels,
+        series: data.values,
+        stroke: { width: 0 },
+        fill: { type: "solid", opacity: 1 },
+        legend: { position: "bottom" },
+        dataLabels: { enabled: data.labels.length <= 8 }
+      }).render();
+    }
+    window.initUserGroupChart = initUserGroupChart;
+    initUserGroupChart();
+  </script>
+<% end %>

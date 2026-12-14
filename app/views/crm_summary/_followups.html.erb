@@ -1,0 +1,98 @@
+<div id="v2crm-today-followups-card"
+     class="card crm-card v2-followup-box"
+     data-today-followups-url="<%= crm_summary_today_followups_path(format: :json) %>">
+  <div class="ss-chart-head">
+    <h6 class="ss-chart-title"><%= t('v2crm_summary.followups.title', default: 'Today follow-ups') %></h6>
+  </div>
+
+  <div class="v2-followup-scroll">
+    <table class="crm-table">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Task</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="v2crm-today-followups-tbody"
+             data-msg-empty="<%= j t('v2crm_summary.followups.empty', default: 'No follow-ups for today') %>"
+             data-msg-waiting="<%= j t('v2crm_summary.followups.waiting', default: 'Loading follow-ups…') %>">
+        <tr id="v2crm-today-followups-placeholder">
+          <td colspan="3" class="crm-empty"><%= t('v2crm_summary.followups.waiting', default: 'Loading follow-ups…') %></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+<script>
+(function () {
+  window.v2crmRenderTodayFollowups = function (payload) {
+    var tbody = document.getElementById("v2crm-today-followups-tbody");
+    var ph = document.getElementById("v2crm-today-followups-placeholder");
+    if (!tbody) return;
+    if (ph) ph.remove();
+    var rows = payload && payload.followups ? payload.followups : [];
+    tbody.innerHTML = "";
+    if (!rows.length) {
+      var tr0 = document.createElement("tr");
+      var td = document.createElement("td");
+      td.colSpan = 3;
+      td.className = "crm-empty";
+      td.textContent = tbody.getAttribute("data-msg-empty") || "No follow-ups for today";
+      tr0.appendChild(td);
+      tbody.appendChild(tr0);
+      return;
+    }
+    rows.forEach(function (r) {
+      var st = r.status || { label: "—", badge: "secondary" };
+      var tr = document.createElement("tr");
+      var td0 = document.createElement("td");
+      td0.textContent = r.lead_name || "";
+      var td1 = document.createElement("td");
+      td1.textContent = r.task || "";
+      var td2 = document.createElement("td");
+      var sp = document.createElement("span");
+      sp.className = "crm-badge crm-badge--" + (st.badge || "secondary");
+      sp.textContent = st.label || "";
+      td2.appendChild(sp);
+      tr.appendChild(td0);
+      tr.appendChild(td1);
+      tr.appendChild(td2);
+      tbody.appendChild(tr);
+    });
+  };
+
+  var v2crmFollowupsBootTimer;
+  function v2crmLoadTodayFollowups() {
+    clearTimeout(v2crmFollowupsBootTimer);
+    v2crmFollowupsBootTimer = setTimeout(function () {
+      var root = document.getElementById("v2crm-today-followups-card");
+      if (!root) return;
+      var url = root.getAttribute("data-today-followups-url");
+      if (!url) return;
+      fetch(new URL(url, window.location.origin), {
+        credentials: "same-origin",
+        headers: { "Accept": "application/json" }
+      })
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.json();
+        })
+        .then(function (d) {
+          if (typeof window.v2crmRenderTodayFollowups === "function") {
+            window.v2crmRenderTodayFollowups(d || { followups: [] });
+          }
+        })
+        .catch(function () {
+          if (typeof window.v2crmRenderTodayFollowups === "function") {
+            window.v2crmRenderTodayFollowups({ followups: [] });
+          }
+        });
+    }, 0);
+  }
+
+  document.addEventListener("DOMContentLoaded", v2crmLoadTodayFollowups);
+  document.addEventListener("turbolinks:load", v2crmLoadTodayFollowups);
+  document.addEventListener("turbo:load", v2crmLoadTodayFollowups);
+})();
+</script>

@@ -1,0 +1,357 @@
+<%#
+  One branch (BranchesController#show): its details, what it holds and what
+  that is worth, then tabs for the products and raw items it holds, the users
+  limited to it, the transfers in and out of it and the documents made in it.
+
+  Stock here is the branch's (BranchStock): the main branch's is whatever no
+  other branch holds. Products tab: ?search= (title or code) and ?page=.
+%>
+<% branch   = @branch %>
+<% can_edit = check_can_update(@module_permission) && !branch.deleted? %>
+<% qty      = ->(value) { v = value.to_f.round(2); number_with_delimiter(v.zero? ? 0 : ((v % 1).zero? ? v.to_i : v)) } %>
+<% money    = ->(value) { number_with_precision(value.to_f, precision: 2, delimiter: ',') } %>
+<% docs     = @documents.index_by { |row| row[:label] } %>
+<% products_path = branch_products_path(branch) %>
+<% status = if branch.deleted? then ['Archived', 'danger']
+            elsif branch.active then ['Active', 'success']
+            else ['Closed', 'warning']
+            end %>
+
+<div class="crm-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-code-branch",
+        title: branch.title,
+        badge: (branch.main? ? "Main" : "##{branch.id}"),
+        title_extra: content_tag(:span, status.first, class: "crm-badge crm-badge--#{status.last}", style: "margin-left: 0.5rem;"),
+        sub: [branch.code.presence, branch.address.presence, branch.phone.presence].compact.join(" · ").presence,
+        crumbs: [{ label: "Branches", path: branches_path }, { label: branch.title }],
+        actions: [{ label: "Back to branches", path: branches_path, icon: "fa-arrow-left", style: "ghost" },
+                  ({ label: "Products list", path: products_path, icon: "fa-box", style: "ghost" } if products_path),
+                  ({ label: "Edit", path: edit_branch_path(branch), icon: "fa-pen", style: "ghost" } if can_edit)].compact %>
+
+  <div class="crm-panel crm-panel--stats">
+    <div class="crm-stats-section">
+      <div class="crm-stats crm-stats--tiles crm-stats--3up">
+        <% sales = docs['Sales'] %>
+        <% purchases = docs['Purchases'] %>
+        <% [
+             { title: 'Products with stock', hint: 'Not at zero, now', icon: 'fa-boxes-stacked', tone: 'accent',
+               value: number_with_delimiter(@stock_totals[:products]) },
+             { title: 'Stock on hand', hint: 'Quantity, now', icon: 'fa-warehouse', tone: 'teal',
+               value: qty.call(@stock_totals[:stock]) },
+             { title: 'Stock value', hint: 'At cost, now', icon: 'fa-coins', tone: 'amber',
+               value: money.call(@stock_totals[:cost]) },
+             { title: 'Stock value', hint: 'At sale price, now', icon: 'fa-tags', tone: 'rose',
+               value: money.call(@stock_totals[:sale]) },
+             ({ title: 'Sales', hint: "This month · #{pluralize(sales[:month_count], 'bill')}", icon: 'fa-hand-holding-usd', tone: 'accent',
+                value: money.call(sales[:month_total]) } if sales),
+             ({ title: 'Purchases', hint: "This month · #{pluralize(purchases[:month_count], 'bill')}", icon: 'fa-money-bill-wave', tone: 'teal',
+                value: money.call(purchases[:month_total]) } if purchases)
+           ].compact.each do |card| %>
+          <div class="crm-stat crm-stat--<%= card[:tone] %> crm-stat--static">
+            <span class="crm-stat-icon" aria-hidden="true"><i class="fas <%= card[:icon] %>"></i></span>
+            <span class="crm-stat-body">
+              <span class="crm-stat-label"><%= card[:title] %></span>
+              <span class="crm-stat-hint"><%= card[:hint] %></span>
+            </span>
+            <span class="crm-stat-count"><%= card[:value] %></span>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <section class="crm-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Details</h2>
+    </div>
+    <div class="crm-card-body">
+      <div class="crm-kv">
+        <% [
+             ['Code', branch.code],
+             ['Phone', branch.phone],
+             ['Address', branch.address],
+             ['Holds', (branch.main? ? 'All stock no other branch holds: everything bought or made before branches existed is here.' : 'Only the stock moved or booked into it.')],
+             ['Users', (@users.any? ? pluralize(@users.size, 'user') + ' limited to it, and every user with all branches' : 'Users with every branch')],
+             ['Added', branch.created_at&.strftime('%d %b %Y')],
+             ['Comment', branch.comment]
+           ].each do |key, value| %>
+          <div class="crm-kv-row">
+            <span class="crm-kv-key"><%= key %></span>
+            <% if value.present? %>
+              <span class="crm-kv-val"><%= value %></span>
+            <% else %>
+              <span class="crm-kv-val crm-kv-empty">Not set</span>
+            <% end %>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </section>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="products">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: "products",
+          tabs: [
+            { key: "products", label: "Products", count: @stock_totals[:products] },
+            ({ key: "items", label: "Raw items", count: @items.size } if @items.any?),
+            { key: "users", label: "Users", count: @users.size },
+            { key: "transfers", label: "Transfers", count: @transfer_counts[:in] + @transfer_counts[:out] },
+            { key: "documents", label: "Documents" }
+          ].compact %>
+
+    <%# Products: the ones with stock here (negative too: owed), by title. %>
+    <section data-crm-pane="products" role="tabpanel">
+      <div class="crm-card-body">
+        <%= form_tag branch_path(branch), method: :get, class: "flex flex-wrap items-end gap-2" do %>
+          <div class="crm-field" style="min-width: 16rem;">
+            <label class="crm-label" for="branch-product-search">Search</label>
+            <%= search_field_tag :search, @search, id: "branch-product-search", class: "crm-input", placeholder: "Product title or code" %>
+          </div>
+          <button class="crm-btn crm-btn--primary" type="submit">
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+          </button>
+          <% if @search.present? %>
+            <%= link_to "Reset", branch_path(branch), class: "crm-btn crm-btn--ghost" %>
+          <% end %>
+          <% if products_path %>
+            <%= link_to products_path, class: "crm-btn crm-btn--ghost" do %>
+              <i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i>Open in products list
+            <% end %>
+          <% end %>
+        <% end %>
+      </div>
+
+      <% if @products.empty? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-box-open",
+              title: (@search.present? ? "No product matching “#{@search}” has stock here" : "No stock in #{branch.title}"),
+              subtitle: (branch.main? ? nil : "Stock comes in on purchases made in this branch or on a stock transfer to it.") %>
+      <% else %>
+        <div class="crm-card-body crm-card-body--flush">
+          <div class="crm-table-wrap">
+            <table class="crm-table">
+              <thead>
+                <tr>
+                  <th class="crm-col-id" scope="col">Reg #</th>
+                  <th scope="col">Code</th>
+                  <th scope="col">Title</th>
+                  <th scope="col">Category</th>
+                  <th class="crm-col-num" scope="col">Stock here</th>
+                  <th class="crm-col-num" scope="col">All branches</th>
+                  <th class="crm-col-num" scope="col">Cost</th>
+                  <th class="crm-col-num" scope="col">Value at cost</th>
+                  <th class="crm-col-num" scope="col">Sale</th>
+                  <th class="crm-col-num" scope="col">Value at sale</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% page_stock = page_cost = page_sale = 0.0 %>
+                <% @products.each do |product| %>
+                  <% here = product.scoped_stock %>
+                  <% cost_value = Product.stock_value(here, product.cost) %>
+                  <% sale_value = Product.stock_value(here, product.sale) %>
+                  <% page_stock += here; page_cost += cost_value; page_sale += sale_value %>
+                  <% product_link = v2_route("v2_#{@pos_setting_sys_type_downcase}_product_path", product) %>
+                  <tr>
+                    <td class="crm-col-id"><%= link_to product.id, product_link, class: "crm-id-link" %></td>
+                    <td><% if product.code.present? %><span class="crm-code"><%= product.code %></span><% else %><span class="crm-muted">—</span><% end %></td>
+                    <td class="crm-cell-strong urdu-font"><%= link_to product.title, product_link %></td>
+                    <td class="urdu-font"><%= product.product_category&.title.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+                    <td class="crm-col-num crm-cell-strong"><%= qty.call(here) %></td>
+                    <td class="crm-col-num"><%= qty.call(product.stock) %></td>
+                    <td class="crm-col-num"><%= money.call(product.cost) %></td>
+                    <td class="crm-col-num"><%= money.call(cost_value) %></td>
+                    <td class="crm-col-num"><%= money.call(product.sale) %></td>
+                    <td class="crm-col-num"><%= money.call(sale_value) %></td>
+                  </tr>
+                <% end %>
+              </tbody>
+              <tfoot>
+                <% if @products.total_pages > 1 %>
+                  <tr>
+                    <td class="crm-t-right" colspan="4">This page</td>
+                    <td class="crm-col-num"><%= qty.call(page_stock) %></td>
+                    <td colspan="2"></td>
+                    <td class="crm-col-num"><%= money.call(page_cost) %></td>
+                    <td></td>
+                    <td class="crm-col-num"><%= money.call(page_sale) %></td>
+                  </tr>
+                <% end %>
+                <% unless @search.present? %>
+                  <tr>
+                    <td class="crm-t-right" colspan="4">All <%= pluralize(@stock_totals[:products], 'product') %> here</td>
+                    <td class="crm-col-num"><%= qty.call(@stock_totals[:stock]) %></td>
+                    <td colspan="2"></td>
+                    <td class="crm-col-num"><%= money.call(@stock_totals[:cost]) %></td>
+                    <td></td>
+                    <td class="crm-col-num"><%= money.call(@stock_totals[:sale]) %></td>
+                  </tr>
+                <% end %>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+        <%= render "v2/zerobase/shared/crm_pagination", collection: @products, entry_name: "product" %>
+      <% end %>
+    </section>
+
+    <% if @items.any? %>
+      <section data-crm-pane="items" role="tabpanel" hidden>
+        <div class="crm-card-body crm-card-body--flush">
+          <div class="crm-table-wrap">
+            <table class="crm-table">
+              <thead>
+                <tr>
+                  <th scope="col">Code</th>
+                  <th scope="col">Raw item</th>
+                  <th class="crm-col-num" scope="col">Stock here</th>
+                  <th class="crm-col-num" scope="col">All branches</th>
+                  <th class="crm-col-num" scope="col">Cost</th>
+                  <th class="crm-col-num" scope="col">Value at cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% @items.each do |item| %>
+                  <% here = item.scoped_stock %>
+                  <tr>
+                    <td><% if item.code.present? %><span class="crm-code"><%= item.code %></span><% else %><span class="crm-muted">—</span><% end %></td>
+                    <td class="crm-cell-strong urdu-font"><%= item.title %></td>
+                    <td class="crm-col-num crm-cell-strong"><%= qty.call(here) %></td>
+                    <td class="crm-col-num"><%= qty.call(item.stock) %></td>
+                    <td class="crm-col-num"><%= money.call(item.cost) %></td>
+                    <td class="crm-col-num"><%= money.call(Product.stock_value(here, item.cost)) %></td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    <% end %>
+
+    <section data-crm-pane="users" role="tabpanel" hidden>
+      <div class="crm-card-body">
+        <p class="crm-field-note">
+          Users ticked on this branch may use it (and any other branch they are ticked on). A user ticked on no
+          branch may use every branch; developers, super admins and system operators always may.
+          <% if can_edit %><%= link_to "Change who may use it", edit_branch_path(branch), style: "color: var(--color-accent); font-weight: 600;" %><% end %>
+        </p>
+      </div>
+      <% if @users.empty? %>
+        <%= render "v2/zerobase/shared/crm_empty", icon: "fa-users",
+              title: "No user is limited to #{branch.title}",
+              subtitle: "Only users with every branch use it." %>
+      <% else %>
+        <div class="crm-card-body crm-card-body--flush">
+          <div class="crm-table-wrap">
+            <table class="crm-table">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Email</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% @users.each do |user| %>
+                  <tr>
+                    <td class="crm-cell-strong"><%= user.name.presence || "User ##{user.id}" %></td>
+                    <td><%= user.email.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      <% end %>
+    </section>
+
+    <section data-crm-pane="transfers" role="tabpanel" hidden>
+      <div class="crm-card-body">
+        <p class="crm-field-note">
+          <%= pluralize(@transfer_counts[:in], 'transfer') %> in, <%= pluralize(@transfer_counts[:out], 'transfer') %> out.
+          <% if @transfers.any? %>The newest <%= @transfers.size %> below.<% end %>
+          <% if branches_enabled? %>
+            <%= link_to "All transfers of this branch", stock_transfers_path(q: { touches_branch: branch.id }),
+                  style: "color: var(--color-accent); font-weight: 600;" %>
+          <% end %>
+        </p>
+      </div>
+      <% if @transfers.empty? %>
+        <%= render "v2/zerobase/shared/crm_empty", icon: "fa-right-left", title: "No stock moved in or out of #{branch.title}" %>
+      <% else %>
+        <div class="crm-card-body crm-card-body--flush">
+          <div class="crm-table-wrap">
+            <table class="crm-table">
+              <thead>
+                <tr>
+                  <th scope="col">Transfer</th>
+                  <th scope="col">Date</th>
+                  <th scope="col">Direction</th>
+                  <th scope="col">Products / items</th>
+                  <th class="crm-col-num" scope="col">Quantity</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% @transfers.each do |transfer| %>
+                  <% incoming = Branch.same?(transfer.to_branch_id, branch.id) %>
+                  <tr>
+                    <td><%= link_to (transfer.code.presence || "##{transfer.id}"), stock_transfer_path(transfer), class: "crm-id-link" %></td>
+                    <td><%= transfer.created_at&.strftime('%d %b %Y %I:%M %p') %></td>
+                    <td>
+                      <span class="crm-badge <%= incoming ? 'crm-badge--success' : 'crm-badge--warning' %>"><%= incoming ? 'In' : 'Out' %></span>
+                      <%= incoming ? "from #{transfer.from_title}" : "to #{transfer.to_title}" %>
+                    </td>
+                    <td class="urdu-font"><%= truncate(transfer.list_products, length: 80) %></td>
+                    <td class="crm-col-num"><%= qty.call(transfer.quantity_total) %></td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      <% end %>
+    </section>
+
+    <%# Documents made in the branch; a bill is dated by its Voucher date. %>
+    <section data-crm-pane="documents" role="tabpanel" hidden>
+      <div class="crm-card-body crm-card-body--flush">
+        <div class="crm-table-wrap">
+          <table class="crm-table">
+            <thead>
+              <tr>
+                <th scope="col">Document</th>
+                <th class="crm-col-num" scope="col">This month</th>
+                <th class="crm-col-num" scope="col">This month's total</th>
+                <th class="crm-col-num" scope="col">All</th>
+                <th class="crm-col-num" scope="col">Total</th>
+                <th scope="col"><span class="sr-only">List</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @documents.each do |row| %>
+                <% list_path = branch_document_path(row, branch) %>
+                <tr>
+                  <td class="crm-cell-strong"><%= row[:label] %></td>
+                  <td class="crm-col-num"><%= number_with_delimiter(row[:month_count]) %></td>
+                  <td class="crm-col-num"><%= money.call(row[:month_total]) %></td>
+                  <td class="crm-col-num"><%= number_with_delimiter(row[:all_count]) %></td>
+                  <td class="crm-col-num"><%= money.call(row[:all_total]) %></td>
+                  <td class="crm-col-num">
+                    <% if list_path && row[:all_count].positive? %>
+                      <%= link_to list_path, class: "crm-btn crm-btn--sm crm-btn--ghost" do %>
+                        <i class="fas fa-list" aria-hidden="true"></i>Open list
+                      <% end %>
+                    <% end %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>

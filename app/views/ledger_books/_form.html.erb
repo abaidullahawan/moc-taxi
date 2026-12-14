@@ -1,0 +1,340 @@
+<%#
+  Ledger book entry form, on the Tailwind shell.
+
+  Replaces a bootstrap_form_for of nested .row/.col-lg-* with two floated
+  cards, Chosen selects and six inline handlers into common.js
+  (set_sys_user_balance, set_account_balance, newBalance, price_in_words).
+  Neither jQuery nor common.js is loaded on this shell, so those are ported to
+  plain DOM at the bottom of this file — same endpoints, same arithmetic.
+
+  ONE TEMPLATE, FOUR MODES. ledger_books#new is reached as ?Sjama, ?Sbenam,
+  ?benam and with no flag at all, and the old form branched on those params in
+  four separate places to pick the party list, the amount field and its label.
+  The branching is hoisted into the `mode` hash below so the markup is written
+  once — the four variants differ only in data, which is what they always
+  actually differed in.
+
+  It is also deep-linked from combine_ledger_with_items with
+  purchase_sale_detail_id / sys_user_id / debit / comment prefilled, so the
+  hidden fields and the prefilled amount must survive. They do.
+
+  WHAT IS FIXED HERE: the sys_user endpoint returns `credit_limit` and
+  LedgerBook#sys_user_credit_limit_not_exceeded rejects the save when the entry
+  would breach it, but the ledger form never displayed it — only the POS
+  invoice forms render the .ledger-user-credit-limit-row that common.js writes
+  into, so updateLedgerCreditLimitRemaining() returned early here and users met
+  the limit only as a validation error after pressing Save. The headroom is now
+  shown next to the balance, and the amount field warns before submitting.
+%>
+<%
+  # The four modes the single `new` action serves. `party` picks the collection
+  # the first select is drawn from; `field` is the column the amount writes to.
+  mode =
+    if params[:Sjama].present?
+      { key: "Sjama",  title: "Jama Ledger Book",  field: :credit,
+        amount_label: "Credit", party: :supplier,
+        blurb: "Money received from a customer or supplier. Increases their balance." }
+    elsif params[:Sbenam].present?
+      { key: "Sbenam", title: "Benam Ledger Book", field: :debit,
+        amount_label: "Debit", party: :supplier,
+        blurb: "Money paid out to a customer or supplier. Decreases their balance." }
+    elsif params[:benam].present?
+      { key: "benam",  title: "Benam Ledger Book", field: :credit,
+        amount_label: "Credit / Udhar", party: :customer,
+        blurb: "Credit extended to a customer. Increases their balance." }
+    else
+      { key: "jama",   title: "Jama Ledger Book",  field: :debit,
+        amount_label: "Debit / Wasool", party: :customer,
+        blurb: "Money recovered from a customer. Decreases their balance." }
+    end
+
+  parties = mode[:party] == :supplier ? @suppliers : @customers
+  party_label = mode[:party] == :supplier ? "Supplier" : "Customer / Supplier"
+  # The amount moves the balance up for a credit and down for a debit; the
+  # preview below needs to know which without re-reading the mode.
+  sign = mode[:field] == :credit ? 1 : -1
+%>
+
+<%= form_with model: ledger_book, local: true, class: "crm-form",
+      id: "ledger-form", html: { multipart: true } do |f| %>
+  <% if ledger_book.errors.any? %>
+    <div class="crm-tb-proof crm-tb-proof--off" role="alert">
+      <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+      <span>
+        <strong><%= pluralize(ledger_book.errors.count, "error") %></strong>
+        prevented this entry from being saved:
+        <%= safe_join(ledger_book.errors.full_messages, ", ") %>.
+      </span>
+    </div>
+  <% end %>
+
+  <%# .crm-form-grid is the FIELD grid — three fixed columns sized for inputs.
+      Used here to lay out two CARDS, it gave each one a 368px column and left
+      the third empty, so the form occupied 736px of a 1136px page with a band
+      of dead space down the right. .crm-split is a two-column page layout: the
+      entry form takes the room it needs and the balance preview sits beside it.
+      Both collapse to one column on a narrow screen. %>
+  <div class="crm-split">
+    <div class="crm-card">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">Entry</h2>
+      </div>
+      <%# Two columns now that the card has room. Amount, date and the two
+          pickers are all short fields — one per row across 562px left most of
+          each line empty and pushed Comment and Attachments below the fold.
+          Comment and Attachments span both columns (.crm-form-full). %>
+      <%# --pairs, not the bare grid: .crm-form-grid goes to THREE columns at
+          1180px, but that breakpoint measures the viewport, not this card —
+          at 599px wide three columns would be ~190px each. --pairs caps at two. %>
+      <div class="crm-card-body crm-form-grid crm-form-grid--pairs">
+        <div class="crm-field">
+          <label class="crm-label" for="ledger_book_sys_user_id"><%= party_label %></label>
+          <%= f.select :sys_user_id,
+                options_from_collection_for_select(parties, "id", "name", f.object.sys_user_id),
+                { prompt: "Select the #{party_label.downcase}" },
+                { class: "crm-input crm-input--select", required: true,
+                  data: { crm_single: true, party_select: true } } %>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label" for="ledger_book_account_id">Account</label>
+          <%= f.select :account_id,
+                options_from_collection_for_select(@accounts, "id", "title",
+                  f.object.account_id.presence || @account),
+                { prompt: "Select the account" },
+                { class: "crm-input crm-input--select", required: true,
+                  data: { crm_single: true, account_select: true } } %>
+        </div>
+
+        <%# Amount and Date pair on one row — both are short fields. The "In
+            words" readout and the credit-limit warning sit under the amount;
+            the warning is a full sentence, so it is allowed to wrap within the
+            half column rather than forcing the field full width and leaving
+            the row half empty. %>
+        <div class="crm-field">
+          <label class="crm-label" for="ledger_book_<%= mode[:field] %>">
+            <%= mode[:amount_label] %>
+          </label>
+          <%= f.number_field mode[:field], step: "any", min: 0, required: true,
+                autocomplete: "off", class: "crm-input",
+                data: { amount_field: true } %>
+          <span class="crm-field-note">In words: <strong data-words>0.0</strong></span>
+          <%# The credit-limit breach the server rejects on save. Shown here so
+              it is known before pressing Save rather than after. %>
+          <span class="crm-field-note crm-field-note--warn" data-limit-warning hidden>
+            <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+            This amount goes past the credit limit and will be rejected.
+          </span>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label" for="ledger_book_created_at">Date</label>
+          <%= f.datetime_field :created_at,
+                value: (f.object.created_at || Time.current).strftime("%Y-%m-%dT%H:%M"),
+                class: "crm-input" %>
+        </div>
+
+        <%# Comment and Attachments span both columns: a 3-row textarea and a
+            file picker both read better full width than squeezed into half. %>
+        <%# Chips from entries typed in by hand, not the ones vouchers and
+            orders book. %>
+        <%= crm_comment_history(LedgerBook.typed_on_ledger_form, class: "crm-field crm-form-full") do %>
+          <label class="crm-label" for="ledger_book_comment">
+            Comment <i class="fas fa-language" aria-hidden="true"></i>
+          </label>
+          <%= f.text_area :comment, rows: 3, class: "crm-input urdu-font", data: { crm_history_target: true } %>
+        <% end %>
+
+        <div class="crm-field crm-form-full">
+          <label class="crm-label" for="ledger_book_images">Attachments</label>
+          <%= f.file_field :images, multiple: true, accept: "image/*,.png",
+                class: "crm-input crm-input--file" %>
+          <span class="crm-field-note">Images only.</span>
+        </div>
+      </div>
+    </div>
+
+    <%# Before and after, side by side. The old page printed these as four bare
+        <h2> spans in two blocks, so the reader had to pair "Balance" with
+        "User New Balance" themselves to see what the entry would do. %>
+    <div class="crm-card">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">Effect on balances</h2>
+      </div>
+      <div class="crm-card-body">
+        <table class="crm-table crm-transfer-preview">
+          <thead>
+            <tr>
+              <th scope="col">Balance</th>
+              <th class="crm-col-num" scope="col">Now</th>
+              <th class="crm-col-num" scope="col">After</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="crm-cell-strong"><%= party_label %></td>
+              <td class="crm-col-num"><span class="oldBalance" id="sys_user_balance">—</span></td>
+              <td class="crm-col-num"><span class="newBalance1">—</span></td>
+            </tr>
+            <tr>
+              <td class="crm-cell-strong">Account</td>
+              <td class="crm-col-num"><span class="oldBalance1" id="sys_user_balance_1">—</span></td>
+              <td class="crm-col-num"><span class="newBalance2">—</span></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="crm-kv" style="margin-top: 1rem;">
+          <div class="crm-kv-row">
+            <span class="crm-kv-key">Credit limit</span>
+            <span class="crm-kv-val" id="ledger_user_credit_limit_cap">Not set</span>
+          </div>
+          <div class="crm-kv-row">
+            <span class="crm-kv-key">Headroom left</span>
+            <span class="crm-kv-val" id="ledger_user_credit_limit_remaining">—</span>
+          </div>
+        </div>
+
+        <p class="crm-note-line"><%= mode[:blurb] %>
+          These figures are a preview; the ledger is written when you save.</p>
+      </div>
+    </div>
+  </div>
+
+  <%# Deep links from combine_ledger_with_items carry these through. %>
+  <%= f.hidden_field :purchase_sale_detail_id %>
+  <%= f.hidden_field :bank_detail %>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", ledger_books_path, class: "crm-btn crm-btn--ghost" %>
+    <%= f.submit "Save with print", class: "crm-btn crm-btn--ghost", formtarget: "_blank" %>
+    <%= f.submit (f.object.persisted? ? "Update" : "Save"), class: "crm-btn crm-btn--primary" %>
+  </div>
+<% end %>
+
+<script>
+  // Plain DOM ports of set_sys_user_balance, set_account_balance, newBalance
+  // and updateLedgerCreditLimitRemaining from common.js, which is jQuery and
+  // is not loaded on this shell. Same endpoints, same arithmetic.
+  (function () {
+    var form = document.getElementById('ledger-form');
+    if (!form) return;
+
+    // +1 when the amount is a credit, -1 when it is a debit — set by the mode
+    // above so the preview does not have to re-derive it from the field name.
+    var SIGN = <%= sign %>;
+
+    var partySel   = form.querySelector('[data-party-select]');
+    var accountSel = form.querySelector('[data-account-select]');
+    var amount     = form.querySelector('[data-amount-field]');
+    var words      = form.querySelector('[data-words]');
+    var limitWarn  = form.querySelector('[data-limit-warning]');
+
+    var state = { party: null, account: null, limit: null };
+
+    function fmt(n) {
+      return (n === null || isNaN(n)) ? '—' : n.toLocaleString(undefined, {
+        minimumFractionDigits: 2, maximumFractionDigits: 2
+      });
+    }
+
+    function amountValue() {
+      var n = parseFloat(amount && amount.value);
+      return isNaN(n) ? 0 : n;
+    }
+
+    function paint() {
+      var amt = amountValue();
+      var delta = SIGN * amt;
+
+      document.getElementById('sys_user_balance').textContent = fmt(state.party);
+      document.getElementById('sys_user_balance_1').textContent = fmt(state.account);
+
+      // Same formula as common.js newBalance(): the party balance moves by
+      // (credit - debit), and the account balance moves the opposite way.
+      form.querySelector('.newBalance1').textContent =
+        state.party === null ? '—' : fmt(state.party + delta);
+      form.querySelector('.newBalance2').textContent =
+        state.account === null ? '—' : fmt(state.account - delta);
+
+      paintLimit(amt);
+    }
+
+    // Port of updateLedgerCreditLimitRemaining, minus the purchase/sale branch
+    // — that branch keys off #purchase_sale_detail_transaction_type, which
+    // exists only on the POS invoice forms, never here.
+    function paintLimit(amt) {
+      var capEl = document.getElementById('ledger_user_credit_limit_cap');
+      var remEl = document.getElementById('ledger_user_credit_limit_remaining');
+      var limit = state.limit;
+
+      if (limit === null || isNaN(limit) || limit <= 0) {
+        capEl.textContent = 'Not set';
+        remEl.textContent = '—';
+        remEl.classList.remove('crm-neg');
+        if (limitWarn) limitWarn.hidden = true;
+        return;
+      }
+
+      capEl.textContent = fmt(limit);
+      // Headroom is measured against the balance this entry would produce, so
+      // typing an amount moves it — matching the server's check, which runs
+      // against the saved record.
+      var after = (state.party === null ? 0 : state.party) + SIGN * amt;
+      var remaining = after + limit;
+      remEl.textContent = fmt(remaining);
+      var breached = remaining < 0;
+      remEl.classList.toggle('crm-neg', breached);
+      if (limitWarn) limitWarn.hidden = !breached;
+    }
+
+    function loadParty(id) {
+      if (!id) { state.party = null; state.limit = null; paint(); return; }
+      fetch('/sys_users/sys_user_balance.json?sys_user_id=' + encodeURIComponent(id), {
+        credentials: 'same-origin',
+        headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+      })
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then(function (d) {
+          state.party = parseFloat(d.balance) || 0;
+          state.limit = (d.credit_limit === null || d.credit_limit === undefined)
+            ? null : parseFloat(d.credit_limit);
+          paint();
+        })
+        // A failed lookup must clear the figures rather than leave the
+        // previous party's balance sitting under a new name.
+        .catch(function () { state.party = null; state.limit = null; paint(); });
+    }
+
+    function loadAccount(id) {
+      if (!id) { state.account = null; paint(); return; }
+      fetch('/accounts/account_balance.json?account_id=' + encodeURIComponent(id), {
+        credentials: 'same-origin',
+        headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+      })
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then(function (d) { state.account = parseFloat(d.balance) || 0; paint(); })
+        .catch(function () { state.account = null; paint(); });
+    }
+
+    if (partySel) {
+      partySel.addEventListener('change', function () { loadParty(this.value); });
+      if (partySel.value) loadParty(partySel.value);
+    }
+    if (accountSel) {
+      accountSel.addEventListener('change', function () { loadAccount(this.value); });
+      if (accountSel.value) loadAccount(accountSel.value);
+    }
+    if (amount) {
+      amount.addEventListener('input', function () {
+        paint();
+        if (words) {
+          var n = parseFloat(this.value);
+          words.textContent = isNaN(n) ? '0.0'
+            : (typeof window.priceInWords === 'function' ? window.priceInWords(n) : fmt(n));
+        }
+      });
+    }
+    paint();
+  })();
+</script>

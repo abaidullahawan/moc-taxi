@@ -1,0 +1,74 @@
+<%# min-height moved to a class: when there are no assignees the JS swaps in a
+    one-line empty state, and a hardcoded 420px would leave a blank card. The
+    .crm-chart-filled class is added by the JS only when a chart is rendered. %>
+<div class="card crm-card v2crm-assignee-card">
+  <div class="ss-chart-head">
+    <h6 class="ss-chart-title">Leads by assignee</h6>
+    <span class="crm-card-sub">Top 15</span>
+  </div>
+  <div id="employeeChart" class="crm-chart-slot"></div>
+</div>
+
+<style>
+#employeeChart .apexcharts-bar-area,
+#employeeChart .apexcharts-bar-series path {
+  pointer-events: none !important;
+}
+
+#employeeChart .apexcharts-series path:focus,
+#employeeChart .apexcharts-series path:active,
+#employeeChart .apexcharts-series path.selected {
+  outline: none !important;
+  filter: none !important;
+}
+</style>
+
+<script>
+window.v2crmInitAssigneeBar = function (d) {
+  if (!d || !d.assignees) return;
+  var el = document.querySelector("#employeeChart");
+  if (!el) return;
+  el.innerHTML = "";
+  var categories = d.assignees.categories || [];
+  var data = d.assignees.data || [];
+  if (!categories.length) {
+    // Drop the reserved chart height so an empty state is one line, not a
+    // 420px blank card.
+    el.classList.remove("crm-chart-filled");
+    el.innerHTML = '<p class="crm-empty">No assigned leads yet</p>';
+    return;
+  }
+  el.classList.add("crm-chart-filled");
+  if (typeof window.ApexCharts === "undefined") { return; }
+  var colorPalette = [
+    "#4a5759", "#005f73", "#414833", "#3a5a40", "#001d3d",
+    "#669bbc", "#33415c", "#5e6472", "#99c2e7", "#6c757d",
+    "#240046", "#656d4a", "#373d20", "#134074", "#780116"
+  ];
+  function getColors(c) { return c.map(function (_, i) { return colorPalette[i % colorPalette.length]; }); }
+  var options = {
+    series: [{ name: "Leads", data: data }],
+    chart: {
+      type: "bar", height: 400, width: "100%", toolbar: { show: false },
+      events: { dataPointSelection: function () { return false; }, click: function () { return false; } }
+    },
+    states: {
+      normal: { filter: { type: "none" } },
+      hover: { filter: { type: "none" } },
+      active: { filter: { type: "none" } }
+    },
+    plotOptions: { bar: { distributed: true, columnWidth: "50%" } },
+    dataLabels: { enabled: true, formatter: function (v) { return v; } },
+    xaxis: { categories: categories, labels: { rotate: -45 } },
+    colors: getColors(categories),
+    yaxis: { min: 0, labels: { formatter: function (v) { return v; } } },
+    tooltip: { y: { formatter: function (v) { return v + " leads"; } } }
+  };
+  if (window.v2crmAssigneeApex) { try { window.v2crmAssigneeApex.destroy(); } catch (e) {} }
+  setTimeout(function () {
+    if (!document.querySelector("#employeeChart")) return;
+    window.v2crmAssigneeApex = new ApexCharts(el, options);
+    window.v2crmAssigneeApex.render();
+  }, 50);
+};
+</script>

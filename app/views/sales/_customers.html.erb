@@ -1,0 +1,110 @@
+<%# Customer Performance — a ranked revenue table, not a pie chart. Counter
+    trade is kept in the ranking under its own label: in a kiryana shop it is
+    often the largest single row, and dropping it would inflate every share. %>
+<%
+  max_revenue = @customers.map { |c| c[:revenue] }.max.to_f
+  total = @customers.sum { |c| c[:revenue] }
+  invoices = @customers.sum { |c| c[:invoices] }
+  named = @customers.reject { |c| c[:id].nil? }
+  named_revenue = named.sum { |c| c[:revenue] }
+%>
+
+<section class="ss-panel">
+  <div class="ss-panel-head">
+    <div>
+      <h3 class="ss-panel-title">Customer Performance</h3>
+      <p class="ss-panel-sub">Who the revenue comes from</p>
+    </div>
+    <div class="ss-panel-tools">
+      <%= link_to sales_path(period: params[:period], from: params[:from], to: params[:to],
+                             view: 'customer', tab: 'reports'),
+                  class: 'ss-btn' do %>
+        Open in Reports
+      <% end %>
+    </div>
+  </div>
+
+  <div class="ss-panel-body ss-panel-body--flush">
+    <% if @customers.empty? %>
+      <p class="ss-empty">No sales in this period.</p>
+    <% else %>
+      <div class="ss-tablewrap">
+        <table class="ss-table">
+          <thead>
+            <tr>
+              <th class="ss-t-rank">#</th>
+              <th>Customer</th>
+              <th class="ss-t-num">Invoices</th>
+              <th class="ss-t-num">Revenue</th>
+              <th class="ss-t-num">Average invoice</th>
+              <th class="ss-t-num">Last order</th>
+              <th class="ss-t-num ss-t-share">Share</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @customers.each_with_index do |customer, i| %>
+              <tr>
+                <td class="ss-t-rank"><%= format('%02d', i + 1) %></td>
+                <td>
+                  <span class="ss-t-name"><%= customer[:name] %></span>
+                  <% if customer[:id].nil? %>
+                    <span class="ss-t-sub">Unattributed counter sales</span>
+                  <% end %>
+                </td>
+                <td class="ss-t-num"><%= sales_number(customer[:invoices]) %></td>
+                <td class="ss-t-num ss-t-strong"><%= sales_money(customer[:revenue]) %></td>
+                <td class="ss-t-num"><%= sales_money(customer[:average_invoice]) %></td>
+                <td class="ss-t-num ss-t-muted">
+                  <%= customer[:last_order]&.strftime('%-d %b') || '—' %>
+                </td>
+                <td class="ss-t-num">
+                  <span class="ss-ibar">
+                    <i style="width: <%= max_revenue.positive? ? (customer[:revenue] / max_revenue * 100).round : 0 %>%"></i>
+                  </span><%= number_with_precision(customer[:share], precision: 1) %>%
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td></td>
+              <td class="ss-t-lab"><%= pluralize(@customers.size, 'buyer') %> shown</td>
+              <td class="ss-t-num"><%= sales_number(invoices) %></td>
+              <td class="ss-t-num"><%= sales_money(total) %></td>
+              <td class="ss-t-num">
+                <%= invoices.positive? ? sales_money(total / invoices) : '0' %>
+              </td>
+              <td class="ss-t-num"></td>
+              <td class="ss-t-num">
+                <%= number_with_precision(@customers.sum { |c| c[:share] }, precision: 1) %>%
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    <% end %>
+  </div>
+
+  <% if total.positive? %>
+    <div class="ss-panel-foot">
+      <div>
+        <span class="ss-f-label">Named accounts</span>
+        <span class="ss-f-value ss-f-value--sm">
+          <%= number_with_precision(named_revenue / total * 100, precision: 1) %><i>%</i>
+        </span>
+      </div>
+      <div>
+        <span class="ss-f-label">Counter trade</span>
+        <span class="ss-f-value ss-f-value--sm">
+          <%= number_with_precision((total - named_revenue) / total * 100, precision: 1) %><i>%</i>
+        </span>
+      </div>
+      <div>
+        <span class="ss-f-label">Top 3 share</span>
+        <span class="ss-f-value ss-f-value--sm">
+          <%= number_with_precision(@customers.first(3).sum { |c| c[:share] }, precision: 1) %><i>%</i>
+        </span>
+      </div>
+    </div>
+  <% end %>
+</section>

@@ -1,0 +1,135 @@
+<%#
+  Restaurant check-in (Restaurant::OpeningsController): open and close the
+  restaurant. The card says whether it is open -- since when, for how long
+  (restaurant.js keeps it current), by whom, the opening's bills and sales --
+  with Close restaurant, refused while orders are open. Closed: Open
+  restaurant, and Reopen for a closing made by mistake. Below, the recent
+  openings; each opens its Sales summary.
+%>
+<% can_create = check_can_create(@module_permission) %>
+<% current = @current %>
+<% now_figures = current ? @figures.fetch(current.id, { bills: 0, net: 0 }) : nil %>
+
+<div class="crm-page rst-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-store",
+        title: "Restaurant check-in",
+        sub: "Open the restaurant when the day starts and close it when it ends. Each opening is one business day in the reports." %>
+
+  <section class="rst-opening <%= current ? 'is-open' : 'is-closed' %>" aria-labelledby="rst-opening-title">
+    <div class="rst-opening-main">
+      <span class="rst-opening-icon" aria-hidden="true"><i class="fas <%= current ? 'fa-door-open' : 'fa-door-closed' %>"></i></span>
+      <div>
+        <p class="rst-opening-state"><span class="rst-dot" aria-hidden="true"></span><%= current ? "Open" : "Closed" %></p>
+        <h2 class="rst-opening-title" id="rst-opening-title">
+          <% if current %>
+            Since <%= current.opened_at.strftime(current.opened_at.to_date == Date.current ? "%I:%M %p" : "%a %-d %b, %I:%M %p") %>
+            · <span data-rst-since="<%= current.opened_at.iso8601 %>"><%= rst_elapsed(current.opened_at) %></span>
+          <% elsif (last = @openings.first) %>
+            Since <%= last.closed_at.strftime(last.closed_at.to_date == Date.current ? "%I:%M %p" : "%a %-d %b, %I:%M %p") %>
+          <% else %>
+            Not opened yet
+          <% end %>
+        </h2>
+        <p class="rst-muted">
+          <% if current %>
+            Business day <strong><%= current.business_date.strftime("%a %-d %b") %></strong>
+            · <%= current.auto_opened ? "opened with the first order" : "opened by #{current.opened_by&.name || 'someone'}" %>
+          <% elsif (last = @openings.first) %>
+            Last open <%= last.label %><%= " · closed by #{last.closed_by.name}" if last.closed_by %>
+          <% else %>
+            Open the restaurant to start the first business day. Taking an order opens it too.
+          <% end %>
+        </p>
+      </div>
+    </div>
+
+    <% if current %>
+      <dl class="rst-opening-figures">
+        <div><dt>Bills</dt><dd class="rst-num"><%= now_figures[:bills] %></dd></div>
+        <div><dt>Net sales</dt><dd class="rst-num"><%= rst_money(now_figures[:net]) %></dd></div>
+        <div>
+          <dt>Open orders</dt>
+          <dd class="rst-num"><%= link_to @open_orders, restaurant_root_path %></dd>
+        </div>
+      </dl>
+    <% end %>
+
+    <div class="rst-opening-actions">
+      <% if current %>
+        <%= link_to "Sales so far", rst_report_path(:sales, Restaurant::Report::Period.for_opening(current)), class: "crm-btn crm-btn--ghost" %>
+        <% if can_create %>
+          <% if @open_orders.positive? %>
+            <p class="rst-opening-block" role="note">
+              <i class="fas fa-circle-info" aria-hidden="true"></i>
+              <%= pluralize(@open_orders, "order") %> still open — bill or cancel <%= @open_orders == 1 ? "it" : "them" %> to close.
+              <%= link_to "See them", restaurant_root_path %>
+            </p>
+          <% end %>
+          <%= button_to close_restaurant_opening_path, class: "crm-btn crm-btn--danger rst-opening-btn",
+                disabled: @open_orders.positive?,
+                data: { rst_confirm: "Close the restaurant for the day?" } do %>
+            <i class="fas fa-door-closed" aria-hidden="true"></i>Close restaurant
+          <% end %>
+        <% end %>
+      <% elsif can_create %>
+        <% if @reopenable && check_can_update(@module_permission) %>
+          <%= button_to "Reopen", reopen_restaurant_opening_path, class: "crm-btn crm-btn--ghost rst-opening-btn" %>
+        <% end %>
+        <%= button_to open_restaurant_opening_path, class: "crm-btn crm-btn--primary rst-opening-btn" do %>
+          <i class="fas fa-door-open" aria-hidden="true"></i>Open restaurant
+        <% end %>
+      <% end %>
+    </div>
+  </section>
+
+  <section class="crm-card rst-report-table" aria-labelledby="rst-openings-title">
+    <div class="rst-card-head">
+      <h2 class="rst-chart-title" id="rst-openings-title">Recent openings</h2>
+      <%= link_to rst_report_path(:show, Restaurant::Report::Period.from_params({})), class: "rst-card-link" do %>All reports<i class="fas fa-arrow-right" aria-hidden="true"></i><% end %>
+    </div>
+    <% if @openings.empty? %>
+      <p class="rst-muted rst-bars-empty">No openings yet.</p>
+    <% else %>
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead>
+            <tr>
+              <th scope="col">Business day</th>
+              <th scope="col">Opened</th>
+              <th scope="col">Closed</th>
+              <th scope="col" class="crm-col-num">Open for</th>
+              <th scope="col" class="crm-col-num">Bills</th>
+              <th scope="col" class="crm-col-num">Net sales</th>
+              <th scope="col"><span class="rst-sr">Report</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @openings.each do |opening| %>
+              <% figures = @figures.fetch(opening.id, { bills: 0, net: 0 }) %>
+              <tr>
+                <td class="crm-cell-strong"><%= opening.business_date.strftime("%a %-d %b %Y") %></td>
+                <td>
+                  <%= opening.opened_at.strftime("%I:%M %p") %>
+                  <span class="crm-cell-sub"><%= opening.auto_opened ? "with the first order" : opening.opened_by&.name %></span>
+                </td>
+                <td>
+                  <% if opening.closed_at %>
+                    <%= opening.closed_at.strftime(opening.closed_at.to_date == opening.opened_at.to_date ? "%I:%M %p" : "%a %I:%M %p") %>
+                    <span class="crm-cell-sub"><%= opening.closed_by&.name %></span>
+                  <% else %>
+                    <span class="rst-status rst-status--ready">Open now</span>
+                  <% end %>
+                </td>
+                <td class="crm-col-num"><%= rst_duration(opening.length) %></td>
+                <td class="crm-col-num"><%= figures[:bills] %></td>
+                <td class="crm-col-num crm-cell-strong"><%= rst_money(figures[:net]) %></td>
+                <td><%= link_to "Report", rst_report_path(:sales, Restaurant::Report::Period.for_opening(opening)), class: "rst-card-link" %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </section>
+</div>

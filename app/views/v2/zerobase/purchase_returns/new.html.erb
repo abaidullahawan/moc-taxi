@@ -1,0 +1,136 @@
+<%#
+  New <record> — the invoice form, on the Tailwind shell.
+
+  This template is shared: @table_name decides which partials/_form is rendered,
+  so purchase_returns, purchases and sales_invoices all come through here, and
+  it serves #edit as well as #new (the purchases and sales invoices edit pages
+  render it). It is registered on this shell for purchase_returns#new
+  (ApplicationController::TAILWIND_PAGES) and for purchases / sales invoices
+  new and edit (TAILWIND_CRM_EXTRA_ACTIONS). The markup works on either shell
+  — .crm-page's rules are scoped under that class and simply do not apply on
+  Bootstrap.
+
+  The .crm-page wrapper is doing real work, not styling:
+
+    * crm_scaffold.js's cocoon replacement (the Add line / Add expense entry /
+      Add product warranty links) only binds to `.add_fields` INSIDE a
+      `.crm-page` — without the wrapper those links do nothing at all and no
+      line can be added to the invoice.
+    * the .crm-* component styles are all scoped under it.
+
+  The arithmetic behind this form (costUpdateReturn, remaingUpdateAmount,
+  discountCal, set_cost, set_raw_cost, set_sys_user_balance) is NOT loaded on
+  this shell from common.js — see app/assets/dashboard/billing_totals.js, which
+  is the vanilla port, and the note in layouts/application.html.erb.
+%>
+<% editing = @model_object.persisted? %>
+<% labels  = voucher_index_labels %>
+<% title = t("system_type.#{@pos_setting_sys_type_downcase}.#{@object_name}.title",
+             default: "#{editing ? 'Edit' : 'New'} #{labels[:record] || @model_name.titleize}") %>
+<% crumb = t("system_type.#{@pos_setting_sys_type_downcase}.#{@object_name}.breadcrumb",
+             default: labels[:title] || @model_name.titleize.pluralize) %>
+
+<div class="crm-page crm-form-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <header class="crm-head">
+    <div class="crm-head-main">
+      <span class="crm-head-icon" aria-hidden="true"><i class="fas <%= labels[:icon] %>"></i></span>
+      <div class="crm-head-text">
+        <h1 class="crm-head-title"><%= title %></h1>
+        <nav class="crm-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><%= link_to "Dashboard", root_path %></li>
+            <li>
+              <%= link_to crumb, v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>
+            </li>
+            <% if editing %>
+              <li>
+                <%= link_to (@model_object.try(:code).presence || "##{@model_object.id}"),
+                      v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", @model_object) %>
+              </li>
+            <% end %>
+            <li aria-current="page"><%= editing ? 'Edit' : 'New' %></li>
+          </ol>
+        </nav>
+      </div>
+    </div>
+
+    <%# The legacy voucher's header action: the same document with or without
+        GST (?with_gst=true), keeping the rest of the query (?product=true). %>
+    <%# (Not for Damage / Settlement, which is not a tax invoice.) %>
+    <% unless editing || @model_name == 'Settlement' %>
+      <% gst_toggle = request.query_parameters.except('with_gst').symbolize_keys %>
+      <% gst_toggle[:with_gst] = true unless voucher_gst_mode? %>
+      <div class="crm-head-actions">
+        <%= link_to v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", **gst_toggle),
+              class: "crm-btn crm-btn--ghost" do %>
+          <i class="fas fa-percent" aria-hidden="true"></i><%= voucher_gst_mode? ? 'Switch to non-GST invoice' : 'Switch to GST invoice' %>
+        <% end %>
+      </div>
+    <% end %>
+  </header>
+
+  <% unless editing || @model_name == 'Settlement' %>
+    <%= render "v2/zerobase/shared/crm_gst_mode", gst: voucher_gst_mode? %>
+  <% end %>
+
+  <%# Running totals.
+
+      The four CLASS NAMES are the JS binding: remaingUpdateAmount() writes to
+      EVERY element carrying them. The form partial keeps its own copies in a
+      hidden block (it is also rendered by #edit on the Bootstrap shell, which
+      has no tiles of its own), and these are the labelled, visible ones.
+
+      They were four dark unlabelled cards in a "sticky" bar before, where
+      "New Balance" and "Total" sat side by side with nothing saying which was
+      which. Same arrangement as pos/purchase_sale_details#new. %>
+  <div class="crm-stats crm-live-totals">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-wallet"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">New balance</span>
+        <span class="crm-stat-hint"><%= labels[:party] %> after this <%= labels[:entry] %></span>
+      </div>
+      <span class="crm-stat-count crm-t-num newBalance1">0.00</span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--violet">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-file-invoice-dollar"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Total bill</span>
+        <span class="crm-stat-hint">Sum of line items</span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_detail_total_bill">0.00</span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-tag"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Total</span>
+        <span class="crm-stat-hint">Payable after discount</span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_discount_amount">0.00</span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-scale-balanced"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Remaining</span>
+        <span class="crm-stat-hint">Balance after paid</span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_detail_amount">0.00</span>
+    </div>
+  </div>
+
+  <%# The form body is built on the .crm-* layer now — .crm-form-section,
+      .crm-form-grid and .crm-line-row — so it no longer needs the
+      .crm-legacy-form Bootstrap-grid shim that used to wrap it.
+
+      What DOES still constrain the markup is the billing JS: costUpdateReturn()
+      collects .cost-price / .quantity-price / .total-cost-price by class and
+      pairs them BY INDEX, so the nth of each must belong to the nth row. The
+      field classes and ids are therefore unchanged; only the layout around them
+      was rebuilt. Row visibility is no longer depth-dependent — see rowHidden()
+      in app/assets/dashboard/billing_totals.js. %>
+  <section class="crm-card crm-form-card">
+    <%= render "/v2/zerobase/#{voucher_partials_dir}/partials/form", model_object: @model_object %>
+  </section>
+</div>

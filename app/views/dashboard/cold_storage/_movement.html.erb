@@ -1,0 +1,115 @@
+<%# SECTION — Movement.
+
+    Left: thirty days of stock racked in against stock issued out, as
+    trailing 7-day averages (arrivals come in truckloads, so daily bars are
+    spikes and gaps). The gap between the lines is the point — in above out
+    is the store filling for the season, out above in is it emptying. The
+    day's actual figure is in the tooltip and the table view.
+
+    Right: how long the stock still held has been in. Rent is billed only when
+    a lot is issued, so the oldest lots are the most rent earned and not yet
+    collected, and the likeliest to be abandoned. Fixed windows, not the
+    period selector.
+
+    Drawn by dashboard/cold_storage/_chart_scripts; the table is the fallback
+    when ApexCharts does not load and the "Table" toggle's view. %>
+<%
+  trend  = store[:trend]
+  ageing = store[:ageing]
+  has_trend = (trend[:racked] + trend[:issued]).any?(&:positive?)
+  active_days = trend[:labels].each_index.select { |i| trend[:racked][i] + trend[:issued][i] > 0 }.reverse
+  age_max = ageing[:buckets].map { |b| b[:held] }.max.to_f
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Movement</h3>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-8">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">In and out of the rooms</h4>
+          <span class="dza-panel-sub"><%= trend[:window] %>-day average · last 30 days</span>
+          <% if has_trend %>
+            <span class="dza-panel-tools">
+              <button type="button" class="dza-btn-ghost" data-store-chart-toggle aria-pressed="false" hidden>Table</button>
+            </span>
+          <% end %>
+        </div>
+        <div class="dza-panel-body">
+          <% if has_trend %>
+            <div class="dza-chart dza-chart--tall" data-store-chart="movement"
+                 data-labels="<%= trend[:labels].to_json %>"
+                 data-racked="<%= trend[:racked_avg].to_json %>"
+                 data-issued="<%= trend[:issued_avg].to_json %>"
+                 data-racked-day="<%= trend[:racked].to_json %>"
+                 data-issued-day="<%= trend[:issued].to_json %>">
+              <div class="dza-chart-sk" aria-hidden="true">
+                <% 12.times do %><span></span><% end %>
+              </div>
+            </div>
+            <div class="dza-table-wrap" data-store-chart-fallback style="max-height: 268px; overflow-y: auto;">
+              <table class="dza-table">
+                <thead>
+                  <tr><th>Day</th><th class="dza-num">Racked in</th><th class="dza-num">Issued out</th><th class="dza-num">Net</th></tr>
+                </thead>
+                <tbody>
+                  <% active_days.each do |i| %>
+                    <% net = trend[:racked][i] - trend[:issued][i] %>
+                    <tr>
+                      <td><%= trend[:labels][i] %></td>
+                      <td class="dza-num"><%= number_with_delimiter(trend[:racked][i]) %></td>
+                      <td class="dza-num"><%= number_with_delimiter(trend[:issued][i]) %></td>
+                      <td class="dza-num"><%= net.negative? ? '−' : '+' %><%= number_with_delimiter(net.abs) %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">Nothing racked or issued in the last 30 days.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Time in store</h4>
+          <span class="dza-panel-sub">Stock held now</span>
+        </div>
+        <div class="dza-panel-body">
+          <% if ageing[:buckets].any? { |b| b[:held].positive? } %>
+            <div class="dza-bars">
+              <% ageing[:buckets].each_with_index do |b, i| %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name"><%= b[:label] %></span>
+                  <span class="dza-bar-value">
+                    <%= number_with_delimiter(b[:held]) %>
+                    <span class="dza-bar-share"><%= b[:share] %>% · <%= pluralize(b[:lots], 'lot') %></span>
+                  </span>
+                  <span class="dza-bar-track">
+                    <%# Older buckets step towards the warning tone: the
+                        colour says "older", which is what the rows are
+                        ordered by, and never stands alone — the label does. %>
+                    <span class="dza-bar-fill <%= %w[dza-bar-fill--muted dza-bar-fill--muted dzs-bar--aged dzs-bar--old][i] if i.positive? %>"
+                          style="width: <%= dza_bar_width(b[:held], age_max) %>%"></span>
+                  </span>
+                </div>
+              <% end %>
+            </div>
+            <div class="dzk-note">
+              Held <b><%= ageing[:avg_days] %> days</b> on average<% if ageing[:oldest_days] %>, oldest lot <b><%= ageing[:oldest_days] %> days</b><% end %>.
+            </div>
+          <% else %>
+            <p class="dza-empty">No stock held.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

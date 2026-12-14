@@ -1,0 +1,149 @@
+<%#
+  Stock Statement, on the Tailwind shell.
+
+  What it replaced: a Bootstrap page with a single-tab .nav-tabs strip, a
+  .form-inline month/year picker and TWO bootstrap-tables stacked one above the
+  other with IDENTICAL headers and no captions — the first was the last twelve
+  months, the second every day of the selected month, and nothing on the page
+  said so. They are two tabs now, each labelled with the period it covers.
+
+  Three faults in the figures, all verified against the ledger:
+
+    * "Total Stock" was @final_stock, which the controller builds as
+      `@final_stock += @total_stock` INSIDE the month loop — a running total of
+      running totals. It read -19,551,163.41 against a true closing stock of
+      -2,641,872.53, roughly eight times the real figure. The column is the
+      running cumulative (@total_stock, already correct per row) and the total
+      is the closing balance.
+
+    * "Remaning Stock" and "Total Stock" were fed by @remaning_stock and
+      @total_stock, which accumulate THE SAME value — two differently-named
+      columns that could never disagree. They are now Movement (this period)
+      and Closing (cumulative), which is what the per-row values always were.
+
+    * The Month cell printed the raw Ruby array: `["Sep", 2026]`, brackets and
+      quotes included, because the hash key is a two-element array.
+
+  Money is crm_amount (grouped, 2dp) rather than number_with_delimiter, which
+  was printing `.round(20)` values like "1,586,010.0" and "173,976.14233398438"
+  in the same column.
+%>
+<% active_tab = params[:tab].presence || 'monthly' %>
+<% month_name = Date::MONTHNAMES[@paid_to_month.to_i] || @paid_to_month %>
+<%# The controller walks backwards from the selected month, so the hash is
+    newest-first; a statement reads oldest-first. %>
+<% monthly = @stock_report.to_a.reverse %>
+<% daily   = @stock_report_day.to_a %>
+<%# Closing is purchases less sales over the period — the same figure the
+    movement column accumulates to. NOT the controller's fourth value, which is
+    built walking backwards and so runs in reverse (see _stock_rows), and not
+    @final_stock, which sums the running total on every iteration and read
+    -19,551,163.41 against a true -2,641,872.53. %>
+<% closing     = @purchase_stock.to_f - @sale_stock.to_f %>
+<% closing_day = @purchase_stock_day.to_f - @sale_stock_day.to_f %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-boxes-stacked",
+        title: "Stock Statement",
+        crumb: "Stock Statement" %>
+
+  <form class="crm-filters" method="get" action="<%= reports_stock_report_path %>">
+    <input type="hidden" name="tab" value="<%= active_tab %>">
+    <div class="crm-filter-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="start-month">Month</label>
+        <%= select_month(@paid_to_month.to_i,
+              { prompt: "Month", use_short_month: true, prefix: 'daily_sales' },
+              { field_name: 'month', id: 'start-month', class: 'crm-input' }) %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="start-year">Year</label>
+        <%= select_year(@paid_to_year.to_i,
+              { prompt: "Year", start_year: Date.today.year + 1,
+                end_year: Date.today.year - 7, prefix: 'daily_sales' },
+              { field_name: 'year', id: 'start-year', class: 'crm-input' }) %>
+      </div>
+      <div class="crm-field crm-field--action">
+        <button type="submit" name="search_submit" value="Search" class="crm-btn crm-btn--primary">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+        </button>
+        <%= link_to "Reset", reports_stock_report_path, class: "crm-btn crm-btn--ghost" %>
+      </div>
+    </div>
+  </form>
+
+  <%# Purchased in, sold out, and what the difference leaves on hand. Closing
+      is the figure the statement exists to produce, so it is coloured by
+      direction. %>
+  <div class="crm-stats">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-truck-ramp-box"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Purchased</span>
+        <span class="crm-stat-hint">Last 12 months</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(@purchase_stock.to_f) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-cart-shopping"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Sold</span>
+        <span class="crm-stat-hint">Last 12 months</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(@sale_stock.to_f) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static <%= closing.negative? ? 'crm-stat--rose' : 'crm-stat--teal' %>">
+      <span class="crm-stat-icon" aria-hidden="true">
+        <i class="fas <%= closing.negative? ? 'fa-arrow-trend-down' : 'fa-boxes-stacked' %>"></i>
+      </span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Closing stock</span>
+        <span class="crm-stat-hint">Purchased less sold</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(closing) %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          tabs: [
+            { key: 'monthly', label: 'Last 12 months', count: monthly.size },
+            { key: 'daily',   label: "#{month_name} day by day", count: daily.size }
+          ] %>
+
+    <div class="crm-panel-section" data-crm-pane="monthly">
+      <div class="crm-section-head">
+        <div>
+          <h2 class="crm-tb-title">Last 12 months</h2>
+          <p class="crm-note-line">
+            Movement is that month's purchases less its sales; closing carries
+            the running balance forward.
+          </p>
+        </div>
+      </div>
+      <%= render "stock_rows", rows: monthly, label: "Month",
+            purchase_total: @purchase_stock, sale_total: @sale_stock,
+            closing: closing,
+            empty_title: "Nothing recorded in the last 12 months" %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="daily" hidden>
+      <div class="crm-section-head">
+        <div>
+          <h2 class="crm-tb-title"><%= month_name %> <%= @paid_to_year %>, day by day</h2>
+          <p class="crm-note-line">
+            Every day of the selected month, including days with no movement.
+          </p>
+        </div>
+      </div>
+      <%= render "stock_rows", rows: daily, label: "Day",
+            purchase_total: @purchase_stock_day, sale_total: @sale_stock_day,
+            closing: closing_day,
+            empty_title: "Nothing recorded in #{month_name}" %>
+    </div>
+  </div>
+</div>

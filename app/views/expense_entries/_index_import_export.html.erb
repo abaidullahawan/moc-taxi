@@ -1,0 +1,44 @@
+<%#
+  "Import / Export" tab.
+
+  shared/crm_import_export is what the converted modules render, but it builds
+  its export form's url with v2_route("v2_#{sys}_#{@table_name}_path") and posts its
+  import to the generic bulk_import_data_path. This controller is v1, and it has
+  its OWN import endpoint (bulk_import_for_expense_entries) which expects one
+  specific header set — so the export form is written out here against
+  expense_entries_path and only the import panel is shared.
+
+  The old tab was a single "Export Data" submit next to an "Import Data" button
+  that opened a Bootstrap modal — the plugin behind it is not loaded here, so
+  that button did nothing on this shell. shared/crm_import_panel is a native
+  <details>, needs no JS at all, and posts to the same endpoint.
+
+  The instructions list the headers BulkImportsController#bulk_import_for_expense_entries
+  actually checks: it compares `csv.headers` against that array with #eql?, so
+  the order matters and any deviation silently imports nothing. The old modal
+  said nothing about the format at all.
+%>
+<div class="crm-panel-section">
+  <%= search_form_for @q, url: expense_entries_path, method: "get",
+        html: { class: "crm-io-actions" } do |f| %>
+    <button class="crm-btn crm-btn--ghost crm-btn--sm" name="export_data"
+            type="submit" value="export_data">
+      <i class="fas fa-file-export" aria-hidden="true"></i>Export data
+    </button>
+  <% end %>
+
+  <%= render "v2/zerobase/shared/crm_import_panel",
+        label: "Import data",
+        url: bulk_import_for_expense_entries_path,
+        table_name: "Expense",
+        field_id: "bulk_import_file",
+        instructions: [
+          "Use a <code>.csv</code> file (UTF-8 encoded).".html_safe,
+          "Headers must be exactly, and in this order: <code>id, amount, expense_id, expense_type_id, account_id, comment, created_at</code>.".html_safe,
+          "<strong>New records:</strong> leave <code>id</code> blank.".html_safe,
+          "<strong>Updating records:</strong> give a valid existing <code>id</code>.".html_safe,
+          "<strong>expense_id:</strong> blank creates a new parent expense for the row.".html_safe,
+          "<code>created_at</code> accepts <code>MM/DD/YYYY</code> or an ISO date.".html_safe
+        ],
+        tip: "Tip: export first — the file it gives you already has the exact header row." %>
+</div>

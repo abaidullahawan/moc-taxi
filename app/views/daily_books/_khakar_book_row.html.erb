@@ -1,0 +1,69 @@
+<%#
+  One load collected from a Pathair book (new_khakar / edit_khakar).
+
+  "On ground" is what the moulder's line had before THIS book: on a new book
+  that is pather_remaning_quanity; on an edit the book's own pick-up has
+  already been taken out of it, so it is added back. kiln_forms.js writes
+  the line's new pather_remaning_quanity (on ground − picked) into the hidden
+  field the server saves.
+
+  Rows with nothing to do are hidden, as before, but still posted: a new
+  book hides moulder lines with nothing left on the ground, an edit hides
+  lines this book did not collect from.
+
+  locals: d (row builder), locs, loc_label
+%>
+<%
+  sd        = d.object
+  editing   = sd.persisted?
+  on_ground = sd.pather_remaning_quanity.to_i + (editing ? sd.khakar_quanity.to_i : 0)
+  idle      = editing ? sd.khakar_quanity.to_i.zero? : sd.pather_remaning_quanity.to_i.zero?
+%>
+<%# No `required` on the selects: Rails then adds a blank first option,
+    so an untouched location posted "" instead of the first place. %>
+<tr data-kiln-row data-available="<%= on_ground %>" <%= 'hidden' if idle %>>
+  <td>
+    <%= d.hidden_field :id %>
+    <%= d.hidden_field :staff_pathera_id %>
+    <%= d.hidden_field :raw_product_id %>
+    <%= d.hidden_field :pather_salary_detail_id %>
+    <%= d.hidden_field :pather_remaning_quanity, data: { k: "left" } %>
+    <%= d.hidden_field :khakar_remaning, value: 0.00, data: { k: "setdown" } %>
+    <%= d.hidden_field :khakar_debit, value: 0.00, data: { k: "debit" } %>
+    <%= d.hidden_field :khakar_credit, value: 0.00, data: { k: "credit" } %>
+    <%= d.hidden_field :raw_wage_rate, data: { k: "raw-rate" } %>
+    <span class="crm-t-strong"><%= sd.staff_pathera&.name || '—' %></span>
+    <span class="crm-note-line"><%= sd.raw_product&.title %></span>
+  </td>
+  <td class="crm-col-num"><%= number_with_delimiter(on_ground) %></td>
+  <td>
+    <%= d.select :staff_id, options_from_collection_for_select(@khakar_staffs, 'id', 'name', sd.staff_id),
+          { include_blank: "Not collected" },
+          class: "crm-input crm-input--select dbk-cell-input dbk-cell-input--wide",
+          data: { k: "staff", kiln_staff: true }, 'aria-label': "Carrier" %>
+  </td>
+  <td>
+    <%= d.select :transaction_location, locs.map { |key| [loc_label[key] || key.humanize, key] }, {},
+          class: "crm-input crm-input--select dbk-cell-input dbk-cell-input--wide",
+          'aria-label': "Set down at" %>
+  </td>
+  <td class="crm-col-num">
+    <%= d.number_field :khakar_quanity, min: 0, max: on_ground,
+          value: (editing ? sd.khakar_quanity : sd.pather_remaning_quanity),
+          class: "crm-input crm-input--num dbk-cell-input", data: { k: "qty" }, 'aria-label': "Picked" %>
+  </td>
+  <td class="crm-col-num dbk-derived" data-show="kat">0</td>
+  <td class="crm-col-num">
+    <%= d.number_field :khakar_wast, min: 0, class: "crm-input crm-input--num dbk-cell-input",
+          placeholder: "0", data: { k: "wast" }, 'aria-label': "Broken" %>
+  </td>
+  <td class="crm-col-num dbk-derived" data-show="setdown">0</td>
+  <td class="crm-col-num dbk-derived" data-show="left">0</td>
+  <td class="crm-col-num">
+    <%= d.number_field :wage_rate, step: :any, min: 0,
+          value: (sd.wage_rate.presence || (editing ? nil : sd.raw_product&.sale)),
+          class: "crm-input crm-input--num dbk-cell-input dbk-cell-input--rate",
+          data: { k: "rate" }, 'aria-label': "Rate" %>
+  </td>
+  <td class="crm-col-num dbk-derived crm-t-strong" data-show="credit">0</td>
+</tr>

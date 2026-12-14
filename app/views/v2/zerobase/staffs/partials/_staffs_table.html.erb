@@ -1,0 +1,218 @@
+<%#
+  Records table for staffs, on the Tailwind shell.
+
+  One table for all four listing tabs — All records, Payables, Receivables and
+  Archived. They previously rendered two different tables: the ledger tabs had
+  their own copy with fewer columns, a differently-drawn balance cell and no
+  totals row. Same columns, same cells, same footer everywhere now; what varies
+  per tab is only:
+
+    - where the sort links point (see crm_sort_link)
+    - whether pagination goes out remote (the ledger panes re-render in place)
+    - the toolbar's bulk actions and the empty state
+
+  data-toggle="table" is gone: bootstrap-table is not loaded on this shell, and
+  it was what produced the second search box floating above the table. Sorting is
+  the same server-side Ransack links; the in-page filter is the one in the
+  toolbar, wired to crm_scaffold.js.
+
+  The balance cell keeps its data-model-object-id / data-url pair — the
+  recalculate action is handled by crm_scaffold.js rather than the inline
+  jQuery, but the endpoint and the markup it reads are unchanged.
+
+  Last payment reads staff_ledger_books: Staff has no `ledger_books`, that is a
+  SysUser association.
+
+  Credit / Debit / Balance in the footer are calculate_table_totals over the
+  rows actually listed, which is why it says "this page".
+
+  locals:
+    collection: paginated records
+    search:     Ransack object, for the sort links
+    tab:        'search' | 'archived' | 'payable' | 'receiveable'
+    totals:     { credit:, debit:, balance: } for the rows on this page
+%>
+<% archived = (tab == 'archived') %>
+<% ledger   = %w[payable receiveable].include?(tab) %>
+
+<% if collection.any? %>
+  <div data-crm-bulk>
+    <%# The ledger tabs export from their own action, which keeps the
+        balance > 0 / < 0 scope; the index route exported every staff. And in
+        place: the redirect back reopened the page on All records. %>
+    <%= render "v2/zerobase/shared/crm_toolbar", archived: archived, reports: @reports,
+          export_route: (ledger ? "#{tab}_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path" : nil),
+          export_in_place: ledger %>
+
+    <div class="crm-table-wrap">
+      <%# --xwide because this table carries fifteen columns; the shared
+          --wide floor is sized for the six-to-ten column tables and squeezes
+          every cell here below its natural width. %>
+      <%# data-whatsapp-presence: the page asks once which of these staff are
+          on WhatsApp and shows the badge on their photo (WhatsappLedger). %>
+      <table class="crm-table crm-table--wide crm-table--xwide" data-crm-table
+             <%= tag.attributes(whatsapp_presence_attrs('staff')) unless archived %>>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th class="crm-col-id" scope="col">ID <%= crm_sort_link(search, :id, tab: tab) %></th>
+            <th scope="col">Photo</th>
+            <th scope="col">Status <%= crm_sort_link(search, :staff_type, tab: tab) %></th>
+            <th scope="col">Code <%= crm_sort_link(search, :code, tab: tab) %></th>
+            <th scope="col">Name <%= crm_sort_link(search, :name, tab: tab) %></th>
+            <th scope="col">Phone <%= crm_sort_link(search, :phone, tab: tab) %></th>
+            <th scope="col">Department <%= crm_sort_link(search, :department_id, tab: tab) %></th>
+            <th class="crm-col-num" scope="col">Monthly <%= crm_sort_link(search, :monthly_salary, tab: tab) %></th>
+            <th class="crm-col-num" scope="col">Short pay <%= crm_sort_link(search, :wage_debit, tab: tab) %></th>
+            <th class="crm-col-num" scope="col">Credit</th>
+            <th class="crm-col-num" scope="col">Debit</th>
+            <th class="crm-col-num" scope="col">Balance <%= crm_sort_link(search, :balance, tab: tab) %></th>
+            <th scope="col">Last payment</th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% monthly = short_pay = 0.0 %>
+          <% collection.each do |record| %>
+            <% sums    = @account_sums[record.id] %>
+            <% drift   = sums&.total_balance.to_f - record.balance.to_f %>
+            <% last    = record.staff_ledger_books.present? ? record.staff_ledger_books.last.created_at : record.created_at %>
+            <% monthly += record.staff_salary_or_wage.to_f %>
+            <% short_pay += record.wage_debit.to_f %>
+            <tr id="row_<%= record.id %>">
+              <td class="crm-col-check">
+                <%= render "v2/zerobase/shared/crm_checkbox", record: record %>
+              </td>
+              <td class="crm-col-id">
+                <%= link_to staff_ledger_books_path('q[staff_id_eq]': record.id), class: "crm-id-link",
+                      title: "Ledger for this staff member" do %><%= record.id %><% end %>
+              </td>
+              <td>
+                <span class="crm-avatar-wrap">
+                  <% if record.profile_image.attached? %>
+                    <%= image_tag url_for(record.profile_image), class: "crm-avatar", alt: "" %>
+                  <% else %>
+                    <span class="crm-avatar crm-avatar--empty" aria-hidden="true">
+                      <i class="fas fa-user"></i>
+                    </span>
+                  <% end %>
+                  <%= whatsapp_presence_badge(record) unless archived %>
+                </span>
+              </td>
+              <td>
+                <% if record.staff_type.present? %>
+                  <span class="crm-pill crm-pill--<%= record.staff_type.to_s == 'active' ? 'ok' : 'off' %>">
+                    <%= record.staff_type.to_s.humanize %>
+                  </span>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <td>
+                <% if record.code.present? %>
+                  <span class="crm-code"><%= record.code %></span>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <%# full_name is `name + " " + father`, which ran the two together
+                  as one 24-character string ("Ayesha Malik Tariq Malik") with
+                  nothing to say where the person's name ended. In a column this
+                  narrow it wrapped onto three lines and the row grew to match.
+
+                  Split into the name and, under it, the father's name as
+                  secondary text: the person is what the reader is scanning for,
+                  and the parentage is what disambiguates two of them. Same two
+                  values, one line each, and the link target is unchanged. %>
+              <td class="crm-col-name">
+                <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record),
+                      class: "crm-name-link" do %>
+                  <span class="crm-cell-strong urdu-font"><%= record.name.presence || "—" %></span>
+                  <% if record.father.present? %>
+                    <span class="crm-cell-sub urdu-font"><%= record.father %></span>
+                  <% end %>
+                <% end %>
+              </td>
+              <td><%= record.phone.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td>
+                <%# Department and assigned raw products; the legacy cell printed
+                    a bare ":" between them even when both were empty. %>
+                <% dept = record.department&.title %>
+                <% raws = record.staff_raw_products.present? ? record.staff_raw_products_titles : nil %>
+                <% if dept.present? || raws.present? %>
+                  <%= [dept, raws].compact_blank.join(" · ") %>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <td class="crm-col-num"><%= number_with_delimiter(record.staff_salary_or_wage.to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(record.wage_debit.to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(sums&.total_credit.to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(sums&.total_debit.to_f.round(2)) %></td>
+              <td class="crm-col-num">
+                <span class="crm-balance">
+                  <span id="updated-model-object-balance-<%= record.id %>"><%= number_with_delimiter(record.balance.to_f.round(2)) %></span>
+                  <% if drift != 0 %>
+                    <a class="crm-iconbtn crm-iconbtn--warn model-object-balance"
+                       href="#"
+                       data-model-object-id="<%= record.id %>"
+                       data-url="<%= update_balance_staff_path(record) %>"
+                       title="Out by <%= number_with_delimiter(drift.round(2)) %> — click to recalculate">
+                      <i class="fas fa-rotate-left" id="balance-icon-<%= record.id %>" aria-hidden="true"></i>
+                    </a>
+                  <% else %>
+                    <span class="crm-balance-ok" title="Balance is up to date" aria-hidden="true">
+                      <i class="fas fa-check"></i>
+                    </span>
+                  <% end %>
+                </span>
+              </td>
+              <td class="crm-cell-muted"><%= last.strftime("%d %b %y, %H:%M") %></td>
+              <td class="crm-col-action">
+                <%= render "v2/zerobase/shared/crm_row_menu", record: record, archived: archived %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="8">Total (this page)</td>
+            <td class="crm-col-num"><%= number_with_delimiter(monthly.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(short_pay.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(totals[:credit].to_f.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(totals[:debit].to_f.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(totals[:balance].to_f.round(2)) %></td>
+            <td colspan="2"></td>
+          </tr>
+        </tfoot>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination",
+          collection: collection, entry_name: "staff",
+          remote: ledger,
+          page_params: (archived ? { tab: 'archived' } : nil) %>
+  </div>
+<% elsif archived %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-archive", title: "Nothing archived",
+        subtitle: "Deleted staff appear here and can be restored." %>
+<% elsif ledger %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-scale-balanced",
+        title: (tab == 'payable' ? "Nothing payable" : "Nothing receivable"),
+        subtitle: "No staff member currently has a balance on this side." %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-user-tie", title: "No staff yet",
+        subtitle: "Create your first one, or adjust the filters above.",
+        new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") : nil),
+        new_label: "Create staff" %>
+<% end %>

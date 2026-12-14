@@ -1,0 +1,81 @@
+<%# ---------------------------------------------------------------------------
+    Inline stat row for a chart card.
+
+    Was a full-height side panel repeated four times down the right of the page
+    (687px of mostly whitespace, every one headed "Summary"). It now renders as
+    a compact strip INSIDE its chart card, so each figure sits beside the chart
+    it actually describes.
+
+    The JS contract is unchanged — window.SalesSummary.set(id, {label, metrics})
+    is called from 12 partials and still finds [data-summary-label] and
+    [data-summary-key] exactly as before.
+
+    Locals: summary_id, summary_title (accepted but no longer shown — the
+            parent card's own heading already says what this is),
+            selected_label, metrics [{key:, label:, value:}]
+    --------------------------------------------------------------------------- %>
+<%
+  summary_id     = local_assigns[:summary_id] || "summary-default"
+  selected_label = local_assigns[:selected_label] || "Total"
+  metrics        = local_assigns[:metrics] || [
+    { key: "sale", label: "Sale", value: "-" },
+    { key: "sold_units", label: "Sold Units", value: "-" }
+  ]
+
+  # Accent per metric so each dot reads as a legend for the series it mirrors.
+  tone_for = lambda do |key|
+    case key.to_s
+    when "sales", "sale", "current_sales" then "ss-stat-dot--sales"
+    when "payments", "payment"            then "ss-stat-dot--payments"
+    when "previous_sales"                 then "ss-stat-dot--prev"
+    when "sold_units", "units"            then "ss-stat-dot--units"
+    else "ss-stat-dot--default"
+    end
+  end
+%>
+
+<div class="ss-statbar" id="<%= summary_id %>" data-summary-id="<%= summary_id %>">
+  <span class="ss-statbar-label" data-summary-label><%= selected_label %></span>
+
+  <div class="ss-statbar-items">
+    <% metrics.each do |metric| %>
+      <div class="ss-stat">
+        <span class="ss-stat-dot <%= tone_for.call(metric[:key]) %>" aria-hidden="true"></span>
+        <span class="ss-stat-name"><%= metric[:label] %></span>
+        <span class="ss-stat-value dash-nums" data-summary-key="<%= metric[:key] %>"><%= metric[:value] %></span>
+      </div>
+    <% end %>
+  </div>
+</div>
+
+<script>
+  (function () {
+    if (window.SalesSummary) return;
+
+    function formatValue(value) {
+      if (value === null || value === undefined || value === "") return "-";
+      if (typeof value === "number") return value.toLocaleString();
+      return String(value);
+    }
+
+    function set(summaryId, payload) {
+      var container = document.getElementById(summaryId);
+      if (!container || !payload) return;
+
+      if (payload.label) {
+        var labelEl = container.querySelector("[data-summary-label]");
+        if (labelEl) labelEl.textContent = payload.label;
+      }
+
+      if (!payload.metrics) return;
+
+      Object.keys(payload.metrics).forEach(function (key) {
+        var metricEl = container.querySelector('[data-summary-key="' + key + '"]');
+        if (!metricEl) return;
+        metricEl.textContent = formatValue(payload.metrics[key]);
+      });
+    }
+
+    window.SalesSummary = { set: set };
+  })();
+</script>

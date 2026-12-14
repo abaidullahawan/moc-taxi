@@ -1,0 +1,170 @@
+<%#
+  The daily production form (new / edit).
+
+  One formula per run -- a single select, no "add more". Picking it loads the
+  formula's raw materials: the estimate (formula quantity x units produced) is
+  fixed, the Actual used column starts out equal to it and is the only thing
+  typed per material. Costs are at the formula's rate; the run's total is the
+  materials actually used plus the formula's operation cost for the units.
+
+  daily_production_form.js does the live arithmetic, keyed on the data-dp-*
+  hooks here and in _material_row. Each formula's rows are rendered once into a
+  <template data-dp-formula> below, so changing the formula needs no request.
+  The server works every figure out again on save, from the formula, not from
+  what the page shows.
+
+  Saving books the run as a Production voucher (DailyProduction
+  #sync_settlement!): the Actual used quantities leave stock and the quantity
+  produced comes in. In stock is what each material has for this run: its
+  stock now, plus what this run's voucher already took when it is being edited.
+%>
+<% money = ->(value) { number_with_precision(value.to_f, precision: 2, delimiter: ",") } %>
+<% rows  = daily_production.material_rows %>
+<% taken = daily_production.stock_taken_in_database %>
+
+<%# form_for, not form_with: with no load_defaults set, form_with gives the
+    fields no ids and the labels below would point at nothing. %>
+<%= form_for daily_production, html: { class: "crm-form", data: { daily_production_form: true } } do |f| %>
+  <% if daily_production.errors.any? %>
+    <div id="error_explanation" class="crm-form-errors">
+      <h2><%= pluralize(daily_production.errors.count, "error") %> prohibited this daily production from being saved:</h2>
+      <ul>
+        <% daily_production.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <section class="crm-form-section">
+    <h2 class="crm-form-section-title">Production</h2>
+    <div class="crm-form-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="daily_production_production_id">Production formula</label>
+        <%# A run whose formula was deleted keeps its own rows and saves without
+            one, so the select is not required there. %>
+        <% orphan = daily_production.persisted? && daily_production.production_id_in_database.nil? %>
+        <%= f.select :production_id,
+              @formulas.map { |formula| [formula_label(formula), formula.id] },
+              { prompt: (orphan ? "Deleted formula (keep its materials)" : "Select the formula") },
+              class: "crm-input crm-input--select", data: { crm_single: true, dp_formula: true },
+              required: !orphan %>
+        <% if orphan %>
+          <span class="crm-field-note">The formula this run was booked from has been
+            deleted; its materials are kept below.</span>
+        <% end %>
+      </div>
+
+      <%# The branch the materials come from and the product goes to. %>
+      <% if branches_enabled? && daily_production.has_attribute?(:branch_id) %>
+        <%= render "v2/zerobase/shared/branch_field", f: f, id: "daily_production_branch_id" %>
+      <% end %>
+
+      <div class="crm-field">
+        <label class="crm-label" for="daily_production_date">Date</label>
+        <%= f.date_field :date, class: "crm-input", required: true %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="daily_production_quantity">Quantity produced</label>
+        <%= f.number_field :quantity, step: :any, min: 0, class: "crm-input crm-input--num",
+              placeholder: "0", required: true, data: { dp_quantity: true },
+              value: (daily_production.quantity && daily_production.quantity.to_d.to_s("F").sub(/\.0\z/, "")) %>
+        <span class="crm-field-note">Units of the formula's product made. The estimate scales with it.</span>
+      </div>
+
+      <%= crm_comment_history(DailyProduction, class: "crm-field crm-form-full") do %>
+        <label class="crm-label" for="daily_production_comment">Comment</label>
+        <%= f.text_area :comment, rows: 2, placeholder: "Enter Comment", class: "crm-input",
+              data: { crm_history_target: true } %>
+      <% end %>
+    </div>
+  </section>
+
+  <section class="crm-form-section">
+    <div class="crm-form-section-head">
+      <h2 class="crm-form-section-title">Raw materials</h2>
+    </div>
+    <p class="crm-field-note dp-stock-note">
+      Saving books a <b>Production</b> voucher under Purchase › Damage / Settlement:
+      <b>Actual used</b> leaves stock and the quantity produced is added to the
+      product. Editing the run moves stock by the difference; deleting it puts it back.
+    </p>
+    <%# Not a block: sales may take stock below zero too. Filled by the JS. %>
+    <p class="crm-field-note dp-stock-warning" data-dp-stock-warning hidden></p>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table dp-materials">
+        <thead>
+          <tr>
+            <th scope="col">Material</th>
+            <th class="crm-col-num" scope="col">In stock</th>
+            <th class="crm-col-num" scope="col">Estimated</th>
+            <th class="crm-col-num" scope="col">Actual used</th>
+            <th class="crm-col-num" scope="col">Difference</th>
+            <th class="crm-col-num" scope="col">Rate</th>
+            <th class="crm-col-num" scope="col">Estimated cost</th>
+            <th class="crm-col-num" scope="col">Actual cost</th>
+          </tr>
+        </thead>
+        <tbody data-dp-rows>
+          <% rows.each do |row| %>
+            <%= render "material_row", row: row, taken: taken %>
+          <% end %>
+        </tbody>
+        <tbody data-dp-empty <%= "hidden" if rows.any? %>>
+          <tr>
+            <td colspan="8" class="crm-muted dp-empty">
+              Select a production formula to load its raw materials.
+            </td>
+          </tr>
+        </tbody>
+        <tfoot>
+          <tr class="crm-row-total">
+            <td colspan="6">Raw materials cost</td>
+            <td class="crm-col-num" data-dp-total="estimated"><%= money.call(daily_production.estimated_cost) %></td>
+            <td class="crm-col-num" data-dp-total="actual"><%= money.call(daily_production.actual_cost) %></td>
+          </tr>
+          <tr>
+            <td colspan="7">Operation cost <span class="crm-cell-sub">formula operation cost × quantity produced</span></td>
+            <td class="crm-col-num" data-dp-total="operation"><%= money.call(daily_production.operation_cost) %></td>
+          </tr>
+          <tr class="crm-row-total">
+            <td colspan="7">Total cost</td>
+            <td class="crm-col-num" data-dp-total="total"><%= money.call(daily_production.total_cost) %></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+
+    <%# The rows each formula would load, for one unit produced. Inert until
+        cloned: nothing inside a <template> is part of the form. %>
+    <% @formulas.each do |formula| %>
+      <template data-dp-formula="<%= formula.id %>"
+                data-operation-cost="<%= formula.operation_cost.to_d %>">
+        <% DailyProduction.rows_for(formula).each do |row| %>
+          <%= render "material_row", row: row, taken: taken %>
+        <% end %>
+      </template>
+    <% end %>
+    <%# Edit: the run's own copy, which the formula may since have changed, so
+        switching away and back restores what was booked rather than today's
+        formula. %>
+    <%# Read back from the table: after a failed save the loaded rows hold
+        what was typed, or are the ones a formula change is replacing. %>
+    <% if daily_production.persisted? %>
+      <template data-dp-saved="<%= daily_production.production_id_in_database %>"
+                data-operation-cost="<%= daily_production.unit_operation_cost_in_database.to_d %>">
+        <% DailyProductionMaterial.where(daily_production_id: daily_production.id).includes(:item, :product).order(:id).each do |row| %>
+          <%= render "material_row", row: row, taken: taken %>
+        <% end %>
+      </template>
+    <% end %>
+  </section>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", (daily_production.persisted? ? daily_production_path(daily_production) : daily_productions_path),
+          class: "crm-btn crm-btn--ghost" %>
+    <%= f.submit "Save", class: "crm-btn crm-btn--primary" %>
+  </div>
+<% end %>

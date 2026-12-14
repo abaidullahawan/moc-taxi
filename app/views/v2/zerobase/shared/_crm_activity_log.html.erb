@@ -1,0 +1,64 @@
+<%#
+  "Activity log" card for the record screens.
+
+  Four modules carried their own copy of this timeline — same PaperTrail loop,
+  same inline SVGs, same hard-coded #00ab55/#e2a03f circles, ~70 lines each.
+  They now render this one, drawn with the crm timeline components and
+  FontAwesome instead of pasted SVG.
+
+  The old markup also wrapped the list in `card-body collapse show`, which is
+  what blanked the card: see the .collapse note in application.tailwind.css.
+  There is no toggle here, so nothing to blank.
+
+  locals:
+    versions:      PaperTrail versions, newest first (@versions)
+    user_list:     id => name hash for whodunnit (@user_list)
+    view_all_path: optional link to the module's Logs tab
+%>
+<% versions  = local_assigns[:versions] || [] %>
+<% user_list = local_assigns[:user_list] || {} %>
+
+<section class="crm-card">
+  <div class="crm-card-head">
+    <h2 class="crm-card-title">
+      Activity log <span class="crm-card-note">(last <%= versions.size %>)</span>
+    </h2>
+    <% if local_assigns[:view_all_path].present? %>
+      <%= link_to "View all", view_all_path, class: "crm-link" %>
+    <% end %>
+  </div>
+
+  <div class="crm-card-body crm-card-body--scroll">
+    <% if versions.empty? %>
+      <p class="crm-muted">No activity recorded yet.</p>
+    <% else %>
+      <div class="crm-timeline">
+        <% versions.each do |log| %>
+          <% event = log.event.to_s %>
+          <article class="crm-tl-item">
+            <span class="crm-tl-icon crm-tl-icon--<%= event.presence || 'update' %>" aria-hidden="true">
+              <i class="fas <%= { 'create' => 'fa-plus', 'destroy' => 'fa-trash' }.fetch(event, 'fa-pen') %>"></i>
+            </span>
+            <div class="crm-tl-body">
+              <h3 class="crm-tl-title">
+                <span class="crm-tl-event"><%= event.presence || 'changed' %></span>
+                by <%= user_list[log.whodunnit.to_i].presence || 'system' %>
+              </h3>
+
+              <% changes = log.changeset.presence || (YAML.load(log.object_changes || "") rescue nil) %>
+              <% if changes.present? %>
+                <ul class="crm-tl-changes">
+                  <% changes.each do |key, (before, after)| %>
+                    <li><span class="crm-tl-key"><%= key %>:</span> <%= before %> → <%= after %></li>
+                  <% end %>
+                </ul>
+              <% end %>
+
+              <p class="crm-tl-time"><%= log.created_at&.strftime("%d %b %y at %I:%M %p") %></p>
+            </div>
+          </article>
+        <% end %>
+      </div>
+    <% end %>
+  </div>
+</section>

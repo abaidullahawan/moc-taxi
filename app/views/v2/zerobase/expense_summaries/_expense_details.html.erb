@@ -1,0 +1,192 @@
+<% expense_by_type_per_page = 10 %>
+<% paid_by_type = Kaminari.paginate_array(
+  ExpenseEntry
+    .joins(:expense_type)
+    .where('expense_entries.amount > 0')
+    .group('expense_types.title')
+    .sum(:amount)
+    .sort_by { |_, amount| -amount.to_f }
+).page(params[:paid_expense_page]).per(expense_by_type_per_page) %>
+<% unpaid_by_type = Kaminari.paginate_array(
+  ExpenseEntry
+    .joins(:expense_type)
+    .where('expense_entries.credit > 0')
+    .group('expense_types.title')
+    .sum(:credit)
+    .sort_by { |_, amount| -amount.to_f }
+).page(params[:unpaid_expense_page]).per(expense_by_type_per_page) %>
+<% expense_entries = @expense_entries || ExpenseEntry
+  .includes(:expense_type, :account)
+  .where('expense_entries.amount > 0 OR expense_entries.credit > 0')
+  .order(created_at: :desc)
+  .page(params[:page])
+  .per(10) %>
+<%
+  # Unpaid is empty on the live data (credit = 0 on all 691 rows), so its
+  # table is rendered only when there is genuinely something in it. Showing an
+  # always-empty "Unpaid Expense" panel beside a full one invites the reader to
+  # conclude everything is paid off as a finding, when in fact the column is
+  # simply not being populated. When it starts being used, the panel returns on
+  # its own with no code change.
+  has_unpaid = unpaid_by_type.total_count.positive?
+  by_type_max = paid_by_type.map { |(_, amount)| amount.to_f }.max.to_f
+%>
+<%# Reports panel — the row-level view behind the Analytics charts.
+
+    Rebuilt on the ss-* summary system to match the Analytics panel and the
+    other summary screens. Replaces .table-bordered grids, .thead-light and
+    the badge pills; every figure is now tabular-aligned, and amounts are
+    right-aligned as the design spec requires for money.
+
+    All Kaminari calls keep their param_name and the request.query_parameters
+    passthrough, so pagination still preserves the other tables' pages. %>
+<div class="<%= has_unpaid ? 'ss-grid-2' : '' %>">
+  <section class="ss-panel" aria-labelledby="v2er-paid-title">
+    <header class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2er-paid-title">Expense by Type</h2>
+        <p class="ss-panel-sub">Recorded spend grouped by expense type.</p>
+      </div>
+    </header>
+
+    <div class="ss-panel-body ss-panel-body--flush">
+      <% if paid_by_type.total_count.positive? %>
+        <div class="ss-tablewrap">
+          <table class="ss-table">
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Expense type</th>
+                <th scope="col" class="ss-t-num">Amount</th>
+                <th scope="col">Share</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% paid_by_type.each_with_index do |(expense_type, amount), index| %>
+                <% width = by_type_max.positive? ? (amount.to_f / by_type_max * 100) : 0 %>
+                <tr>
+                  <td class="ss-t-rank"><%= (paid_by_type.current_page - 1) * paid_by_type.limit_value + index + 1 %></td>
+                  <td class="ss-t-name"><%= expense_type %></td>
+                  <td class="ss-t-num ss-t-strong"><%= number_with_delimiter(amount.to_f.round) %></td>
+                  <td class="ss-t-share">
+                    <span class="ss-ibar"><i style="width:<%= format('%.1f', width) %>%"></i></span>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% else %>
+        <p class="ss-empty">No expenses found.</p>
+      <% end %>
+    </div>
+
+    <footer class="ss-panel-foot">
+      <span class="ss-period-note"><%= page_entries_info paid_by_type %></span>
+      <span class="ss-panel-foot-end dz-pagination"><%= paginate paid_by_type, param_name: :paid_expense_page, params: request.query_parameters.except(:paid_expense_page), outer_window: 0, window: 1 %></span>
+    </footer>
+  </section>
+
+  <% if has_unpaid %>
+    <section class="ss-panel" aria-labelledby="v2er-unpaid-title">
+      <header class="ss-panel-head">
+        <div>
+          <h2 class="ss-panel-title" id="v2er-unpaid-title">Unpaid Expense</h2>
+          <p class="ss-panel-sub">Outstanding spend grouped by expense type.</p>
+        </div>
+      </header>
+
+      <div class="ss-panel-body ss-panel-body--flush">
+        <div class="ss-tablewrap">
+          <table class="ss-table">
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Expense type</th>
+                <th scope="col" class="ss-t-num">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% unpaid_by_type.each_with_index do |(expense_type, amount), index| %>
+                <tr>
+                  <td class="ss-t-rank"><%= (unpaid_by_type.current_page - 1) * unpaid_by_type.limit_value + index + 1 %></td>
+                  <td class="ss-t-name"><%= expense_type %></td>
+                  <td class="ss-t-num ss-t-strong"><%= number_with_delimiter(amount.to_f.round) %></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <footer class="ss-panel-foot">
+        <span class="ss-period-note"><%= page_entries_info unpaid_by_type %></span>
+        <span class="ss-panel-foot-end dz-pagination"><%= paginate unpaid_by_type, param_name: :unpaid_expense_page, params: request.query_parameters.except(:unpaid_expense_page), outer_window: 0, window: 1 %></span>
+      </footer>
+    </section>
+  <% end %>
+</div>
+
+<%# The entries ledger — the actual rows behind every figure on the screen. %>
+<section class="ss-panel" aria-labelledby="v2er-entries-title">
+  <header class="ss-panel-head">
+    <div>
+      <h2 class="ss-panel-title" id="v2er-entries-title">Expense Details</h2>
+      <p class="ss-panel-sub">Individual entries, most recent first.</p>
+    </div>
+  </header>
+
+  <div class="ss-panel-body ss-panel-body--flush">
+    <% if expense_entries.any? %>
+      <div class="ss-tablewrap">
+        <table class="ss-table">
+          <thead>
+            <tr>
+              <th scope="col">#</th>
+              <th scope="col">Expense type</th>
+              <th scope="col" class="ss-t-num">Amount</th>
+              <th scope="col">Status</th>
+              <th scope="col">Paid via</th>
+              <th scope="col">Created</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% expense_entries.each_with_index do |entry, index| %>
+              <% paid = entry.amount.to_f > 0 %>
+              <% entry_amount = paid ? entry.amount.to_f : entry.credit.to_f %>
+              <tr>
+                <td class="ss-t-rank"><%= (expense_entries.current_page - 1) * expense_entries.limit_value + index + 1 %></td>
+                <td class="ss-t-name"><%= entry.expense_type&.title || '—' %></td>
+                <td class="ss-t-num ss-t-strong"><%= number_with_delimiter(entry_amount.round) %></td>
+                <td>
+                  <%# Both branches are written as literal class strings, not
+                      interpolated, so the Tailwind scanner sees both — only one
+                      is emitted per render (doc/design.md §6).
+
+                      Unpaid is the exception worth colouring: it is the row
+                      that needs acting on. Paid is the norm on this data (every
+                      live row is paid), and a column of solid green pills would
+                      spend the reader's attention to tell them nothing. %>
+                  <% if paid %>
+                    <span class="ss-pill ss-t-muted">Paid</span>
+                  <% else %>
+                    <span class="ss-pill ss-pill-danger">Unpaid</span>
+                  <% end %>
+                </td>
+                <td class="ss-t-muted"><%= entry.account&.title || '—' %></td>
+                <td class="ss-t-muted"><%= entry.created_at&.strftime('%d %b %Y') || '—' %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% else %>
+      <p class="ss-empty">No expense details found.</p>
+    <% end %>
+  </div>
+
+  <footer class="ss-panel-foot">
+    <span class="ss-period-note"><%= page_entries_info expense_entries %></span>
+    <span class="ss-panel-foot-end dz-pagination"><%= paginate expense_entries, params: request.query_parameters.except(:page), outer_window: 0, window: 1 %></span>
+  </footer>
+</section>

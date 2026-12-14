@@ -1,0 +1,91 @@
+<div class="card p-2 h-100">
+  <h6 class="mb-0">Week Recovery</h6>
+  <div id="weekRecoveryChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initWeekRecoveryChart(payload) {
+    var el = document.querySelector("#weekRecoveryChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+
+    var categories = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    var sales = [120, 150, 100, 170, 200, 90, 130];
+    var payments = [150, 180, 120, 200, 220, 100, 160];
+    if (payload && payload.recovery && payload.recovery.week) {
+      var w = payload.recovery.week;
+      if (w.categories) categories = w.categories;
+      if (w.sales) sales = w.sales;
+      if (w.payments) payments = w.payments;
+    } else if (typeof SalesPageV2 !== "undefined" && SalesPageV2.isV2 && SalesPageV2.isV2()) {
+      sales = [0, 0, 0, 0, 0, 0, 0];
+      payments = [0, 0, 0, 0, 0, 0, 0];
+    }
+
+    var periodKey = "week";
+    window.RecoverySummaryData = window.RecoverySummaryData || {};
+    window.RecoverySummaryData[periodKey] = { categories: categories, sales: sales, payments: payments };
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 260,
+        stacked: false,
+        toolbar: { show: false },
+        zoom: { enabled: false },
+        events: {
+          dataPointSelection: function (_event, _chartContext, config) {
+            if (!window.SalesSummary) return;
+            var i = config.dataPointIndex;
+            if (i < 0) return;
+            window.SalesSummary.set("recovery-summary", {
+              label: categories[i],
+              metrics: { sales: sales[i], payments: payments[i] }
+            });
+          }
+        }
+      },
+      series: [
+        { name: "Sales", data: sales },
+        { name: "Payments", data: payments }
+      ],
+      colors: ["#28a745", "#17a2b8"],
+      stroke: { curve: "smooth", width: 3 },
+      xaxis: { categories: categories },
+      markers: { size: 0 },
+      dataLabels: { enabled: false },
+      fill: {
+        type: "gradient",
+        gradient: { shadeIntensity: 0.4, opacityFrom: 0.5, opacityTo: 0.1, stops: [0, 90, 100] }
+      },
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val, ctx) {
+            var seriesIndex = ctx.seriesIndex;
+            var i = ctx.dataPointIndex;
+            var sale = sales[i] || 0;
+            var payment = payments[i] || 0;
+            var percent = sale > 0 ? ((payment / sale) * 100).toFixed(1) : "0.0";
+            if (seriesIndex === 0) return val + " (100%)";
+            if (seriesIndex === 1) return val + " (" + percent + "%)";
+            return val;
+          }
+        }
+      }
+    };
+    new ApexCharts(el, options).render();
+    if (window.setRecoverySummaryByPeriod) window.setRecoverySummaryByPeriod(periodKey);
+  }
+  (function () {
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.onReady) {
+      SalesPageV2.onReady(function (p) { initWeekRecoveryChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initWeekRecoveryChart(null); });
+      document.addEventListener("turbolinks:load", function () { initWeekRecoveryChart(null); });
+    }
+  })();
+</script>

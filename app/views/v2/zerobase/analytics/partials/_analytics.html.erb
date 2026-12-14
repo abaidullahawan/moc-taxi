@@ -1,0 +1,158 @@
+<%#
+  Analytics pane - Tailwind (crm-*) conversion of the Bootstrap original.
+
+  Same sections as before: report picker, the four data charts, Status, Group,
+  top credit / debit and the calendar. What changed is the markup
+  (.row/.col-*/.card/.d-none had no styles on this shell) and where the charts
+  get their numbers - they are fed this report's own result instead of the
+  hardcoded demo arrays.
+%>
+<% details = @model_details.is_a?(Hash) ? @model_details : {} %>
+<% error   = details[:error] || details["error"] %>
+
+<%# Report methods return {label => value}; a few return two-part keys (grouped
+    by month AND title) or non-numeric values (most/least popular). %>
+<% pairs         = error ? [] : details.map { |k, v| [Array(k).join(" – "), v] } %>
+<% numeric_pairs = pairs.select { |_, v| v.is_a?(Numeric) } %>
+<% chartable     = numeric_pairs.any? %>
+<% series_json   = { labels: numeric_pairs.map(&:first),
+                     values: numeric_pairs.map { |_, v| v.to_f } }.to_json %>
+
+<div class="crm-panel-section" id="analytics-pane">
+  <%= render partial: "/v2/zerobase/analytics/partials/search_filters" %>
+
+  <%# --- Report picker ---------------------------------------------------- %>
+  <div class="crm-cards-section !p-0" id="reports-section" <%= "hidden" if @tab %>>
+    <% if @reports.present? && @reports.any? %>
+      <div class="crm-cards">
+        <% @reports.each do |report| %>
+          <article class="crm-card-tile">
+            <div class="crm-card-top">
+              <span class="crm-chip crm-chip--csv">Report</span>
+            </div>
+            <h3 class="crm-card-title"><%= report.title %></h3>
+            <p class="crm-card-desc"><%= report.description.presence || "No description." %></p>
+            <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_analytics_path",
+                             title: report.title, model: params[:model], type: @type),
+                  data: { remote: true },
+                  class: "crm-btn crm-btn--ghost crm-btn--sm crm-card-cta" do %>
+              View more <i class="fas fa-arrow-right" aria-hidden="true"></i>
+            <% end %>
+          </article>
+        <% end %>
+      </div>
+    <% else %>
+      <%= render "v2/zerobase/shared/crm_empty",
+            icon: "fa-chart-column",
+            title: "No analytics reports yet",
+            subtitle: "Seed them with db/seed/pos/reports_seed.rb, or add one on the Reports tab." %>
+    <% end %>
+  </div>
+
+  <%# --- Charts for the selected report ----------------------------------- %>
+  <div class="crm-cards-section !p-0" id="charts-section" <%= "hidden" unless @tab %>>
+    <div class="an-back">
+      <button id="cancel-charts-btn" type="button" class="crm-btn crm-btn--primary">
+        Back to analytics
+      </button>
+      <% if @report_title.present? %>
+        <span class="an-report-name"><%= @report_title %></span>
+      <% end %>
+    </div>
+
+    <% if error.present? %>
+      <%= render "v2/zerobase/shared/crm_empty",
+            icon: "fa-triangle-exclamation", title: "Nothing to chart", subtitle: error %>
+    <% elsif pairs.empty? %>
+      <%= render "v2/zerobase/shared/crm_empty",
+            icon: "fa-chart-column",
+            title: "No data in this period",
+            subtitle: "Widen the date range or pick a different time range above." %>
+    <% else %>
+      <div id="analytics-charts" data-series="<%= series_json %>">
+        <% if chartable %>
+          <div class="crm-charts">
+            <%# "By lead" was wrong for every report whose headline series is not
+                grouped by the model itself - the leads report groups by SOURCE.
+                The report method can name its own dimension via @model_headline. %>
+            <div class="crm-chart-card">
+              <h3 class="crm-card-title">
+                <%= @model_headline.presence || "By #{@model_name.to_s.underscore.humanize.downcase}" %>
+              </h3>
+              <div id="productPerItem"></div>
+            </div>
+            <div class="crm-chart-card">
+              <h3 class="crm-card-title">Basic pie</h3>
+              <div id="pieChart"></div>
+            </div>
+            <div class="crm-chart-card">
+              <h3 class="crm-card-title">Basic donut</h3>
+              <div id="donutChart"></div>
+            </div>
+            <div class="crm-chart-card">
+              <h3 class="crm-card-title">Radial bar</h3>
+              <div id="radialBarChart"></div>
+            </div>
+            <%= render partial: "v2/zerobase/analytics/partials/status_chart" %>
+            <%= render partial: "v2/zerobase/analytics/partials/group_chart" %>
+          </div>
+
+          <%# Extra dimensions the report method exposes beyond its headline
+              series. Only the leads report sets @model_extras today, so this is
+              skipped entirely elsewhere rather than drawing empty cards. %>
+          <% extras = (@model_extras.presence || {}).reject { |_, v| v.blank? } %>
+          <% if extras.any? %>
+            <div class="crm-charts">
+              <% [[:over_time, 'Leads over time',   'area'],
+                  [:by_status, 'By status',         'bar'],
+                  [:by_project,'By project',        'bar'],
+                  [:by_agent,  'By assigned agent', 'bar']].each do |key, title, kind| %>
+                <% data = extras[key] %>
+                <% next if data.blank? %>
+                <div class="crm-chart-card">
+                  <h3 class="crm-card-title"><%= title %></h3>
+                  <div class="an-extra-chart"
+                       data-extra-chart="<%= kind %>"
+                       data-series="<%= { labels: data.keys.map(&:to_s),
+                                          values: data.values.map(&:to_f) }.to_json %>"></div>
+                </div>
+              <% end %>
+            </div>
+          <% end %>
+        <% end %>
+
+        <%= render partial: "v2/zerobase/analytics/partials/credit_charts" %>
+        <%= render partial: "v2/zerobase/analytics/partials/debit_charts" %>
+        <%= render partial: "/v2/zerobase/analytics/partials/calendar" %>
+
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--report">
+            <thead>
+              <tr><th>Label</th><th class="crm-t-right">Value</th></tr>
+            </thead>
+            <tbody>
+              <% pairs.each do |label, value| %>
+                <tr>
+                  <td class="crm-t-strong"><%= label.presence || "&mdash;".html_safe %></td>
+                  <td class="crm-t-right crm-t-num">
+                    <%= value.is_a?(Numeric) ? number_with_delimiter(value.is_a?(Integer) ? value : value.to_f.round(2)) : value %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+            <% if chartable %>
+              <tfoot>
+                <tr>
+                  <td class="crm-t-strong">Total</td>
+                  <td class="crm-t-right crm-t-num crm-t-strong">
+                    <%= number_with_delimiter(numeric_pairs.sum { |_, v| v }.round(2)) %>
+                  </td>
+                </tr>
+              </tfoot>
+            <% end %>
+          </table>
+        </div>
+      </div>
+    <% end %>
+  </div>
+</div>

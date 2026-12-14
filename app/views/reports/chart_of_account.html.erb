@@ -1,0 +1,215 @@
+<%#
+  Chart of Account, on the Tailwind shell.
+
+  What it replaced: 728 lines of Bootstrap — .nav-tabs nested THREE deep, eight
+  `data-toggle="table"` bootstrap-tables, and .collapse accordions. None of
+  that JS loads on this shell.
+
+  THE PAGE HAD FOUR ELEMENTS WITH id="search" AND TWO WITH id="analytics".
+  Bootstrap's tab JS targets panes by href="#id" and takes the FIRST match, so
+  the nested Payables/Receivables/Salary tabs all pointed at the same outer
+  pane. Rebuilt as one flat tab strip with unique keys, which is also why the
+  three levels of nesting collapse to one.
+
+  Every table's headers were `sort_link(@k, :staff_type, ...)` — copied from
+  the staff table into the expense, purchase, sale and salary tables, where @k
+  is a Staff ransack scope that has nothing to do with the rows being shown.
+  Those did nothing when clicked; they are plain headers now.
+
+  The listings share two partials (_crm_balance_table, _crm_amount_list)
+  instead of eight near-identical copies of the same running-total loop.
+%>
+<% active_tab = params[:tab].presence || 'payable' %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-sitemap",
+        title: "Chart of Account",
+        crumb: "Chart of Account",
+        actions: capture {
+          concat(link_to(reports_trial_balance_path, class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-scale-balanced", aria: { hidden: true })
+            concat "Trial balance"
+          end)
+        } %>
+
+  <%# The user filters drive the two sys-user tables, so the form posts back to
+      this page rather than filtering client-side. %>
+  <%= search_form_for @q, url: reports_chart_of_account_path, method: :get,
+        html: { class: "crm-filters" } do |f| %>
+    <div class="crm-filter-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="q_user_group_eq">User group</label>
+        <%= f.select :user_group_eq,
+              options_for_select(SysUser.user_groups, @user_group),
+              { include_blank: "All user groups" },
+              class: "crm-input", id: "q_user_group_eq" %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="q_status_eq">Status</label>
+        <%= f.select :status_eq,
+              SysUser.statuses.map { |k, v| [k.humanize, v] },
+              { include_blank: "Any status" },
+              class: "crm-input", id: "q_status_eq" %>
+      </div>
+      <div class="crm-field crm-field--action">
+        <button type="submit" class="crm-btn crm-btn--primary">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+        </button>
+        <%= link_to "Reset", reports_chart_of_account_path, class: "crm-btn crm-btn--ghost" %>
+        <button type="submit" name="submit_csv" value="Chart of Account CSV"
+                formtarget="_blank" class="crm-btn crm-btn--ghost">
+          <i class="fas fa-file-csv" aria-hidden="true"></i>CSV
+        </button>
+        <button type="submit" name="submit_pdf_staff_with" value="Accounts PDF A4"
+                formtarget="_blank" class="crm-btn crm-btn--ghost">
+          <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+        </button>
+      </div>
+    </div>
+  <% end %>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          tabs: [
+            { key: 'payable',     label: 'User payables',     count: @sys_user_payable.size },
+            { key: 'receivable',  label: 'User receivables',  count: @sys_user_receiveable.size },
+            { key: 'staff',       label: 'Staff',             count: @staff_payable.size + @staff_reciveable.size },
+            { key: 'expense',     label: 'Expense' },
+            { key: 'purchase',    label: 'Purchase' },
+            { key: 'sale',        label: 'Sale' },
+            { key: 'salary',      label: 'Salary' }
+          ] %>
+
+    <div class="crm-panel-section" data-crm-pane="payable">
+      <div class="crm-section-head">
+        <div>
+          <h2 class="crm-tb-title">User payables</h2>
+          <p class="crm-note-line">Accounts carrying a positive balance — money owed to them.</p>
+        </div>
+      </div>
+      <%= render "crm_balance_table",
+            records: @sys_user_payable, group_by: :user_group,
+            empty_text: "No user payables",
+            columns: [
+              { label: "Code",       value: ->(r) { r.code } },
+              { label: "Name",       value: ->(r) { r.name } },
+              { label: "User group", value: ->(r) { r.user_group } },
+              { label: "Status",     value: ->(r) { r.status } }
+            ] %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="receivable" hidden>
+      <div class="crm-section-head">
+        <div>
+          <h2 class="crm-tb-title">User receivables</h2>
+          <p class="crm-note-line">Accounts carrying a negative balance — money owed by them.</p>
+        </div>
+      </div>
+      <%= render "crm_balance_table",
+            records: @sys_user_receiveable, group_by: :user_group,
+            empty_text: "No user receivables",
+            columns: [
+              { label: "Code",       value: ->(r) { r.code } },
+              { label: "Name",       value: ->(r) { r.name } },
+              { label: "User group", value: ->(r) { r.user_group } },
+              { label: "Status",     value: ->(r) { r.status } }
+            ] %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="staff" hidden>
+      <div class="crm-section-head">
+        <div>
+          <h2 class="crm-tb-title">Staff payables</h2>
+          <p class="crm-note-line">Staff carrying a positive balance, by department.</p>
+        </div>
+      </div>
+      <%= render "crm_balance_table",
+            records: @staff_payable, group_by: nil,
+            empty_text: "No staff payables",
+            columns: [
+              { label: "Code", value: ->(r) { r.code } },
+              { label: "Name", value: ->(r) { r.name } }
+            ] %>
+
+      <div class="crm-section-head" style="margin-top:1.5rem">
+        <div>
+          <h2 class="crm-tb-title">Staff receivables</h2>
+          <p class="crm-note-line">Staff carrying a negative balance.</p>
+        </div>
+      </div>
+      <%= render "crm_balance_table",
+            records: @staff_reciveable, group_by: nil,
+            empty_text: "No staff receivables",
+            columns: [
+              { label: "Code", value: ->(r) { r.code } },
+              { label: "Name", value: ->(r) { r.name } }
+            ] %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="expense" hidden>
+      <div class="crm-section-head">
+        <div>
+          <h2 class="crm-tb-title">Expense by type</h2>
+          <p class="crm-note-line">Expense entries grouped by expense type.</p>
+        </div>
+      </div>
+      <%= render "crm_amount_list",
+            rows: @expense_list, label: "Expense type",
+            total: @expense_total, empty_text: "No expenses recorded" %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="purchase" hidden>
+      <div class="crm-section-head">
+        <div>
+          <h2 class="crm-tb-title">Purchase</h2>
+          <p class="crm-note-line">By item, then by product.</p>
+        </div>
+      </div>
+      <%= render "crm_amount_list",
+            rows: @purchase_item_list, label: "Item",
+            total: @purchase_item_total, empty_text: "No purchases recorded" %>
+
+      <div class="crm-section-head" style="margin-top:1.5rem">
+        <div><h2 class="crm-tb-title">Purchase by product</h2></div>
+      </div>
+      <%= render "crm_amount_list",
+            rows: @purchase_product_list, label: "Product",
+            total: @purchase_product_total, empty_text: "No purchases recorded" %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="sale" hidden>
+      <div class="crm-section-head">
+        <div>
+          <h2 class="crm-tb-title">Sale</h2>
+          <p class="crm-note-line">By item, then by product.</p>
+        </div>
+      </div>
+      <%= render "crm_amount_list",
+            rows: @sale_item_list, label: "Item",
+            total: @sale_item_total, empty_text: "No sales recorded" %>
+
+      <div class="crm-section-head" style="margin-top:1.5rem">
+        <div><h2 class="crm-tb-title">Sale by product</h2></div>
+      </div>
+      <%= render "crm_amount_list",
+            rows: @sale_product_list, label: "Product",
+            total: @sale_product_total, empty_text: "No sales recorded" %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="salary" hidden>
+      <div class="crm-section-head">
+        <div>
+          <h2 class="crm-tb-title">Salary</h2>
+          <p class="crm-note-line">Unpaid salary details by staff member.</p>
+        </div>
+      </div>
+      <%= render "crm_amount_list",
+            rows: @salary_detail_list, label: "Staff",
+            total: @salary_detail_total, empty_text: "No salary outstanding" %>
+    </div>
+  </div>
+</div>

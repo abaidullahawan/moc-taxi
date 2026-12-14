@@ -1,0 +1,200 @@
+<%# The daily report's statement layout (daily.html.erb): one column, hairline
+    rules, figures right-aligned. Email markup is tables and inline styles
+    only -- Gmail and Outlook drop <style>, flexbox, grid and CSS variables. %>
+<%
+  sans  = "-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"
+  serif = "Georgia, 'Times New Roman', serif"
+  ink   = '#1a1a1a'
+  muted = '#6b6b6b'
+  rule  = '#e3e3e0'
+  bad   = '#a8322d'
+  good  = '#1d6b45'
+  num   = 'text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums;'
+  # No fixed column widths: on a 390px phone six of them left the names 40px.
+  # Headers may wrap ("Follow-/ups"), figures may not.
+  head  = "padding: 0 0 8px 6px; font-size: 11px; line-height: 1.3; color: #{muted}; border-bottom: 1px solid #{rule}; text-align: right; vertical-align: bottom;"
+  t     = @digest.totals
+  tiles = [
+    ['New leads', t[:new_leads]], ['Calls', t[:calls]], ['Connected', t[:connected]],
+    ["#{@digest.visits_word} done", t[:visits]], ["Moved to #{@digest.sale_word}", t[:closed]], ['Actions', t[:actions]]
+  ]
+%>
+<div style="display: none; max-height: 0; overflow: hidden; mso-hide: all;"><%= performance_sentence(@digest) %></div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background: #ffffff;">
+  <tr>
+    <td align="center" style="padding: 32px 16px 40px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+             style="max-width: 600px; font-family: <%= sans %>; color: <%= ink %>;">
+
+        <tr>
+          <td style="padding-bottom: 14px; border-bottom: 1px solid <%= ink %>;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td valign="bottom">
+                  <img src="<%= attachments['moc-logo.png'].url %>" alt="MunshiOnClick" width="82" height="26"
+                       style="display: block; border: 0; height: 26px; width: 82px;">
+                </td>
+                <td valign="bottom" align="right" style="font-size: 13px; color: <%= muted %>;">
+                  <%= @digest.date.strftime('%a %-d %b %Y') %>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <tr>
+          <td style="padding: 28px 0 4px; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: <%= muted %>;">
+            User performance
+          </td>
+        </tr>
+        <tr>
+          <td style="padding: 0 0 6px;">
+            <h1 style="margin: 0; font-family: <%= serif %>; font-size: 26px; line-height: 1.25; font-weight: normal; color: <%= ink %>;">
+              <%= @digest.company_name %>
+            </h1>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding: 0 0 24px; font-size: 15px; line-height: 1.55; color: #3a3a3a;">
+            <%= performance_sentence(@digest) %>
+          </td>
+        </tr>
+
+        <%# ---- Team totals: two rows of three ---- %>
+        <tr>
+          <td style="padding: 0 0 8px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <% tiles.each_slice(3) do |slice| %>
+                <tr>
+                  <% slice.each do |label, figure| %>
+                    <% change = performance_change(figure) %>
+                    <td width="33%" valign="top" style="padding: 12px 10px 12px 0; border-top: 1px solid <%= rule %>;">
+                      <div style="font-size: 12px; color: <%= muted %>;"><%= label %></div>
+                      <div style="padding-top: 2px; font-size: 22px; font-weight: 600; color: <%= figure.first.zero? ? muted : ink %>; font-variant-numeric: tabular-nums;">
+                        <%= number_with_delimiter(figure.first) %>
+                      </div>
+                      <% if change %>
+                        <div style="padding-top: 2px; font-size: 11px; color: <%= muted %>;"><%= change %></div>
+                      <% end %>
+                    </td>
+                  <% end %>
+                </tr>
+              <% end %>
+            </table>
+          </td>
+        </tr>
+
+        <% if @digest.highlights.any? %>
+          <tr>
+            <td style="padding: 8px 0 22px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+                     style="background: #f6f6f3; border-left: 3px solid <%= ink %>;">
+                <tr>
+                  <td style="padding: 12px 16px; font-size: 14px; line-height: 1.6; color: #3a3a3a;">
+                    <% @digest.highlights.each do |line| %>
+                      <div style="padding: 2px 0;">&bull;&nbsp; <%= line %></div>
+                    <% end %>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        <% end %>
+
+        <%# ---- One row per person ---- %>
+        <% if @digest.rows.any? %>
+          <tr>
+            <td style="padding: 0 0 6px; font-family: <%= serif %>; font-size: 18px; color: <%= ink %>;">By person</td>
+          </tr>
+          <tr>
+            <td>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size: 13px;">
+                <tr>
+                  <td style="<%= head %> padding-left: 0;"></td>
+                  <td style="<%= head %>">Actions</td>
+                  <td style="<%= head %>">Calls</td>
+                  <td style="<%= head %>"><%= @digest.visits_word %></td>
+                  <td style="<%= head %>"><%= @digest.sale_word %></td>
+                  <td style="<%= head %>">Follow-ups</td>
+                  <td style="<%= head %>">Overdue</td>
+                </tr>
+                <% @digest.rows.each do |row| %>
+                  <% faded = !row.active? %>
+                  <% cell = "padding: 10px 0 10px 6px; border-bottom: 1px solid #{rule}; #{num} color: #{faded ? muted : ink};" %>
+                  <tr>
+                    <td valign="top" style="padding: 10px 8px 10px 0; border-bottom: 1px solid <%= rule %>;">
+                      <div style="font-weight: 600; color: <%= faded ? muted : ink %>;"><%= row.name %></div>
+                      <% sub = [] %>
+                      <% sub << 'No CRM work' if faded %>
+                      <% sub << pluralize(row.new_leads, 'new lead') if row.new_leads.positive? %>
+                      <% sub << "#{row.score}% of target this month" if row.score %>
+                      <% if sub.any? %>
+                        <div style="padding-top: 2px; font-size: 11px; color: <%= muted %>;"><%= sub.join(' · ') %></div>
+                      <% end %>
+                    </td>
+                    <td valign="top" style="<%= cell %>"><%= number_with_delimiter(row.actions) %></td>
+                    <td valign="top" style="<%= cell %>">
+                      <%= number_with_delimiter(row.calls) %>
+                      <% if row.calls.positive? %>
+                        <div style="padding-top: 2px; font-size: 11px; color: <%= muted %>;"><%= row.connected %> conn.</div>
+                      <% end %>
+                    </td>
+                    <td valign="top" style="<%= cell %>"><%= number_with_delimiter(row.visits) %></td>
+                    <td valign="top" style="<%= cell %> <%= "color: #{good}; font-weight: 600;" if row.closed.positive? %>"><%= number_with_delimiter(row.closed) %></td>
+                    <td valign="top" style="<%= cell %>">
+                      <% if row.follow_ups_due.positive? %>
+                        <%= row.follow_ups_done %>/<%= row.follow_ups_due %>
+                      <% else %>
+                        <span style="color: <%= muted %>;">&mdash;</span>
+                      <% end %>
+                    </td>
+                    <td valign="top" style="<%= cell %> <%= "color: #{bad}; font-weight: 600;" if row.overdue.positive? %>"><%= number_with_delimiter(row.overdue) %></td>
+                  </tr>
+                <% end %>
+              </table>
+              <div style="padding-top: 8px; font-size: 11px; line-height: 1.5; color: <%= muted %>;">
+                Actions: lead edits and stage moves, follow-ups scheduled or updated, notes and calls.
+                Follow-ups: done of those due that day. Overdue: open follow-ups dated before today.
+              </div>
+            </td>
+          </tr>
+        <% end %>
+
+        <% if @digest.attention.any? %>
+          <tr>
+            <td style="padding: 26px 0 6px; font-family: <%= serif %>; font-size: 18px; color: <%= ink %>;">Needs attention</td>
+          </tr>
+          <tr>
+            <td>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size: 14px;">
+                <% @digest.attention.each do |title, count| %>
+                  <tr>
+                    <td style="padding: 9px 8px 9px 0; border-bottom: 1px solid <%= rule %>;"><%= title %></td>
+                    <td width="80" style="padding: 9px 0; border-bottom: 1px solid <%= rule %>; <%= num %> font-weight: 600;"><%= number_with_delimiter(count) %></td>
+                  </tr>
+                <% end %>
+              </table>
+            </td>
+          </tr>
+        <% end %>
+
+        <tr>
+          <td style="padding: 24px 0 0; font-size: 14px; line-height: 1.8; color: #3a3a3a;">
+            <a href="<%= @page_url %>" target="_blank" style="color: #1b4b9f; text-decoration: underline;">Open User Performance for this day</a>
+            <% if @digest.attention.any? %>
+              &nbsp;&middot;&nbsp;
+              <a href="<%= @app_url %>/dangerous-zone" target="_blank" style="color: #1b4b9f; text-decoration: underline;">Open the Dangerous Zone</a>
+            <% end %>
+          </td>
+        </tr>
+
+        <tr>
+          <td style="padding: 36px 0 0; font-size: 12px; line-height: 1.6; color: #8a8a8a;">
+            You get this because your address is in Email To, CC or BCC on your MunshiOnClick
+            user profile for <%= @digest.company_name %>. Remove it there to stop these emails.
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>

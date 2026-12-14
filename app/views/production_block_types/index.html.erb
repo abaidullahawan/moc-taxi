@@ -1,0 +1,205 @@
+<%#
+  Production Block Types index, on the Tailwind shell.
+
+  What it was: a Bootstrap page whose entire body sat inside `.hidden` until
+  jQuery removed the class on ready (so with JS unavailable the page was blank),
+  nav-tabs driven by data-bs-toggle, a bootstrap-table carrying a second search
+  box of its own, a hover icon-stack per row, Chosen on the filters, and a
+  Bootstrap modal for import plus three more for show/new/edit.
+
+  What replaces each, all of it in crm_scaffold.js:
+
+    the `.hidden` + $().removeClass -> nothing; the page renders server-side
+    nav-tabs / data-bs-toggle        -> data-crm-tabs
+    bootstrap-table                  -> the crm table plus one labelled row filter
+    the hover icon stack             -> a <details> row menu (see _row_menu)
+    the show / new / edit modals     -> a native <dialog> (see _block_dialogs)
+    the import modal                 -> shared/crm_import_panel's <details>
+    the three coloured period links  -> .crm-segmented, which shows which is on
+
+  The sort control is also gone as a separate thing: every sortable column head
+  is the sort link now, rather than a column label with a small SVG button beside
+  it that jQuery injected on ready (and which therefore never appeared at all if
+  that script failed).
+
+  Chart.js is loaded for this controller — see layouts/application.html.erb,
+  where the Analytics pane's `new Chart(...)` needs it; ApexCharts, which this
+  shell otherwise draws with, is not what analytics.js.erb constructs.
+
+  Every endpoint, every Ransack param and both download buttons are unchanged.
+%>
+<% can_create = check_can_create(@module_permission) %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-cubes",
+        title: "Production Block Types",
+        crumb: "Production Block Types",
+        actions: capture {
+          if can_create
+            concat(link_to(new_production_block_type_path,
+                           class: "crm-btn crm-btn--primary",
+                           data: { crm_remote: true, turbo: false }) do
+              concat tag.i(nil, class: "fas fa-plus", aria: { hidden: true })
+              concat "Create"
+            end)
+          end
+        } %>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="records">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: "records",
+          tabs: [
+            { key: 'records',   label: 'All records', count: @production_block_types.total_count },
+            { key: 'analytics', label: 'Analytics' },
+            ( check_can_import_export(@module_permission) ?
+              { key: 'import', label: 'Import / Export' } : nil )
+          ].compact %>
+
+    <%# --- All records ------------------------------------------------------ %>
+    <section data-crm-pane="records" role="tabpanel">
+      <%# The filters and the table share ONE form, because the PDF and CSV
+          buttons in the toolbar submit the search params they are looking at.
+          Splitting them would mean duplicating every filter field into a second
+          form to keep the downloads honouring the current search. %>
+      <%= search_form_for @q, url: production_block_types_path,
+            class: "crm-filters", method: "get" do |f| %>
+        <div class="crm-filter-grid">
+          <div class="crm-field">
+            <label class="crm-label" for="q_title_cont">Title</label>
+            <%= f.search_field :title_cont, value: @title, id: "q_title_cont",
+                  placeholder: "Search titles", class: "crm-input" %>
+          </div>
+          <div class="crm-field crm-field--action">
+            <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+            </button>
+            <% if @title.present? %>
+              <%= link_to "Clear", production_block_types_path, class: "crm-btn crm-btn--ghost" %>
+            <% end %>
+          </div>
+        </div>
+
+        <div class="crm-toolbar">
+          <div class="crm-toolbar-actions">
+            <% if check_can_delete(@module_permission) %>
+              <button class="crm-btn crm-btn--danger crm-btn--sm delete-selected" type="button"
+                      value="ProductionBlockType">
+                <i class="fas fa-trash" aria-hidden="true"></i>Delete selected
+              </button>
+            <% end %>
+            <% if check_can_download_pdf(@module_permission) %>
+              <button class="crm-btn crm-btn--ghost crm-btn--sm" name="pdf" type="submit"
+                      value="pdf" formtarget="_blank">
+                <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+              </button>
+            <% end %>
+            <% if check_can_download_csv(@module_permission) %>
+              <button class="crm-btn crm-btn--ghost crm-btn--sm" name="csv" type="submit" value="csv">
+                <i class="fas fa-file-csv" aria-hidden="true"></i>CSV
+              </button>
+            <% end %>
+          </div>
+
+          <div class="crm-toolbar-filter">
+            <label class="crm-filter">
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+              <input type="search" data-crm-filter placeholder="Filter these results"
+                     aria-label="Filter the rows shown below">
+            </label>
+          </div>
+        </div>
+
+        <%= render "map_columns/map_column_partials" %>
+
+        <% if @production_block_types.any? %>
+          <div data-crm-bulk>
+            <div class="crm-table-wrap">
+              <table class="crm-table" data-crm-table>
+                <thead>
+                  <tr>
+                    <th class="crm-col-check" scope="col">
+                      <input type="checkbox" id="master" class="select-all-checkbox"
+                             aria-label="Select all rows">
+                    </th>
+                    <th class="crm-col-id" scope="col">ID <%= sort_link(@q, :id, "") %></th>
+                    <th scope="col"><%= sort_link(@q, :title, "Title") %></th>
+                    <th class="crm-col-num" scope="col"><%= sort_link(@q, :quantity, "Quantity") %></th>
+                    <th scope="col">Comment</th>
+                    <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <%= render partial: "production_block_type", collection: @production_block_types %>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="crm-nofilter" data-crm-empty hidden>
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+              No rows match that filter.
+            </div>
+          </div>
+
+          <%= render "v2/zerobase/shared/crm_pagination",
+                collection: @production_block_types, entry_name: "block type" %>
+        <% else %>
+          <%= render "v2/zerobase/shared/crm_empty",
+                icon: "fa-cubes",
+                title: (@title.present? ? "No block types match that search" : "No production block types yet"),
+                subtitle: (@title.present? ?
+                  "Nothing is titled like that — clear the search to see them all." :
+                  "Block types describe the units a production run is counted in."),
+                new_path: (can_create ? new_production_block_type_path : nil),
+                new_label: "Create a block type" %>
+        <% end %>
+      <% end %>
+    </section>
+
+    <%# --- Analytics -------------------------------------------------------- %>
+    <%# Lazily fetched: the pane asks for its own content the first time it is
+        opened, rather than every page load paying for the aggregate query.
+        data-crm-lazy is crm_scaffold.js's own mechanism — the old page did this
+        by having the tab click a hidden `remote: true` link, which is exactly
+        the arrangement that silently broke elsewhere when the jQuery shim had
+        no .click(). %>
+    <section data-crm-pane="analytics" role="tabpanel" hidden>
+      <%# loadLazy reads href off this element and hides it once the response
+          has run, so it has to be a link INSIDE the pane rather than an
+          attribute on the pane itself (the tab handler looks for it with
+          pane.querySelector). analytics.js.erb writes into #show-analytics. %>
+      <a href="<%= analytics_production_block_types_path %>"
+         data-crm-lazy class="crm-pane-lazy" hidden aria-hidden="true">Load analytics</a>
+      <div id="show-analytics" class="crm-pane-body"></div>
+    </section>
+
+    <%# --- Import / Export -------------------------------------------------- %>
+    <% if check_can_import_export(@module_permission) %>
+      <section data-crm-pane="import" role="tabpanel" hidden>
+        <div class="crm-panel-section">
+          <%= search_form_for @q, url: production_block_types_path,
+                method: "get", html: { class: "crm-io-actions" } do |f| %>
+            <button class="crm-btn crm-btn--ghost crm-btn--sm" name="export_data" type="submit" value="export_data">
+              <i class="fas fa-file-export" aria-hidden="true"></i>Export data
+            </button>
+          <% end %>
+
+          <%= render "v2/zerobase/shared/crm_import_panel",
+                label: "Import block types",
+                url: bulk_import_data_path,
+                table_name: "ProductionBlockType",
+                field_id: "bulk_import_file",
+                instructions: [
+                  "The file must be a .csv.",
+                  "The first row is treated as the header row.",
+                  "Columns are matched to the block type's own fields — title, quantity and comment."
+                ] %>
+        </div>
+      </section>
+    <% end %>
+  </div>
+
+  <%= render "block_dialogs" %>
+</div>

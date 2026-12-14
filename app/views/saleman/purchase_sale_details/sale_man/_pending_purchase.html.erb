@@ -1,0 +1,235 @@
+<table data-toggle="table" data-search="true">
+    <thead>
+        <tr>
+          <th></th>
+          <th>#</th>
+          <th><%= sort_link(@q, :sys_user_name, 'Customers') %></th>
+          <th><%= sort_link(@q, :purchase_sale_item_count, 'Items') %></th>
+          <th><%= sort_link(@q, :total_bill, 'Total Bill') %></th>
+          <th><%= sort_link(@q, :discount_price, 'Discount') %></th>
+          <th><%= sort_link(@q, :amount, 'Paid') %></th>
+          <th><%= sort_link(@q, :amount, 'Remaining') %></th>
+          <th><%= sort_link(@q, :status, 'Status') %></th>
+          <th><%= sort_link(@q, :created_at, 'Time') %></th>
+          <% if pos_setting_sys_type != "MobileShop" %>
+            <th><%= sort_link(@q, :bill_no, 'EDate/Bill/PO') %></th>
+            <th><%= sort_link(@q, :comment, 'Comment') %></th>
+          <% end %>
+          <th>Action</th>
+        </tr>
+    </thead>
+
+    <tbody>
+        <% purchase_sale_details.where(purchase_id: nil).each_with_index do |purchase_sale_detail, index| %>
+            <% demo_id = "demo#{index}"%>
+            <tr>
+                <td class="accordion-toggle acc-pointer" data-bs-toggle="collapse" data-bs-target="#<%= demo_id %>">
+                <i class="fas fa-chevron-circle-down"></i>
+                </td>
+                <td><b><%= purchase_sale_detail.voucher_id.to_s+'#'+purchase_sale_detail.id.to_s %></b></td>
+                <td class="urdu-font">
+                <b>
+                <%= link_to saleman_sys_users_path('q[id_eq]':purchase_sale_detail.sys_user) do %>
+                    <%= purchase_sale_detail&.sys_user&.name %>
+                <%end %>
+                </b>
+                </td>
+                <td><b><%= number_with_delimiter purchase_sale_detail.purchase_sale_items.count rescue 0 %></b></td>
+                <td><b><%= number_with_delimiter purchase_sale_detail.total_bill.to_f.round(2) rescue 0 %></b></td>
+                <td><b><%= number_with_delimiter purchase_sale_detail.discount_price.to_f.round(2) rescue 0%></b></td>
+                <td><b><%= number_with_delimiter purchase_sale_detail.amount.to_f.round(2) rescue 0%></b></td>
+                <td><b><%= number_with_delimiter(purchase_sale_detail.total_bill.to_f.round(2) - purchase_sale_detail.discount_price.to_f.round(2) - purchase_sale_detail.amount.to_f.round(2)) rescue 0%></b></td>
+                <td>
+                <div class="icon-container">
+                    <% if (purchase_sale_detail.total_bill.to_i - (purchase_sale_detail.amount.to_f+purchase_sale_detail.discount_price.to_f)) > 0 %>
+                    <div class="my-icon my-view float-right">
+                        <div class="my-tooltip text-danger">
+                        Pending
+                        <br>
+                        <h5 style="color:#FF0000"><%= number_with_delimiter(purchase_sale_detail.total_bill.to_i - (purchase_sale_detail.amount.to_f+purchase_sale_detail.discount_price.to_f))%></h5>
+                        </div>
+                        <div class="icon-div">
+                        <i class="fa fa-arrow-down mt-2 text-danger" aria-hidden="true"></i>
+                        </div>
+                    </div>
+                    <% elsif (purchase_sale_detail.total_bill.to_f - (purchase_sale_detail.amount.to_f+purchase_sale_detail.discount_price.to_f))  < 0 %>
+                    <div class="my-icon my-view float-right">
+                        <div class="my-tooltip text-primary">
+                        Remaining
+                        <br>
+                        <h5 style="color:#FF0000"><%= number_with_delimiter(purchase_sale_detail.total_bill.to_f - (purchase_sale_detail.amount.to_f+purchase_sale_detail.discount_price.to_f))%></h5>
+                        </div>
+                        <div class="icon-div">
+                        <i class="fa fa-arrow-up mt-2 text-primary" aria-hidden="true"></i>
+                        </div>
+                    </div>
+                    <% else %>
+                    <div class="my-icon my-view float-right">
+                        <div class="my-tooltip text-success">
+                        <b><%= purchase_sale_detail.status  %></b>
+                        <br>
+                        </div>
+                        <i class="fa fa-check mt-2 text-success" aria-hidden="true"></i>
+                    </div>  
+                    <% end %>  
+                </div>
+                </td>
+                <td>
+                <%if purchase_sale_detail.created_at.strftime("%d%b%y")!=purchase_sale_detail.updated_at.strftime("%d%b%y")%>
+                    <%= purchase_sale_detail.created_at.present? ? purchase_sale_detail.created_at.strftime("%d%b%y, %I:%M") : '' %> <hr> <%= purchase_sale_detail.updated_at.present? ? purchase_sale_detail.updated_at.strftime("%d%b%y, %I:%M") : '' %>
+                <%else%>
+                    <%= purchase_sale_detail.created_at.present? ? purchase_sale_detail.created_at.strftime("%d%b%y, %I:%M") : '' %>
+                <%end%>
+                </td>
+                <% if pos_setting_sys_type != "MobileShop" %>
+                <td><%= purchase_sale_detail.purchase_sale_items.expiry rescue '' %> <%= purchase_sale_detail.bill_no%></td>
+                <td><%=purchase_sale_detail.staff_full_name%> | <%= purchase_sale_detail.comment %> <%=purchase_sale_detail.with_gst.present? ? "GST" : ""%></td>
+                <% end %>
+                <td>
+                <div class="icon-container-1">
+                    <div class="my-icon-1 my-view-1">
+                    <div class="my-tooltip-1">
+                        <div class="icon-container">
+                        <%if (check_can_update(@module_permission))%>
+                            <div class="my-icon my-view">
+                            <div class="my-tooltip">
+                                Edit
+                            </div>
+                                <%if purchase_sale_detail.purchase_sale_items.present?%>
+                                <%if purchase_sale_detail.purchase_sale_items.first.product.present? %>
+                                    <%if purchase_sale_detail.with_gst=="true"%>
+                                    <%= link_to edit_saleman_purchase_sale_detail_path(purchase_sale_detail,product: true,with_gst:true), class:"icon-div" do %>
+                                        <i class="fa fa-edit mt-2" aria-hidden="true"></i>
+                                    <% end %>
+                                    <%else%>
+                                    <%= link_to edit_saleman_purchase_sale_detail_path(purchase_sale_detail,product: true), class:"icon-div" do %>
+                                        <i class="fa fa-edit mt-2" aria-hidden="true"></i>
+                                    <% end %>
+                                    <% end %>
+                                <%else%>
+                                    <%= link_to edit_saleman_purchase_sale_detail_path(purchase_sale_detail), class:"icon-div" do %>
+                                    <i class="fa fa-edit mt-2" aria-hidden="true"></i>
+                                    <% end %>
+                                <%end%>
+                                <%end%>
+                            </div>
+                        <% end %>
+                        <div class="my-icon my-view">
+                            <div class="my-tooltip">
+                            Show
+                            </div>
+                            <%if (check_can_read(@module_permission))%>
+                            <%if purchase_sale_detail.with_gst=="true"%>
+                                <%= link_to saleman_purchase_sale_detail_path(purchase_sale_detail,pdf: true),target: "_blank", class:"icon-div"  do %>
+                                <i class="fa fa-eye mt-2" aria-hidden="true"></i>
+                                <% end %>
+                            <%else%>
+                                <%= link_to saleman_purchase_sale_detail_path(purchase_sale_detail,pdf: true),target: "_blank", class:"icon-div"  do %>
+                                <i class="fa fa-eye mt-2" aria-hidden="true"></i>
+                                <% end %>
+                            <%end%>
+                            <%end%>
+                        </div>
+                        <div class="my-icon my-view">
+                            <div class="my-tooltip">
+                            Add Purchase
+                            </div>
+                            <%= link_to new_saleman_purchase_sale_detail_path(product: true, sale_id: purchase_sale_detail.id),target: "_blank", class:"icon-div"  do %>
+                            <i class="fa fa-plus mt-2" aria-hidden="true"></i>
+                            <% end %>
+                        </div>
+                        <%if (check_can_download_pdf(@module_permission))%>
+                            <div class="my-icon my-view">
+                            <div class="my-tooltip">
+                                PDF
+                            </div>
+                            <%if purchase_sale_detail.with_gst=="true"%>
+                                <%= link_to saleman_purchase_sale_detail_path(purchase_sale_detail,with_gst: true),target: "_blank", class:"icon-div" do %>
+                                <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                <% end %>
+                            <%else%>
+                                <%= link_to purchase_sale_detail,target: "_blank", class:"icon-div" do %>
+                                <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                <% end %>
+                            <%end%> 
+                            </div>
+                        <% end %>
+                        </div>
+                    </div>
+                    <span class="icon-div-1">
+                        <i class="fa fa-ellipsis-v mt-2" aria-hidden="true"></i>
+                    </span>
+                    </div>
+                </div>
+                </td>
+            </tr>
+            <td colspan="13" class="hiddenRow">
+                <div class="accordian-body collapse p-3 card border-radius-1 shadow m-4"  id="<%= demo_id %>">
+                <%if purchase_sale_detail.purchase_sale_items_names_and_quantity!=0%>
+                    <table>
+                    <%if purchase_sale_detail.transaction_type=="Sale"%>
+                    <tr class = "table-warning"  style="font-size: 1.2em;">
+                        <th>Item Type</th>
+                        <th>Title</th>
+                        <th>Quantity</th>
+                        <th>Rate</th>
+                        <th>Amount</th>
+                        <th>Date</th>
+                        <th>Profit</th>
+                        <th>GST</th>
+                    </tr>
+                    <%profit=0%>
+                    <%gst=0%>
+                    <%purchase_sale_detail.purchase_sale_items_names_and_quantity.each do |name_quantity|%>
+                        <tr style="font-size: 1em;" >
+                        <td><%=number_with_delimiter name_quantity[9].split('_type')[0]%></td>
+                        <td><%=number_with_delimiter name_quantity.first%></td>
+                        <td><%=number_with_delimiter name_quantity.second%><% @total_pro += name_quantity.second %></td>
+                        <td><%=number_with_delimiter name_quantity.third%></td>
+                        <td><%=number_with_delimiter name_quantity.fourth%><% @total_discont += name_quantity.fourth if name_quantity.fourth.present? %></td>
+                        <td><%=name_quantity.fifth.strftime("%d%b%y") if name_quantity.fifth.present?%></td>
+                        <td>
+                            <% name_quantity[9]=='Return_type' ? profit-=name_quantity[3].to_f-name_quantity[6].to_f : profit+=name_quantity[3].to_f-name_quantity[6].to_f %>
+                            <%=name_quantity[9]=='Return_type' ? -(name_quantity[3].to_f-name_quantity[6].to_f).round(2) : (name_quantity[3].to_f-name_quantity[6].to_f).round(2)%>
+                        </td>
+                        <td>
+                            <% gst+=name_quantity[10].to_f%>
+                            <%= name_quantity[10]%>
+                        </td>
+                        </tr>
+                    <%end%>
+                    <tr class="bg-info text-light" style="font-size: 1.2em; font-weight: bold">
+                        <td></td>
+                        <td></td>
+                        <td></td>
+                        <td></td>
+                        <td></td>
+                        <td></td>
+                        <td><%= number_with_delimiter profit.to_f.round(2)-purchase_sale_detail.discount_price.to_f%></td>
+                        <td><%=gst.to_f.round(2)%></td>
+                    </tr>
+                    <%else%>
+                    <tr class = "table-warning"  style="font-size: 1.2em;">
+                        <th>Title</th>
+                        <th>Quantity</th>
+                        <th>Rate</th>
+                        <th>Amount</th>
+                        <th>Date</th>
+                    </tr>
+                    <%purchase_sale_detail.purchase_sale_items_names_and_quantity.each do |name_quantity|%>
+                        <tr>
+                        <td><%=name_quantity.first%></td>
+                        <td><%=name_quantity.second%><% @total_pro += name_quantity.second %></td>
+                        <td><%=name_quantity[5]%></td>
+                        <td><%=name_quantity[6]%><% @total_discont += name_quantity[6] if name_quantity.fourth.present? %></td>
+                        <td><%=name_quantity.fifth.strftime("%d%b%y") if name_quantity.fifth.present?%></td>
+                        </tr>
+                    <%end%>
+                    <%end%>
+                    </table>
+                <%end%>
+                </div>
+            </td>
+        <% end %>
+    </tbody>
+</table>

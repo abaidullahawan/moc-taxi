@@ -1,0 +1,102 @@
+<div class="card ss-chart-card analytics-card">
+  <div class="ss-chart-head">
+    <h6 class="ss-chart-title">Sales Trend</h6>
+    <div class="ss-seg">
+      <button class="btn ss-seg-btn custom-btn analytics-filter-btn active" data-target="analytics_days" data-period="days">Days</button>
+      <button class="btn ss-seg-btn custom-btn analytics-filter-btn" data-target="analytics_months" data-period="months">Months</button>
+      <button class="btn ss-seg-btn custom-btn analytics-filter-btn" data-target="analytics_years" data-period="years">Years</button>
+    </div>
+  </div>
+
+  <div id="analytics_days" class="analytics-sale-section">
+    <%= render partial: "sales/sales_summary_partial/month_days" %>
+  </div>
+  <div id="analytics_months" class="analytics-sale-section d-none">
+    <%= render partial: "sales/sales_summary_partial/months" %>
+  </div>
+  <div id="analytics_years" class="analytics-sale-section d-none">
+    <%= render partial: "sales/sales_summary_partial/years" %>
+  </div>
+
+  <%= render partial: "sales/summary", locals: {
+    summary_id: "analytics-summary",
+    summary_title: "Summary",
+    selected_label: "Days Total",
+    metrics: [
+      { key: "sales", label: "Sales", value: "-" }
+    ]
+  } %>
+</div>
+<div class="card ss-chart-card analytics-card mt-3">
+  <div class="ss-chart-head">
+    <h6 class="ss-chart-title">Top Products</h6>
+    <div class="ss-seg">
+      <button class="btn ss-seg-btn custom-btn analytics-filter-btn active" data-target="product_days">Days</button>
+      <button class="btn ss-seg-btn custom-btn analytics-filter-btn" data-target="product_months">Months</button>
+      <button class="btn ss-seg-btn custom-btn analytics-filter-btn" data-target="product_years">Years</button>
+    </div>
+  </div>
+  <div id="product_days" class="sale-section">
+    <%= render partial: "sales/product_sale_partial/top_products_days" %>
+  </div>
+  <div id="product_months" class="sale-section d-none">
+    <%= render partial: "sales/product_sale_partial/top_products_month" %>
+  </div>
+  <div id="product_years" class="sale-section d-none">
+    <%= render partial: "sales/product_sale_partial/top_products_year" %>
+  </div>
+</div>
+  
+<script>
+  function initAnalyticsCards() {
+    window.AnalyticsSummaryData = window.AnalyticsSummaryData || {};
+
+    window.setAnalyticsSummaryByPeriod = function(periodKey) {
+      var data = window.AnalyticsSummaryData[periodKey];
+      if (!data || !window.SalesSummary) return;
+      var totalSales = (data.sales || []).reduce(function (sum, n) { return sum + (Number(n) || 0); }, 0);
+      var periodTitle = periodKey.charAt(0).toUpperCase() + periodKey.slice(1);
+      window.SalesSummary.set("analytics-summary", {
+        label: periodTitle + " Total",
+        metrics: { sales: totalSales }
+      });
+    };
+
+    document.querySelectorAll(".analytics-card").forEach(card => {
+      if (card.dataset.initialized === "true") return; // avoid duplicate listeners
+      card.dataset.initialized = "true";
+
+      const buttons = card.querySelectorAll(".analytics-filter-btn");
+      const sections = card.querySelectorAll(".analytics-sale-section, .sale-section");
+
+      buttons.forEach(button => {
+        button.addEventListener("click", function () {
+          const target = this.getAttribute("data-target");
+          const period = this.getAttribute("data-period");
+
+          sections.forEach(section => {
+            section.classList.add("d-none");
+          });
+
+          const targetEl = card.querySelector("#" + target);
+          if (targetEl) targetEl.classList.remove("d-none");
+
+          buttons.forEach(b => b.classList.remove("active"));
+          this.classList.add("active");
+
+          if (period && window.setAnalyticsSummaryByPeriod) {
+            window.setAnalyticsSummaryByPeriod(period);
+          }
+        });
+      });
+    });
+
+    if (window.setAnalyticsSummaryByPeriod) {
+      window.setAnalyticsSummaryByPeriod("days");
+    }
+  }
+
+  // Run on full reload and on Turbo/Turbolinks navigations
+  document.addEventListener("DOMContentLoaded", initAnalyticsCards);
+  document.addEventListener("turbolinks:load", initAnalyticsCards);
+</script>

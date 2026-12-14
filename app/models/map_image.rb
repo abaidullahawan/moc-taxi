@@ -1,0 +1,2 @@
+class MapImage < ApplicationRecord
+end

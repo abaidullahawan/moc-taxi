@@ -1,0 +1,114 @@
+<%# Needs attention + what happened lately.
+
+    The six counts are the Dangerous Zone's own buckets for this person
+    (CrmIcuPayload with user_ids: [this person]); each opens that page's list
+    with the same member picked, so the number and the list agree. %>
+<%
+  buckets = V2::Analytics::CrmIcuPayload::BUCKETS
+  icu = p[:icu]
+  kind_meta = {
+    stage:     ['Moved',       'cup-tl--stage', '<path d="M5 12h14M13 6l6 6-6 6"/>'],
+    edit:      ['Updated',     'cup-tl--edit',  '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>'],
+    follow_up: ['Scheduled',   'cup-tl--fu',    '<path d="M8 2v4M16 2v4M3 10h18M5 6h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/>'],
+    note:      ['Note',        'cup-tl--note',  '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>'],
+    call:      ['Call',        'cup-tl--call',  '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/>']
+  }
+%>
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Attention &amp; recent work</h3>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-7">
+      <div class="dza-panel">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Dangerous Zone</h4>
+          <span class="dza-panel-sub"><%= p[:group] ? "The selection's" : "This person's" %> leads, as of today</span>
+          <div class="dza-panel-tools">
+            <%= link_to 'Open Dangerous Zone', crm_icu_path(cup_team_params.slice(:member, :members)), class: 'dza-btn-ghost' %>
+          </div>
+        </div>
+        <div class="dza-panel-body">
+          <div class="cup-zone">
+            <% buckets.each do |key, b| %>
+              <% n = icu[key].to_i %>
+              <%= link_to crm_icu_bucket_path(cup_team_params.slice(:member, :members).merge(bucket: key)),
+                          class: "cup-zone-tile icu-tile--#{n.positive? ? b[:tone] : 'clear'}", title: b[:rule] do %>
+                <span class="cup-zone-count"><%= number_with_delimiter(n) %></span>
+                <span class="cup-zone-title"><%= b[:title] %></span>
+              <% end %>
+            <% end %>
+          </div>
+        </div>
+      </div>
+
+      <div class="dza-panel cup-insights-panel">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Key insights</h4>
+        </div>
+        <div class="dza-panel-body">
+          <% if p[:insights].any? %>
+            <div class="dza-insights">
+              <% p[:insights].each do |line| %>
+                <p class="dza-insight"><%= line %></p>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="dza-empty">Nothing stands out in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-5">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Recent activity</h4>
+          <span class="dza-panel-sub">Latest in this period</span>
+        </div>
+        <div class="dza-panel-body">
+          <% if p[:timeline].any? %>
+            <ol class="cup-timeline">
+              <% p[:timeline].each do |e| %>
+                <% _, css, icon = kind_meta[e[:kind]] %>
+                <li class="cup-tl <%= css %>">
+                  <span class="cup-tl-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><%= raw icon %></svg>
+                  </span>
+                  <div class="cup-tl-body">
+                    <p class="cup-tl-text">
+                      <% lead = e[:lead_id] && e[:lead_name] ? link_to(e[:lead_name], send("v2_#{@pos_setting_sys_type_downcase}_lead_path", e[:lead_id]), class: 'ctp-member-link') : nil %>
+                      <% case e[:kind] %>
+                      <% when :stage %>
+                        Moved <%= lead || 'a lead' %> to <strong><%= e[:detail] %></strong>
+                      <% when :edit %>
+                        Updated <%= lead || 'a lead' %>
+                      <% when :follow_up %>
+                        Scheduled <strong><%= e[:detail] %></strong><% if lead %> for <%= lead %><% end %>
+                        <% if e[:due] %><span class="cup-faint">· due <%= e[:due].strftime('%-d %b') %></span><% end %>
+                      <% when :note %>
+                        Note<% if lead %> on <%= lead %><% end %>: <span class="cup-tl-quote"><%= e[:detail] %></span>
+                      <% when :call %>
+                        <%= e[:call_type].to_s.capitalize %> call · <%= e[:detail] %>
+                        <% if lead %>(<%= lead %>)<% end %>
+                        <% if e[:seconds].to_i.positive? %><span class="cup-faint">· <%= e[:seconds] / 60 %>m <%= e[:seconds] % 60 %>s</span><% end %>
+                      <% end %>
+                    </p>
+                    <time class="cup-tl-time" datetime="<%= e[:at].iso8601 %>" title="<%= e[:at].strftime('%-d %b %Y, %H:%M') %>">
+                      <% if p[:group] && e[:actor] %><span class="cup-tl-actor"><%= e[:actor] %></span> · <% end %>
+                      <%= time_ago_in_words(e[:at]) %> ago
+                    </time>
+                  </div>
+                </li>
+              <% end %>
+            </ol>
+          <% else %>
+            <p class="dza-empty">No recorded activity in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

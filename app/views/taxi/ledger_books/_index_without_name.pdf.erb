@@ -1,0 +1,306 @@
+
+<style>
+.t_bg{
+  background-color: #cccccc;
+  padding: 10px;
+  color: black;
+}
+.bottom_sign{
+  margin-bottom: 20px !important;
+}
+.sign_line{
+  color: #060F36 !important;
+}
+.custom-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.custom-table th, .custom-table td {
+  border: 0.5px solid #ccc;
+  padding: 6px;
+}
+.custom-table td {
+  background-color: #fff;
+}
+.t_one{
+  background-color: #dddddd;
+}
+</style>
+<p style="border-bottom: double 4px;  margin: 0;"></p>
+<h1 style="text-align: center; margin: 0;" class="urdu-font t_bg"><%=@ledger_books&.first&.sys_user&.name%> Ledger Book </h1>
+<p style="border-bottom: double 4px;  margin: 0;"></p>
+<p style="text-align: center;margintop: 1px;" class="urdu-font">Report by: <%=current_user.name%></p>
+<div>
+  <table>
+    <th></th>
+    <th></th>
+    <tr>
+      <td>DateTime: <span><%=Time.zone.now%></span> </td>
+    </tr>
+  </table>
+</div>
+<div>
+  <table class="custom-table">
+    <tr class="t_bg">
+      <th><h3>SR#</h3></th>
+      <th><h3>Date</h3></th>
+      <th><h3>Bill</h3></th>
+      <th><h3>Job</h3></th>
+      <th><h3>Comment</h3></th>
+      <th><h3>Debit</h3></th>
+      <th><h3>Credit</h3></th>
+      <th><h3>Balance</h3></th>
+    </tr>
+      <%if @ledger_books.total_count == @sys_user.ledger_books.count && params[:submit_form_without].present?%>
+        <tr>
+          <td>-</td>
+          <td><%=@sys_user.created_at.strftime("%d-%b-%y")%></td>
+          <td>-</td>
+          <td>-</td>
+          <td>Opening Balance</td>
+          <td>-</td>
+          <td>-</td>
+          <td><%=number_with_delimiter(@sys_user.opening_balance)%><%@pre_balance=@sys_user.opening_balance%>
+            <%if (@sys_user.opening_balance.to_i > 0 ) %>
+              <b style="font-size:12px;color:blue;">J/Payable</b>
+            <%elsif (@sys_user.opening_balance.to_i < 0 ) %>
+              <b style="font-size:12px;color:red;">B/Rec</b>
+            <%else%>
+              <b style="font-size:12px;color: #6cec53 ;">Nl</b>
+            <%end%>
+          </td>
+        </tr>
+      <%elsif params[:submit_form_without].present?%>
+        <tr>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td>Previous Balance</td>
+          <td>-</td>
+          <td>-</td>
+          <td><%=@pre_balance=(@ledger_books&.first&.balance.to_i-(@ledger_books&.first&.credit.to_i-@ledger_books&.first&.debit.to_i)).round(0)%>
+            <%if (@pre_balance > 0 ) %>
+               <b style="font-size:12px;color:blue;">J/Payable</b>
+            <%elsif (@pre_balance < 0 ) %>
+              <b style="font-size:12px;color:red;">B/Rec</b>
+            <%else%>
+              <b style="font-size:12px;color: #6cec53 ;">Nl</b>
+            <%end%>
+          </td>
+        </tr>
+      <%end%>
+      <% @ledger_books_pdf.each do |ledger_book| %>
+        <tr >
+          <td><%=ledger_book.id%></td>
+          <%# if @pos_setting.extra_settings.present? && @pos_setting.extra_settings['ledger_date_adjusted'] == "true" && (ledger_book.purchase_sale_detail.present? || ledger_book.order.present?) %>
+            <!--td><%=ledger_book.purchase_sale_detail&.created_at.present? ? ledger_book.purchase_sale_detail&.created_at&.strftime("%d-%b-%y") : ledger_book.order&.created_at&.strftime("%d-%b-%y") %></td-->
+          <%# else %>
+            <!--td><%=ledger_book.created_at.strftime("%d-%b-%y")%></td-->
+          <%# end %>
+          <td><%=ledger_book.created_at.strftime("%d-%b-%y")%></td>
+          <td><%=ledger_book&.purchase_sale_detail&.bill_no%></td>
+          <td><%=ledger_book&.purchase_sale_detail&.job_no%></td>
+          <td class="urdu-font">
+            <% if ledger_book.purchase_sale_detail_id.present? %>
+            <%= link_to 'Bill',edit_purchase_sale_detail_path(ledger_book.purchase_sale_detail_id) if ledger_book.purchase_sale_detail.transaction_type=="Sale"%>
+            <%= link_to 'Purchase',edit_purchase_sale_detail_path(ledger_book.purchase_sale_detail_id) if ledger_book.purchase_sale_detail.transaction_type=="Purchase"%>
+            <% elsif ledger_book.order.present? %>
+              <%= link_to 'Sale Order',edit_order_path(ledger_book.order_id) if ledger_book.order.transaction_type=="Sale"%>
+              <%= link_to 'Purchase Order',edit_order_path(ledger_book.order_id) if ledger_book.order.transaction_type=="Purchase"%>
+            <%else%>
+              Ledger Book
+            <% end %>
+            <%= ledger_book.comment %>
+            <!-- <% if ledger_book.purchase_sale_detail.present?%>
+              <%ledger_book.purchase_sale_detail.comment%>
+            <%end%> -->
+            <% if ledger_book.account.present?%>
+            <p>
+              Casher: <span><%=ledger_book.account.title%></span>
+            </p>
+            <%end%>
+          </td>
+          <td><%= number_with_delimiter(ledger_book.debit) %></td>
+          <td><%= number_with_delimiter(ledger_book.credit) %></td>
+          <td><%= number_with_delimiter(ledger_book.balance) %>
+            <%if (ledger_book.balance.to_i > 0 ) %>
+            <b style="font-size:12px;color:blue;">J/Payable</b>
+            <%elsif (ledger_book.balance.to_i < 0 ) %>
+            <b style="font-size:12px;color:red;">B/Rec</b>
+            <%else%>
+            <b style="font-size:12px;color: #6cec53 ;">Nl</b>
+            <%end%>
+
+          </td>
+        </tr>
+      <% end %>
+      <%if @ledger_books.total_count == @sys_user.ledger_books.count && params[:submit_pdf_without].present?%>
+        <tr>
+          <td><%=@sys_user.created_at.strftime("%d-%b-%y")%></td>
+          <td>-</td>
+          <td>-</td>
+          <td>-</td>
+          <td>-</td>
+          <td><%=number_with_delimiter(@sys_user.opening_balance)%><%@pre_balance=@sys_user.opening_balance%>
+
+            <%if (@sys_user.opening_balance.to_i > 0 ) %>
+              <b style="font-size:12px;color:blue;">J/Payable</b>
+            <%elsif (@sys_user.opening_balance.to_i < 0 ) %>
+              <b style="font-size:12px;color:red;">B/Rec</b>
+            <%else%>
+              <b style="font-size:12px;color: #6cec53 ;">Nl</b>
+            <%end%>
+          </td>
+          <td>Opening Balance</td>
+        </tr>
+      <%elsif params[:submit_pdf_without].present?%>
+        <tr>
+          <td></td>
+          <td>-</td>
+          <td>-</td>
+          <td>-</td>
+          <td>-</td>
+          <td><%=@pre_balance=(@ledger_books&.first&.balance.to_i-(@ledger_books&.first&.credit.to_i-@ledger_books&.first&.debit.to_i)).round(0)%></td>
+          <td>
+            <%if (@pre_balance > 0 ) %>
+                 <b style="font-size:12px;color:blue;">J/Payable</b>
+            <%elsif (@pre_balance < 0 ) %>
+            <b style="font-size:12px;color:red;">B/Rec</b>
+            <%else%>
+            <b style="font-size:12px;color: #6cec53 ;">Nl</b>
+            <%end%>
+          </td>
+          <td>Previous Balance</td>
+        </tr>
+      <%end%>
+      <tr>
+        <th class="t_one">Total</th>
+        <td><%@debit=@ledger_books_pdf.pluck(:debit).compact.sum%>
+        <%(@credit=@ledger_books_pdf.pluck(:credit).compact.sum)%></td>
+        <td></td>
+        <td></td>
+        <td><h4><%=@credit%> - <%=@debit%> = <%=@credit-@debit%></h4></td>
+        <td><h4><%=@debit%></h4></td>
+        <td><h4><%=@credit%></h4></td>
+        <td></td>
+      </tr>
+      <tr>
+        <td></td>
+        <td>Previous</td>
+        <td></td>
+        <td></td>
+        <td><h4>(<%=@pre_balance.to_i%> + <%=@credit%>) - <%=@debit%></h4></td>
+        <td><h4><%=@pre_balance.to_i%></h4></td>
+        <td>-</td>
+        <td></td>
+      </tr>
+      <tr class="short-column">
+        <th class="t_one">Total</th>
+        <td></td>
+        <td></td>
+        <td></td>
+        <td></td>
+        <td><h4><%= number_with_delimiter(@pre_balance.to_i+(@credit=@ledger_books_pdf.pluck(:credit).compact.sum))%></h4></td>
+        <td></td>
+        <td>
+          <h4>
+            <% if current_user.company_type.eql?('bcfm') %>
+              <%= number_with_delimiter(@ledger_books&.first&.sys_user&.balance.to_f) %>
+            <% else %>
+              <%= number_with_delimiter((@pre_balance.to_i+@credit)-@debit) %>
+            <% end %>
+          </h4>
+        </td>
+      </tr>
+  </table>
+</div>
+<%if pos_setting_sys_type!="CustomClear" and pos_setting_sys_type!="Draw" and @products_count.present? %>
+<div >
+  <p style="border-bottom: double 4px;  margin: 0;"></p>
+  <h1 style="text-align: center; margin: 0;">Sale Product Detail</h1>
+  <p style="border-bottom: double 4px;  margin: 0;"></p>
+  <%@total = 0 %>
+  <table>
+    <th style="width:40vw;">Items</th>
+    <th style="width:20vw;">Qty</th>
+    <% @products_count.each_with_index do |item,i|%>
+      <tr style="text-align :center">
+        <td style="border-bottom: 1px solid #000; "><b><%=item.first %><%@total += item&.last&.to_f.round(2) %></b></td>
+        <td style="border-bottom: 1px solid #000; "><%=item&.last&.to_f.round(2) %></td>
+      </tr>
+    <% end %>
+    <tr style="text-align :center">
+      <td><b>Total</b></td>
+      <td><b><%=@total%></b></td>
+    </tr>
+  </table>
+</div>
+<%end%>
+<%if pos_setting_sys_type!="CustomClear" and pos_setting_sys_type!="Draw" and @products_purchase_count.present? %>
+<div >
+  <p style="border-bottom: double 4px;  margin: 0;"></p>
+  <h1 style="text-align: center; margin: 0;">Purchase Product Detail </h1>
+  <p style="border-bottom: double 4px;  margin: 0;"></p>
+  <%@total = 0 %>
+  <table>
+    <th style="width:40vw;">Items</th>
+    <th style="width:20vw;">Qty</th>
+    <% @products_purchase_count.each_with_index do |item,i|%>
+      <tr style="text-align :center">
+        <td style="border-bottom: 1px solid #000; "><b><%=item.first %><%@total += item&.last&.to_f.round(2) %></b></td>
+        <td style="border-bottom: 1px solid #000; "><%=item&.last&.to_f.round(2) %></td>
+      </tr>
+    <% end %>
+    <tr style="text-align :center">
+      <td><b>Total</b></td>
+      <td><b><%=@total%></b></td>
+    </tr>
+  </table>
+</div>
+<%end%>
+
+<%if pos_setting_sys_type!="CustomClear" and pos_setting_sys_type!="Draw" and @raw_products_count.present? %>
+<div >
+  <p style="border-bottom: double 4px;  margin: 0;"></p>
+  <h1 style="text-align: center; margin: 0;">Sale Raw Product Detail</h1>
+  <p style="border-bottom: double 4px;  margin: 0;"></p>
+  <%@total = 0 %>
+  <table>
+    <th style="width:40vw;">Items</th>
+    <th style="width:20vw;">Qty</th>
+    <% @raw_products_count.each_with_index do |item,i|%>
+      <tr style="text-align :center">
+        <td style="border-bottom: 1px solid #000; "><b><%=item.first %><%@total += item&.last&.to_f.round(2) %></b></td>
+        <td style="border-bottom: 1px solid #000; "><%=item&.last&.to_f.round(2) %></td>
+      </tr>
+    <% end %>
+    <tr style="text-align :center">
+      <td><b>Total</b></td>
+      <td><b><%=@total%></b></td>
+    </tr>
+  </table>
+</div>
+<%end%>
+<%if pos_setting_sys_type!="CustomClear" and pos_setting_sys_type!="Draw" and @raw_products_purchase_count.present? %>
+<div >
+  <p style="border-bottom: double 4px;  margin: 0;"></p>
+  <h1 style="text-align: center; margin: 0;">Purchase Raw Product Detail </h1>
+  <p style="border-bottom: double 4px;  margin: 0;"></p>
+  <%@total = 0 %>
+  <table>
+    <th style="width:40vw;">Items</th>
+    <th style="width:20vw;">Qty</th>
+    <% @raw_products_purchase_count.each_with_index do |item,i|%>
+      <tr style="text-align :center">
+        <td style="border-bottom: 1px solid #000; "><b><%=item.first %><%@total += item&.last&.to_f.round(2) %></b></td>
+        <td style="border-bottom: 1px solid #000; "><%=item&.last&.to_f.round(2) %></td>
+      </tr>
+    <% end %>
+    <tr style="text-align :center">
+      <td><b>Total</b></td>
+      <td><b><%=@total%></b></td>
+    </tr>
+  </table>
+</div>
+<%end%>

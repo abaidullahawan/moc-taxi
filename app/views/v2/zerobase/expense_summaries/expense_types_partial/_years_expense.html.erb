@@ -1,0 +1,158 @@
+<div class="card">
+  <h6 class="mb-0 p-2">All years </h6>
+  <div id="years_expense_types_chart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  var EXPENSE_TYPE_YEARS_COLORS = ["#bf0603", "#001427", "#414833", "#f85e00", "#3a5a40", "#005f73", "#669bbc", "#33415c", "#5e6472", "#780116"];
+
+  function defaultExpenseTypeYearsDemo() {
+    return {
+      categories: ["2021", "2022", "2023", "2024", "2025"],
+      series: [
+        { name: "Sample Type A", data: [5000, 6200, 7100, 8000, 9000] },
+        { name: "Sample Type B", data: [3000, 3500, 4000, 4200, 4800] },
+        { name: "Sample Type C", data: [2000, 2200, 2500, 2800, 3100] }
+      ]
+    };
+  }
+
+  function expenseTypeYearsFromPayload(payload) {
+    if (payload && payload.expense_by_type_years) {
+      return payload.expense_by_type_years;
+    }
+    return defaultExpenseTypeYearsDemo();
+  }
+
+  function formatExpenseAmount(val) {
+    return "Rs " + Number(val).toLocaleString();
+  }
+
+  function initYearsExpenseTypesChart(payload) {
+    var el = document.querySelector("#years_expense_types_chart");
+    if (!el) return;
+
+    if (el._v2YearsExpenseTypesApex) {
+      try { el._v2YearsExpenseTypesApex.destroy(); } catch (e) {}
+      el._v2YearsExpenseTypesApex = null;
+    }
+    el.innerHTML = "";
+
+    var chartData;
+    if (typeof ExpensePageV2 !== "undefined" && ExpensePageV2.isV2 && ExpensePageV2.isV2()) {
+      chartData = expenseTypeYearsFromPayload(payload);
+    } else {
+      chartData = defaultExpenseTypeYearsDemo();
+    }
+
+    var categories = chartData.categories || [];
+    var series = (chartData.series || []).map(function (s) {
+      return {
+        name: s.name,
+        data: (s.data || []).map(function (v) { return Number(v) || 0; })
+      };
+    });
+
+    if (series.length === 0) {
+      series = [{ name: "No expense", data: categories.map(function () { return 0; }) }];
+    }
+
+    var barCount = Math.max(categories.length, 1);
+    var columnWidth = barCount === 1 ? "18%" : Math.min(55, Math.max(12, 80 / barCount)) + "%";
+
+    var options = {
+      chart: {
+        type: "bar",
+        height: 400,
+        stacked: true,
+        stackType: "normal",
+        toolbar: { show: false },
+        zoom: { enabled: false }
+      },
+      series: series,
+      xaxis: {
+        categories: categories,
+        title: { text: "Year" },
+        labels: { rotate: -45, rotateAlways: categories.length > 8 }
+      },
+      yaxis: {
+        labels: {
+          formatter: function (val) { return formatExpenseAmount(val); }
+        }
+      },
+      colors: EXPENSE_TYPE_YEARS_COLORS,
+      plotOptions: {
+        bar: {
+          horizontal: false,
+          columnWidth: columnWidth,
+          borderRadius: 3,
+          borderRadiusApplication: "end",
+          borderRadiusWhenStacked: "all",
+          dataLabels: {
+            position: "center",
+            total: {
+              enabled: true,
+              offsetY: -6,
+              style: { fontSize: "11px", fontWeight: 600, color: "#333" },
+              formatter: function (val) { return formatExpenseAmount(val); }
+            }
+          }
+        }
+      },
+      dataLabels: {
+        enabled: true,
+        formatter: function (val) {
+          if (!val || Number(val) === 0) return "";
+          return formatExpenseAmount(val);
+        },
+        style: {
+          fontSize: "10px",
+          fontWeight: 600,
+          colors: ["#fff"]
+        },
+        dropShadow: { enabled: false }
+      },
+      stroke: {
+        width: 1,
+        colors: ["#fff"]
+      },
+      legend: {
+        position: "top",
+        horizontalAlign: "left",
+        fontSize: "12px",
+        markers: { width: 10, height: 10, radius: 2 }
+      },
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val) { return formatExpenseAmount(val); }
+        }
+      },
+      noData: {
+        text: "No expense data",
+        align: "center",
+        verticalAlign: "middle"
+      }
+    };
+
+    var chart = new ApexCharts(el, options);
+    el._v2YearsExpenseTypesApex = chart;
+    chart.render();
+  }
+
+  (function () {
+    if (typeof ExpensePageV2 !== "undefined" && ExpensePageV2.onReady) {
+      ExpensePageV2.onReady(function (payload) { initYearsExpenseTypesChart(payload); });
+    } else {
+      var run = function () { initYearsExpenseTypesChart(null); };
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", run);
+      } else {
+        run();
+      }
+      document.addEventListener("turbolinks:load", run);
+    }
+  })();
+</script>

@@ -1,0 +1,142 @@
+<%#
+  Records table for expense_types, on the Tailwind shell.
+
+  One table for both listing tabs. They previously rendered separate copies
+  whose headers had drifted apart from the row partial they shared, and both
+  headers hung the Title sort link off `cnic` — a column expense_types does not
+  have, so clicking it sorted by nothing.
+
+  The balance cell has lost its "Update balance" control. expense_types has no
+  balance column (see db/schema.rb): the figure shown is derived from the entry
+  sums on every render, and update_balance recomputes it exactly the same way,
+  so the button could only ever redraw the number it was already showing. What
+  that cell really conveyed is the SIDE of the balance, which is now the pill
+  beside it.
+
+  locals:
+    collection: paginated records
+    search:     Ransack object, for the sort links
+    tab:        'records' | 'archived'
+    totals:     { credit:, debit:, balance: } for the rows on this page, or nil
+    label_text: model label, for the empty state
+%>
+<% archived = (tab == 'archived') %>
+<% sort_tab = archived ? 'archived' : 'search' %>
+
+<% if collection.any? %>
+  <div data-crm-bulk>
+    <%= render "v2/zerobase/shared/crm_toolbar", archived: archived, reports: @reports %>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th class="crm-col-id" scope="col">ID <%= crm_sort_link(search, :id, tab: sort_tab) %></th>
+            <th scope="col">Code <%= crm_sort_link(search, :code, tab: sort_tab) %></th>
+            <th scope="col">Title <%= crm_sort_link(search, :title, tab: sort_tab) %></th>
+            <th scope="col">Parent</th>
+            <th class="crm-col-num" scope="col">Credit</th>
+            <th class="crm-col-num" scope="col">Debit</th>
+            <th class="crm-col-num" scope="col">Balance</th>
+            <th scope="col">Comment</th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% collection.each do |record| %>
+            <% sums    = @account_sums[record.id] || { total_credit: 0.0, total_debit: 0.0, total_balance: 0.0 } %>
+            <% balance = sums[:total_balance].to_f %>
+            <tr id="row_<%= record.id %>">
+              <td class="crm-col-check">
+                <%= render "v2/zerobase/shared/crm_checkbox", record: record %>
+              </td>
+              <td class="crm-col-id">
+                <%= link_to record.id, v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record),
+                      class: "crm-id-link" %>
+              </td>
+              <td>
+                <% if record.code.present? %>
+                  <span class="crm-code"><%= record.code %></span>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <td class="crm-cell-strong urdu-font">
+                <%= link_to record.title, v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record) %>
+              </td>
+              <td>
+                <% if record.parent.present? %>
+                  <%= link_to record.parent.title,
+                        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record.parent),
+                        class: "crm-link" %>
+                <% else %>
+                  <span class="crm-muted">No parent</span>
+                <% end %>
+              </td>
+              <td class="crm-col-num"><%= number_with_delimiter(sums[:total_credit].to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(sums[:total_debit].to_f.round(2)) %></td>
+              <td class="crm-col-num">
+                <span class="crm-balance">
+                  <%= number_with_delimiter(balance.round(2)) %>
+                  <% if balance.positive? %>
+                    <span class="crm-pill crm-pill--info" title="Jama / Payable">Payable</span>
+                  <% elsif balance.negative? %>
+                    <span class="crm-pill crm-pill--danger" title="Benam / Receivable">Receivable</span>
+                  <% else %>
+                    <span class="crm-pill crm-pill--muted">Nil</span>
+                  <% end %>
+                </span>
+              </td>
+              <td class="crm-cell-comment">
+                <% if record.comment.present? %>
+                  <span title="<%= record.comment %>"><%= record.comment %></span>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <td class="crm-col-action">
+                <%= render "v2/zerobase/shared/crm_row_menu", record: record, archived: archived %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+        <% if local_assigns[:totals].present? %>
+          <%# Labelled "this page": calculate_table_totals sums @account_sums
+              over the rows actually listed, not the whole result set. %>
+          <tfoot>
+            <tr>
+              <td colspan="5">Total (this page)</td>
+              <td class="crm-col-num"><%= number_with_delimiter(totals[:credit].to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(totals[:debit].to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(totals[:balance].to_f.round(2)) %></td>
+              <td colspan="2"></td>
+            </tr>
+          </tfoot>
+        <% end %>
+      </table>
+
+      <%# Shown only when the client-side filter hides every row. %>
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination",
+          collection: collection, entry_name: label_text,
+          page_params: (archived ? { tab: 'archived' } : nil) %>
+  </div>
+<% elsif archived %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-archive", title: "Nothing archived",
+        subtitle: "Deleted #{label_text.to_s.downcase} appear here and can be restored." %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-tags", title: "No #{label_text.to_s.downcase} yet",
+        subtitle: "Create your first one, or adjust the filters above.",
+        new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") : nil),
+        new_label: "Create expense type" %>
+<% end %>

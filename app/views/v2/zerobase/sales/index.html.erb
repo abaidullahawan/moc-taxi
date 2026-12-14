@@ -1,0 +1,323 @@
+<script>
+  window.SalesPageV2 = window.SalesPageV2 || {};
+  window.SalesPageV2.isV2 = function () {
+    return !!document.getElementById("v2sales-api-root");
+  };
+  window.SalesPageV2.onReady = function (fn) {
+    if (window.SalesPageV2.isV2()) {
+      document.addEventListener("v2sales:dashboard", function () {
+        fn(window.salesDashboardPayload || null);
+      });
+    } else {
+      var run = function () {
+        fn(null);
+      };
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", run);
+      } else {
+        run();
+      }
+      document.addEventListener("turbolinks:load", run);
+    }
+  };
+</script>
+
+<%# data-orders-url is fetched lazily when the Orders toggle is first clicked
+    (v2_sales_analytics.js): the tab starts hidden and ApexCharts cannot
+    measure a display:none container, so charts built up-front render at zero
+    width. %>
+<div id="v2sales-api-root" class="d-none" data-dashboard-url="<%= v2_namespaced_sales_dashboard_path(format: :json, **@range.to_param) %>" data-orders-url="<%= v2_namespaced_sales_orders_dashboard_path(format: :json, **@range.to_param) %>" data-calendar-url="<%= v2_namespaced_sales_calendar_month_path(format: :json) %>"></div>
+<%# Converted to the shared ss-*/crm-* summary system (doc/design.md) so this
+    screen reads as the same product as Purchase, CRM, Expense and Inventory
+    Summary.
+
+    Two things here are load-bearing and must not be "tidied":
+
+    1. Every `id="sales-report-*"` is written to by applyReport() in
+       _sale_details.html.erb via querySelectorAll — that partial and this page
+       intentionally carry the SAME ids, and both get updated. Renaming one
+       silently stops the tile updating once the JSON lands.
+    2. setDelta() overwrites the delta element's `className` wholesale with
+       Bootstrap classes. So the JS-owned span stays bare and our styling lives
+       on the wrapper around it (.ss-delta-slot), which the JS never touches. %>
+<div class="sales-summary-page crm-summary-page v2-sales-summary-page mt-3 position-relative" id="v2-sales-index-wrap">
+  <p id="v2sales-dashboard-error" class="ss-alert d-none" role="alert"></p>
+  <div id="v2sales-loader" class="ss-loading" role="status">Loading sales analytics&hellip;</div>
+
+  <%# Sales / Orders is a source switch, not a view switch, so it stays a
+      separate pill group from the Analytics / Reports tabs beside it. %>
+  <%= render layout: "v2/zerobase/shared/summary_hero",
+             locals: { title: "Sales Summary",
+                       tab_groups: [
+                         { label: "Data source", tabs: [
+                           { id: "salesBtn", label: "Sales", onclick: "switchView('sales')", active: true },
+                           { id: "ordersBtn", label: "Orders", onclick: "switchView('orders')", active: false }
+                         ] },
+                         { label: "Summary view", tabs: [
+                           { id: "v2sales-tab-analytics", label: "Analytics", onclick: "showSalesAnalyticsPanel()", active: true },
+                           { id: "v2sales-tab-reports", label: "Reports", onclick: "showSalesReportsPanel()", active: false }
+                         ] }
+                       ],
+                       extra: summary_range_menu(@range, v2_namespaced_sales_path) } do %>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+  <% end %>
+  <%# The hero's next sibling, so its cards float over the band. Sales-only:
+      switchView() hides it in the Orders view, whose analytics carry their
+      own strip. %>
+  <%= render partial: "v2/zerobase/sales/exec_strip" %>
+
+  <div id="sales">
+    <div class="row d-none" id="sale_reports">
+      <div class="col-12">
+          <%= render partial: "v2/zerobase/sales/sale_details" %>
+      </div>
+    </div>
+    <div class="position-relative" id="v2sales-analytics-wrap">
+      <%= render "v2/zerobase/shared/summary_skeleton", id: "v2sales-analytics-loader", label: "Loading charts and calendar…" %>
+      <%# Analytics composition. Rebuilt on the shared ss-* summary system so
+          this screen reads as the same product as the Sales / CRM / Purchase
+          summaries, and so the sparse-data branches are shared rather than
+          reinvented per panel.
+
+          Order follows the questions an operator asks, widest first:
+          how much (strip) -> is that better than last period (performance +
+          momentum) -> what sold (category / subcategory) -> who bought and did
+          they pay (customers / recovery) -> which products -> when -> what does
+          it all say. Sections are deliberately different widths; equal panels
+          would flatten that hierarchy.
+
+          Everything below paints from window.salesDashboardPayload via
+          v2_sales_analytics.js. Panels reveal a written empty state rather
+          than an empty axis when the period has no data. %>
+      <div id="sale_analytics">
+        <%= render "v2/zerobase/shared/summary_section_head", title: "Performance" %>
+        <%= render partial: "v2/zerobase/sales/performance" %>
+        <%= render "v2/zerobase/shared/summary_section_head", title: "Sales mix" %>
+        <%= render partial: "v2/zerobase/sales/breakdown" %>
+        <%= render "v2/zerobase/shared/summary_section_head", title: "Customers & recovery" %>
+        <%= render partial: "v2/zerobase/sales/customer_recovery" %>
+        <%= render "v2/zerobase/shared/summary_section_head", title: "Products" %>
+        <%= render partial: "v2/zerobase/sales/top_products" %>
+        <%= render "v2/zerobase/shared/summary_section_head", title: "Activity & insights" %>
+        <%= render partial: "v2/zerobase/sales/activity_notes" %>
+
+        <%# Calendar keeps its own partial: it owns a separate fetch
+            (calendar_month) and its own month navigation. %>
+        <%= render partial: "v2/zerobase/sales/calender" %>
+      </div>
+    </div>
+  </div>
+  <div id="orders" class="d-none">
+    <div class="row d-none" id="order_reports">
+      <div class="col-12">
+          <%= render partial: "v2/zerobase/orders/order_details" %>
+      </div>
+    </div>
+    <div class="position-relative" id="v2orders-analytics-wrap">
+      <%= render "v2/zerobase/shared/summary_skeleton", id: "v2orders-analytics-loader", label: "Loading charts and calendar…" %>
+      <%# Orders analytics, rebuilt on the ss-* system against the Orders
+          payload. Replaces nine partials that read payload keys nothing
+          produced (orders_by_category, today_orders, …) and so silently fell
+          back to the SALES payload — the tab was showing sales figures under
+          order labels, and two of those partials threw on load
+          (SUBCATEGORY_ORDERS_CHART_COLORS was never defined anywhere).
+
+          The old partials are left on disk but no longer rendered here, so the
+          Orders tree can be deleted in a follow-up once nothing else
+          references it. %>
+      <div id="order_analytics">
+        <%= render partial: "v2/zerobase/orders/analytics_v2" %>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+function showSalesView() {
+  document.getElementById("salesBtn").classList.add("active");
+  document.getElementById("ordersBtn").classList.remove("active");
+
+  document.getElementById("sales").classList.remove("d-none");
+  document.getElementById("orders").classList.add("d-none");
+}
+
+function showOrdersView() {
+  document.getElementById("ordersBtn").classList.add("active");
+  document.getElementById("salesBtn").classList.remove("active");
+
+  document.getElementById("orders").classList.remove("d-none");
+  document.getElementById("sales").classList.add("d-none");
+}
+
+function switchView(type) {
+  const slider = document.getElementById("toggleSlider");
+
+  const salesBtn = document.getElementById("salesBtn");
+  const ordersBtn = document.getElementById("ordersBtn");
+
+  const isSales = type === "sales";
+
+  // The hero's pill group has no slider; kept guarded for any older markup.
+  if (slider) slider.style.transform = isSales ? "translateX(0%)" : "translateX(100%)";
+
+  // active classes
+  salesBtn.classList.toggle("active", isSales);
+  ordersBtn.classList.toggle("active", !isSales);
+  salesBtn.setAttribute("aria-selected", String(isSales));
+  ordersBtn.setAttribute("aria-selected", String(!isSales));
+
+  // views. The sales strip sits outside #sales (under the hero), so it is
+  // switched with it.
+  document.getElementById("sales").classList.toggle("d-none", !isSales);
+  document.getElementById("orders").classList.toggle("d-none", isSales);
+  var strip = document.getElementById("v2sales-strip");
+  if (strip) strip.classList.toggle("d-none", !isSales);
+
+  // Sales and Orders each keep their own analytics/reports pane pair and can
+  // be left on different ones, so the view tabs are re-synced to whichever
+  // pane the source we just revealed is actually showing.
+  var reports = document.getElementById(isSales ? "sale_reports" : "order_reports");
+  setSalesViewTab(reports && !reports.classList.contains("d-none") ? "reports" : "analytics");
+}
+
+  function toggleSalesOrderDropdown(event) {
+    if (event) event.stopPropagation();
+    var menu = document.getElementById("salesOrderDropdownMenu");
+    var button = document.getElementById("salesOrderDropdown");
+    if (!menu || !button) return;
+    var isOpen = menu.classList.contains("show");
+    menu.classList.toggle("show", !isOpen);
+    button.setAttribute("aria-expanded", String(!isOpen));
+  }
+
+  function closeSalesOrderDropdown() {
+    var menu = document.getElementById("salesOrderDropdownMenu");
+    var button = document.getElementById("salesOrderDropdown");
+    if (menu) menu.classList.remove("show");
+    if (button) button.setAttribute("aria-expanded", "false");
+  }
+
+  document.addEventListener("click", function (event) {
+    var wrapper = document.getElementById("salesOrderDropdownMenu");
+    var button = document.getElementById("salesOrderDropdown");
+    if (!wrapper || !button) return;
+    if (!wrapper.contains(event.target) && !button.contains(event.target)) {
+      closeSalesOrderDropdown();
+    }
+  });
+
+  // The two view tabs only ever swapped the panes; nothing moved the .active
+  // class off the server-rendered default, so clicking Reports changed the
+  // content while Analytics stayed lit. Selection state lives here so both
+  // entry points (the tabs themselves, and switchView re-syncing after a
+  // source change) can only ever set it one way.
+  function setSalesViewTab(view) {
+    var tabs = {
+      analytics: document.getElementById("v2sales-tab-analytics"),
+      reports: document.getElementById("v2sales-tab-reports")
+    };
+    Object.keys(tabs).forEach(function (key) {
+      var tab = tabs[key];
+      if (!tab) return;
+      var on = key === view;
+      tab.classList.toggle("active", on);
+      tab.setAttribute("aria-selected", String(on));
+    });
+  }
+
+  function showSalesAnalyticsPanel() {
+    var inOrdersView = document.getElementById("orders") && !document.getElementById("orders").classList.contains("d-none");
+    var r = document.getElementById(inOrdersView ? "order_reports" : "sale_reports");
+    var a = document.getElementById(inOrdersView ? "order_analytics" : "sale_analytics");
+    if (r) r.classList.add("d-none");
+    if (a) a.classList.remove("d-none");
+    setSalesViewTab("analytics");
+  }
+  function showSalesReportsPanel() {
+    var inOrdersView = document.getElementById("orders") && !document.getElementById("orders").classList.contains("d-none");
+    var r = document.getElementById(inOrdersView ? "order_reports" : "sale_reports");
+    var a = document.getElementById(inOrdersView ? "order_analytics" : "sale_analytics");
+    if (a) a.classList.add("d-none");
+    if (r) r.classList.remove("d-none");
+    setSalesViewTab("reports");
+
+    // Each view feeds its own reports partial from its own payload. This used
+    // to apply salesDashboardPayload unconditionally, so opening Reports while
+    // in Orders view pushed SALES figures into the orders tables.
+    if (inOrdersView) {
+      // The orders payload is fetched lazily on first reveal of the Orders
+      // pane; ask for it, then paint when it is here.
+      if (window.V2SalesAnalytics && window.V2SalesAnalytics.loadOrders) {
+        window.V2SalesAnalytics.loadOrders();
+      }
+      if (typeof window.applyV2OrdersReport === "function" && window.ordersDashboardPayload) {
+        window.applyV2OrdersReport(window.ordersDashboardPayload);
+      }
+    } else if (typeof window.applyV2SalesReport === "function" && window.salesDashboardPayload) {
+      window.applyV2SalesReport(window.salesDashboardPayload);
+    }
+  }
+  (function () {
+    // Bootstrap: .d-flex and .d-none both use !important; d-flex can win and keep the overlay visible.
+    // Force-hide with an inline important display so the analytics overlay always goes away.
+    function v2EndSalesLoad() {
+      var top = document.getElementById("v2sales-loader");
+      if (top) {
+        top.classList.add("d-none");
+        top.style.setProperty("display", "none", "important");
+      }
+      ["v2sales-analytics-loader", "v2orders-analytics-loader"].forEach(function (loaderId) {
+        var inner = document.getElementById(loaderId);
+        if (!inner) return;
+        inner.classList.add("d-none");
+        inner.classList.remove("d-flex", "flex-column", "align-items-center", "justify-content-center", "text-center");
+        inner.style.setProperty("display", "none", "important");
+        inner.style.setProperty("pointer-events", "none", "important");
+        inner.setAttribute("aria-busy", "false");
+        inner.setAttribute("aria-hidden", "true");
+      });
+    }
+    window.v2EndSalesLoad = v2EndSalesLoad;
+    var root = document.getElementById("v2sales-api-root");
+    if (!root) return;
+    var url = root.dataset.dashboardUrl;
+    if (!url || url === "#") {
+      v2EndSalesLoad();
+      document.dispatchEvent(new CustomEvent("v2sales:dashboard", { detail: null }));
+      return;
+    }
+    var loader = document.getElementById("v2sales-loader");
+    var errEl = document.getElementById("v2sales-dashboard-error");
+    var token = document.querySelector('meta[name="csrf-token"]');
+    var headers = { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" };
+    if (token) headers["X-CSRF-Token"] = token.getAttribute("content");
+    headers["Cache-Control"] = "no-cache";
+    headers["Pragma"] = "no-cache";
+    function parseJsonResponse(r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.text().then(function (text) {
+        if (!text || !String(text).trim()) {
+          throw new Error("empty response body (often 304 + cached empty); retry with no-store");
+        }
+        return JSON.parse(text);
+      });
+    }
+    fetch(url, { credentials: "same-origin", headers: headers, cache: "no-store" })
+      .then(parseJsonResponse)
+      .then(function (data) {
+        window.salesDashboardPayload = data;
+        if (errEl) errEl.classList.add("d-none");
+        document.dispatchEvent(new CustomEvent("v2sales:dashboard", { detail: data }));
+      })
+      .catch(function () {
+        if (errEl) {
+          errEl.textContent = "Could not load sales analytics. You can still browse; charts may be empty.";
+          errEl.classList.remove("d-none");
+        }
+        document.dispatchEvent(new CustomEvent("v2sales:dashboard", { detail: null }));
+      })
+      // After success or handled error, always hide loaders (.catch above keeps the chain fulfilled)
+      .then(function () {
+        v2EndSalesLoad();
+      });
+  })();
+</script>

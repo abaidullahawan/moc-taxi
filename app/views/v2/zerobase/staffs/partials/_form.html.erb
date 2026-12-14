@@ -1,0 +1,173 @@
+<%#
+  New / edit form for staffs, on the Tailwind shell.
+
+  Was Alpine tabs over a Bootstrap .row/.col-lg-* grid, Chosen selects, an
+  Alpine file widget, cocoon's jQuery nested fields and an inline jQuery
+  required-field pass — none of which this shell loads. Same fields, same names,
+  same required flags, same endpoint; what changed is how they are drawn and
+  what drives them:
+
+    Alpine x-data/x-show   -> data-crm-tabs, variant "form" (crm_scaffold.js)
+    .row / .col-lg-*       -> crm-form-grid
+    Chosen                 -> data-crm-single
+    the Alpine file input  -> shared/crm_upload_field (initFileField)
+    cocoon's add/remove    -> initNestedFields, same markup contract
+    the hand-rolled
+      is_agent checkbox    -> crm-toggle--chip, with the hidden "0" the old
+                             bare check_box_tag never emitted, so the flag can
+                             now be turned back off
+    the jQuery validator   -> data-crm-validate (initRequiredGuard)
+    .modal-footer          -> crm-form-foot
+%>
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      # novalidate hands validation to initRequiredGuard: the browser cannot
+      # focus a required field sitting on a hidden pane, so native constraint
+      # validation blocks the submit and reports it only to the console, with
+      # nothing shown on screen. The guard opens the pane first, which is what
+      # the jQuery pass it replaces did too.
+      html: { class: "crm-form", novalidate: true, data: { crm_validate: true } }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prohibited this
+        <%= t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.title") %>
+        from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div data-crm-tabs data-active-tab="profile">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: "profile",
+          variant: "form",
+          tabs: [
+            { key: 'profile',  label: 'Profile' },
+            { key: 'custom',   label: 'Custom details' },
+            { key: 'contact',  label: 'Contact' },
+            { key: 'material', label: 'Raw products' }
+          ] %>
+
+    <%# ---------------- Profile ---------------- %>
+    <section data-crm-pane="profile" role="tabpanel">
+      <div class="crm-form-grid">
+        <%= f.text_field :code, placeholder: "Enter Code", required: true,
+              value: (f.object.code.presence ||
+                      format("AGC-%04d", (Staff.maximum(:id) || 0) + 1)) %>
+        <%= f.text_field :name, required: true, placeholder: "Enter Name", class: "urdu-font" %>
+        <%= f.text_field :father, placeholder: "Enter Father Name", class: "urdu-font" %>
+
+        <%= f.select :staff_type,
+              Staff.staff_types.map { |key, _| [key.humanize, key] },
+              {},
+              { required: true, data: { crm_single: true } } %>
+        <%= f.text_field :education, placeholder: "Enter Education" %>
+        <%= f.text_field :phone, placeholder: "Enter Phone Number" %>
+
+        <%= f.fields_for :chart_of_account_links do |cf| %>
+          <%= cf.select :chart_of_account_id,
+                options_from_collection_for_select(@chart_of_accounts, 'id', 'title',
+                  cf.object.chart_of_account_id),
+                { prompt: "Select the Chart of Account" },
+                { data: { crm_single: true } } %>
+        <% end %>
+
+        <%= f.text_field :cnic, placeholder: "Enter CNIC Number" %>
+        <%= f.number_field :yearly_increment %>
+
+        <div class="crm-form-full">
+          <%= f.text_area :address, placeholder: "Enter Address", class: "urdu-font" %>
+        </div>
+      </div>
+
+      <div class="crm-form-section">
+        <h3 class="crm-form-section-title">Options</h3>
+        <div class="crm-checkrow">
+          <label class="crm-toggle crm-toggle--chip" for="staff_is_agent">
+            <%# The hidden "0" is why this is written out by hand: the old bare
+                check_box_tag sent no param when cleared, so is_agent could be
+                switched on but never off. %>
+            <%= hidden_field_tag "staff[is_agent]", "0", id: nil %>
+            <%= check_box_tag "staff[is_agent]", "true", model_object.is_agent,
+                  id: "staff_is_agent", "aria-label": "Agent" %>
+            <span>Agent</span>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <%# ---------------- Custom details ---------------- %>
+    <section data-crm-pane="custom" role="tabpanel" hidden>
+      <div class="crm-form-grid">
+        <%= f.number_field :monthly_salary %>
+        <%= f.select :department_id,
+              options_from_collection_for_select(@departments, 'id', 'title', f.object.department_id),
+              { prompt: "Select Department" },
+              { data: { crm_single: true } } %>
+        <%= f.text_field :staff_department, placeholder: "Enter Department" %>
+        <%= f.number_field :credit_limit %>
+        <%= f.text_field :date_of_joining, class: "datepicker", data: { datepicker: true },
+              placeholder: "YYYY-MM-DD" %>
+        <%= f.number_field :wage_rate, step: :any %>
+        <%= f.number_field :wage_debit, label: "Debit balance", step: :any,
+              value: (f.object.wage_debit.presence || 0.0) %>
+        <%= f.number_field :balance, label: "Credit balance", required: true, step: :any %>
+      </div>
+
+      <div class="crm-form-section">
+        <h3 class="crm-form-section-title">Profile image</h3>
+        <%= render "v2/zerobase/shared/crm_upload_field",
+              f: f, attr: :profile_image, attachment: model_object.profile_image,
+              accept: "image/*", required: true, hint: "PNG or JPG" %>
+      </div>
+    </section>
+
+    <%# ---------------- Contact ---------------- %>
+    <section data-crm-pane="contact" role="tabpanel" hidden>
+      <div class="crm-form-grid">
+        <%= f.fields_for :contact do |af| %>
+          <%= render "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/contact_fields", af: af %>
+        <% end %>
+      </div>
+    </section>
+
+    <%# ---------------- Raw products ---------------- %>
+    <section data-crm-pane="material" role="tabpanel" hidden>
+      <div class="crm-form-section" data-crm-nested>
+        <div class="crm-form-section-head">
+          <h3 class="crm-form-section-title">Raw product attachments</h3>
+          <p class="crm-form-section-note">Materials this staff member is assigned.</p>
+        </div>
+
+        <div data-crm-nested-rows>
+          <%= f.fields_for :staff_raw_products do |staff_raw_product| %>
+            <%= render "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/matiral_assigning",
+                  f: staff_raw_product %>
+          <% end %>
+        </div>
+
+        <%= link_to_add_association 'Add raw product', f, :staff_raw_products,
+              partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/matiral_assigning",
+              class: "crm-btn crm-btn--ghost crm-btn--sm" %>
+      </div>
+    </section>
+  </div>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

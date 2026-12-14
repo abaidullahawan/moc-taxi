@@ -1,0 +1,2 @@
+module Api::SaleDataApiHelper
+end

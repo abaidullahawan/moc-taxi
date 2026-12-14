@@ -1,0 +1,150 @@
+<%# Orders History (the Logs tab on pos/orders#index, swapped in by
+    view_history.js.erb). Restyled onto the .crm-* chrome so it matches the page
+    it is injected into — it was Bootstrap .row / .col-lg-* / .float-left
+    markup rendering inside a .crm-page, which is why the filter controls sat at
+    mismatched heights and the table header ran full-bleed.
+
+    The form's url, :remote, method and every field NAME are unchanged — this is
+    a Ransack search_form_for and the q[...] parameter names are the contract
+    with the controller.
+
+    CHANGESET: the cells below go through LogsHelper#log_changeset, NOT
+    log.changeset. PaperTrail 11.1 on Psych 4 raises Psych::DisallowedClass for
+    any changeset holding a Time and swallows it into {}, so the direct call
+    this partial used before rendered EVERY money cell blank while the rows
+    themselves looked fine. See app/helpers/logs_helper.rb. %>
+
+<div class="crm-history">
+  <div class="crm-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Orders history</h2>
+    </div>
+
+    <%# .crm-filter-grid is the 4-column grid; .crm-filters alone is only the
+        bottom border, which is why the controls must carry BOTH. It supplies its
+        own padding, so there is no .crm-card-body around it — nesting one inside
+        the other double-pads the row. %>
+    <%= search_form_for @q, url: order_history_path(sale: sale_view?, type: params[:type]), class: "crm-filters crm-filter-grid", remote: true, method: "get" do |f| %>
+      <div class="crm-field">
+        <label class="crm-label" for="q_item_id_eq">Order ID</label>
+        <%= f.search_field :item_id_eq, value: @item_id, placeholder: "Search by ID", title: "Search by ID", class: "crm-input" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="q_created_at_gteq">From</label>
+        <%= f.date_field :created_at_gteq, value: @start_date, class: "crm-input", title: "Select date from" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="q_created_at_lteq">To</label>
+        <%= f.date_field :created_at_lteq, value: @end_date, class: "crm-input", title: "Select date to" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="q_event_eq">Event</label>
+        <%= f.select :event_eq, options_for_select(@event, f.object.event_eq), { include_blank: "All events" }, class: "crm-input chosen-select" %>
+      </div>
+
+      <%# Both submits keep their name/value pairs: the controller branches on
+          params[:submit_pdf] to render the A4 log instead of the table.
+          Spans the full grid row so the buttons are not squeezed into one
+          quarter-width cell beside the Event select. %>
+      <div class="crm-field crm-field--action crm-form-full">
+        <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+          <i class="fa fa-search" aria-hidden="true"></i> Search
+        </button>
+        <button class="crm-btn crm-btn--ghost" name="submit_pdf" type="submit" value="Logs PDF A4" formtarget="_blank">
+          <i class="fa fa-file-pdf" aria-hidden="true"></i> Logs PDF
+        </button>
+      </div>
+    <% end %>
+  </div>
+
+  <% show_status = pos_setting_sys_type.present? && pos_setting_sys_type != 'HousingScheme' %>
+  <% paid_label  = pos_setting_sys_type.present? && pos_setting_sys_type.eql?('HousingScheme') ? 'Received' : 'Paid' %>
+
+  <div class="crm-card">
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--logs log-table">
+        <thead>
+          <tr>
+            <th>Event</th>
+            <th>Who done it</th>
+            <th>Date</th>
+            <th>ID/P</th>
+            <th>Customer</th>
+            <th colspan="2" class="crm-t-num">Total bill</th>
+            <th colspan="2" class="crm-t-num"><%= paid_label %></th>
+            <th colspan="2" class="crm-t-num">Discount</th>
+            <% if show_status %>
+              <th colspan="2">Status</th>
+            <% end %>
+            <th>Comment</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          <% if @order_logs.blank? %>
+            <%# colspan must track the optional Status pair, or the empty row
+                stops short of the table's width. Count the HEADER's colspans,
+                not its <th> count: 5 single columns + Total bill/Paid/Discount
+                at 2 each + Comment = 12, plus 2 more when Status shows = 14. %>
+            <tr>
+              <td colspan="<%= show_status ? 14 : 12 %>">
+                <div class="crm-empty-state">
+                  <span class="crm-empty-icon" aria-hidden="true"><i class="fa fa-clock-rotate-left"></i></span>
+                  <p class="crm-empty-title">No history for this filter</p>
+                </div>
+              </td>
+            </tr>
+          <% else %>
+            <% @order_logs.each do |log| %>
+              <% changes = log_changeset(log) %>
+              <% pair    = ->(key) { Array(changes[key]) } %>
+              <%# Event → pill variant. Only the names that exist in
+                  crm_components.css: --danger / --warn / --success. %>
+              <% variant = case log.event
+                           when 'destroy' then 'danger'
+                           when 'update'  then 'warn'
+                           else                'success'
+                           end %>
+              <tr class="<%= 'crm-row--warn' if log.event == 'update' %>">
+                <td>
+                  <span class="crm-pill crm-pill--<%= variant %>"><%= log&.event %></span>
+                </td>
+                <td class="urdu-font"><%= User.find_by(id: log&.whodunnit)&.name %></td>
+                <td><%= log&.created_at&.strftime("%d %b %y at %I:%M %p") %></td>
+                <td><%= link_to "(#{log&.item_id})", orders_list_path(sale: sale_view?, 'q[id_eq]': log&.item_id) %></td>
+                <td class="urdu-font"><%= log&.item&.sys_user&.name %></td>
+                <td class="crm-t-num"><%= number_with_delimiter(pair.call('total_bill').first.to_i) %></td>
+                <td class="crm-t-num"><%= number_with_delimiter(pair.call('total_bill').last.to_i) %></td>
+                <td class="crm-t-num"><%= number_with_delimiter(pair.call('amount').first.to_i) %></td>
+                <td class="crm-t-num"><%= number_with_delimiter(pair.call('amount').last.to_i) %></td>
+                <td class="crm-t-num"><%= number_with_delimiter(pair.call('discount_price').first.to_i) %></td>
+                <td class="crm-t-num"><%= number_with_delimiter(pair.call('discount_price').last.to_i) %></td>
+                <% if show_status %>
+                  <td><%= pair.call('status').first %></td>
+                  <td><%= pair.call('status').last %></td>
+                <% end %>
+                <td class="urdu-font"><%= pair.call('comment').first %><%= pair.call('comment').last %></td>
+              </tr>
+            <% end %>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+
+    <%# Same structure the index uses for its pager — digg_pagination and
+        page_info are kept because will_paginate's remote links target them. %>
+    <% if @order_logs.present? %>
+      <div class="crm-pagefoot digg_pagination">
+        <div class="crm-pagefoot-info page_info">
+          <%= page_entries_info @order_logs %>
+        </div>
+        <div class="crm-pagefoot-nav">
+          <%= paginate @order_logs, remote: true, container: false %>
+        </div>
+      </div>
+    <% end %>
+  </div>
+</div>

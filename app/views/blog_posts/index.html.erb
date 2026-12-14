@@ -1,0 +1,75 @@
+<%# Developer Tools → Blog posts (BlogPostsController#index): every post, drafts too. %>
+<% filters = [[nil, 'All'], ['published', 'Published'], ['scheduled', 'Scheduled'], ['draft', 'Drafts']] %>
+<div class="crm-page blog-admin">
+  <%= render 'layouts/shared/page_header',
+        title: 'Blog posts',
+        subtitle: 'Articles on the product sites’ blog, at /blogs',
+        icon: :pen,
+        crumbs: [['Dashboard', root_path], ['Developer Tools', nil], ['Blog posts', nil]],
+        actions: link_to(new_blog_post_path, class: 'crm-btn crm-btn--primary', data: { turbo: false }) {
+                   tag.i(class: 'fas fa-plus', 'aria-hidden': 'true') + ' New post'
+                 } %>
+
+  <div class="blog-admin-bar">
+    <nav class="blog-admin-tabs" aria-label="Status">
+      <% filters.each do |value, label| %>
+        <%= link_to label, blog_posts_path(status: value, site: @site), class: ('is-active' if @status == value),
+                    'aria-current': (('page') if @status == value) %>
+      <% end %>
+    </nav>
+    <%= form_with url: blog_posts_path, method: :get, local: true, class: 'blog-admin-site' do %>
+      <%= hidden_field_tag :status, @status, id: nil if @status %>
+      <%= select_tag :site, options_for_select([['Every site', '']] + BlogPost::SITES.map { |k, v| [v, k] }, @site),
+                     class: 'crm-input', 'aria-label': 'Site', onchange: 'this.form.submit()' %>
+    <% end %>
+    <span class="blog-admin-links">
+      Live blogs:
+      <a href="http://<%= Rails.env.production? ? 'shop.munshionclick.com' : "shop.localhost:#{request.port}" %>/blogs" target="_blank" rel="noopener">Shop</a> ·
+      <a href="http://<%= Rails.env.production? ? 'crm.munshionclick.com' : "crm.localhost:#{request.port}" %>/blogs" target="_blank" rel="noopener">CRM</a> ·
+      <a href="http://<%= Rails.env.production? ? 'food.munshionclick.com' : "food.localhost:#{request.port}" %>/blogs" target="_blank" rel="noopener">Restaurant</a>
+    </span>
+  </div>
+
+  <% if @posts.empty? %>
+    <section class="crm-card">
+      <div class="crm-card-body blog-admin-empty">
+        <i class="fas fa-feather-alt" aria-hidden="true"></i>
+        <strong><%= @counts.values.sum.zero? ? 'No blog posts yet' : 'No posts match' %></strong>
+        <span>Write a post, choose which product site shows it, and publish it to that site’s /blogs page.</span>
+        <%= link_to 'Write the first post', new_blog_post_path, class: 'crm-btn crm-btn--primary crm-btn--sm', data: { turbo: false } if @counts.values.sum.zero? %>
+      </div>
+    </section>
+  <% else %>
+    <section class="crm-card">
+      <ul class="blog-admin-list">
+        <% @posts.each do |post| %>
+          <% label, badge = blog_status_label(post) %>
+          <li class="blog-admin-row">
+            <span class="blog-admin-thumb" aria-hidden="true">
+              <% if post.cover_image_url.present? %><img src="<%= post.cover_image_url %>" alt="" loading="lazy"><% else %><i class="fas fa-feather-alt"></i><% end %>
+            </span>
+            <span class="blog-admin-text">
+              <%= link_to post.title, edit_blog_post_path(post), class: 'blog-admin-title', data: { turbo: false } %>
+              <span class="blog-admin-meta">
+                <span class="crm-badge <%= badge %>"><%= label %></span>
+                <span><%= BlogPost::SITES[post.site].split(' — ').first %></span>
+                <span>·</span>
+                <span><%= post.published? && post.published_at ? post.published_at.strftime('%-d %b %Y') : "edited #{time_ago_in_words(post.updated_at)} ago" %></span>
+                <span>·</span>
+                <span>/blogs/<%= post.slug %></span>
+              </span>
+            </span>
+            <span class="blog-admin-actions">
+              <%= link_to blog_path(post.slug, preview: 1), class: 'crm-btn crm-btn--ghost crm-btn--sm', target: '_blank', rel: 'noopener' do %>
+                <i class="fas fa-external-link-alt" aria-hidden="true"></i> <%= post.live? ? 'View' : 'Preview' %>
+              <% end %>
+              <%= link_to edit_blog_post_path(post), class: 'crm-btn crm-btn--ghost crm-btn--sm', data: { turbo: false } do %>
+                <i class="fas fa-pen" aria-hidden="true"></i> Edit
+              <% end %>
+            </span>
+          </li>
+        <% end %>
+      </ul>
+    </section>
+  <% end %>
+</div>

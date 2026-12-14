@@ -1,0 +1,133 @@
+<%#
+  Party -> product -> marka -> challan -> remaining stock, each step offering only
+  lots the party still holds. Replaces the legacy get_outward_party_data /
+  _marka_data / _challan_data / _stock_data chain, which lived in
+  order_outwards.js and was the reason those forms used selects rather than
+  free text.
+
+  Rendered once per line-item partial; the guard keeps it idempotent because
+  cocoon re-renders the partial for every added row.
+
+  locals:
+    options_path      lot_options endpoint for this document
+    stock_path        lot_stock endpoint for this document
+    block_over_issue  true to refuse a quantity larger than what is held
+                      (the racked outward, matching legacy's alert-and-clear)
+%>
+<script>
+(function () {
+  if (window.__lotCascadeBound) return;
+  window.__lotCascadeBound = true;
+
+  var OPTIONS_PATH = '<%= options_path %>';
+  var STOCK_PATH   = '<%= stock_path %>';
+  var BLOCK_OVER   = <%= block_over_issue ? 'true' : 'false' %>;
+
+  function partyId() { return $('.party-select').val(); }
+
+  // Rebuild a select, keeping the current value selected if it is still offered.
+  function fill(select, values, placeholder) {
+    if (!select.length) return;
+    var current = select.data('selected') || select.val();
+    var html = '<option value="">' + placeholder + '</option>';
+    $.each(values, function (_, value) {
+      // challans arrive as [number, "(received date)"] so the operator can tell
+      // two same-numbered lots apart, exactly as legacy labelled them.
+      var val = $.isArray(value) ? value[0] : value;
+      var label = $.isArray(value) ? value.join(' ') : value;
+      html += '<option value="' + val + '">' + label + '</option>';
+    });
+    select.html(html);
+    if (current) { select.val(current); }
+    if (select.hasClass('chosen-select')) { select.trigger('chosen:updated'); }
+  }
+
+  function loadProducts(row) {
+    if (!partyId()) return;
+    $.getJSON(OPTIONS_PATH, { step: 'products', party_id: partyId() }, function (data) {
+      var select = row.find('.lot-product');
+      var current = select.val();
+      var html = '<option value="">Select the product</option>';
+      $.each(data, function (_, product) {
+        html += '<option value="' + product.id + '">' + product.title +
+                (product.code ? ' ⟶ ' + product.code : '') + '</option>';
+      });
+      select.html(html);
+      if (current) { select.val(current); }
+      select.trigger('chosen:updated');
+    });
+  }
+
+  function loadMarkas(row) {
+    var product = row.find('.lot-product').val();
+    if (!partyId() || !product) return;
+    $.getJSON(OPTIONS_PATH, { step: 'markas', party_id: partyId(), product_id: product },
+      function (data) { fill(row.find('.lot-marka'), data, 'Marka'); });
+  }
+
+  function loadChallans(row) {
+    var product = row.find('.lot-product').val();
+    var marka = row.find('.lot-marka').val();
+    if (!partyId() || !product || !marka) return;
+    $.getJSON(OPTIONS_PATH, { step: 'challans', party_id: partyId(), product_id: product, marka_id: marka },
+      function (data) { fill(row.find('.lot-challan'), data, 'Challan'); });
+  }
+
+  function loadStock(row, done) {
+    var product = row.find('.lot-product').val();
+    if (!partyId() || !product) return;
+    $.getJSON(STOCK_PATH, { party_id: partyId(), product_id: product,
+                            marka_no: row.find('.lot-marka').val(),
+                            challan_no: row.find('.lot-challan').val() },
+      function (data) {
+        row.find('.lot-available').val(data.stock);
+        row.data('available', parseFloat(data.stock));
+        if (done) done(parseFloat(data.stock));
+      });
+  }
+
+  $(document).on('change', '.party-select', function () {
+    $('.lot-row').each(function () { loadProducts($(this)); });
+  });
+  $(document).on('change', '.lot-product', function () {
+    var row = $(this).closest('.lot-row');
+    row.find('.lot-marka, .lot-challan').data('selected', null);
+    loadMarkas(row); loadStock(row);
+  });
+  $(document).on('change', '.lot-marka', function () {
+    var row = $(this).closest('.lot-row');
+    row.find('.lot-challan').data('selected', null);
+    loadChallans(row); loadStock(row);
+  });
+  $(document).on('change', '.lot-challan', function () {
+    loadStock($(this).closest('.lot-row'));
+  });
+
+  // Legacy alerts and clears the field rather than letting an operator issue
+  // more than is in the room; the racked outward also stores what is left.
+  $(document).on('change', '.lot-qty', function () {
+    var input = $(this);
+    var row = input.closest('.lot-row');
+    loadStock(row, function (available) {
+      var entered = parseFloat(input.val());
+      if (isNaN(entered)) return;
+      if (BLOCK_OVER && entered > available) {
+        window.alert('You cannot issue more than the remaining ' + available + '.');
+        input.val('');
+        row.find('.lot-quantity-twin, .lot-remaining').val('');
+      } else {
+        row.find('.lot-quantity-twin').val(entered);
+        row.find('.lot-remaining').val(available - entered);
+      }
+      $(document).trigger('lot:quantity-changed');
+    });
+  });
+
+  // Seed the rows that are already on the page (an edit, or a prefilled issue).
+  $(function () { $('.lot-row').each(function () { loadStock($(this)); }); });
+  $(document).on('cocoon:after-insert', function (event, row) {
+    var inserted = $(row).hasClass('lot-row') ? $(row) : $(row).find('.lot-row');
+    loadProducts(inserted);
+  });
+})();
+</script>

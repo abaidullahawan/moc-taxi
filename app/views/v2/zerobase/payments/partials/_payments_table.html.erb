@@ -1,0 +1,233 @@
+<%#
+  Records table for payments, on the Tailwind shell.
+
+  One table for all four listing tabs — All records, Only credit, Only debit and
+  Archived. They previously rendered four separate copies (248 + 252 + 290 + 287
+  lines) whose columns, footers and row menus had drifted apart. Same columns,
+  same cells, same footer everywhere now; what varies per tab is only:
+
+    - where the sort links point (see crm_sort_link)
+    - whether pagination goes out remote (the ledger panes re-render in place)
+    - the toolbar's bulk actions and the empty state
+    - which set of totals ivars the footer reads (archived gets the _deleted ones)
+
+  The footer keeps both rows the All-records copy had — the page total and the
+  grand total across every matching row — and now shows them on every tab
+  rather than only when there was more than one page.
+
+  locals:
+    collection:    paginated records
+    search:        Ransack object, for the sort links
+    tab:           'records' | 'archived' | 'only_credit' | 'only_debit'
+    totals_suffix: '' or '_deleted', selecting which @sum_* ivars to read
+%>
+<% archived = (tab == 'archived') %>
+<% ledger   = %w[only_credit only_debit].include?(tab) %>
+<% sfx      = local_assigns[:totals_suffix].to_s %>
+<% page_debit   = instance_variable_get("@sum_debit#{sfx}").to_f %>
+<% page_credit  = instance_variable_get("@sum_credit#{sfx}").to_f %>
+<% page_net     = instance_variable_get("@mean_sum#{sfx}").to_f %>
+<% grand_debit  = instance_variable_get("@grand_sum_debit#{sfx}").to_f %>
+<% grand_credit = instance_variable_get("@grand_sum_credit#{sfx}").to_f %>
+<% grand_net    = instance_variable_get("@grand_mean_sum#{sfx}").to_f %>
+<%# @total_b is the carried-forward balance shown when a filtered account has no
+    rows in range; it stands in for the net on that one case, as before. %>
+<% carried = archived ? @deleted_total_b : @total_b %>
+<%# The voucher code, once Transactions has a prefix (VoucherCode). %>
+<% show_code  = Payment.codes_in_use? %>
+<% label_span = show_code ? 7 : 6 %>
+<%# Export PDF prints the ticked payments' vouchers, one per page, in a new tab
+    (PaymentsController#render_payment_vouchers), as the sales list prints its
+    invoices; the page's filters go along, so the ticked rows are still in the
+    list it reads. Export CSV stays the list export (?csv=index). Both keep
+    the download permissions of the toolbar's own pair
+    (shared/_crm_export_selected). Not on Archived, which has no exports. %>
+<% export_actions = nil %>
+<% unless archived
+     export_params = params.to_unsafe_h.except('controller', 'action', 'page', 'ids', 'pdf', 'csv', 'list_report')
+     export_actions = capture do %>
+       <% if check_can_download_pdf(@module_permission) %>
+         <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm"
+                 data-crm-needs-selection data-crm-export-selected data-crm-export-target="_blank"
+                 data-url="<%= v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", export_params.merge(list_report: 'bulk')) %>"
+                 title="The selected payments' vouchers as one PDF">
+           <i class="fas fa-file-pdf" aria-hidden="true"></i>Export PDF
+         </button>
+       <% end %>
+       <% if check_can_download_csv(@module_permission) %>
+         <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm"
+                 data-crm-needs-selection data-crm-export-selected
+                 data-url="<%= v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", export_params.merge(csv: 'index')) %>"
+                 title="The selected rows as a spreadsheet">
+           <i class="fas fa-file-csv" aria-hidden="true"></i>Export CSV
+         </button>
+       <% end %>
+<%   end
+   end %>
+
+<% if collection.any? %>
+  <div data-crm-bulk>
+    <%= render "v2/zerobase/shared/crm_toolbar", archived: archived, reports: @reports,
+          selection_actions: export_actions,
+          report_variants: ledger_report_variants %>
+
+    <%= render "v2/zerobase/shared/history_brought_forward" unless archived %>
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--wide crm-table--payments" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th class="crm-col-id" scope="col">ID <%= crm_sort_link(search, :id, tab: tab) %></th>
+            <% if show_code %>
+              <th class="crm-t-nowrap" scope="col">Code <%= crm_sort_link(search, :code, tab: tab) %></th>
+            <% end %>
+            <th scope="col">Transaction <%= crm_sort_link(search, :transaction_at, tab: tab) %></th>
+            <th scope="col">Posted <%= crm_sort_link(search, :created_at, tab: tab) %></th>
+            <th scope="col">Account <%= crm_sort_link(search, :account_title, tab: tab) %></th>
+            <th scope="col">Summary <%= crm_sort_link(search, :comment, tab: tab) %></th>
+            <th class="crm-col-num" scope="col">Debit / Benam <%= crm_sort_link(search, :debit, tab: tab) %></th>
+            <th class="crm-col-num" scope="col">Credit / Jama <%= crm_sort_link(search, :credit, tab: tab) %></th>
+            <th class="crm-col-num" scope="col">Balance <%= crm_sort_link(search, :amount, tab: tab) %></th>
+            <th scope="col">Source</th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+
+        <tbody>
+          <% collection.each do |record| %>
+            <% shown = (@filter_by_balance == 'payment' ? record.payment_balance : record.amount).to_f %>
+            <tr id="row_<%= record.id %>">
+              <td class="crm-col-check">
+                <%= render "v2/zerobase/shared/crm_checkbox", record: record %>
+              </td>
+              <td class="crm-col-id">
+                <%= link_to record.id, v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record),
+                      class: "crm-id-link" %>
+              </td>
+              <% if show_code %>
+                <td class="crm-t-nowrap"><%= record.code.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <% end %>
+              <td class="crm-cell-muted"><%= record.transaction_at&.strftime("%d %b %y, %H:%M") || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td class="crm-cell-muted"><%= record.created_at&.strftime("%d %b %y, %H:%M") %></td>
+              <td class="crm-cell-strong urdu-font">
+                <% if record.account.present? %>
+                  <%= link_to record.account.title,
+                        v2_route("v2_#{@pos_setting_sys_type_downcase}_accounts_path", 'q[id_eq]': record.account_id),
+                        class: "crm-link" %>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <td class="crm-cell-comment urdu-font">
+                <%= render "v2/zerobase/payments/partials/summary_cell", record: record %>
+              </td>
+              <%# Zero is the overwhelmingly common value in both columns (a row is
+                  almost always one side or the other), so printing "0.0" on every
+                  row put as much ink on the empties as on the real figures. Dash
+                  them and weight the side that carries the money instead.
+
+                  Colour follows the SIGN, not the column: both columns hold
+                  negative figures in this data (a reversal, or an opening
+                  balance booked the other way), and colouring the whole credit
+                  column green painted "-22,000" green — reading as money in
+                  when it is the opposite. Negative is the danger tone in both
+                  columns, positive the success tone in both. %>
+              <% [[record.debit, 'debit'], [record.credit, 'credit']].each do |figure, side| %>
+                <% value = figure.to_f %>
+                <td class="crm-col-num">
+                  <% if value.zero? %>
+                    <span class="crm-muted">—</span>
+                  <% else %>
+                    <span class="crm-money crm-money--<%= value.negative? ? 'neg' : 'pos' %>"
+                          data-side="<%= side %>">
+                      <%= number_with_delimiter(value.round(2)) %>
+                    </span>
+                  <% end %>
+                </td>
+              <% end %>
+              <td class="crm-col-num">
+                <%# Figure last, so it sits on the column's right edge under the
+                    heading -- see the note in shared/_crm_ledger_table. %>
+                <span class="crm-balance">
+                  <a class="crm-iconbtn crm-iconbtn--warn model-object-balance"
+                     href="#"
+                     data-model-object-id="<%= record.id %>"
+                     data-url="<%= v2_route("update_balance_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record) %>"
+                     title="Recalculate this payment's balance">
+                    <i class="fas fa-rotate-left" id="balance-icon-<%= record.id %>" aria-hidden="true"></i>
+                  </a>
+                  <% if record.amount.to_f.negative? %>
+                    <span class="crm-pill crm-pill--info" title="Jama / Payable">Payable</span>
+                  <% elsif record.amount.to_f.positive? %>
+                    <span class="crm-pill crm-pill--danger" title="Benam / Receivable">Receivable</span>
+                  <% else %>
+                    <span class="crm-pill crm-pill--muted">Nil</span>
+                  <% end %>
+                  <span class="crm-balance-figure" id="updated-model-object-balance-<%= record.id %>"><%= number_with_delimiter(shown.round(2)) %></span>
+                </span>
+              </td>
+              <td><%= render "v2/zerobase/payments/partials/source_link", record: record %></td>
+              <td class="crm-col-action">
+                <%= render "v2/zerobase/shared/crm_row_menu", record: record, archived: archived,
+                      extra_items: [duplicate_transfer_menu_item(record)] %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+
+        <tfoot>
+          <tr>
+            <td colspan="<%= label_span %>">Total (this page)</td>
+            <td class="crm-col-num"><%= number_with_delimiter(page_debit.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(page_credit.round(2)) %></td>
+            <td class="crm-col-num"
+                title="Net movement for the rows on this page: Σ credit − Σ debit. Not the sum of the Balance column, which is each account's running total at that payment.">
+              <%= number_with_delimiter((carried.presence&.to_f || page_net).round(2)) %>
+            </td>
+            <td colspan="2"></td>
+          </tr>
+          <tr>
+            <td colspan="<%= label_span %>">
+              Total (all matching)
+              <span class="crm-note-line"><%= number_with_delimiter(collection.total_count) %> rows across every page</span>
+            </td>
+            <td class="crm-col-num"><%= number_with_delimiter(grand_debit.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(grand_credit.round(2)) %></td>
+            <td class="crm-col-num"
+                title="Net Σ credit − Σ debit for every row matching this filter.">
+              <%= number_with_delimiter(grand_net.round(2)) %>
+            </td>
+            <td colspan="2"></td>
+          </tr>
+        </tfoot>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination",
+          collection: collection, entry_name: "payment",
+          remote: ledger,
+          page_params: (archived ? { tab: 'archived' } : nil) %>
+  </div>
+<% elsif archived %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-archive", title: "Nothing archived",
+        subtitle: "Deleted payments appear here and can be restored." %>
+<% elsif ledger %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-scale-balanced",
+        title: (tab == 'only_credit' ? "No credits in range" : "No debits in range"),
+        subtitle: "Nothing on this side matches the current filters." %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-money-bill-transfer", title: "No payments in this range",
+        subtitle: "The list defaults to the last week — widen the date range, or record one.",
+        new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") : nil),
+        new_label: "Record a payment" %>
+<% end %>

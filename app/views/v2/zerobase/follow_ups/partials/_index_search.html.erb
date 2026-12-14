@@ -1,0 +1,80 @@
+<%#
+  Follow-ups listing (all / past / today / future / completed tabs).
+
+  Rebuilt Bootstrap-free: no bootstrap-table (and so no duplicate search box or
+  red "No matching records found" row), no Chosen, no Alpine dropdowns. The
+  Ransack form, the tab hidden field and bulk delete all still post as before.
+%>
+<%= search_form_for @q, url: v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"),
+      class: "crm-filters", id: "search-form", method: "get" do |f| %>
+  <% if params[:tab].present? && %w[overdue today future].include?(params[:tab].to_s) %>
+    <%= hidden_field_tag :tab, params[:tab] %>
+  <% end %>
+  <div class="crm-filter-grid">
+    <%= render partial: "/v2/zerobase/follow_ups/partials/filter_fields",
+          locals: { f: f, pagination_limit_id: "pagination-limit" } %>
+  </div>
+<% end %>
+
+<% if @model_listing.any? %>
+  <div data-crm-bulk>
+    <div class="crm-toolbar">
+      <div class="crm-toolbar-actions">
+        <% if check_can_delete(@module_permission) %>
+          <button type="button"
+                  class="crm-btn crm-btn--danger-ghost crm-btn--sm delete-selected"
+                  data-crm-needs-selection
+                  data-delete-type="soft"
+                  value="<%= @model_name %>">
+            <i class="fas fa-trash" aria-hidden="true"></i>Delete selected
+          </button>
+        <% end %>
+      </div>
+      <div class="crm-toolbar-filter">
+        <label class="crm-filter">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+          <input type="search" data-crm-filter placeholder="Filter these results"
+                 aria-label="Filter the rows shown below">
+        </label>
+      </div>
+    </div>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--wide" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th class="crm-col-id" scope="col">ID <%= listing_sort_link(@q, :id, "", {}, class: 'crm-sort') %></th>
+            <th scope="col">CRM user</th>
+            <th scope="col">Task type <%= listing_sort_link(@q, :task_type_id, "", {}, class: 'crm-sort') %></th>
+            <th scope="col">Priority <%= listing_sort_link(@q, :priority, "", {}, class: 'crm-sort') %></th>
+            <th scope="col">Comment <%= listing_sort_link(@q, :comment, "", {}, class: 'crm-sort') %></th>
+            <th scope="col">Assignee <%= listing_sort_link(@q, :assigned_to_id, "", {}, class: 'crm-sort') %></th>
+            <th scope="col">Date <%= listing_sort_link(@q, :date, "", {}, class: 'crm-sort') %></th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/model_object",
+                collection: @model_listing %>
+        </tbody>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination",
+          collection: @model_listing,
+          entry_name: t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.title", default: "follow up") %>
+  </div>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-bell",
+        title: "No follow ups here",
+        subtitle: "Nothing matches this view. Try another tab or clear the filters above." %>
+<% end %>

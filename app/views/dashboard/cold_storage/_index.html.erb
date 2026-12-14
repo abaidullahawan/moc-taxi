@@ -1,0 +1,59 @@
+<%# The cold-storage dashboard body.
+
+    Reached from dashboard/index.html.erb when dashboard_view_scope resolves
+    to 'cold_storage' (DashboardHelper::DASHBOARD_SCOPE_BY_SYS_TYPE). Until
+    this existed the scope had no _index, so a cold store fell back to the POS
+    body: sales, purchase and stock-by-category panels for a business that
+    never raises an invoice.
+
+      Store activity   gate in → racked → issued → gate out, and the backlog
+      In store now     stock held by room and by commodity
+      Movement         30 days in vs out, and how long lots have sat
+      Rent             earned in the period, building up on held stock, and
+                       the parties holding the most
+
+    The POS sales KPI cards and most of the shared analytics are deliberately
+    NOT rendered — see the note at the foot.
+
+    @store is built by DashboardColdStorage#cold_storage_dashboard_payload for
+    HTML requests only; the guard keeps a .js/.pdf render from raising. %>
+<div class="<%= 'm-1 m-sm-3' unless tailwind_shell? %> dashboard-page">
+  <% if @store.present? %>
+    <%= render 'dashboard/cold_storage/summary_cards', store: @store %>
+    <%
+      slug = @pos_setting_sys_type_downcase.presence || 'coldstorage'
+      store_paths = %w[order_inwards cold_storage_inwards order_outwards cold_storage_outwards].to_h do |r|
+        [r.to_sym, (v2_route("v2_#{slug}_#{r}_path") rescue nil)]
+      end
+      store_paths[:stock_report] = (v2_route("stock_report_v2_#{slug}_cold_storage_inwards_path") rescue nil)
+    %>
+    <%= render 'dashboard/cold_storage/activity', store: @store, paths: store_paths %>
+    <%= render 'dashboard/cold_storage/in_store', store: @store, paths: store_paths %>
+    <%= render 'dashboard/cold_storage/movement', store: @store %>
+    <%= render 'dashboard/cold_storage/rent', store: @store, paths: store_paths %>
+    <%= render 'dashboard/cold_storage/chart_scripts' %>
+  <% end %>
+
+  <%# Not the shared analytics_stats_tabs: its revenue, sales, inventory and
+      purchasing panels read invoices and product stock, which a cold store
+      does not use — they showed revenue 0 beside a million in rent billed,
+      every commodity as "Critical" stock, and the parties' unpaid rent as a
+      PAYABLE (the storage documents post a party's debt as a credit, the
+      opposite sign to the one those panels read). Kept: the module search
+      and the financial calendar, which read cash movement and hold for any
+      business. Running costs are in the Rent section instead. %>
+  <div class="dz-switch-panes min-w-0">
+    <% if @financial_overview.present? %>
+      <%= render 'dashboard/shared/module_search' %>
+    <% end %>
+    <%= render 'dashboard/shared/financial_calendar' %>
+    <% if @financial_overview.present? %>
+      <%= render 'dashboard/shared/analytics_scripts' %>
+    <% end %>
+    <%= render 'dashboard/shared/financial_calendar_scripts' %>
+  </div>
+</div>
+
+<% unless tailwind_shell? %>
+  <%= render 'dashboard/shared/dashboard_index_scripts' %>
+<% end %>

@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Run the Rails server together with the Tailwind watchers, so editing a view
+# rebuilds the bundle it belongs to - no manual `rails tailwind:build`.
+#
+#   bin/dev            # server on :3000 + all four Tailwind watchers
+#   PORT=3009 bin/dev  # same, different port
+#
+# Deliberately plain bash rather than foreman/Procfile: foreman is not installed
+# for this app's Ruby (3.2.2), and this needs no extra gem.
+#
+# Sprockets serves app/assets/builds/*.css straight from disk in development, so
+# a rebuilt bundle shows up on the next page load - no server restart.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+PORT="${PORT:-3000}"
+
+# Precompiled assets in public/assets are served ahead of the live pipeline in
+# development, which makes edits look like they are being ignored. Note we do
+# NOT use `rails assets:clobber` here: tailwindcss-rails hooks its own
+# tailwindcss:clobber into it, which also wipes app/assets/builds.
+if [ -d public/assets ]; then
+  echo "==> Removing precompiled public/assets (it shadows live changes in development)"
+  rm -rf public/assets
+fi
+
+# Build once up front so the app has CSS even before the first file change.
+echo "==> Building Tailwind bundles"
+bundle exec rails tailwind:build
+
+PIDS=()
+cleanup() {
+  trap - INT TERM EXIT
+  echo
+  echo "==> Shutting down"
+  for pid in ${PIDS+"${PIDS[@]}"}; do kill -TERM "$pid" 2>/dev/null || true; done
+  wait 2>/dev/null || true
+}
+trap cleanup INT TERM EXIT
+
+# Tells config/initializers/tailwind_autobuild.rb to stand down: the watchers
+# below already cover every rebuild, so the boot-time check would only duplicate
+# work (and race the watcher writing the same file).
+export TAILWIND_WATCHING=1
+
+echo "==> Starting Tailwind watchers"
+bundle exec rails tailwind:watch &
+PIDS+=($!)
+
+# Own pid file: `rails server` defaults to tmp/pids/server.pid, so if you already
+# have a server running (or left a stale pid behind) this would abort with
+# "A server is already running". A separate pid keeps bin/dev independent - if
+# the port really is taken you get a clear "Address already in use" instead.
+echo "==> Starting Rails server on port ${PORT}"
+bundle exec rails server -p "${PORT}" --pid tmp/pids/dev.pid &
+PIDS+=($!)
+
+# Exit as soon as either side dies, rather than leaving half a dev environment.
+wait -n

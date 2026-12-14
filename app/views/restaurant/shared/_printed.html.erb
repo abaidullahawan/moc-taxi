@@ -1,0 +1,55 @@
+<%#
+  After Pay or Send to kitchen (OrdersController#after_cart) the till lands on
+  the floor or a fresh cart with ?print_receipt=<order> or ?print_kot=<ticket>.
+  This says what happened -- for a bill, the change to hand back -- and prints
+  the ticket from a hidden frame (its page with ?embed=1), so the till never
+  leaves its screen. With auto print off, the link prints it instead.
+  restaurant.js takes the print parameters off the address once the frame is
+  in, so a reload does not print again.
+%>
+<% receipt_order = Restaurant::Order.includes(:sale).find_by(id: params[:print_receipt]) if params[:print_receipt].present? %>
+<% kot = Restaurant::KitchenTicket.includes(:order).find_by(id: params[:print_kot]) if params[:print_kot].present? %>
+
+<% if receipt_order&.billed? && receipt_order.sale %>
+  <% total = receipt_order.sale.ledger_bill.to_d %>
+  <% tendered = params[:tendered].presence&.to_d %>
+  <% receipt_url = receipt_restaurant_order_path(receipt_order, tendered: params[:tendered].presence, kot: params[:kot].presence) %>
+  <div class="rst-printed" role="status" data-rst-printed>
+    <span class="rst-printed-icon"><i class="fas fa-circle-check" aria-hidden="true"></i></span>
+    <div class="rst-printed-body">
+      <p class="rst-printed-title">Order <%= receipt_order.short_number %> paid · <%= rst_money(total) %></p>
+      <p class="rst-muted"><%= receipt_order.place_label %><%= " · receipt and KOT printing" if params[:kot].present? %></p>
+    </div>
+    <% if tendered && tendered > total %>
+      <div class="rst-printed-change"><span class="rst-muted">Change</span><strong class="rst-num"><%= rst_money(tendered - total) %></strong></div>
+    <% end %>
+    <%= link_to receipt_url, class: "crm-btn crm-btn--ghost crm-btn--sm" do %><i class="fas fa-print" aria-hidden="true"></i>Receipt<% end %>
+  </div>
+  <% if restaurant_settings.auto_print?("bill") %>
+    <iframe class="rst-print-frame" data-rst-print-frame title="Receipt printing" tabindex="-1" aria-hidden="true"
+            src="<%= receipt_restaurant_order_path(receipt_order, print: 1, embed: 1, tendered: params[:tendered].presence, kot: params[:kot].presence) %>"></iframe>
+  <% end %>
+<% elsif kot %>
+  <%# Cash on delivery: the slip prints first, for the rider to collect on,
+      then the KOT, in one go (bills#slip ?kot=). %>
+  <% cod = kot.order.collect_on_delivery? %>
+  <div class="rst-printed" role="status" data-rst-printed>
+    <span class="rst-printed-icon"><i class="fas fa-fire-burner" aria-hidden="true"></i></span>
+    <div class="rst-printed-body">
+      <p class="rst-printed-title">KOT <%= kot.number %> sent to the kitchen</p>
+      <p class="rst-muted">Order <%= kot.order.short_number %> · <%= kot.order.place_label %><%= " · cash on delivery, slip and KOT printing" if cod %></p>
+    </div>
+    <% if cod %>
+      <%= link_to slip_restaurant_order_path(kot.order, kot: kot.id), class: "crm-btn crm-btn--ghost crm-btn--sm" do %><i class="fas fa-receipt" aria-hidden="true"></i>Slip<% end %>
+    <% end %>
+    <%= link_to restaurant_kitchen_ticket_path(kot), class: "crm-btn crm-btn--ghost crm-btn--sm" do %><i class="fas fa-print" aria-hidden="true"></i>KOT<% end %>
+    <%= link_to "Open order", restaurant_order_path(kot.order), class: "crm-btn crm-btn--ghost crm-btn--sm" %>
+  </div>
+  <% if cod && restaurant_settings.auto_print?("bill") %>
+    <iframe class="rst-print-frame" data-rst-print-frame title="Slip and KOT printing" tabindex="-1" aria-hidden="true"
+            src="<%= slip_restaurant_order_path(kot.order, print: 1, embed: 1, kot: kot.id) %>"></iframe>
+  <% elsif restaurant_settings.auto_print?("kot") %>
+    <iframe class="rst-print-frame" data-rst-print-frame title="KOT printing" tabindex="-1" aria-hidden="true"
+            src="<%= restaurant_kitchen_ticket_path(kot, print: 1, embed: 1) %>"></iframe>
+  <% end %>
+<% end %>

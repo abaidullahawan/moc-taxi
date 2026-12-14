@@ -1,0 +1,178 @@
+<%#
+  Stock Logs (/product_stock_logs, under Products), on the Tailwind shell:
+  every change to a product's stock, its Stock Detail rows' included, newest
+  first — how much, the stock before and after, who made it and what caused
+  it. Read-only; see V2::Zerobase::ProductStockLogsController for the filters.
+
+  The product, item and Stock Detail pages show the latest of these in their
+  Stock history card (v2/zerobase/shared/_stock_history), whose "View all"
+  lands here filtered to that record (a Stock Detail row, to its product).
+
+  Also the Raw Material Stock Log under Production (StockLogsController), the
+  same page for raw items: @stock_kind gives its title, icon and path, and the
+  raw material picker takes the product one's place.
+%>
+<% sys        = @pos_setting_sys_type_downcase %>
+<% raw        = @stock_kind.present? %>
+<% list_path  = raw ? @stock_kind[:path] : v2_route("v2_#{sys}_product_stock_logs_path") %>
+<% title      = raw ? @stock_kind[:title] : "Stock Logs" %>
+<% noun       = raw ? "raw material" : "product or its stock detail" %>
+<% filtered   = %i[product_id item_id direction cause user_id from to].any? { |key| params[key].present? } %>
+<% scope_hint = filtered ? "matching the current filters" : "since logging began" %>
+
+<div class="crm-page crm-index-page">
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: (raw ? @stock_kind[:icon] : "fa-clipboard-list"), title: title, crumb: title %>
+
+  <%# Unit totals add up whatever the rows are counted in, so they read best
+      narrowed to one product or item; the counts hold either way. %>
+  <div class="crm-stats crm-stats--3up">
+    <div class="crm-stat crm-stat--accent crm-stat--static">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-clipboard-list"></i></span>
+      <span class="crm-stat-body">
+        <span class="crm-stat-label">Stock changes</span>
+        <span class="crm-stat-hint"><%= scope_hint.capitalize %></span>
+      </span>
+      <span class="crm-stat-count"><%= number_with_delimiter(@total_count) %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--teal crm-stat--static">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-circle-plus"></i></span>
+      <span class="crm-stat-body">
+        <span class="crm-stat-label">Stock in</span>
+        <span class="crm-stat-hint">Units added, over <%= pluralize(@in_count, 'change') %></span>
+      </span>
+      <span class="crm-stat-count">+<%= stock_log_figure(@in_total) %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--rose crm-stat--static">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-circle-minus"></i></span>
+      <span class="crm-stat-body">
+        <span class="crm-stat-label">Stock out</span>
+        <span class="crm-stat-hint">Units taken, over <%= pluralize(@out_count, 'change') %></span>
+      </span>
+      <span class="crm-stat-count">−<%= stock_log_figure(@out_total) %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel">
+    <%= form_tag list_path, method: :get, enforce_utf8: false, class: "crm-filters", id: "stock-log-filters" do %>
+      <div class="crm-filter-grid">
+        <% if raw %>
+          <div class="crm-field">
+            <label class="crm-label" for="stock-log-item">Raw material</label>
+            <%= select_tag :item_id, options_for_select(@items, params[:item_id]),
+                  include_blank: "All raw materials", id: "stock-log-item",
+                  class: "crm-select", data: { crm_single: true, placeholder: "All raw materials" } %>
+          </div>
+        <% else %>
+          <div class="crm-field">
+            <label class="crm-label" for="stock-log-product">Product</label>
+            <%= select_tag :product_id, options_for_select(@products, params[:product_id]),
+                  include_blank: "All products", id: "stock-log-product",
+                  class: "crm-select", data: { crm_single: true, placeholder: "All products" } %>
+          </div>
+        <% end %>
+
+        <div class="crm-field">
+          <label class="crm-label" for="stock-log-direction">Change</label>
+          <%= select_tag :direction,
+                options_for_select([["Stock in (+)", "in"], ["Stock out (−)", "out"]], params[:direction]),
+                include_blank: "In and out", id: "stock-log-direction",
+                class: "crm-input crm-input--select" %>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label" for="stock-log-cause">Cause</label>
+          <%= select_tag :cause,
+                options_for_select(StockLogsHelper::STOCK_LOG_SOURCES.map { |type, label| [label, type] } +
+                                   [["No document (edits, exchanges…)", "none"]], params[:cause]),
+                include_blank: "All causes", id: "stock-log-cause",
+                class: "crm-select", data: { crm_single: true, placeholder: "All causes" } %>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label" for="stock-log-user">Changed by</label>
+          <%= select_tag :user_id,
+                options_for_select(@log_users + [["System (no user)", "system"]], params[:user_id]),
+                include_blank: "Anyone", id: "stock-log-user",
+                class: "crm-select", data: { crm_single: true, placeholder: "Anyone" } %>
+        </div>
+
+        <%# The hidden pair the range control writes; the visible date inputs
+            are display only. %>
+        <%= hidden_field_tag :from, params[:from], id: "stock-log-from" %>
+        <%= hidden_field_tag :to, params[:to], id: "stock-log-to" %>
+        <%= render "v2/zerobase/shared/crm_date_range",
+              label: "Date",
+              gteq_id: "stock-log-from",
+              lteq_id: "stock-log-to",
+              from_value: params[:from].to_s[0, 10],
+              to_value: params[:to].to_s[0, 10],
+              id_prefix: "stock_log_date" %>
+
+        <div class="crm-field crm-field--narrow">
+          <label class="crm-label" for="stock-log-limit">Per page</label>
+          <%= select_tag :limit,
+                options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+                class: "crm-input crm-input--select", id: "stock-log-limit" %>
+        </div>
+
+        <div class="crm-field crm-field--action">
+          <button class="crm-btn crm-btn--primary" type="submit">
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+          </button>
+          <%= link_to "Reset", list_path, class: "crm-btn crm-btn--ghost" %>
+        </div>
+      </div>
+    <% end %>
+
+    <% if @stock_logs.any? %>
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              <th scope="col"><%= raw ? "Raw material" : "Product" %></th>
+              <th class="crm-t-right" scope="col">Change</th>
+              <th class="crm-t-right" scope="col">Stock</th>
+              <th scope="col">Changed by</th>
+              <th scope="col">Cause</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @stock_logs.each do |log| %>
+              <% cause, cause_path = stock_log_cause(log) %>
+              <% detail = [stock_log_action(log), log.note.presence].compact.join(' · ') %>
+              <tr>
+                <td class="crm-cell-muted"><%= log.created_at.strftime('%d %b %y, %I:%M %p') %></td>
+                <td><%= stock_log_stockable_cell(log) %></td>
+                <td class="crm-t-right"><%= stock_log_change(log) %></td>
+                <td class="crm-t-num crm-t-right">
+                  <span class="crm-t-muted"><%= stock_log_figure(log.stock_before) %> →</span>
+                  <%= stock_log_figure(log.stock_after) %>
+                </td>
+                <td><%= log.user_name %></td>
+                <td>
+                  <%= cause_path ? link_to(cause, cause_path, class: "crm-link") : cause %>
+                  <% if detail.present? %><div class="crm-cell-sub"><%= detail %></div><% end %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+
+      <%= render "v2/zerobase/shared/crm_pagination",
+            collection: @stock_logs, entry_name: "stock change" %>
+    <% elsif filtered %>
+      <%= render "v2/zerobase/shared/crm_empty",
+            icon: "fa-magnifying-glass", title: "No stock changes match",
+            subtitle: "Try a wider date range, or reset the filters." %>
+    <% else %>
+      <%= render "v2/zerobase/shared/crm_empty",
+            icon: "fa-clipboard-list", title: "No stock changes yet",
+            subtitle: "Every change to the stock of a #{noun} is logged here from now on: how much, who made it, and what caused it." %>
+    <% end %>
+  </div>
+</div>

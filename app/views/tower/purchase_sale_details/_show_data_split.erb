@@ -1,0 +1,293 @@
+<% @time = Time.zone.now %>
+<style>
+  /* Keep both copies in the same PDF page flow without editing parent template */
+  div[style*="page-break-after: always"] {
+    page-break-after: auto !important;
+  }
+
+  .paid-stamp {
+    display: inline-block;
+    margin-left: 16px;
+    padding: 5px 14px;
+    border: 3px double #e00000;
+    border-radius: 3px;
+    color: #e00000;
+    font-family: Arial, sans-serif;
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 3px;
+    transform: rotate(-140deg);
+  }
+</style>
+<hr style="margin: 0;">
+<table width="100%">
+  <tbody>
+    <tr class="brder_none">
+      <td width="33%" style="text-align: left; vertical-align: middle;">
+        <h3 class="h3-right" style="margin: 0; text-align: left;">
+          <% if @purchase_sale_detail.reference_no.present? %>
+            DS No: <%= @purchase_sale_detail.reference_no %>
+          <% end %>
+        </h3>
+      </td>
+      <td width="34%" style="text-align: center; vertical-align: middle;">
+        <h3 style="text-align: center; margin: 0; font-weight: bold;">
+          <%= copy_type %>
+          <% if copy_type == 'Customer Receipt' %>
+            <span class="paid-stamp">PAID</span>
+          <% end %>
+        </h3>
+      </td>
+      <td width="33%" style="text-align: right; vertical-align: middle; font-size: 12px;">
+        <h3 class="h3-right" style="margin: 0; text-align: right;">
+         Paid Date: <%= @purchase_sale_detail.created_at&.strftime("%d-%b-%y at %I:%M %p") %><br>
+         Print Time: <span><%= @time&.strftime("%d")%><%=@time&.strftime("-%b")%><%= @time&.strftime("-%y")%> <%=@time&.strftime("at %I:%M%p")%></span>
+        </h3>
+      </td>
+    </tr>
+  </tbody>
+</table>
+<h3 class="gb-black" style="margin: 0;text-align: center;">Client's Details</h3>
+<table class="inner-table">
+  <tr>
+    <td class="t_bg text-bold small-td">Form No</td>
+    <td ><%=@purchase_sale_detail.order&.form_no %></td>
+    <td class="t_bg text-bold small-td td-border ">Name</td>
+    <td class="td-border">
+      <% if @purchase_sale_detail.sys_user&.father.present? %>
+        <%= @purchase_sale_detail.sys_user&.name.to_s+ ' ' +@purchase_sale_detail.sys_user&.suffix.to_s+ ' ' +@purchase_sale_detail.sys_user&.father.to_s %>
+      <% else %>
+        <%= @purchase_sale_detail.sys_user&.name.to_s %>
+      <% end %>
+    </td>
+    <td class="t_bg text-bold small-td">CNIC</td>
+    <td><%=@purchase_sale_detail.order&.sys_user&.cnic %></td> 
+  </tr> 
+</table>
+<table class="outer-table">
+  <tr>
+    <td width="50%" valign="top">
+        <h3 class="gb-black" style="margin: 0; text-align: center;">Property Details</h3>      <%if @purchase_sale_detail.order&.order_items_names_and_quantity!=0%>
+        <%@purchase_sale_detail.order&.order_items_names_and_quantity&.each do |name_quantity|%>
+          <table class="inner-table">
+            <tr>
+              <th class="t_bg">Block</td>
+              <th class="t_bg">Size </td>
+            </tr>
+            <tr>
+              <td ><%=name_quantity[6] %></td>
+              <td><%=name_quantity[8] %>-M <%=name_quantity[9] %>-Sqr</td>
+            </tr>
+            <tr>
+              <th class="t_bg"> Property No</td>
+              <th class="t_bg">Type</td>
+            </tr>
+            <tr>
+              <td ><%=name_quantity.first %></td>
+              <td ><%=name_quantity[5] %></td>
+            </tr>
+          </table>
+        <% end %>
+      <% end %>
+    </td>
+    <td width="50%" valign="top">
+      <% if @last_psd_item.present? %>
+        <h3 class="gb-black" style="margin: 0;">Alloted Plot</h3>
+        <table class="inner-table">
+          <tr>
+            <th class="t_bg">Block Name</th>
+            <th class="t_bg">Property No</th>
+            <th class="t_bg">Type</th>
+          </tr>
+          <tr class= "text-left" >
+            <td ><%= @last_psd_item&.product&.item_type&.title %></td>
+            <td ><%=@last_psd_item&.product&.title %></td>
+            <td ><%=@last_psd_item&.product&.product_category&.title %></td>
+          </tr>
+        </table>
+      <% else %>
+        <h3 class="gb-black" style="margin: 0; text-align: center; text-align: center;">Payment Details</h3>
+        <table class="inner-table">
+          <tr>
+            <th class="t_bg">Price</th>
+            <th class="t_bg">Due</th>
+            <th class="t_bg">Net Price</th>
+          </tr>
+          <tr>
+            <td ><%=number_with_delimiter(@purchase_sale_detail.order&.total_bill.to_i )%></td>
+            <td><%=number_with_delimiter(@purchase_sale_detail.order&.sys_user&.balance.to_i )%></td>
+            <td><%= number_with_delimiter(@received = @purchase_sale_detail.order&.amount.to_i+@purchase_sale_detail.order&.purchase_sale_details&.sum(:amount).to_i)%> </td>
+          </tr>
+          <tr>
+            <th class="t_bg">Received %</th>
+            <th class="t_bg">O.S Amt</th>
+            <th class="t_bg">Discount</th>
+          </tr>
+          <tr>      
+             <td><% if @purchase_sale_detail.order&.total_bill.present? && @purchase_sale_detail.order&.total_bill > 0%><%=@r = ((@received/@purchase_sale_detail.order&.total_bill.to_f) * 100).round(2) %><% end %></td>    
+             <td ><%#=number_with_delimiter(@purchase_sale_detail.order.sys_user.name.to_i) %></td>
+             <td><%#=number_with_delimiter(@purchase_sale_detail.order.sys_user.name.to_i) %></td>
+          </tr>
+        </table>
+      <% end %>
+    </td>
+  </tr>
+  <tr>
+    <% if @last_psd_item.present? %>
+      <td width="50%" valign="top">
+        <h3 class="gb-black" style="margin: 0; text-align: center;">Payment Details</h3>
+        <table class="inner-table">
+          <tr>
+            <th class="t_bg">Price</th>
+            <th class="t_bg">Due Amt</th>
+            <th class="t_bg">Net Price</th>
+          </tr>
+          <tr>
+            <td ><%=number_with_delimiter(@purchase_sale_detail.order&.total_bill.to_i )%></td>
+            <td><%=number_with_delimiter(@purchase_sale_detail.order&.sys_user&.balance.to_i) %></td>
+            <td><%= number_with_delimiter(@received = @purchase_sale_detail.order&.amount.to_i+@purchase_sale_detail.order&.purchase_sale_details&.sum(:amount).to_i)%> </td>
+          </tr>
+          <tr>
+            <th class="t_bg">Received</th>
+            <th class="t_bg">O.S Amt</th>
+            <th class="t_bg">Discount</th>
+          </tr>
+          <tr>      
+             <td><% if @purchase_sale_detail.order&.total_bill.present? && @purchase_sale_detail.order&.total_bill > 0%><%=@r = ((@received/@purchase_sale_detail.order&.total_bill.to_f) * 100).round(2) %><% end %></td>    
+             <td ><%#= number_with_delimiter(@purchase_sale_detail.order.sys_user.name.to_i) %></td>
+             <td><%#=number_with_delimiter(@purchase_sale_detail.order.sys_user.name.to_i) %></td>
+          </tr>
+        </table>
+      </td>
+      <td width="50%" valign="top">
+        <h3 class="gb-black" style="margin: 0; text-align: center;">Deposit Details</h3>
+        <table class="inner-table">        
+          <%i=1%>
+          <%if @purchase_sale_detail.order&.purchase_sale_details&.count.to_i>1%>
+             <% @purchase_sale_detail.purchase_sale_items&.each do |item|%>
+            <tr >
+              <td ><%=i%><%i=i+1%></td>
+              <td ><b><%=item.product.present? ? (item.product&.title.to_s+" "+item.product&.item_type&.title.to_s) : item.item&.title %></b></td>
+              <td ><%= number_with_delimiter(item.sale_price.to_i) %></td>
+              <td ><%=item.product&.marla%>-M <%=item.product&.square_feet%>-Sqr</td>
+              <td ><%=item.purchase_sale_type=="Sale_type" ? "" : "-"%><%= number_with_delimiter(item.total_sale_price.to_i )%></td>
+            </tr>
+          <% end %>
+          <% end %>
+          <%if @purchase_sale_detail.amount.to_f>0%>
+            <tr >
+              <td colspan="3" rowspan="3">
+                <%if @pos_setting&.is_qr.present? && @pos_setting&.website.present? && pos_setting_sys_type!="HousingScheme"%>
+                  <p style="text-align: center; margin: 0;">
+                    <img width="150px" height="100px" class="figure" style=""src=<%="data:image/svg+xml;base64,"+@str%> ></img>
+                  </p>
+                <%end%>
+              </td>
+              <td>
+                <%if @purchase_sale_detail.purchase_sale_images&.attached?%>
+                  <%= image_tag @purchase_sale_detail&.purchase_sale_images&.first&.service_url, class:"profile_image"%>
+                <% end %>
+              </td>
+              <td class="text-bold t_bg">Deposit Amount: </td>
+              <td class="text-bold text-lg t_bg">
+                <%=  number_with_delimiter(@purchase_sale_detail.amount.present? ? @purchase_sale_detail.amount : 0) %>
+              </td>
+            </tr>
+          <%end%>
+          <tr>
+            <td class="text-bold t_bg">Remaning: </td>
+            <td class="text-bold t_bg"><%= number_with_delimiter(@purchase_sale_detail.sys_user&.balance.to_i) %></td>
+          </tr>
+          <tr>
+            <td>
+            </td>
+            <td>
+            </td>
+          </tr>
+        </table>        
+      </td>
+    <% else %>
+      <table  style="width: 100%; ">
+        <tr>
+          <td style="width: 30%; vertical-align: top; padding-right: 4px;">
+            <h3 class="gb-black" style="margin: 0; text-align: center;">Payment Info</h3>
+            <table class="inner-table">
+              <tr>
+                <td class="text-bold t_bg">Mode Pay:</td>
+                <td class="text-bold"><%= @purchase_sale_detail.account&.title %></td>
+              </tr>
+              <tr>
+                <td class="text-bold t_bg">Head:</td>
+                <td class="text-bold"><%= @purchase_sale_detail.dispatched_to %></td>
+              </tr>
+            </table>
+          </td>
+          <td style="width: 40%; vertical-align: top;">
+            <% if @pos_setting&.is_qr.present? && @pos_setting&.website.present? && pos_setting_sys_type != "HousingScheme" %>
+              <img 
+                src="<%="data:image/svg+xml;base64," + @str %>" 
+                alt="QR Code"
+                style="width:150px; height:100px; object-fit:contain;"
+              />
+            <% end %>
+          </td>
+          <td style="vertical-align: top;">
+            <% if @purchase_sale_detail.purchase_sale_images&.attached? %>
+              <%= image_tag @purchase_sale_detail.purchase_sale_images.first.service_url, 
+                style: "width:150px; height:100px; object-fit:contain;" %>
+            <% end %>
+          </td>
+          <td style="width: 30%; vertical-align:top; padding:0;">
+            <h3 class="gb-black" style="margin: 0; text-align: center;">Deposit Details</h3>
+            <table class="inner-table">
+              <% if @purchase_sale_detail.amount.to_f > 0 %>
+                <tr>
+                  <td class="text-bold t_bg">Deposit Amount:</td>
+                  <td class="text-bold text-lg">
+                    <%= number_with_delimiter(@purchase_sale_detail.amount || 0) %>
+                  </td>
+                </tr>
+              <% end %>
+              <tr>
+                <td class="text-bold t_bg">Remaining:</td>
+                <td class="text-bold">
+                  <%= number_with_delimiter(@purchase_sale_detail.sys_user&.balance.to_i) %>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    <% end %>
+  </tr>
+</table>
+<div class="footer-section">
+  <%if @purchase_sale_detail.external_comments.present?%>
+    <p style="text-align:center; margin:0;">
+      <span>Comment: <%= @purchase_sale_detail.external_comments&.titleize %></span>
+      <%if @pos_setting&.extra_settings.try(:[], 'online_account_ids')&.include?(@purchase_sale_detail.account_id) %>
+        <br>
+        <span>Account: <%= @purchase_sale_detail.account&.title %></span>
+      <%end%>
+    </p>
+  <%end%>
+  <table>
+    <tr>
+      <td><h3>Staff Signature:_______________________</h3></td>
+      <td style="text-align:right;">
+        <h3>Customer Signature:_______________________</h3>
+      </td>
+    </tr>
+  </table>
+  <p style="text-align:center; margin:0;">
+    <span><%= @pos_setting&.address if @pos_setting.present? %></span>
+  </p>
+  <p style="text-align:center; margin:0;">
+    <span><%= @pos_setting&.phone if @pos_setting.present? %></span>
+  </p>
+  <p class="urdu-font">
+    <%= @pos_setting&.extra_settings&.try(:[], 'deposit_slip_notice') %>
+  </p>
+  <div class="cutter"></div>
+</div>

@@ -1,0 +1,98 @@
+<%#
+  Voucher entries index, on the Tailwind shell.
+
+  What it was: a Bootstrap page whose whole body was hidden behind
+  `.hidden` until jQuery removed the class on ready, a bootstrap-table with a
+  second search box of its own, Bootstrap nav-pills driven by data-bs-toggle,
+  Chosen on the expense-type filter, and per-row action icons stacked in the
+  nested .my-tooltip-1 / .icon-container-1 hover construction.
+
+  What replaces each, all of it in crm_scaffold.js:
+
+    the `.hidden` + $().removeClass -> nothing; the page renders server-side
+    nav-pills / data-bs-toggle       -> data-crm-tabs
+    bootstrap-table                  -> the crm table + one labelled row filter
+    Chosen                           -> data-crm-multi
+    the hover icon stack             -> shared/crm_row_menu's <details>
+    the show/edit Bootstrap modals   -> native <dialog> (see _entry_dialogs)
+    Chart.js in analytics.js.erb     -> ApexCharts, already themed by the shell
+
+  Two things the old page showed that were not real:
+
+    * the totals row printed @expense_payment_total and @expense_total, neither
+      of which the controller ever assigned — every request rendered "0.0"
+      under headings that read Amount and Comment. The footer now sums the rows
+      it is actually showing, and the strip above sums the whole result set.
+
+    * the "Create" button went to new_expense_voucher_path — the parent
+      voucher's form, not an entry's. That is genuinely the right destination
+      (an entry only exists inside a voucher), so it stays, but it is labelled
+      for where it goes now.
+
+  Every endpoint and every Ransack param is unchanged.
+%>
+<% can_create = check_can_create(@module_permission) %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-receipt",
+        title: "Voucher entries",
+        crumb: "Voucher entries",
+        actions: capture {
+          if can_create
+            # Same two-item menu as Expense Vouchers' Create: credit or debit
+            # decides the whole voucher form.
+            new_voucher = "new_v2_#{@pos_setting_sys_type_downcase}_expense_voucher_path"
+            concat(tag.details(class: "crm-export dash-row-menu") do
+              concat(tag.summary(class: "crm-btn crm-btn--primary") do
+                concat tag.i(nil, class: "fas fa-plus", aria: { hidden: true })
+                concat "Raise a voucher"
+              end)
+              concat(tag.div(class: "crm-menu crm-menu--right") do
+                concat(link_to(v2_route(new_voucher, credit: true), class: "crm-menu-item") do
+                  concat tag.i(nil, class: "fas fa-arrow-up", aria: { hidden: true })
+                  concat "Credit"
+                end)
+                concat(link_to(v2_route(new_voucher, debit: true), class: "crm-menu-item") do
+                  concat tag.i(nil, class: "fas fa-arrow-down", aria: { hidden: true })
+                  concat "Debit"
+                end)
+              end)
+            end)
+          end
+          concat(link_to(expense_vouchers_path, class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-file-lines", aria: { hidden: true })
+            concat "Expense vouchers"
+          end)
+        } %>
+
+  <%= render "expense_entry_vouchers/summary" %>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="records">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: "records",
+          tabs: [
+            { key: 'records',   label: 'All entries', count: @summary_count },
+            { key: 'analytics', label: 'Analytics' }
+          ] %>
+
+    <%# --- All entries ------------------------------------------------------ %>
+    <section data-crm-pane="records" role="tabpanel">
+      <%= render "expense_entry_vouchers/index_filters" %>
+      <%= render "expense_entry_vouchers/entries_table" %>
+    </section>
+
+    <%# --- Analytics (loaded on first open) --------------------------------- %>
+    <section data-crm-pane="analytics" role="tabpanel" hidden>
+      <%= link_to 'Load analytics', analytics_expense_entry_vouchers_path,
+            remote: true, id: "analytics-path", class: "crm-lazy-link",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-analytics"></div>
+      <div class="loader mx-auto hidden"></div>
+    </section>
+  </div>
+
+  <%= render "expense_entry_vouchers/entry_dialogs" %>
+</div>

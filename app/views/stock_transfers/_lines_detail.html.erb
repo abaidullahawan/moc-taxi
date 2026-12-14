@@ -1,0 +1,91 @@
+<%#
+  A transfer's lines, opened from the chevron at the start of its row on the
+  list -- the same arrangement as the sale and purchase lists
+  (v2/zerobase/purchase_returns/partials/_items_detail): a collapsed row under
+  the transfer holding a sub-card with a section heading and the lines table.
+  The chevron's data-bs-toggle is handled by dashboard_compat.js, which
+  toggles .show on this panel.
+
+  Columns: Item type (Product / Raw item), Title, Quantity, Serials, Date (the
+  day the line was entered). A transfer moves stock at no price, so there is
+  no rate, amount or profit. Serials sit in a capped, scrolling cell
+  (.crm-serials) so a product with dozens of units cannot push the next
+  transfer off the screen; with a Serial filter on the list, the serials it
+  matched are marked.
+
+  locals:
+    transfer: the transfer
+    lines:    its lines as it stands (@lines_by_transfer: an archived
+              transfer keeps the lines archived with it)
+    panel_id: the id the row's chevron targets
+    serial:   optional; the list's Serial filter text, to mark
+%>
+<% qty    = ->(value) { (value.to_f % 1).zero? ? number_with_delimiter(value.to_i) : number_with_delimiter(value.to_f.round(2)) } %>
+<% serial = local_assigns[:serial].to_s.strip.downcase %>
+<% with_serials = lines.any? { |line| line.serial.present? } %>
+<% meta = [["From", transfer.from_title], ["To", transfer.to_title]] %>
+<% meta << ["Comment", transfer.comment] if transfer.comment.present? %>
+
+<div class="collapse" id="<%= panel_id %>">
+  <div class="crm-subcard crm-items-detail">
+    <div class="crm-section-head">
+      <h5 class="crm-section-title">Transfer Details</h5>
+    </div>
+
+    <div class="crm-subcard-grid crm-items-detail-meta">
+      <% meta.each do |label, value| %>
+        <div>
+          <span class="crm-subcard-label"><%= label %></span>
+          <%= value %>
+        </div>
+      <% end %>
+    </div>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table">
+        <thead>
+          <tr>
+            <th scope="col">Item Type</th>
+            <th scope="col">Title</th>
+            <th class="crm-t-right" scope="col">Quantity</th>
+            <% if with_serials %>
+              <th scope="col">Serials</th>
+            <% end %>
+            <th class="crm-t-nowrap" scope="col">Date</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% lines.each do |line| %>
+            <% serials = line.serial_titles %>
+            <tr>
+              <td><%= line.stockable_kind %></td>
+              <td class="urdu-font"><%= line.stockable_title.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td class="crm-t-num crm-t-right"><%= qty.call(line.quantity) %></td>
+              <% if with_serials %>
+                <td>
+                  <% if serials.any? %>
+                    <div class="crm-serials">
+                      <%= safe_join(serials.map { |s|
+                            serial.present? && s.downcase.include?(serial) ? content_tag(:span, s, class: "crm-serial-hit") : s
+                          }, ", ") %>
+                    </div>
+                  <% else %>
+                    <span class="crm-muted">—</span>
+                  <% end %>
+                </td>
+              <% end %>
+              <td class="crm-t-nowrap"><%= line.created_at&.in_time_zone&.strftime("%d%b%y") %></td>
+            </tr>
+          <% end %>
+        </tbody>
+        <tfoot>
+          <tr>
+            <td class="crm-t-strong" colspan="2">Total</td>
+            <td class="crm-t-num crm-t-right crm-t-strong"><%= qty.call(lines.sum { |line| line.quantity.to_f }) %></td>
+            <td colspan="<%= with_serials ? 2 : 1 %>"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+</div>

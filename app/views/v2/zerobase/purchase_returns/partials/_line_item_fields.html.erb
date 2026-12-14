@@ -1,0 +1,189 @@
+<% id_prefix = "purchase_sale_detail_purchase_sale_items_attributes_#{f.index}" %>
+<%#
+  One line item of the invoice.
+
+  Rebuilt on the .crm-* layer. What it was: a Bootstrap .row of floated
+  .col-lg-* columns with a separate header strip above it that had to be kept
+  in sync by hand (and had drifted — the strip listed seven columns for six
+  fields), plus a duplicate mobile-only label inside every cell.
+
+  Everything the billing JS binds to is UNCHANGED and must stay that way:
+
+    * the classes it collects positionally — .quantity-price, .cost-price,
+      .total-cost-price, .discount-price, .extra-quantity, .stock, .gst-per,
+      .gst-total
+    * the element ids it writes into (#{id_prefix}_sale_price and friends),
+      which set_cost / set_raw_cost rebuild from the select's own id
+    * the onchange/onkeyup attributes, which are how the totals are driven
+    * .nested-fields, which cocoon hides on remove and which
+      billing_totals.js's rowHidden() reads to decide whether a row counts
+
+  Each field carries its own label, so the row is readable on its own and there
+  is no header strip to drift. On a narrow screen the row wraps into a stack and
+  those labels are what keep it legible.
+%>
+<%# --plain tints a simple (non-GST) invoice's rows so it can't be mistaken for
+    a GST one at a glance; GST rows keep the plain canvas. %>
+<div class="nested-fields crm-line-row<%= ' crm-line-row--plain' unless voucher_gst_mode? %>" data-line-row>
+  <%# Persist the nested line-item id so edits update existing rows (parity with legacy). %>
+  <%= f.hidden_field :id %>
+
+  <div class="crm-line-field crm-line-field--item">
+    <%# Dual mode (parity with legacy purchase): ?product=true buys stocked
+        products (set_cost); without it, raw items (set_raw_cost). A saved line
+        keeps its own kind, so editing a product purchase no longer shows an
+        empty, required Item select that blocked the save. %>
+    <% if voucher_line_product?(f.object) %>
+      <label class="crm-line-label" for="<%= id_prefix %>_product_id">Product</label>
+      <%= f.select :product_id, options_for_select(voucher_product_options, f.object.product_id),
+            { include_blank: 'Select the Product', hide_label: true },
+            { class: "chosen-select product product-select crm-input crm-input--select",
+              data: { crm_single: true },
+              id: "#{id_prefix}_product_id",
+              onchange: "set_cost(this.value,this.id); return false;",
+              required: true } %>
+    <% else %>
+      <label class="crm-line-label" for="<%= id_prefix %>_item_id">Item</label>
+      <%= f.collection_select :item_id, @items, :id, :title,
+            { include_blank: 'Select the Items', hide_label: true },
+            { class: "chosen-select product crm-input crm-input--select",
+              data: { crm_single: true },
+              id: "#{id_prefix}_item_id",
+              onchange: "set_raw_cost(this.value,this.id); return false;",
+              required: true } %>
+    <% end %>
+  </div>
+
+  <% qty_type = voucher_line_quantity_type(f.object)
+     qty_badge_style = "font-size:0.58rem;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;" \
+       "color:var(--color-accent,#6d28d9);padding:0.08rem 0.38rem;border-radius:4px;" \
+       "border:1px solid #c4b5fd;background:#ede9fe;max-width:58%;" \
+       "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+     qty_badge_style += ";display:none" unless qty_type.present? %>
+  <div class="crm-line-field crm-line-field--qty">
+    <label class="crm-line-label crm-line-label--qty" for="<%= id_prefix %>_quantity"
+           style="display:flex;align-items:baseline;justify-content:space-between;gap:0.35rem;width:100%;">
+      <span>Qty</span>
+      <span class="line-quantity-type<%= ' is-empty' unless qty_type.present? %>" title="Quantity type" aria-live="polite"
+            style="<%= qty_badge_style %>"><%= qty_type %></span>
+    </label>
+    <%= f.number_field :quantity, step: :any,
+          class: 'quantity-price crm-input crm-input--num',
+          placeholder: "0",
+          hide_label: true,
+          id: "#{id_prefix}_quantity",
+          onchange: "costUpdateReturn()",
+          onkeyup: "costUpdateReturn()",
+          required: true %>
+  </div>
+
+  <div class="crm-line-field">
+    <label class="crm-line-label" for="<%= id_prefix %>_cost_price">Cost price</label>
+    <%= f.number_field :cost_price, step: :any,
+          class: 'cost-price crm-input crm-input--num',
+          placeholder: "0.00",
+          hide_label: true,
+          id: "#{id_prefix}_cost_price",
+          onchange: "costUpdateReturn()",
+          onkeyup: "costUpdateReturn()" %>
+  </div>
+
+  <%# Written by costUpdateReturn(), never typed — readonly so it reads as a
+      derived figure rather than an empty box the user is meant to fill. It
+      keeps its name and id, so it still posts exactly as before. %>
+  <div class="crm-line-field">
+    <label class="crm-line-label" for="<%= id_prefix %>_total_cost_price">Line total</label>
+    <%= f.number_field :total_cost_price, step: :any,
+          class: 'total-cost-price crm-input crm-input--num crm-input--derived',
+          placeholder: "0.00",
+          hide_label: true,
+          readonly: true,
+          id: "#{id_prefix}_total_cost_price" %>
+  </div>
+
+  <div class="crm-line-field">
+    <label class="crm-line-label" for="<%= id_prefix %>_sale_price">Sale price</label>
+    <%= f.number_field :sale_price, step: :any,
+          class: 'crm-input crm-input--num',
+          placeholder: "0.00",
+          hide_label: true,
+          id: "#{id_prefix}_sale_price",
+          onchange: "costUpdateReturn()",
+          onkeyup: "costUpdateReturn()",
+          required: true %>
+  </div>
+
+  <%# GST invoice: GST % in, GST amount written by costUpdateReturn() and added
+      to the bill (as on the legacy GST purchase row). GST % is the row's last
+      typed figure here (no Extra expense, below), so Enter on it opens the
+      next line. %>
+  <% if voucher_gst_mode? %>
+    <div class="crm-line-field">
+      <label class="crm-line-label" for="<%= id_prefix %>_gst">GST %</label>
+      <%= f.number_field :gst, step: :any, min: 0,
+            class: 'gst-per enter_to_add crm-input crm-input--num',
+            placeholder: "0",
+            hide_label: true,
+            id: "#{id_prefix}_gst",
+            onchange: "costUpdateReturn()",
+            onkeyup: "costUpdateReturn()" %>
+    </div>
+    <div class="crm-line-field">
+      <label class="crm-line-label" for="<%= id_prefix %>_gst_amount">GST</label>
+      <%= f.number_field :gst_amount, step: :any,
+            class: 'gst-total crm-input crm-input--num crm-input--derived',
+            placeholder: "0.00",
+            hide_label: true,
+            readonly: true,
+            id: "#{id_prefix}_gst_amount" %>
+    </div>
+  <% end %>
+
+  <%# Extra/Dute is a simple-invoice field only: the legacy GST row never had
+      it. Not rendered at all on GST, so a saved value is left as it was. %>
+  <% unless voucher_gst_mode? %>
+    <div class="crm-line-field">
+      <label class="crm-line-label">Extra expense</label>
+      <%= f.number_field :extra_expence, step: :any,
+            class: 'enter_to_add crm-input crm-input--num',
+            placeholder: "0.00",
+            hide_label: true %>
+    </div>
+  <% end %>
+
+
+  <div class="crm-line-remove">
+    <%= link_to_remove_association f,
+          class: "return crm-iconbtn crm-iconbtn--danger",
+          onclick: "costUpdateReturn()",
+          title: "Remove this line" do %>
+      <i class="fa fa-minus-circle" aria-hidden="true"></i>
+      <span class="crm-sr">Remove this line</span>
+    <% end %>
+  </div>
+
+  <%# Fields the billing JS reads or writes but the user never sets.
+      `hidden` rather than .hidden / .d-none: those are Bootstrap classes that
+      do not exist on this shell, so these were rendering as visible stray
+      inputs at the end of every row. %>
+  <div hidden>
+    <%= f.number_field :discount_price, step: :any,
+          class: 'discount-price',
+          hide_label: true,
+          id: "#{id_prefix}_discount_price",
+          value: (f.object.discount_price || 0) %>
+    <%= f.number_field :extra_quantity, value: 0, step: :any,
+          class: 'extra-quantity',
+          id: "#{id_prefix}_extra_quantity",
+          placeholder: :extra %>
+    <%= f.number_field :comment, step: :any, class: 'stock', readonly: true, id: "#{id_prefix}_comment" %>
+    <% unless voucher_gst_mode? %>
+      <%= f.hidden_field :gst, id: "#{id_prefix}_gst", class: 'gst-per' %>
+      <%= f.hidden_field :gst_amount, id: "#{id_prefix}_gst_amount", class: 'gst-total' %>
+    <% end %>
+    <%= f.select :purchase_sale_type,
+          options_for_select([['Sale Type', 'Sale_type'], ['Return Type', 'Return_type']], f.object.purchase_sale_type),
+          {},
+          id: "#{id_prefix}_purchase_sale_type" %>
+  </div>
+</div>

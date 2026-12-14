@@ -1,0 +1,60 @@
+<%# Under the Product Report's totals (reports/_all_product_report), on a
+    report covering one calendar month (@carry_month): that month's loss and
+    the month after it, where it can be added to expense (CarriedLoss,
+    ReportsController#carry_product_report_loss). A report line only -- no
+    Expense, no Payment, no account moves. Profits are not carried.
+
+    Locals: period_net (this report's own net profit, as shown above: when
+    the button is not offered, the note shows only if it is a loss).
+    Reads @carry_month, @carry_month_net (that whole month's net, set only
+    when the button may be offered), @carried_loss (that month's carried
+    loss, if any), @can_carry_loss and @carry_loss_note (why the button is
+    not offered here), set by ReportsController#product_report. %>
+<% loss_name = @carry_month.strftime('%B %Y') %>
+<% into_name = @carry_month.next_month.strftime('%B %Y') %>
+<% month_net = @carry_month_net.to_f %>
+<% loss_now = month_net.negative? ? month_net.abs.round(2) : 0.0 %>
+<% carried = @carried_loss %>
+<% show_note = @carry_loss_note.is_a?(String) && period_net.to_f.negative? %>
+<% if carried || loss_now.positive? || show_note %>
+  <tr class="crm-pr-carry">
+    <td colspan="8">
+      <% if carried %>
+        <span class="crm-pr-carry-text">
+          <i class="fas fa-circle-check" aria-hidden="true"></i>
+          <%= loss_name %>'s loss of <strong><%= crm_amount(carried.amount.to_f) %></strong> is added to <%= into_name %> expense
+          (the "<%= carried.label %>" line on <%= into_name %> reports).
+        </span>
+        <% if @can_carry_loss && (carried.amount.to_f - loss_now).abs >= 0.01 %>
+          <span class="crm-pr-carry-text crm-pr-carry-text--warn">
+            <%= loss_name %> now shows <%= loss_now.positive? ? "a loss of #{crm_amount(loss_now)}" : 'no loss' %>.
+          </span>
+          <% if loss_now.positive? %>
+            <%= button_to carry_product_report_loss_path(month: @carry_month.iso8601), method: :post,
+                  class: 'crm-btn crm-btn--sm crm-btn--primary', form: { class: 'crm-pr-carry-form' },
+                  data: { confirm: "Change #{loss_name}'s loss added to #{into_name} expense to #{crm_amount(loss_now)}?" } do %>
+              <i class="fas fa-rotate" aria-hidden="true"></i>Update to <%= crm_amount(loss_now) %>
+            <% end %>
+          <% end %>
+        <% end %>
+        <% unless @carry_loss_note == :permission %>
+          <%= button_to remove_carried_loss_path(carried), method: :delete,
+                class: 'crm-btn crm-btn--sm crm-btn--ghost', form: { class: 'crm-pr-carry-form' },
+                data: { confirm: "Remove #{loss_name}'s loss from #{into_name} expense?" } do %>
+            <i class="fas fa-xmark" aria-hidden="true"></i>Remove
+          <% end %>
+        <% end %>
+      <% elsif @can_carry_loss %>
+        <span class="crm-pr-carry-text"><%= loss_name %> ended in a loss of <strong><%= crm_amount(loss_now) %></strong>.</span>
+        <%= button_to carry_product_report_loss_path(month: @carry_month.iso8601), method: :post,
+              class: 'crm-btn crm-btn--sm crm-btn--primary', form: { class: 'crm-pr-carry-form' },
+              data: { confirm: "Add #{loss_name}'s loss of #{crm_amount(loss_now)} to #{into_name} expense? " \
+                               "It is taken off #{into_name}'s profit on the report. No expense entry is made and no account changes." } do %>
+          <i class="fas fa-plus" aria-hidden="true"></i>Add loss to <%= into_name %> expense
+        <% end %>
+      <% else %>
+        <span class="crm-pr-carry-text crm-muted"><%= @carry_loss_note %></span>
+      <% end %>
+    </td>
+  </tr>
+<% end %>

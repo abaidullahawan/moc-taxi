@@ -1,0 +1,137 @@
+<%#
+  staffs index, on the Tailwind shell.
+
+  Only this action moved (see ApplicationController::TAILWIND_CRM_EXCLUDED_ACTIONS):
+  new/edit run Chosen selects and show runs Bootstrap collapse panels and a
+  profile modal, so those three keep the Bootstrap shell.
+
+  What that costs, and what replaces it:
+    - Alpine x-data/x-show      -> data-crm-tabs (crm_scaffold.js)
+    - the jQuery that clicked   -> [data-crm-lazy] inside each pane, which
+      hidden "load" links          crm_scaffold fetches on first open
+    - bootstrap-table           -> the crm table plus the toolbar filter
+    - Chosen                    -> data-crm-multi / data-crm-single
+    - the inline $.ajax balance -> initBalanceUpdate in crm_scaffold.js
+  Every endpoint is unchanged.
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+<% active_tab = (params[:tab].presence || 'search') %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <header class="crm-head">
+    <div class="crm-head-main">
+      <span class="crm-head-icon" aria-hidden="true"><i class="fas fa-user-tie"></i></span>
+      <div class="crm-head-text">
+        <h1 class="crm-head-title"><%= t("system_type.#{sys}.#{@model_name.downcase}.title") %></h1>
+        <nav class="crm-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="<%= root_path %>">Dashboard</a></li>
+            <li aria-current="page"><%= t("system_type.#{sys}.#{@model_name.downcase}.breadcrumb") %></li>
+          </ol>
+        </nav>
+      </div>
+    </div>
+
+    <div class="crm-head-actions">
+      <% if check_can_create(@module_permission) %>
+        <%= link_to v2_route("new_v2_#{sys}_#{@object_name}_path"), class: "crm-btn crm-btn--primary" do %>
+          <i class="fas fa-plus" aria-hidden="true"></i>Create
+        <% end %>
+        <%= link_to dasti_staffs_path, class: "crm-btn crm-btn--ghost" do %>
+          <i class="fas fa-hand-holding-dollar" aria-hidden="true"></i>Dasti
+        <% end %>
+        <%= link_to loan_salaries_path, class: "crm-btn crm-btn--ghost" do %>
+          <i class="fas fa-money-bill-transfer" aria-hidden="true"></i>Loan/Pashgyi
+        <% end %>
+        <%= link_to transfer_staff_ledger_books_path, class: "crm-btn crm-btn--ghost" do %>
+          <i class="fas fa-right-left" aria-hidden="true"></i>Payment Transfer
+        <% end %>
+      <% end %>
+    </div>
+  </header>
+
+  <%# The Credits / Debits / Balance summary that used to sit here is not
+      rendered on this shell. v2/zerobase/records/partials/_records is driven by
+      Alpine (x-data="statistics" / renderCharts in record-charts.js), and
+      Alpine only loads on the Bootstrap branch of the layout — the panel would
+      inject unstyled cards with empty charts. Removed rather than left as a
+      link that loads something broken; porting it is its own piece of work. %>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          help: @help,
+          tabs: [
+            { key: 'search',    label: 'All records', count: @model_listing_total },
+            { key: 'payable',   label: 'Payables',    count: @payable_total },
+            { key: 'receiveable', label: 'Receivables', count: @receivable_total },
+            { key: 'archived',  label: 'Archived',    count: @deleted_total },
+            { key: 'reports',   label: 'Reports' },
+            { key: 'analytics', label: 'Analytics' },
+            ( check_can_import_export(@module_permission) ? { key: 'import', label: 'Import / Export' } : nil ),
+            { key: 'logs',      label: 'Logs' },
+            { key: 'templates', label: 'Templates' },
+            { key: 'links',     label: 'Related links' }
+          ].compact %>
+
+    <section data-crm-pane="search" role="tabpanel">
+      <%= render "v2/zerobase/staffs/partials/index_search" %>
+    </section>
+
+    <section data-crm-pane="archived" role="tabpanel" hidden>
+      <%= render "v2/zerobase/staffs/partials/index_archived" %>
+    </section>
+
+    <section data-crm-pane="payable" role="tabpanel" hidden>
+      <%= link_to "Load payables", v2_route("payable_v2_#{sys}_#{@table_name}_path"),
+            remote: true, id: "payable-content", class: "crm-lazy-link",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-payable"></div>
+    </section>
+
+    <section data-crm-pane="receiveable" role="tabpanel" hidden>
+      <%= link_to "Load receivables", v2_route("receiveable_v2_#{sys}_#{@table_name}_path"),
+            remote: true, id: "receiveable-content", class: "crm-lazy-link",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-receiveable"></div>
+    </section>
+
+    <section data-crm-pane="reports" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/staffs/partials/index_reports" %>
+    </section>
+
+    <section data-crm-pane="analytics" role="tabpanel" hidden>
+      <%= link_to 'Load analytics', v2_route("v2_#{sys}_analytics_path", model: @model_name),
+            remote: true, id: "analytics-content", class: "crm-lazy-link",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-analytics"></div>
+    </section>
+
+    <% if check_can_import_export(@module_permission) %>
+      <section data-crm-pane="import" role="tabpanel" hidden>
+        <%= render partial: "/v2/zerobase/staffs/partials/index_import_export" %>
+      </section>
+    <% end %>
+
+    <section data-crm-pane="logs" role="tabpanel" hidden>
+      <%= link_to 'Load history',
+            v2_route("v2_#{sys}_logs_path",
+                 q: { item_type_in: ["", @model_name], item_id_eq: params.dig(:q, :item_id_eq) }.compact),
+            remote: true, id: "item-type-logs", class: "crm-lazy-link",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-logs"></div>
+    </section>
+
+    <section data-crm-pane="templates" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/staffs/partials/index_templates" %>
+    </section>
+
+    <section data-crm-pane="links" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/staffs/partials/related_links" %>
+    </section>
+  </div>
+
+  <%= render partial: "/v2/zerobase/shared/download_files" %>
+</div>

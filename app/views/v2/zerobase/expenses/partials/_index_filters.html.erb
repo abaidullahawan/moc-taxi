@@ -1,0 +1,109 @@
+<%#
+  Server-side (Ransack) filter bar for expenses.
+
+  One bar for both listing tabs, so the fields, order, labels and predicates
+  are identical on each — the archived copy used to be a separate file that had
+  drifted, and neither offered a text search at all, so there was no way to look
+  an expense up by its narration.
+
+  Chosen and the jQuery daterangepicker are not loaded on this shell; the
+  selects carry data-crm-multi and the date range is shared/crm_date_range,
+  which writes the same hidden q[created_at_gteq] / q[created_at_lteq] values in
+  the same "YYYY-MM-DD HH:MM:SS" format. Ransack sees no difference.
+
+  locals:
+    tab:    'records' | 'archived'
+    search: the Ransack object for that tab
+    as:     nil, or :d on archived
+%>
+<% as       = local_assigns[:as] %>
+<% archived = (tab == 'archived') %>
+<% prefix   = archived ? 'd' : 'q' %>
+<%
+  # The controller normalises these to full timestamps; the date inputs want
+  # just the date half back.
+  raw_q = params[archived ? :d : :q]
+  date_part = lambda do |key|
+    raw = raw_q&.dig(key.to_s)
+    next '' if raw.blank?
+    begin
+      Time.zone.parse(raw.to_s).strftime('%Y-%m-%d')
+    rescue StandardError
+      ''
+    end
+  end
+%>
+
+<%= search_form_for search,
+      **( as ? { as: as } : {} ),
+      url: v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"),
+      class: "crm-filters",
+      id: "search-form-#{tab}",
+      method: "get" do |f| %>
+
+  <% if archived %><%= hidden_field_tag :tab, 'archived' %><% end %>
+
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label">Expense type</label>
+      <%= f.select :expense_entries_expense_type_id_in,
+            options_for_select(@expense_types.map { |p| [arrow_label(p.title, p.code), p.id] },
+                               f.object.expense_entries_expense_type_id_in),
+            {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "All expense types" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Account</label>
+      <%= f.select :expense_entries_account_id_in,
+            options_for_select(@accounts.map { |p| [arrow_label(p.title, p.code), p.id] },
+                               f.object.expense_entries_account_id_in),
+            {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "All accounts" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Search</label>
+      <%= f.search_field :comment_or_code_cont, class: "crm-input",
+            placeholder: "Narration or code" %>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_date_range",
+          label: "Expense date", id_prefix: "expense_created_range_#{tab}",
+          gteq_id: "#{prefix}_created_at_gteq_#{tab}", lteq_id: "#{prefix}_created_at_lteq_#{tab}",
+          from_value: date_part.call(:created_at_gteq), to_value: date_part.call(:created_at_lteq) %>
+
+    <%# The fields Ransack actually reads; the range widget above writes them. %>
+    <div class="crm-hidden">
+      <%= f.search_field :created_at_gteq, id: "#{prefix}_created_at_gteq_#{tab}" %>
+      <%= f.search_field :created_at_lteq, id: "#{prefix}_created_at_lteq_#{tab}" %>
+    </div>
+
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit-<%= tab %>">Per page</label>
+      <%= select_tag :limit,
+            options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+            class: "crm-input crm-input--select", id: "pagination-limit-#{tab}" %>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+      <%# The export proxy that initDownloadButtons clicks. It is found with a
+          single querySelector, so exactly one may exist on the page. %>
+      <% unless archived %>
+        <%# Submits this form with ?pdf=index, so the PDF carries the filters as
+            typed. Records tab only: the export reads @q, never the archived @d. %>
+        <% if check_can_download_pdf(@module_permission) %>
+          <button class="crm-btn crm-btn--ghost" name="pdf" type="submit" value="index" title="Download these expense bills as PDF">
+            <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+          </button>
+        <% end %>
+        <button type="submit" class="dynamic-submit-btn crm-hidden" formtarget="_blank"></button>
+      <% end %>
+    </div>
+  </div>
+<% end %>

@@ -1,0 +1,262 @@
+<%#
+  Shown instead of a PDF while PdfExportJob renders it (BackgroundPdf).
+
+  Two panes: progress and the Open/Download buttons on the left, a preview on
+  the right. The buttons are always shown, disabled until the PDF is ready.
+  The preview is the job's own HTML (ExportsController#preview) -- the exact
+  document wkhtmltopdf is printing -- on a scaled sheet of paper, so it is
+  there from the first second. When the PDF is ready it replaces this page in
+  the browser's full-screen viewer, as `render pdf:` used to; disposition:
+  'attachment' downloads it instead and leaves this page with Open/Download.
+
+  Standalone: no layout, no app CSS/JS. It is rendered from PDF actions on both
+  shells (and a PDF request has no navbar to borrow), so it carries its own
+  styles, in the app's palette, light and dark. The token is marked as seen for
+  the navbar's Downloads tray, so the tray does not download a second copy.
+
+  locals: token, title, disposition, signature (ExportsController.signature:
+  lets a shared link with no session poll and fetch this one PDF)
+%>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Preparing <%= title %>.pdf</title>
+  <script>
+    try { var t = localStorage.getItem('dz-theme'); if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+  </script>
+  <style>
+    :root { --canvas:#f4f6fb; --card:#fff; --well:#eef1f7; --ink:#0f1d59; --text:#334155; --muted:#64748b; --line:#e3e8f2; --accent:#2563eb; --accent-soft:#eaf1ff; --danger:#b42318; --ok:#15803d; }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --canvas:#0b1220; --card:#121a2c; --well:#0d1424; --ink:#eaf0ff; --text:#c8d2ea; --muted:#8e9dc0; --line:#26314d; --accent:#5b8cf7; --accent-soft:#1a2747; --danger:#f2686b; --ok:#4ade80; } }
+    :root[data-theme="dark"] { --canvas:#0b1220; --card:#121a2c; --well:#0d1424; --ink:#eaf0ff; --text:#c8d2ea; --muted:#8e9dc0; --line:#26314d; --accent:#5b8cf7; --accent-soft:#1a2747; --danger:#f2686b; --ok:#4ade80; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px;
+           background: var(--canvas); color: var(--text);
+           font: 14px/1.5 Inter, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .shell { width: min(68rem, 100%); display: grid; grid-template-columns: minmax(0, 23rem) minmax(0, 1fr); gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 24px rgba(15, 29, 89, .08); }
+    .side { padding: 24px; align-self: start; }
+    h1 { margin: 0; font-size: 16px; color: var(--ink); overflow-wrap: anywhere; text-align: center; }
+    p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+    #msg { text-align: center; }
+    .bar { margin-top: 18px; height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+    .fill { height: 100%; width: 0; border-radius: 99px; background: var(--accent);
+            transition: width 600ms cubic-bezier(.4, 0, .2, 1); }
+    .row { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-size: 12px; color: var(--muted); }
+    .pct { font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+    .elapsed { font-variant-numeric: tabular-nums; }
+    .actions { margin-top: 20px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    .btn { appearance: none; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 9px;
+           padding: 8px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn[aria-disabled="true"] { opacity: .5; pointer-events: none; cursor: default; }
+    .note { margin-top: 14px; text-align: center; }
+    .err { color: var(--danger); }
+    [hidden] { display: none !important; }
+
+    /* Preview pane. The paper stays white in dark mode: it is the document. */
+    .preview { display: flex; flex-direction: column; overflow: hidden; height: min(44rem, calc(100vh - 32px)); min-height: 30rem; }
+    .pv-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px;
+               border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+    .pv-head b { color: var(--ink); font-size: 13px; }
+    .pv-state { display: inline-flex; align-items: center; gap: 6px; }
+    .pv-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
+    .pv-state.ready::before { background: var(--ok); animation: none; }
+    .pv-state.failed::before { background: var(--danger); animation: none; }
+    .pv-body { position: relative; flex: 1; overflow: auto; background: var(--well); padding: 20px; }
+    .paper { margin: 0 auto; background: #fff; border-radius: 2px; overflow: hidden;
+             box-shadow: 0 1px 2px rgba(15, 29, 89, .10), 0 10px 28px rgba(15, 29, 89, .14); }
+    .paper iframe { display: block; border: 0; background: #fff; transform-origin: 0 0; }
+    .sheet { opacity: 0; transition: opacity .35s; } .sheet.shown { opacity: 1; }
+    .skel { padding: 9% 8%; }
+    .skel i { display: block; height: 10px; border-radius: 3px; background: #e7ebf2; margin-bottom: 14px; animation: pulse 1.6s ease-in-out infinite; }
+    .skel i.h { height: 18px; width: 45%; margin-bottom: 26px; background: #dfe4ed; }
+    .skel-note { margin: 14px 0 0; text-align: center; font-size: 12px; }
+    @keyframes pulse { 50% { opacity: .45; } }
+
+    @media (max-width: 860px) {
+      .shell { grid-template-columns: minmax(0, 1fr); }
+      .side { align-self: auto; }
+      .preview { height: 34rem; min-height: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <main class="card side">
+      <h1><%= title %>.pdf</h1>
+      <p id="msg" aria-live="polite">Preparing your PDF…</p>
+      <div class="bar" id="bar"><div class="fill" id="fill"></div></div>
+      <div class="row" id="row"><span id="phase">Waiting to start</span><span><span class="elapsed" id="elapsed"></span> <span class="pct" id="pct"></span></span></div>
+      <div class="actions">
+        <a class="btn primary" id="open" target="_top" aria-disabled="true">Open full screen</a>
+        <a class="btn" id="save" aria-disabled="true">Download</a>
+        <button class="btn" type="button" id="back">Back</button>
+      </div>
+      <% if user_signed_in? %>
+        <p class="note">You can go back and keep working — it will also be under <strong>Downloads</strong> in the top bar for 7 days.</p>
+      <% end %>
+    </main>
+
+    <section class="card preview" aria-label="Preview">
+      <div class="pv-head"><b>Preview</b><span class="pv-state" id="pvState">Loading preview…</span></div>
+      <div class="pv-body" id="pvBody">
+        <div class="paper" id="paper">
+          <div class="skel" id="skel"><i class="h"></i><i></i><i style="width:88%"></i><i style="width:94%"></i><i style="width:70%"></i><i></i><i style="width:82%"></i><i style="width:60%"></i></div>
+          <iframe class="sheet" id="sheet" sandbox="allow-same-origin" title="Preview of <%= title %>" hidden></iframe>
+        </div>
+        <p class="skel-note" id="skelNote" hidden>The preview will appear here when the PDF is ready.</p>
+      </div>
+    </section>
+  </div>
+
+  <script>
+  (function () {
+    var token = <%= raw token.to_json %>;
+    var statusUrl = <%= raw export_status_path(token, sig: signature).to_json %>;
+    var previewUrl = <%= raw export_preview_path(token, sig: signature).to_json %>;
+    // Ends in the file name: the browser's PDF viewer prints and saves under
+    // it (wkhtmltopdf builds on unpatched Qt write no PDF title).
+    var downloadUrl = <%= raw export_download_path(token, filename: export_url_filename(title), sig: signature).to_json %>;
+    var inline = <%= raw (disposition != 'attachment').to_json %>;
+    var PHASES = { queued: 'Waiting to start', rendering: 'Building the document', loading: 'Laying out pages',
+                   preparing: 'Counting pages', printing: 'Printing pages', saving: 'Saving' };
+    var CAP = { printing: 95, saving: 99 };
+    var shown = 0;
+    var started = Date.now();
+
+    try {
+      var seen = JSON.parse(localStorage.getItem('dz-exports-seen') || '[]');
+      if (seen.indexOf(token) === -1) { seen.push(token); localStorage.setItem('dz-exports-seen', JSON.stringify(seen.slice(-200))); }
+    } catch (e) {}
+
+    var $ = function (id) { return document.getElementById(id); };
+    $('back').addEventListener('click', function () {
+      if (history.length > 1) history.back(); else window.close();
+    });
+
+    // ---- Preview: the job's HTML on an A4 sheet, scaled to the pane --------
+    // allow-same-origin without allow-scripts: nothing in it runs, and the
+    // page can still read its height to size the sheet.
+    var A4 = 794, paperW = A4, sheetShown = false;
+    function pvState(text, cls) { $('pvState').textContent = text; $('pvState').className = 'pv-state' + (cls ? ' ' + cls : ''); }
+
+    // Like wkhtmltopdf's smart shrinking: a document laid out wider than the
+    // paper is shrunk to fit it rather than cut off at the edge.
+    var layoutW = A4;
+    function layoutPaper() {
+      var avail = $('pvBody').clientWidth - 40;
+      var sheet = $('sheet');
+      sheet.style.width = layoutW + 'px';
+      var scale = Math.min(1, avail / paperW) * (paperW / layoutW);
+      sheet.style.transform = 'scale(' + scale + ')';
+      var docH = layoutW * (paperW === A4 ? 1123 / 794 : 794 / 1123);
+      try { if (sheetShown) docH = Math.max(docH, sheet.contentDocument.documentElement.scrollHeight); } catch (e) {}
+      sheet.style.height = docH + 'px';
+      $('paper').style.width = layoutW * scale + 'px';
+      $('paper').style.height = docH * scale + 'px';
+    }
+    function fitWidth() {
+      try {
+        var sheet = $('sheet');
+        sheet.style.width = paperW + 'px';
+        layoutW = Math.max(paperW, sheet.contentDocument.documentElement.scrollWidth);
+      } catch (e) { layoutW = paperW; }
+    }
+    window.addEventListener('resize', layoutPaper);
+
+    fetch(previewUrl, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (p) {
+        if (!p) { pvState('Preview after printing'); $('skelNote').hidden = false; return; }
+        paperW = layoutW = p.landscape ? 1123 : A4;
+        var sheet = $('sheet');
+        sheet.addEventListener('load', function () {
+          sheetShown = true;
+          $('skel').hidden = true;
+          sheet.hidden = false;
+          fitWidth();
+          layoutPaper();
+          sheet.classList.add('shown');
+          pvState(finished ? 'Ready' : 'Printing this document…', finished ? 'ready' : '');
+        });
+        // The PDF's page margins are wkhtmltopdf options, not part of the
+        // HTML; pad the sheet by the same amount. Injected into <head> -- a
+        // style before the doctype would drop the document into quirks mode.
+        var m = p.margin_mm || {};
+        var pad = '<style>html{padding:' + [m.top, m.right, m.bottom, m.left].map(function (v) { return (v || 0) + 'mm'; }).join(' ') + '}</style>';
+        sheet.srcdoc = /<\/head>/i.test(p.html) ? p.html.replace(/<\/head>/i, pad + '</head>') : pad + p.html;
+      })
+      .catch(function () { pvState('Preview after printing'); $('skelNote').hidden = false; });
+    layoutPaper();
+
+    function draw(pct, phase) {
+      var waiting = phase === 'queued';
+      $('fill').style.width = pct + '%';
+      $('pct').textContent = waiting ? '' : Math.floor(pct) + '%';
+      $('phase').textContent = PHASES[phase] || 'Preparing';
+      // A queued job that is not picked up means the worker is busy or down.
+      if (waiting && Date.now() - started > 20000) $('msg').textContent = 'Waiting for the PDF worker to pick this up…';
+      else if (!waiting) $('msg').textContent = 'Preparing your PDF…';
+    }
+
+    var tick = setInterval(function () {
+      var s = Math.floor((Date.now() - started) / 1000);
+      $('elapsed').textContent = s < 2 ? '' : (s >= 60 ? Math.floor(s / 60) + 'm ' : '') + (s % 60) + 's ·';
+    }, 1000);
+
+    // ---- Ready: the PDF replaces this page, full screen ---------------------
+    var finished = false;
+
+    function deliver() {
+      var inlineUrl = downloadUrl + '&inline=1';
+      $('open').href = inlineUrl;
+      $('save').href = downloadUrl;
+      $('open').removeAttribute('aria-disabled'); $('save').removeAttribute('aria-disabled');
+      pvState('PDF ready', 'ready');
+      $('msg').textContent = inline ? 'Opening your PDF…' : 'Your PDF has downloaded.';
+      // replace, not assign: Back from the PDF returns to the page that asked for it.
+      if (inline) window.location.replace(inlineUrl); else window.location.assign(downloadUrl);
+    }
+
+    function done() {
+      finished = true;
+      clearInterval(tick);
+      $('elapsed').textContent = '';
+      draw(100, 'saving');
+      $('phase').textContent = 'Ready';
+      deliver();
+    }
+
+    function fail(error) {
+      clearInterval(tick);
+      $('msg').textContent = 'The PDF could not be generated' + (error ? ': ' + error : '.');
+      $('msg').className = 'err';
+      $('row').hidden = true; $('bar').hidden = true;
+      pvState('Not printed', 'failed');
+    }
+
+    function poll() {
+      fetch(statusUrl, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.json() : { state: 'failed', error: 'HTTP ' + r.status }; })
+        .then(function (s) {
+          if (s.state === 'ready') return done();
+          if (s.state === 'failed' || s.state === 'missing') return fail(s.error);
+          var server = s.percent || 0;
+          shown = Math.max(shown, server);
+          var cap = CAP[s.phase];
+          if (cap && shown < cap) shown += (cap - shown) * 0.1;
+          draw(shown, s.percent == null ? 'queued' : s.phase);
+          // Most documents finish in about a second: check often at first.
+          setTimeout(poll, Date.now() - started < 15000 ? 400 : 1000);
+        })
+        .catch(function () { setTimeout(poll, 2500); });
+    }
+
+    setTimeout(poll, 250);
+  })();
+  </script>
+</body>
+</html>

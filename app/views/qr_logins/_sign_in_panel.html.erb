@@ -1,0 +1,109 @@
+<%# "Sign in with QR" panel on the sign-in page (devise/sessions/new).
+
+    Asks QrLogin::TicketsController for a one-time code when the tab opens,
+    shows it, and polls its state every 2s; qr_login.js drives everything
+    through data-state on the panel:
+
+      loading -> waiting -> approved (claims it, then goes to the dashboard)
+                         -> expired  (a fresh code is fetched automatically a
+                                      few times, then this waits for a click)
+                         -> denied
+      error  (network or server trouble, with a retry)
+
+    The short code under the QR is the fallback for anyone who cannot scan:
+    it is typed into Profile -> Approve a device on the phone. %>
+<div id="auth-panel-qr" class="qr-panel mt-7" role="tabpanel" aria-labelledby="auth-tab-qr" hidden
+     data-state="loading"
+     data-tickets-url="<%= qr_login_tickets_path %>">
+
+  <div class="qr-tile" role="img" aria-labelledby="qr-alt">
+    <span id="qr-alt" class="sr-only">QR code for signing in. Scan it from the app on a phone where you are already signed in.</span>
+    <div class="qr-skeleton" aria-hidden="true"></div>
+    <div class="qr-code-slot" data-qr-slot></div>
+    <span class="qr-logo" aria-hidden="true">
+      <%= render "home/logo_mark", height: 15, class: "text-ink-900" %>
+    </span>
+
+    <div class="qr-overlay" data-for="approved">
+      <svg class="qr-tick" width="56" height="56" viewBox="0 0 56 56" fill="none" aria-hidden="true">
+        <circle cx="28" cy="28" r="24" stroke="#059669" stroke-width="3.5"/>
+        <path d="M18 29l7 7 13-15" stroke="#059669" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <p class="text-[0.95rem] font-bold text-ink-900">Approved</p>
+      <p class="text-[0.8rem] text-slate-body">Signing you in&hellip;</p>
+    </div>
+
+    <div class="qr-overlay" data-for="expired">
+      <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#b45309" stroke-width="1.9"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+      </svg>
+      <p class="text-[0.95rem] font-bold text-ink-900">Code expired</p>
+      <button type="button" data-qr-renew
+              class="rounded-full bg-brand-500 px-4 py-2 text-[0.82rem] font-semibold text-white transition-colors
+                     hover:bg-brand-600 focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/30">
+        Generate new code
+      </button>
+    </div>
+
+    <div class="qr-overlay" data-for="denied">
+      <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#b91c1c" stroke-width="1.9"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/>
+      </svg>
+      <p class="text-[0.95rem] font-bold text-ink-900">Request denied</p>
+      <p class="text-[0.78rem] text-slate-body">The sign-in was declined on your phone.</p>
+      <button type="button" data-qr-renew
+              class="rounded-full bg-brand-500 px-4 py-2 text-[0.82rem] font-semibold text-white transition-colors
+                     hover:bg-brand-600 focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/30">
+        Generate new code
+      </button>
+    </div>
+
+    <div class="qr-overlay" data-for="error">
+      <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#b91c1c" stroke-width="1.9"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L2.4 18a2 2 0 001.7 3h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/>
+      </svg>
+      <p class="text-[0.95rem] font-bold text-ink-900">Couldn&rsquo;t load a code</p>
+      <p class="text-[0.78rem] text-slate-body" data-qr-error>Check your connection and try again.</p>
+      <button type="button" data-qr-renew
+              class="rounded-full bg-brand-500 px-4 py-2 text-[0.82rem] font-semibold text-white transition-colors
+                     hover:bg-brand-600 focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/30">
+        Try again
+      </button>
+    </div>
+  </div>
+
+  <div class="mx-auto mt-4 w-[min(15.5rem,72vw)]">
+    <div class="qr-meter" aria-hidden="true"><span data-qr-meter style="width:100%"></span></div>
+    <%# State changes are announced; the countdown beside them is not, or a
+        screen reader would read out every second. %>
+    <p class="mt-2 flex items-center justify-center gap-2 text-center text-[0.8rem] font-medium text-slate-body">
+      <span role="status" aria-live="polite" data-qr-status>Preparing your code&hellip;</span>
+      <span class="tabular-nums text-slate-muted" aria-hidden="true" data-qr-countdown></span>
+    </p>
+  </div>
+
+  <ol class="qr-steps mt-6 space-y-2.5 text-[0.86rem] text-ink-800">
+    <li class="flex items-start gap-3">Open the app on your phone</li>
+    <li class="flex items-start gap-3"><span>Go to <strong class="font-semibold">Profile &rarr; Approve a device</strong></span></li>
+    <li class="flex items-start gap-3">Point your camera at this code</li>
+  </ol>
+
+  <div class="mt-5 rounded-[12px] border border-line bg-sky-50 px-4 py-3 text-[0.8rem] text-slate-body">
+    <p>
+      Can&rsquo;t scan? On the <strong class="font-semibold text-ink-800">Approve a device</strong> screen, tap
+      <strong class="font-semibold text-ink-800">Enter code</strong> and type:
+    </p>
+    <p class="mt-1.5 font-mono text-[1.15rem] font-bold tracking-[0.18em] text-ink-900" data-qr-code aria-live="off">&mdash;</p>
+  </div>
+
+  <button type="button" data-qr-back
+          class="mt-5 w-full cursor-pointer rounded-full border border-line bg-white px-6 py-3 text-[0.9rem] font-semibold text-ink-800
+                 transition-colors hover:bg-sky-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/30">
+    Use email and password instead
+  </button>
+</div>
+
+<%= javascript_include_tag "qr_login", defer: true %>

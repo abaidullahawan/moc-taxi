@@ -1,0 +1,276 @@
+<%#
+  A voucher's items, opened from the chevron at the start of its row in the
+  records table — the same arrangement as the sale order list
+  (pos/orders#index): a collapsed row under the voucher holding a sub-card with
+  a section heading and the items table. The chevron's data-bs-toggle is
+  handled by dashboard_compat.js, which toggles .show on this panel.
+
+  The columns are the legacy sale list's (purchase_sale_details/_index):
+  Sale side (sales invoices, sale returns, sale settlements) — Item Type
+  (Sale / Return), Title, Quantity, Rate, Amount, Date, Profit (sale value less
+  cost; a returned line takes its profit back) and GST, with the profit total
+  net of the voucher's discount as it was there. Purchase side — cost, total
+  cost, GST (amount, with the line's rate) and the sale price set. Total cost
+  is before GST; the two add up to the voucher's total bill.
+
+  Date is the line's expiry_date, as on the legacy list: the date the line is
+  for (a booking's travel day, a batch's expiry). Most forms never fill it,
+  which left the column blank, so a line without one shows the day it was
+  entered instead.
+
+  Under the items, Payments: how the bill was paid -- what was paid on the
+  voucher itself, then each payment made towards it later ("Add Deposit" /
+  "Add payment") -- each linking to the ledger entry it is booked on, with the
+  party's whole ledger a click away. Remaining is the records table's (bill
+  less discount less everything paid).
+
+  With a Product / Item search on the list, only the lines searched for are
+  shown (LineSearch), as on the legacy list, with a note of how many the
+  voucher has in all. Their profit total then takes only their share of the
+  voucher's discount, by sale value as the Product Report shares it
+  (BillDiscountShare), not the whole of it.
+
+  locals:
+    record:     the voucher
+    line_items: the line items to show, already loaded by the caller
+    all_lines:  optional; every line of the voucher, when line_items is a
+                search's part of them
+    payments:     its payment history (VoucherIndexHelper#voucher_payment_histories)
+    panel_id:     the id the row's chevron targets
+    deposit_path: optional; where "Add payment" / "Add deposit" opens the ledger
+                  form tagged to this voucher (nil where the row offers none)
+%>
+<% labels    = voucher_index_labels %>
+<% all_lines = local_assigns[:all_lines] || line_items %>
+<% partial   = line_items.size != all_lines.size %>
+<% payments  = local_assigns.fetch(:payments, []) %>
+<% deposit_path = local_assigns[:deposit_path] %>
+<% sys       = @pos_setting_sys_type_downcase %>
+<% sale_side = voucher_sale_side_index? %>
+<% num       = ->(v) { number_with_delimiter(v.to_f.round(2)) } %>
+<% returned  = ->(li) { li.purchase_sale_type.to_s == 'Return_type' } %>
+<% profit_of = ->(li) {
+     p = li.total_sale_price.to_f - li.total_cost_price.to_f
+     returned.call(li) ? -p : p
+   } %>
+<%# The row already shows party, account and money; only what it does not.
+    try: tenant schemas differ, and a settlement has no l_c. %>
+<% meta = [] %>
+<% meta << ["Customer", record.try(:l_c)] if record.try(:l_c).present? %>
+<% meta << ["Carriage", num.call(record.try(:carriage))] if record.try(:carriage).to_f != 0 %>
+<% meta << ["Loading", num.call(record.try(:loading))] if record.try(:loading).to_f != 0 %>
+<% meta << ["Internal comment", record.try(:comment)] if record.try(:comment).present? %>
+<% meta << ["External comment", record.try(:external_comments)] if record.try(:external_comments).present? %>
+
+<div class="collapse" id="<%= panel_id %>">
+  <div class="crm-subcard crm-items-detail">
+    <div class="crm-section-head">
+      <h5 class="crm-section-title"><%= labels[:entry].to_s.titleize %> Details</h5>
+    </div>
+
+    <% if meta.any? %>
+      <div class="crm-subcard-grid crm-items-detail-meta">
+        <% meta.each do |label, value| %>
+          <div>
+            <span class="crm-subcard-label"><%= label %></span>
+            <%= value %>
+          </div>
+        <% end %>
+      </div>
+    <% end %>
+
+    <% if partial %>
+      <p class="crm-muted">
+        <i class="fas fa-filter" aria-hidden="true"></i>
+        <%= pluralize(line_items.size, 'line') %> matching the search, of the <%= all_lines.size %> on this <%= labels[:entry] %>.
+      </p>
+    <% end %>
+
+    <% if line_items.any? %>
+    <div class="crm-table-wrap">
+      <table class="crm-table">
+        <thead>
+          <tr>
+            <% if sale_side %>
+              <th scope="col">Item Type</th>
+            <% end %>
+            <th scope="col">Title</th>
+            <th class="crm-t-right" scope="col">Quantity</th>
+            <% if sale_side %>
+              <th class="crm-t-right" scope="col">Rate</th>
+              <th class="crm-t-right" scope="col">Amount</th>
+            <% else %>
+              <th class="crm-t-right" scope="col">Cost price</th>
+              <th class="crm-t-right" scope="col">Total cost</th>
+              <th class="crm-t-right" scope="col">GST</th>
+              <th class="crm-t-right" scope="col">Sale price</th>
+            <% end %>
+            <th class="crm-t-nowrap" scope="col">Date</th>
+            <% if sale_side %>
+              <th class="crm-t-right" scope="col">Profit</th>
+              <th class="crm-t-right" scope="col">GST</th>
+            <% end %>
+          </tr>
+        </thead>
+        <tbody>
+          <% line_items.each do |item| %>
+            <tr>
+              <% if sale_side %>
+                <%# Sale_type / Return_type, shown as Sale / Return. %>
+                <td>
+                  <% if returned.call(item) %>
+                    <span class="crm-pill crm-pill--warn">Return</span>
+                  <% else %>
+                    <%= item.purchase_sale_type.to_s.sub(/_type\z/, '').presence || content_tag(:span, "—", class: "crm-muted") %>
+                  <% end %>
+                </td>
+              <% end %>
+              <td class="urdu-font">
+                <%= item.product&.title.presence || item.item&.title.presence ||
+                      content_tag(:span, "—", class: "crm-muted") %>
+                <%# A production voucher's product made comes into stock (SettlementItem#produced?). %>
+                <% if item.try(:produced?) %>
+                  <span class="crm-pill crm-pill--ok">Made</span>
+                <% elsif item.try(:used_in_production?) %>
+                  <span class="crm-pill crm-pill--info">Used</span>
+                <% elsif !sale_side && returned.call(item) %>
+                  <span class="crm-pill crm-pill--warn">Return</span>
+                <% end %>
+              </td>
+              <td class="crm-t-num crm-t-right"><%= num.call(item.quantity) %></td>
+              <% if sale_side %>
+                <td class="crm-t-num crm-t-right"><%= num.call(item.sale_price) %></td>
+                <td class="crm-t-num crm-t-right crm-t-strong"><%= num.call(item.total_sale_price) %></td>
+              <% else %>
+                <td class="crm-t-num crm-t-right"><%= num.call(item.cost_price) %></td>
+                <td class="crm-t-num crm-t-right crm-t-strong"><%= num.call(item.total_cost_price) %></td>
+                <td class="crm-t-num crm-t-right">
+                  <%= item.gst_amount.nil? ? content_tag(:span, "—", class: "crm-muted") : num.call(item.gst_amount) %>
+                  <% if item.gst.to_f.nonzero? %><span class="crm-muted">(<%= number_with_precision(item.gst.to_f, precision: 2, strip_insignificant_zeros: true) %>%)</span><% end %>
+                </td>
+                <td class="crm-t-num crm-t-right crm-muted"><%= num.call(item.sale_price) %></td>
+              <% end %>
+              <td class="crm-t-nowrap"><%= (item.expiry_date || item.created_at)&.strftime("%d%b%y") %></td>
+              <% if sale_side %>
+                <% profit = profit_of.call(item) %>
+                <%# Sign carries the meaning; the colour only repeats it. %>
+                <td class="crm-t-num crm-t-right <%= profit.negative? ? 'crm-t-down' : 'crm-t-up' %>"><%= num.call(profit) %></td>
+                <td class="crm-t-num crm-t-right">
+                  <%= item.gst_amount.nil? ? content_tag(:span, "—", class: "crm-muted") : num.call(item.gst_amount) %>
+                </td>
+              <% end %>
+            </tr>
+          <% end %>
+        </tbody>
+        <tfoot>
+          <tr>
+            <% if sale_side %>
+              <%# Profit net of the voucher's discount, as the legacy list totalled it;
+                  of the lines shown, net of their share of it. %>
+              <% discount = record.discount_price.to_f %>
+              <% if partial %>
+                <% all_value = all_lines.sum { |i| i.total_sale_price.to_f } %>
+                <% discount *= if all_value.nonzero?
+                                 line_items.sum { |i| i.total_sale_price.to_f } / all_value
+                               else
+                                 line_items.size.to_f / all_lines.size
+                               end %>
+              <% end %>
+              <% profit_total = line_items.sum { |i| profit_of.call(i) } - discount %>
+              <td class="crm-t-strong" colspan="2">Total</td>
+              <td class="crm-t-num crm-t-right crm-t-strong"><%= num.call(line_items.sum { |i| i.quantity.to_f }) %></td>
+              <td></td>
+              <td class="crm-t-num crm-t-right crm-t-strong"><%= num.call(line_items.sum { |i| i.total_sale_price.to_f }) %></td>
+              <td></td>
+              <td class="crm-t-num crm-t-right crm-t-strong <%= profit_total.negative? ? 'crm-t-down' : 'crm-t-up' %>">
+                <% if discount.round(2) != 0 %>
+                  <% if partial %>
+                    <span class="crm-muted" title="These lines' share of the <%= num.call(record.discount_price) %> voucher discount">after <%= num.call(discount) %> discount share</span>
+                  <% else %>
+                    <span class="crm-muted" title="Voucher discount">after <%= num.call(discount) %> discount</span>
+                  <% end %>
+                <% end %>
+                <%= num.call(profit_total) %>
+              </td>
+              <td class="crm-t-num crm-t-right crm-t-strong"><%= num.call(line_items.sum { |i| i.gst_amount.to_f }) %></td>
+            <% else %>
+              <td class="crm-t-strong">Total</td>
+              <td class="crm-t-num crm-t-right crm-t-strong"><%= num.call(line_items.sum { |i| i.quantity.to_f }) %></td>
+              <td></td>
+              <td class="crm-t-num crm-t-right crm-t-strong"><%= num.call(line_items.sum { |i| i.total_cost_price.to_f }) %></td>
+              <td class="crm-t-num crm-t-right crm-t-strong"><%= num.call(line_items.sum { |i| i.gst_amount.to_f }) %></td>
+              <td colspan="2"></td>
+            <% end %>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <% end %>
+
+    <% paid_total = payments.sum { |p| p[:amount].to_f } %>
+    <% remaining  = record.total_bill.to_f - record.discount_price.to_f - paid_total %>
+    <div class="crm-section-head crm-items-detail-payments">
+      <h5 class="crm-section-title">Payments</h5>
+      <div class="crm-items-detail-actions">
+        <% if record.sys_user_id.present? %>
+          <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_ledger_books_path", q: { sys_user_id_eq: record.sys_user_id }), class: "crm-id-link",
+                title: "Every ledger entry of #{record.sys_user&.name.presence || labels[:party].downcase}" do %>
+            <i class="fas fa-book" aria-hidden="true"></i> <%= labels[:party] %> ledger
+          <% end %>
+        <% end %>
+        <% if deposit_path %>
+          <%= link_to deposit_path, class: "crm-btn crm-btn--primary crm-btn--sm",
+                title: "Record a payment towards #{labels[:entry]} #{record.code_or_number}" do %>
+            <i class="fas fa-plus" aria-hidden="true"></i>Add <%= labels[:deposit] %>
+          <% end %>
+        <% end %>
+      </div>
+    </div>
+    <% if payments.any? %>
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead>
+            <tr>
+              <th class="crm-t-nowrap" scope="col">Date</th>
+              <th scope="col"><%= labels[:settled] %></th>
+              <th scope="col">Account</th>
+              <th scope="col">Received by</th>
+              <th class="crm-t-right" scope="col">Amount</th>
+              <th scope="col">Ledger</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% payments.each do |payment| %>
+              <tr>
+                <td class="crm-t-nowrap"><%= payment[:date]&.strftime("%d%b%y, %H:%M") %></td>
+                <td><%= payment[:kind] %></td>
+                <td class="urdu-font"><%= payment[:account].presence || content_tag(:span, "—", class: "crm-muted") %></td>
+                <td><%= payment[:received_by] || content_tag(:span, "—", class: "crm-muted") %></td>
+                <td class="crm-t-num crm-t-right crm-t-strong"><%= num.call(payment[:amount]) %></td>
+                <td>
+                  <% if payment[:ledger] %>
+                    <%= link_to "##{payment[:ledger].id}", v2_route("v2_#{sys}_ledger_book_path", payment[:ledger]),
+                          class: "crm-id-link", title: "Open this ledger entry" %>
+                  <% else %>
+                    <span class="crm-muted">—</span>
+                  <% end %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td class="crm-t-strong" colspan="4">Total paid</td>
+              <td class="crm-t-num crm-t-right crm-t-strong"><%= num.call(paid_total) %></td>
+              <td class="crm-t-nowrap">
+                <span class="crm-muted">Remaining</span> <span class="crm-t-strong"><%= num.call(remaining) %></span>
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    <% else %>
+      <p class="crm-muted">Nothing paid yet<%= " — #{num.call(remaining)} remaining" if remaining.round(2).nonzero? %>.</p>
+    <% end %>
+  </div>
+</div>

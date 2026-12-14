@@ -1,0 +1,203 @@
+<%# Same statement-page style as daily.html.erb and new_leads.html.erb: one
+    section per kind of record, one ruled line per record, with what an edit
+    changed underneath; then today's and yesterday's follow-ups when
+    ActivityAlertJob sends them. Tables and inline styles only for
+    Gmail/Outlook. %>
+<%
+  sans  = "-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"
+  serif = "Georgia, 'Times New Roman', serif"
+  ink   = '#1a1a1a'
+  muted = '#6b6b6b'
+  rule  = '#e3e3e0'
+  num   = 'text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums;'
+  window = if @from.nil?
+             nil
+           elsif @from.to_date != @to.to_date
+             "#{@from.strftime('%-d %b, %-I:%M %p')} to #{@to.strftime('%-d %b, %-I:%M %p')}"
+           elsif @from.strftime('%-I:%M %p') == @to.strftime('%-I:%M %p')
+             "at #{@to.strftime('%-I:%M %p')}"
+           else
+             "#{@from.strftime('%-I:%M')}–#{@to.strftime('%-I:%M %p')}"
+           end
+  shown = 0
+  follow_up_days = if @follow_ups
+                     [["Today's follow-ups", @follow_ups.today, @follow_ups.today_items, false],
+                      ["Yesterday's follow-ups", @follow_ups.yesterday, @follow_ups.yesterday_items, true]]
+                   else
+                     []
+                   end
+  preheader = @sections.map { |section, list| "#{list.size} #{section.downcase}" }
+  preheader += follow_up_days.map { |title, _, items, _| "#{items.size} #{title.downcase}" } if @follow_ups
+%>
+<div style="display: none; max-height: 0; overflow: hidden; mso-hide: all;">
+  <%= preheader.join(' · ') %>
+</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background: #ffffff;">
+  <tr>
+    <td align="center" style="padding: 32px 16px 40px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+             style="max-width: 560px; font-family: <%= sans %>; color: <%= ink %>;">
+
+        <tr>
+          <td style="padding-bottom: 14px; border-bottom: 1px solid <%= ink %>;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td valign="bottom">
+                  <img src="<%= attachments['moc-logo.png'].url %>" alt="MunshiOnClick" width="82" height="26"
+                       style="display: block; border: 0; height: 26px; width: 82px;">
+                </td>
+                <td valign="bottom" align="right" style="font-size: 13px; color: <%= muted %>;">
+                  <%= @sent_at.strftime('%a %-d %b %Y') %>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <tr>
+          <td style="padding: 28px 0 6px;">
+            <h1 style="margin: 0; font-family: <%= serif %>; font-size: 26px; line-height: 1.25; font-weight: normal; color: <%= ink %>;">
+              <%= @total.positive? ? pluralize(number_with_delimiter(@total), 'change') : 'Follow-ups' %>
+            </h1>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding: 0 0 8px; font-size: 15px; line-height: 1.55; color: #3a3a3a;">
+            <% if @total.positive? %>
+              In <%= @digest.company_name %>, <%= window %>.
+            <% else %>
+              Nothing was added, edited or deleted in <%= @digest.company_name %> since the last email.
+            <% end %>
+            <% if @follow_ups %>
+              <%= pluralize(@follow_ups.today_items.size, 'follow-up') %> today, <%= @follow_ups.yesterday_items.size %> yesterday<%= '; the full list is in the attached PDF' if @pdf_name %>.
+            <% end %>
+          </td>
+        </tr>
+
+        <% @sections.each do |section, list| %>
+          <% break if shown >= @limit %>
+          <tr>
+            <td style="padding: 22px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; color: <%= muted %>; border-bottom: 1px solid <%= ink %>;">
+              <%= section %> (<%= list.size %>)
+            </td>
+          </tr>
+          <% list.each do |change| %>
+            <% break if shown >= @limit %>
+            <% shown += 1 %>
+            <tr>
+              <td style="padding: 11px 0; border-bottom: 1px solid <%= rule %>;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size: 14px;">
+                  <tr>
+                    <td valign="top">
+                      <span style="font-size: 12px; color: <%= change.action == 'Deleted' ? '#b42318' : muted %>;"><%= change.action %></span>
+                      <span style="font-weight: 600; color: <%= ink %>;">&nbsp;<%= change.title %></span>
+                      <% line = [change.detail, change.by && "by #{change.by}", change.at.strftime('%-I:%M %p')].compact %>
+                      <div style="padding-top: 2px; font-size: 12px; color: <%= muted %>;"><%= line.join(' · ') %></div>
+                      <% if change.brief.present? %>
+                        <div style="padding-top: 4px; font-size: 13px; line-height: 1.5; color: #3a3a3a;">
+                          <% change.brief.first(@brief_limit).each do |brief| %>
+                            <div>&ndash; <%= brief %></div>
+                          <% end %>
+                          <% if change.brief.size > @brief_limit %>
+                            <div style="color: <%= muted %>;">+<%= change.brief.size - @brief_limit %> more</div>
+                          <% end %>
+                        </div>
+                      <% end %>
+                    </td>
+                    <% if change.amount %>
+                      <td valign="top" width="130" style="<%= num %> font-weight: 600;">
+                        <span style="<%= 'text-decoration: line-through; color: #8a8a8a;' if change.action == 'Deleted' %>"><%= digest_money(change.amount) %></span>
+                      </td>
+                    <% end %>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          <% end %>
+        <% end %>
+
+        <% follow_up_days.each do |title, date, items, with_outcome| %>
+          <tr>
+            <td style="padding: 26px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; color: <%= muted %>; border-bottom: 1px solid <%= ink %>;">
+              <%= title %>, <%= date.strftime('%-d %b') %> (<%= items.size %><%= ", #{items.count(&:done)} done" if items.any? %>)
+            </td>
+          </tr>
+          <% if items.empty? %>
+            <tr>
+              <td style="padding: 11px 0; border-bottom: 1px solid <%= rule %>; font-size: 13px; color: #8a8a8a;">None scheduled.</td>
+            </tr>
+          <% end %>
+          <% FollowUpBrief.by_assignee(items.first(@follow_up_limit)).each do |assigned, group| %>
+          <tr>
+            <td style="padding: 16px 0 6px; border-bottom: 1px solid <%= rule %>; font-size: 13px; font-weight: 600; color: <%= ink %>;">
+              <%= assigned || 'Unassigned' %>
+              <span style="font-weight: 400; color: <%= muted %>;">&middot; <%= group.size %>, <%= group.count(&:done) %> done</span>
+            </td>
+          </tr>
+          <% group.each do |item| %>
+            <tr>
+              <td style="padding: 11px 0; border-bottom: 1px solid <%= rule %>;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size: 14px;">
+                  <tr>
+                    <td valign="top" width="64" style="font-size: 12px; color: <%= muted %>; white-space: nowrap;">
+                      <%= item.at.strftime('%-I:%M %p') %>
+                    </td>
+                    <td valign="top">
+                      <span style="font-weight: 600; color: <%= ink %>;"><%= item.name %></span>
+                      <% line = [item.task, item.priority && "#{item.priority} priority", item.phone].compact %>
+                      <% if line.any? %>
+                        <div style="padding-top: 2px; font-size: 12px; color: <%= muted %>;"><%= line.join(' · ') %></div>
+                      <% end %>
+                      <% if item.comment %>
+                        <div style="padding-top: 3px; font-size: 13px; color: #3a3a3a;"><%= item.comment.truncate(160) %></div>
+                      <% end %>
+                      <% if with_outcome %>
+                        <div style="padding-top: 4px; font-size: 13px; line-height: 1.5; color: #3a3a3a;">
+                          <% item.outcome.each do |outcome| %>
+                            <div style="<%= 'color: #b42318;' if outcome == 'Nothing recorded' %>">&ndash; <%= outcome %></div>
+                          <% end %>
+                        </div>
+                      <% end %>
+                    </td>
+                    <td valign="top" width="70" align="right" style="font-size: 12px; font-weight: 600; white-space: nowrap; color: <%= item.done ? '#067647' : muted %>;">
+                      <%= item.done ? 'Done' : 'Pending' %>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          <% end %>
+          <% end %>
+          <% if items.size > @follow_up_limit %>
+            <tr>
+              <td style="padding: 11px 0; font-size: 13px; color: <%= muted %>;">
+                And <%= items.size - @follow_up_limit %> more in the attached PDF.
+              </td>
+            </tr>
+          <% end %>
+        <% end %>
+
+        <tr>
+          <td style="padding: 20px 0 0; font-size: 14px; line-height: 1.6; color: #3a3a3a;">
+            <% if @pdf_name %>
+              Attached: <%= @pdf_name %>
+              <div style="height: 10px; line-height: 10px; font-size: 0;">&nbsp;</div>
+            <% end %>
+            <% if @total > shown %>
+              And <%= number_with_delimiter(@total - shown) %> more. Everything is in the app's logs.
+              <div style="height: 10px; line-height: 10px; font-size: 0;">&nbsp;</div>
+            <% end %>
+            <a href="<%= @app_url %>" target="_blank" style="color: #1b4b9f; text-decoration: underline;">Open MunshiOnClick</a>
+          </td>
+        </tr>
+
+        <tr>
+          <td style="padding: 36px 0 0; font-size: 12px; line-height: 1.6; color: #8a8a8a;">
+            You get this because your address is in Email To, CC or BCC on your MunshiOnClick
+            user profile for <%= @digest.company_name %>. Remove it there to stop these emails.
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>

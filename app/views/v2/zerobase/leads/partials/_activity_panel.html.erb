@@ -1,0 +1,189 @@
+<%#
+  Body of the leads-list follow-up / note dialog (_activity_dialog), fetched
+  from LeadsController#activity_panel and re-rendered by #add_activity and
+  after a follow-up is ticked done.
+
+  Composer on top, the lead's history below as a timeline, newest first. The
+  form posts with fetch (see _activity_dialog's script); without JS the chip
+  still links to the lead's page, where the same records and Add buttons live.
+
+  Task type and priority are radio "chips" rather than selects: there are only
+  a handful of each and one tap beats open-scan-pick. The radios are visually
+  hidden (.crm-act-choice > input) and still carry `required`, so the browser's
+  own validation names the missing one.
+%>
+<% notes = kind == 'notes' %>
+<% noun  = notes ? 'note' : 'follow up' %>
+<% sys   = @pos_setting_sys_type_downcase %>
+<% now   = Time.zone.now %>
+<% default_date = (now + 1.day).change(hour: 10, min: 0) %>
+<% task_icon = ->(title) {
+     t = title.to_s.downcase
+     if t.include?('call') then 'fa-phone'
+     elsif t.include?('mail') then 'fa-envelope'
+     elsif t.include?('visit') then 'fa-location-dot'
+     elsif t.include?('meet') then 'fa-handshake'
+     elsif t.include?('whatsapp') then 'fa-comment-dots'
+     else 'fa-list-check'
+     end
+   } %>
+
+<div class="crm-act" data-activity-panel data-kind="<%= kind %>" data-count="<%= items.size %>"
+     <%= "data-saved=\"#{noun.capitalize} added\"".html_safe if saved %>>
+
+  <% if errors.present? %>
+    <div class="crm-act-flash" role="alert">
+      <i class="fas fa-circle-exclamation" aria-hidden="true"></i>
+      <span><%= errors.join(' ') %></span>
+    </div>
+  <% end %>
+
+  <% if can_add %>
+    <%= form_with url: v2_route("add_activity_v2_#{sys}_lead_path", lead), method: :post,
+          local: true, class: "crm-act-composer", data: { activity_form: true } do %>
+      <%= hidden_field_tag :kind, kind, id: nil %>
+
+      <% if notes %>
+        <div class="crm-act-group">
+          <label class="crm-act-label" for="act-message-<%= lead.id %>">New note</label>
+          <%= text_area_tag :message, draft&.message, id: "act-message-#{lead.id}", rows: 3, required: true,
+                class: "crm-act-input crm-act-textarea", placeholder: "What happened, or what should the team know?" %>
+        </div>
+      <% else %>
+        <fieldset class="crm-act-group">
+          <legend class="crm-act-label">Task</legend>
+          <div class="crm-act-choices">
+            <% TaskType.order(:id).each do |tt| %>
+              <label class="crm-act-choice">
+                <input type="radio" name="task_type_id" value="<%= tt.id %>" required
+                       <%= 'checked' if draft&.task_type_id == tt.id %>>
+                <span><i class="fas <%= task_icon.call(tt.title) %>" aria-hidden="true"></i><%= tt.title.to_s.titleize %></span>
+              </label>
+            <% end %>
+          </div>
+        </fieldset>
+
+        <div class="crm-act-row">
+          <fieldset class="crm-act-group">
+            <legend class="crm-act-label">Priority</legend>
+            <div class="crm-act-segment">
+              <% FollowUp.priorities.keys.each do |p| %>
+                <label class="crm-act-seg crm-act-seg--<%= p %>">
+                  <input type="radio" name="priority" value="<%= p %>" required
+                         <%= 'checked' if (draft&.priority || 'medium') == p %>>
+                  <span><i class="crm-act-dot" aria-hidden="true"></i><%= p.humanize %></span>
+                </label>
+              <% end %>
+            </div>
+          </fieldset>
+
+          <div class="crm-act-group">
+            <label class="crm-act-label" for="act-date-<%= lead.id %>">Due</label>
+            <%= datetime_local_field_tag :date, (draft&.date || default_date).strftime("%Y-%m-%dT%H:%M"),
+                  required: true, id: "act-date-#{lead.id}", class: "crm-act-input" %>
+            <div class="crm-act-quick" role="group" aria-label="Quick due dates">
+              <% [["1 hour", now + 1.hour],
+                  ["Tomorrow", (now + 1.day).change(hour: 10)],
+                  ["3 days", (now + 3.days).change(hour: 10)],
+                  ["1 week", (now + 7.days).change(hour: 10)]].each do |label, at| %>
+                <button type="button" class="crm-act-quickbtn"
+                        data-activity-due="<%= at.change(sec: 0).strftime("%Y-%m-%dT%H:%M") %>"><%= label %></button>
+              <% end %>
+            </div>
+          </div>
+        </div>
+
+        <div class="crm-act-group">
+          <label class="crm-act-label" for="act-comment-<%= lead.id %>">Comment</label>
+          <%= text_area_tag :comment, draft&.comment, id: "act-comment-#{lead.id}", rows: 2,
+                class: "crm-act-input crm-act-textarea", placeholder: "What should happen on this follow up?" %>
+        </div>
+      <% end %>
+
+      <div class="crm-act-foot">
+        <label class="crm-act-assign">
+          <span class="crm-act-assign-label">Assign to</span>
+          <%= select_tag :assigned_to_id,
+                options_from_collection_for_select(agents, :id, ->(u) { u.name.to_s.titleize }, draft&.assigned_to_id || current_user.id),
+                class: "crm-act-input crm-act-select" %>
+        </label>
+        <button type="submit" class="crm-act-submit" data-activity-submit>
+          <i class="fas fa-plus" aria-hidden="true"></i>Add <%= noun %>
+        </button>
+      </div>
+    <% end %>
+  <% end %>
+
+  <div class="crm-act-history">
+    <h3 class="crm-act-heading">
+      History <span class="crm-act-count"><%= items.size %></span>
+    </h3>
+
+    <% if items.empty? %>
+      <div class="crm-act-empty">
+        <i class="fas <%= notes ? 'fa-note-sticky' : 'fa-bell' %>" aria-hidden="true"></i>
+        <p>No <%= noun.pluralize %> on this lead yet.</p>
+      </div>
+    <% else %>
+      <ol class="crm-act-timeline">
+        <% items.each do |item| %>
+          <% if notes %>
+            <li class="crm-act-item crm-act-item--note">
+              <div class="crm-act-item-head">
+                <span class="crm-act-avatar" aria-hidden="true"><%= item.user&.name.to_s.strip[0]&.upcase || "?" %></span>
+                <span class="crm-act-who"><%= item.user&.name.presence || "—" %></span>
+                <time class="crm-act-when" datetime="<%= item.created_at&.iso8601 %>"><%= item.created_at&.strftime("%d %b %Y · %I:%M %p") %></time>
+              </div>
+              <% if item.message.present? %><p class="crm-act-text <%= urdu_class(item.message) %>"><%= item.message %></p><% end %>
+              <%= render "v2/zerobase/notes/partials/audio", note: item %>
+              <% if item.assigned_user && item.assigned_to_id != item.created_by %>
+                <p class="crm-act-meta"><i class="fas fa-user" aria-hidden="true"></i>For <%= item.assigned_user.name %></p>
+              <% end %>
+            </li>
+          <% else %>
+            <%
+              state =
+                if item.is_complete then 'done'
+                elsif item.date.blank? then 'open'
+                elsif item.date < now then 'overdue'
+                elsif item.date.to_date == now.to_date then 'today'
+                else 'upcoming'
+                end
+              state_label = { 'done' => 'Done', 'overdue' => 'Overdue', 'today' => 'Due today',
+                              'upcoming' => 'Upcoming', 'open' => 'No date' }[state]
+            %>
+            <li class="crm-act-item crm-act-item--<%= state %>">
+              <div class="crm-act-item-head">
+                <span class="crm-act-task">
+                  <i class="fas <%= task_icon.call(item.task_type&.title) %>" aria-hidden="true"></i>
+                  <%= item.task_type&.title.to_s.titleize.presence || "Follow up" %>
+                </span>
+                <span class="crm-act-state crm-act-state--<%= state %>"><%= state_label %></span>
+                <% if item.priority.present? %>
+                  <span class="crm-act-prio crm-act-prio--<%= item.priority %>"><i class="crm-act-dot" aria-hidden="true"></i><%= item.priority.humanize %></span>
+                <% end %>
+                <% if can_add %>
+                  <label class="crm-act-done" title="<%= item.is_complete ? 'Mark as not done' : 'Mark as done' %>">
+                    <input type="checkbox" data-activity-toggle="<%= item.id %>"
+                           data-url="<%= v2_route("toggle_follow_up_v2_#{sys}_lead_path", lead) %>"
+                           <%= 'checked' if item.is_complete %>>
+                    <span><i class="fas fa-check" aria-hidden="true"></i><%= item.is_complete ? 'Done' : 'Mark done' %></span>
+                  </label>
+                <% end %>
+              </div>
+              <p class="crm-act-meta">
+                <i class="far fa-clock" aria-hidden="true"></i><%= item.date&.strftime("%d %b %Y · %I:%M %p") || "No date set" %>
+                <span class="crm-act-sep" aria-hidden="true">·</span>
+                <i class="fas fa-user" aria-hidden="true"></i><%= item.assigned_user&.name.presence || "Unassigned" %>
+              </p>
+              <% if item.comment.present? %>
+                <p class="crm-act-text <%= urdu_class(item.comment) %>"><%= item.comment %></p>
+              <% end %>
+              <p class="crm-act-by">Added by <%= item.user&.name.presence || "—" %> · <%= item.created_at&.strftime("%d %b %Y") %></p>
+            </li>
+          <% end %>
+        <% end %>
+      </ol>
+    <% end %>
+  </div>
+</div>

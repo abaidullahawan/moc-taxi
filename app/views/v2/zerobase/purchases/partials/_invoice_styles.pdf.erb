@@ -1,0 +1,244 @@
+<%#
+  Styles for the voucher invoice (partials/_invoice_document, _deposits).
+
+  The page is drawn twice over: by the browser (Save with Print) and by
+  wkhtmltopdf, whose WebKit predates flexbox, grid, gap and CSS variables. So
+  the layout is tables, the colours are literal, and every rule is scoped
+  under .inv — pdf.css (the pdf.html layout) puts a border under every td.
+
+  Palette: navy #0f1d59 for structure and the one solid band (Invoice
+  balance); dark slate for labels (#334155) and secondary text (#1e293b),
+  which were light greys (#94a3b8, #64748b) that did not show on a printed
+  page; hairlines stay light (#e2e8f0 and near). Status pills pair a tint with
+  its dark text, so each reads at AA on paper.
+
+  @pdf_zoom is set when wkhtmltopdf draws an invoice (Print invoice, an edited
+  order's Save with Print, a list's Export PDF): it prints a CSS px at 77% of
+  a browser's, and the zoom gives it the Save with Print sizes
+  (BrowserMatchedInvoicePdf). Every invoice page renders this partial, so
+  each one gets it -- settlements' and orders' own pages too.
+%>
+<% if @pdf_zoom %>
+  <style type="text/css">html { zoom: <%= @pdf_zoom %>; }</style>
+<% end %>
+<style type="text/css">
+  /* Every rule after the reset is ".inv .x", so it outranks ".inv td" /
+     ".inv table" (padding and margin would otherwise both stay 0). */
+  .inv {
+    font-family: "Helvetica Neue", Helvetica, Arial, "DejaVu Sans", sans-serif;
+    font-size: 13px; line-height: 1.45; color: #1e293b;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .inv.inv-padded { padding: 6px 26px 0; }
+  .inv table { width: 100%; border-collapse: collapse; margin: 0; }
+  .inv td, .inv th { border: 0; padding: 0; vertical-align: top; }
+  .inv tr { page-break-inside: avoid; }
+
+  .inv .inv-kv td { padding: 2px 0; font-size: 12.5px; border: 0; }
+  .inv .inv-kv td.k { color: #334155; }
+  .inv .inv-kv td.v { text-align: right; font-weight: 700; color: #1e293b; }
+
+  /* ---- Cards: party | account summary ------------------------------------- */
+  /* Table cells, so a row of cards shares one height. border-collapse must be
+     separate for the rounded corners. */
+  .inv .inv-cards { border-collapse: separate; border-spacing: 0; }
+  .inv .inv-card { border: 1px solid #d9e0ea; border-radius: 8px; padding: 11px 14px; }
+  .inv .inv-card-party { background: #f6f8fc; }
+  .inv .inv-gap { width: 14px; }
+  .inv .inv-card-summary { margin-top: 10px; }
+  .inv .inv-label { font-size: 10px; font-weight: 700; letter-spacing: 0.9px; text-transform: uppercase; color: #334155; }
+  .inv .inv-party { font-size: 18px; font-weight: 700; color: #0f1d59; margin-top: 4px; line-height: 1.2; }
+  .inv .inv-sub { font-size: 12px; color: #1e293b; margin-top: 3px; }
+  /* The party card's one row: label | party (centred) | date and time. */
+  .inv .inv-cards { margin-top: 6px; }
+  .inv .inv-party-row td { vertical-align: middle; }
+  .inv .inv-party-label { width: 24%; }
+  .inv .inv-code { font-size: 14px; font-weight: 700; color: #0f1d59; margin-top: 4px; }
+  .inv .inv-party-main { width: 46%; text-align: center; }
+  .inv .inv-party-main .inv-party { margin-top: 0; }
+  .inv .inv-party-when { width: 30%; }
+  /* One line each: wkhtmltopdf's DejaVu Sans is wider than the browser's
+     Arial, so "Printed 26 Nov 2026, 11:28 AM" wrapped in the PDF. The column
+     takes the room from the centred party instead. */
+  .inv .inv-party-when .inv-kv td { white-space: nowrap; }
+  .inv .inv-party-when .inv-kv td.v { padding-left: 10px; }
+  .inv .inv-summary { margin-top: 5px; }
+  .inv .inv-summary tr.end td { border-top: 1px solid #e2e8f0; padding-top: 5px; }
+  .inv .inv-summary tr.end td.v { color: #0f1d59; font-size: 14px; }
+
+  /* ---- Lines --------------------------------------------------------------- */
+  .inv .inv-items { margin-top: 18px; }
+  .inv .inv-items th {
+    padding: 7px 10px; text-align: left; color: #0f1d59; background: #eef2f9;
+    border-top: 1px solid #d5dcea; border-bottom: 1px solid #d5dcea;
+    font-size: 10.5px; font-weight: 700; letter-spacing: 0.7px; text-transform: uppercase;
+  }
+  .inv .inv-items td { padding: 8px 10px; border-bottom: 1px solid #e9edf3; }
+  .inv .inv-items .num { text-align: right; white-space: nowrap; }
+  .inv .inv-items .idx { width: 6%; color: #475569; }
+  /* An invoice's lines (partials/_invoice_document): each figure column as
+     narrow as its widest figure (1% + nowrap), the Item column takes the
+     rest, up to Qty. The left padding keeps the figures apart. */
+  .inv .inv-items-fit .num { width: 1%; padding-left: 22px; }
+  /* The Item column takes whatever the figures leave. A figure's heading may
+     wrap ("Total / Amount") so the column is as wide as its figures, and a GST
+     invoice's 6 columns sit closer: at their unwrapped headings with 22px
+     apart they took 455pt of 543 and broke product names ("TC-" / "R3232"). */
+  .inv .inv-items-fit th.inv-item-col { width: 100%; }
+  .inv .inv-items-fit th.num { white-space: normal; }
+  .inv .inv-items-gst .num { padding-left: 12px; }
+  /* A gray rule between the invoice's products. Drawn on top of each line:
+     pdf.css (the pdf.html layout) has td { border-bottom: none !important },
+     so the bottom rule above never printed on an invoice. The bottom one is
+     cleared too, or the Export PDF (no pdf.css) would keep that pale rule
+     where the two meet. A line's serials row belongs to it: no rule between.
+     Separate borders: collapsed ones made wkhtmltopdf draw a second rule
+     under the first line after a page break. The heading's own bottom rule
+     goes, or it would sit doubled against the first line's.
+     .inv-items-ruled: the same rules on a table with column widths of its own
+     (the stock transfers' Download report, so it reads as the transfer's
+     printed lines). */
+  .inv .inv-items-fit, .inv .inv-items-ruled { border-collapse: separate; border-spacing: 0; }
+  .inv .inv-items-fit th, .inv .inv-items-ruled th { border-bottom: 0; }
+  .inv .inv-items-fit td, .inv .inv-items-ruled td { border-top: 1px solid #d1d5db; border-bottom: 0; }
+  .inv .inv-items-fit tr.inv-serial-row td { border-top: 0; }
+  /* A line with serials, then its serials' own row across the table: one
+     line between them, not a rule. */
+  .inv .inv-items tr.has-serials td { border-bottom: 0; padding-bottom: 2px; }
+  .inv .inv-items tr.inv-serial-row td { padding-top: 0; }
+  .inv .inv-items tr.inv-serial-row .inv-serial { margin-top: 0; }
+  .inv .inv-items tr.sum td {
+    border-bottom: 0; border-top: 1px solid #cbd5e1; padding-top: 7px;
+    font-size: 12px; font-weight: 700; color: #1e293b;
+  }
+  .inv .inv-items tr.total td { font-weight: 700; color: #0f1d59; border-top: 1px solid #cbd5e1; border-bottom: 0; }
+  .inv .inv-item { font-weight: 700; color: #0f1d59; }
+  .inv .inv-serial { font-size: 11px; color: #334155; margin-top: 2px; }
+  .inv .inv-tag {
+    font-size: 9.5px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase;
+    color: #7f1d1d; background: #fee2e2; border-radius: 3px; padding: 1px 5px; margin-left: 5px;
+  }
+
+  /* ---- Foot: comment and terms | totals ------------------------------------ */
+  .inv .inv-foot { margin-top: 18px; }
+  .inv .inv-side { padding-right: 22px; }
+  .inv .inv-block { margin-bottom: 12px; }
+  .inv .inv-text { font-size: 12px; color: #1e293b; margin-top: 4px; }
+  .inv .inv-text p { margin: 0 0 3px; }
+  .inv .inv-terms { border-left: 3px solid #cbd5e1; padding-left: 10px; }
+  .inv .inv-terms .inv-text { font-size: 11.5px; color: #1e293b; }
+
+  .inv .inv-totals td { padding: 5px 2px; font-size: 13px; border-bottom: 1px solid #eef1f5; }
+  .inv .inv-totals td.k { color: #1e293b; }
+  .inv .inv-totals td.v { text-align: right; font-weight: 700; white-space: nowrap; }
+  .inv .inv-totals tr.sep td { color: #0f1d59; font-weight: 700; border-top: 1px solid #cbd5e1; }
+  /* One block, not two cells: two filled cells leave a seam between them. */
+  .inv .inv-due { margin-top: 8px; background: #0f1d59; color: #ffffff; border-radius: 7px; padding: 10px 14px; font-weight: 700; }
+  .inv .inv-due .k { font-size: 12px; letter-spacing: 0.6px; text-transform: uppercase; line-height: 24px; }
+  .inv .inv-due .v { float: right; font-size: 18px; line-height: 24px; white-space: nowrap; }
+
+  /* ---- Signatures and print stamp ------------------------------------------ */
+  .inv .inv-sign { margin-top: 46px; }
+  .inv .inv-sign td { width: 40%; }
+  .inv .inv-sign td.inv-sign-gap { width: 20%; }
+  .inv .inv-sign .line { border-top: 1px solid #94a3b8; padding-top: 5px; font-size: 11px; color: #334155; text-align: center; }
+  .inv .inv-printed { margin-top: 18px; font-size: 10.5px; color: #475569; text-align: center; }
+
+  /* Deposits (a sale's Add Deposit payments). */
+  .inv.inv-section { margin-top: 20px; }
+  .inv .inv-section-title { font-size: 10px; font-weight: 700; letter-spacing: 0.9px; text-transform: uppercase; color: #334155; }
+  .inv .inv-section .inv-items, .inv.inv-section .inv-items { margin-top: 6px; }
+  /* A sale / purchase with returns: Sold items, then Returned items, each
+     under its heading (partials/_invoice_document). */
+  .inv .inv-lines { margin-top: 18px; }
+
+  /* The bulk print's heading (partials/_invoice_document, show_title). The
+     space above it keeps it clear of a printer's unprintable edge: with the
+     PosSetting margins at 0 it sat ~2.5mm from the top and was cut off; now
+     ~1cm. */
+  .inv .inv-title { text-align: center; margin: 0 0 10px; padding-top: 38px; }
+  .inv .inv-title-name { font-size: 22px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: #0f1d59; }
+
+  /* ---- The printed invoice itself (partials/_invoice_document, .inv-compact)
+     Asked for 2026-12-07: a smaller DejaVu Sans / Verdana type (as the old
+     printed delivery order had), every dividing line in the text's own dark
+     colour instead of a pale grey, and tight rows so more products fit on a
+     page. DejaVu Sans is what wkhtmltopdf draws anyway; Verdana is its
+     near-twin on Windows, so Save with Print and Print invoice wrap alike.
+     Scoped to the invoice: list reports keep the rules above. */
+  .inv.inv-compact, .inv.inv-compact .inv {
+    font-family: "DejaVu Sans", Verdana, Geneva, sans-serif;
+    font-size: 10.5px; line-height: 1.3;
+  }
+  .inv.inv-compact .inv-kv td { padding: 1px 0; font-size: 10px; }
+  .inv.inv-compact .inv-card { border-color: #1e293b; border-radius: 6px; padding: 6px 10px; }
+  .inv.inv-compact .inv-cards { margin-top: 4px; }
+  .inv.inv-compact .inv-label { font-size: 8.5px; letter-spacing: 0.6px; }
+  .inv.inv-compact .inv-party { font-size: 14px; }
+  .inv.inv-compact .inv-sub { font-size: 9.5px; margin-top: 1px; }
+  .inv.inv-compact .inv-code { font-size: 11.5px; margin-top: 2px; }
+  .inv.inv-compact .inv-card-summary { margin-top: 6px; }
+  .inv.inv-compact .inv-summary { margin-top: 3px; }
+  .inv.inv-compact .inv-summary tr.end td { border-top-color: #1e293b; padding-top: 3px; }
+  .inv.inv-compact .inv-summary tr.end td.v { font-size: 11px; }
+
+  .inv.inv-compact .inv-items { margin-top: 8px; }
+  .inv.inv-compact .inv-items th {
+    padding: 4px 6px; font-size: 8.5px; letter-spacing: 0.4px;
+    border-top-color: #1e293b; border-bottom-color: #1e293b;
+  }
+  .inv.inv-compact .inv-items td { padding: 3px 6px; font-size: 10.5px; border-bottom-color: #1e293b; }
+  .inv.inv-compact .inv-items-fit td, .inv.inv-compact .inv-items-ruled td { border-top-color: #1e293b; }
+  .inv.inv-compact .inv-items .idx { width: 4%; }
+  .inv.inv-compact .inv-items-fit .num { padding-left: 16px; }
+  .inv.inv-compact .inv-items-gst .num { padding-left: 8px; }
+  .inv.inv-compact .inv-items tr.has-serials td { padding-bottom: 0; }
+  .inv.inv-compact .inv-items tr.inv-serial-row td { padding-top: 0; padding-bottom: 3px; }
+  .inv.inv-compact .inv-items tr.sum td { border-top-color: #1e293b; padding-top: 4px; font-size: 10px; }
+  .inv.inv-compact .inv-items tr.total td { border-top-color: #1e293b; }
+  .inv.inv-compact .inv-serial { font-size: 9px; margin-top: 1px; }
+  .inv.inv-compact .inv-tag { font-size: 8px; padding: 0 4px; }
+  .inv.inv-compact .inv-empty { padding: 8px 0; }
+
+  .inv.inv-compact .inv-lines { margin-top: 10px; }
+  .inv.inv-compact .inv-section, .inv.inv-compact.inv-section { margin-top: 12px; }
+  .inv.inv-compact .inv-section-title { font-size: 8.5px; letter-spacing: 0.6px; }
+  .inv.inv-compact .inv-section .inv-items { margin-top: 4px; }
+
+  .inv.inv-compact .inv-foot { margin-top: 10px; }
+  .inv.inv-compact .inv-side { padding-right: 16px; }
+  .inv.inv-compact .inv-block { margin-bottom: 8px; }
+  .inv.inv-compact .inv-text { font-size: 10px; margin-top: 2px; }
+  .inv.inv-compact .inv-terms { border-left-color: #1e293b; padding-left: 8px; }
+  .inv.inv-compact .inv-terms .inv-text { font-size: 9.5px; }
+  .inv.inv-compact .inv-totals td { padding: 2px 2px; font-size: 10.5px; border-bottom-color: #1e293b; }
+  .inv.inv-compact .inv-totals tr.sep td { border-top-color: #1e293b; }
+  .inv.inv-compact .inv-due { margin-top: 6px; padding: 5px 10px; border-radius: 5px; }
+  .inv.inv-compact .inv-due .k { font-size: 9.5px; line-height: 18px; }
+  .inv.inv-compact .inv-due .v { font-size: 14px; line-height: 18px; }
+
+  .inv.inv-compact .inv-sign { margin-top: 34px; }
+  .inv.inv-compact .inv-sign .line { border-top-color: #1e293b; font-size: 9.5px; padding-top: 3px; }
+  .inv.inv-compact .inv-title { margin-bottom: 6px; }
+  .inv.inv-compact .inv-title-name { font-size: 17px; }
+
+  .inv-qr { text-align: center; margin-top: 18px; }
+  .inv-qr img { width: 110px; height: 110px; }
+
+  /* ---- List reports (the lists' Download report PDFs, partials/_report_head) */
+  /* Many columns to a page: tighter cells than an invoice's lines. */
+  .inv .inv-items.inv-list th { padding: 6px 6px; font-size: 8.5px; letter-spacing: 0.4px; }
+  .inv .inv-items.inv-list td { padding: 6px 6px; font-size: 10.5px; }
+  .inv .inv-items.inv-list .ctr { text-align: center; }
+  .inv .inv-note { font-size: 9px; color: #334155; margin-top: 1px; }
+  .inv .inv-wrap { word-wrap: break-word; }
+  .inv .inv-empty { padding: 18px 0; text-align: center; color: #334155; }
+  /* The Detailed report: one block per voucher, its heading over its lines. */
+  .inv .inv-group { margin-top: 14px; page-break-inside: avoid; }
+  .inv .inv-group-head { background: #f6f8fc; border: 1px solid #d9e0ea; border-radius: 6px; padding: 7px 10px; font-size: 11px; color: #1e293b; }
+  .inv .inv-group-head b { color: #0f1d59; }
+  .inv .inv-group .inv-items { margin-top: 4px; table-layout: fixed; }
+  .inv .inv-group-figures { text-align: right; font-size: 10.5px; color: #1e293b; padding: 5px 6px 0; }
+  .inv .inv-group-figures b { color: #0f1d59; }
+  .inv .inv-block-gap { margin-top: 22px; page-break-inside: avoid; }
+</style>

@@ -1,0 +1,172 @@
+<div id="custom-alert" class="flash success hidden">
+  <span class="custom-alert-text flash-message"></span>
+  <button type="button" class="close" data-dismiss="alert" aria-label="Close">
+    <span aria-hidden="true">×</span>
+  </button>
+</div>
+
+<div class="m-4 flex flex-wrap items-center justify-between">
+  <div class="flex items-center">
+    <h2 class="logo-back m-0">
+      <i class="fas fa-file-invoice me-2"></i>
+    </h2>
+    <div class="flex flex-col">
+      <h2 class="logo-back mb-1"><%= t("system_type.#{@pos_setting_sys_type_downcase}.#{@object_name}.title", default: @model_name.titleize.pluralize) %></h2>
+      <ol class="custom-breadcrumb">
+        <li class="custom-breadcrumb-item">
+          <a href="<%= root_path %>">
+            Dashboard
+            <svg width="17" height="16" viewBox="0 0 17 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M6.0765 12.667L10.2432 8.50033L6.0765 4.33366" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </a>
+        </li>
+        <li class="custom-breadcrumb-item active">
+          <a href="<%= v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>" >
+            <%= t("system_type.#{@pos_setting_sys_type_downcase}.#{@object_name}.breadcrumb", default: @model_name.titleize.pluralize) %>
+          </a>
+        </li>
+      </ol>
+    </div>
+  </div>
+  <div class="flex items-center justify-between">
+    <% if check_can_create(@module_permission) %>
+      <div class="mt-3">
+        <%= link_to v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path"), class: "btn-primary" do %>
+            <i class="fa fa-plus-circle"></i>
+            Create
+        <% end %>
+      </div>
+    <% end %>
+  </div>
+</div>
+
+<div class="hidden m-4" id="<%= @object_name %>_list">
+  <div
+    x-data="{ activeTab: '<%= j (params[:tab] || 'search') %>' }"
+    class="tabs-container"
+  >
+    <div class="tabs-header flex items-center justify-between">
+      <nav class="tabs-nav grow">
+        <button class="tab-btn"
+          x-bind:class="{ 'active': activeTab === 'search' }"
+          x-on:click="activeTab = 'search'">
+          All Records <%= @model_listing_total %>
+        </button>
+        <button class="tab-btn"
+          x-bind:class="{ 'active': activeTab === 'archived' }"
+          x-on:click="activeTab = 'archived'">
+          Archived <%= @deleted_total %>
+        </button>
+        <button id="<%= @object_name %>-reports-tab" class="tab-btn"
+          x-bind:class="{ 'active': activeTab === 'reports' }"
+          x-on:click="activeTab = 'reports'">Reports</button>
+        <button id="analytics-tab" class="tab-btn"
+          x-bind:class="{ 'active': activeTab === 'analytics' }"
+          x-on:click="activeTab = 'analytics'">Analytics</button>
+
+        <% if check_can_import_export(@module_permission) %>
+          <button class="tab-btn"
+            x-bind:class="{ 'active': activeTab === 'import/export' }"
+            x-on:click="activeTab = 'import/export'">Import/Export</button>
+        <% end %>
+
+        <button id="<%= @object_name %>-logs-tab" class="tab-btn"
+          x-bind:class="{ 'active': activeTab === 'logs' }"
+          x-on:click="activeTab = 'logs'">Logs</button>
+        <button id="templates-tab" class="tab-btn"
+          x-bind:class="{ 'active': activeTab === 'templates' }"
+          x-on:click="activeTab = 'templates'">Templates</button>
+        <button id="links-tab" class="tab-btn"
+          x-bind:class="{ 'active': activeTab === 'links' }"
+          x-on:click="activeTab = 'links'">Related Links</button>
+      </nav>
+      <div class="dropdown ms-2 shrink-0">
+        <span class="crm-btn crm-btn--ghost crm-btn--sm" title="About this page">
+          <i class="fas fa-circle-question" aria-hidden="true"></i>Help
+        </span>
+        <div class="dropdown-content">
+          <% if @help.present? %>
+            <% @help&.help_links.each do |link| %>
+              <a type="button" target="_blank" href="<%= link[1] %>">Help in <%= link[0] %></a>
+            <% end %>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div x-show="activeTab === 'search'" class="tab-pane active no-tab-border" id="search" role="tabpanel">
+      <%= render partial: "/v2/zerobase/#{@table_name}/partials/index_search" %>
+    </div>
+
+    <div x-show="activeTab === 'archived'" class="tab-pane active no-tab-border" id="archived" role="tabpanel">
+      <%= render partial: "/v2/zerobase/#{@table_name}/partials/index_archived" %>
+    </div>
+
+    <div x-show="activeTab === 'reports'" style="display: none;">
+      <%= render partial: "/v2/zerobase/#{@table_name}/partials/index_reports" %>
+    </div>
+
+    <div x-show="activeTab === 'analytics'" style="display: none;">
+      <%= link_to 'View Analytics',
+            v2_route("v2_#{@pos_setting_sys_type_downcase}_analytics_path", model: @model_name),
+            remote: true, id: "analytics-content", class: 'p-3', data: { turbo: false } %>
+      <div id="show-analytics"></div>
+      <div class="loader mx-auto hidden"></div>
+    </div>
+
+    <div x-show="activeTab === 'import/export'" style="display: none;">
+      <%= render partial: "/v2/zerobase/#{@table_name}/partials/index_import_export" %>
+    </div>
+
+    <div x-show="activeTab === 'logs'" x-cloak>
+      <% item_id_eq = params.dig(:q, :item_id_eq) %>
+      <%= link_to 'View History',
+            v2_route("v2_#{@pos_setting_sys_type_downcase}_logs_path",
+                 q: { item_type_in: ["", @model_name], item_id_eq: item_id_eq }.compact),
+            remote: true, class: 'p-3', id: "#{@object_name}-logs",
+            data: { turbo: false } %>
+      <div id="show-logs"></div>
+      <div class="loader mx-auto hidden"></div>
+    </div>
+
+    <div x-show="activeTab === 'templates'" style="display: none;">
+      <%= render partial: "/v2/zerobase/#{@table_name}/partials/index_templates" %>
+    </div>
+
+    <div x-show="activeTab === 'links'" style="display: none;">
+      <%= render partial: "/v2/zerobase/#{@table_name}/partials/related_links" %>
+    </div>
+  </div>
+</div>
+
+<%= render partial: "/v2/zerobase/shared/download_files" %>
+
+<script>
+  $(document).ready(function () {
+    if ($(".bootstrap-table").length == 0) {
+      $("table").bootstrapTable();
+    }
+    $("#<%= @object_name %>_list").removeClass('hidden');
+    FontAwesome.dom.i2svg();
+
+    $('.files-download-btn').on('click', function () {
+      var name_btn = $(this).attr('name')
+      $('.dynamic-submit-btn').attr('name', name_btn)
+      $('.dynamic-submit-btn').val($(this).val())
+      $('.dynamic-submit-btn').click()
+    })
+
+    setTimeout(function () {
+      $(".chosen-select").chosen({ allow_single_deselect: true, width: '100%' });
+    }, 50);
+
+    $('#<%= @object_name %>-logs-tab').on('click', function(){
+      $('#<%= @object_name %>-logs').click();
+    })
+
+    $('#analytics-tab').on('click', function(){
+      $('#analytics-content').click();
+    })
+  });
+</script>

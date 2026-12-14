@@ -1,0 +1,253 @@
+<%# The profile hero: who this is (one person or a picked group), where they
+    stand, and the filter.
+
+    The chips summarise the page's verdict (rank, target score, peer index) so
+    the answer to "how are they doing?" is readable before the first card.
+    Each chip says in words what its colour says.
+
+    The member picker is a native popover (top layer) — .dz-page-head has
+    overflow: hidden, which would clip a panel hanging below the band. Its
+    checkboxes are users[] fields of the filter form, so Apply (or a period
+    change) submits the selection with everything else. %>
+<%
+  me    = p[:me]
+  rank  = p[:rank]
+  group = p[:group]
+  initials_of = ->(name) { name.to_s.split.first(2).map { |w| w[0] }.join.upcase.presence || '?' }
+  tone_of = ->(i) { { on_track: 'good', behind: 'mid', at_risk: 'low' }[i] }
+  index_tone =
+    if p[:peer_index].nil? then nil
+    elsif p[:peer_index] >= 66 then 'good'
+    elsif p[:peer_index] >= 33 then 'mid'
+    else 'low'
+    end
+
+  unless group
+    user = @users.first
+    roles = user.roles.to_a.map { |r| r.to_s.humanize }
+    manager = user.manager_id && User.where(id: user.manager_id).pick(:name)
+  end
+  names = @members.map { |id| @roster[id] }
+  picker_label = group ? "#{@members.size} members" : names.first
+%>
+<div class="dz-page-head ctp-hero cup-hero">
+  <% if group %>
+    <span class="cup-avatar-stack" aria-hidden="true">
+      <% names.first(3).each do |n| %><span class="cup-avatar cup-avatar--sm"><%= initials_of.call(n) %></span><% end %>
+      <% if names.size > 3 %><span class="cup-avatar cup-avatar--sm cup-avatar--more">+<%= names.size - 3 %></span><% end %>
+    </span>
+  <% else %>
+    <span class="cup-avatar" aria-hidden="true"><%= initials_of.call(names.first) %></span>
+  <% end %>
+
+  <div class="ctp-hero-text">
+    <span class="cup-eyebrow"><%= group ? 'Group performance' : 'User performance' %></span>
+    <h2 class="dz-page-title"><%= group ? "#{@members.size} team members" : names.first %></h2>
+    <p class="dz-page-subtitle">
+      <% if group %>
+        <%= names.first(4).join(', ') %><%= " and #{names.size - 4} more" if names.size > 4 %>
+      <% else %>
+        <%= roles.any? ? roles.join(', ') : 'Team member' %>
+        <% if manager.present? %> · Reports to <%= manager %><% end %>
+      <% end %>
+      · <%= ctp_range_label(@range) %>
+    </p>
+    <div class="cup-chips">
+      <% if rank[:position] && rank[:of] > 1 %>
+        <span class="cup-chip" title="Position in the Team Performance ranking, <%= rank[:basis] %>">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4ZM17 6h3v2a3 3 0 0 1-3 3M7 6H4v2a3 3 0 0 0 3 3"/></svg>
+          <%= group ? 'Best rank' : 'Rank' %> <strong>#<%= rank[:position] %></strong> of <%= rank[:of] %>
+        </span>
+      <% end %>
+      <% if me && me[:score] %>
+        <span class="cup-chip cup-chip--<%= tone_of.call(me[:status]) %>"
+              title="<%= group ? 'Mean target score of the members with targets' : 'Mean achievement against target pace' %>">
+          <%= group ? 'Avg target score' : 'Target score' %> <strong><%= me[:score] %>%</strong>
+          · <%= { on_track: 'On track', behind: 'Behind', at_risk: 'At risk' }[me[:status]] %>
+        </span>
+      <% end %>
+      <% if p[:peer_index] %>
+        <span class="cup-chip cup-chip--<%= index_tone %>" title="Share of colleagues beaten, averaged over the core KPIs">
+          Ahead of <strong><%= p[:peer_index] %>%</strong> of the team<%= ' on average' if group %>
+        </span>
+      <% end %>
+    </div>
+  </div>
+
+  <div class="ctp-hero-tools">
+    <div class="ctp-hero-row">
+      <%= link_to crm_summary_team_path(cup_team_params), class: 'ctp-hero-btn' do %>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm13 9v-1a4 4 0 0 0-3-3.87M16 4.13a3 3 0 0 1 0 5.74"/></svg>
+        Team view
+      <% end %>
+      <% if can_set_crm_targets? && p[:kpis][:targets_available] %>
+        <%= link_to crm_summary_targets_path(month: @range.first.strftime('%Y-%m')), class: 'ctp-hero-btn' do %>
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3.5" stroke="currentColor" stroke-width="2"/></svg>
+          Set targets
+        <% end %>
+      <% end %>
+      <% if team_admin_tier? %>
+        <%= link_to crm_summary_stages_path, class: 'ctp-hero-btn', title: 'Choose which of your deal statuses count as Sale, Token, Dead and Visit' do %>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M4 12h16M4 18h7"/><circle cx="17" cy="6" r="2"/><circle cx="14" cy="18" r="2"/></svg>
+          Stage mapping
+        <% end %>
+      <% end %>
+    </div>
+
+    <%# One GET form; crm_summary/team/_scripts submits it on any change and
+        reveals the dates for a custom period. The picker swallows its own
+        change events (see the script below), so ticking boxes waits for Apply. %>
+    <%= form_with url: crm_user_performance_path, method: :get, local: true,
+                  class: 'ctp-filter', id: 'ctp-filter' do %>
+      <div class="cup-pick" data-cup-pick>
+        <button type="button" class="cup-pick-btn" popovertarget="cup-pick-panel"
+                aria-haspopup="dialog" aria-expanded="false" aria-controls="cup-pick-panel"
+                aria-label="Team members: <%= picker_label %>">
+          <span class="cup-pick-faces" aria-hidden="true">
+            <% names.first(3).each do |n| %><span><%= initials_of.call(n) %></span><% end %>
+          </span>
+          <span class="cup-pick-label"><%= picker_label %></span>
+          <svg class="cup-pick-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+
+        <div class="cup-pick-panel" id="cup-pick-panel" popover role="dialog" aria-label="Choose team members">
+          <div class="cup-pick-head">
+            <strong>Team members</strong>
+            <span data-cup-count><%= @members.size %> selected</span>
+          </div>
+          <% if @roster.size > 6 %>
+            <label class="cup-pick-search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <span class="ctp-sr">Search members</span>
+              <input type="search" placeholder="Search members…" autocomplete="off" data-cup-search data-crm-plain>
+            </label>
+          <% end %>
+          <% if @roster.size > 1 %>
+            <div class="cup-pick-quick">
+              <button type="button" data-cup-all>Select all</button>
+              <button type="button" data-cup-none>Clear</button>
+            </div>
+          <% end %>
+          <ul class="cup-pick-list">
+            <% @roster.each do |id, name| %>
+              <li data-cup-name="<%= name.downcase %>">
+                <label class="cup-pick-opt">
+                  <input type="checkbox" name="users[]" value="<%= id %>" <%= 'checked' if @members.include?(id) %> data-crm-plain>
+                  <span class="cup-pick-avatar" aria-hidden="true"><%= initials_of.call(name) %></span>
+                  <span class="cup-pick-name"><%= name %><%= ' (you)' if id == current_user.id %></span>
+                  <svg class="cup-pick-tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>
+                </label>
+              </li>
+            <% end %>
+          </ul>
+          <p class="cup-pick-none" hidden data-cup-nomatch>No one matches that search.</p>
+          <div class="cup-pick-foot">
+            <span class="cup-pick-hint">
+              <%= @roster.size > 1 ? 'Pick one to see a person, several to see them together.' : 'Only you are visible in this company.' %>
+            </span>
+            <button type="submit" class="cup-pick-apply" data-cup-apply>Apply</button>
+          </div>
+        </div>
+      </div>
+
+      <label class="ctp-filter-field">
+        <span class="ctp-sr">Period</span>
+        <%= select_tag :period, options_for_select(CrmPeriodFilter::PERIODS.invert, @period),
+                       class: 'ctp-select', 'data-ctp-period': true %>
+      </label>
+      <span class="ctp-filter-dates" <%= 'hidden' unless @period == 'custom' %> data-ctp-dates>
+        <label class="ctp-filter-field">
+          <span class="ctp-sr">From</span>
+          <%= date_field_tag :from, @range.first, class: 'ctp-select ctp-date' %>
+        </label>
+        <span class="ctp-filter-sep" aria-hidden="true">–</span>
+        <label class="ctp-filter-field">
+          <span class="ctp-sr">To</span>
+          <%= date_field_tag :to, @range.last, class: 'ctp-select ctp-date' %>
+        </label>
+      </span>
+      <noscript><button type="submit" class="ctp-hero-btn">Apply</button></noscript>
+    <% end %>
+  </div>
+</div>
+
+<script>
+  (function () {
+    'use strict';
+    var root = document.querySelector('[data-cup-pick]');
+    if (!root) return;
+    var btn   = root.querySelector('.cup-pick-btn');
+    var panel = root.querySelector('.cup-pick-panel');
+    var boxes = Array.prototype.slice.call(panel.querySelectorAll('input[type="checkbox"]'));
+    var count = panel.querySelector('[data-cup-count]');
+    var apply = panel.querySelector('[data-cup-apply]');
+    var search = panel.querySelector('[data-cup-search]');
+    var nomatch = panel.querySelector('[data-cup-nomatch]');
+
+    // The filter form submits on any change (crm_summary/team/_scripts).
+    // Ticking a box must wait for Apply, so its events stop here.
+    root.addEventListener('change', function (e) { e.stopPropagation(); refresh(); });
+    root.addEventListener('input', function (e) { e.stopPropagation(); });
+
+    function refresh() {
+      var n = boxes.filter(function (b) { return b.checked; }).length;
+      if (count) count.textContent = n + ' selected';
+      // Nothing ticked would fall back to the default person, which is not
+      // what an empty selection means — so it cannot be applied.
+      if (apply) apply.disabled = n === 0;
+    }
+
+    function setAll(on) {
+      boxes.forEach(function (b) {
+        if (!on || !b.closest('li').hidden) b.checked = on;
+      });
+      refresh();
+    }
+    var all = panel.querySelector('[data-cup-all]');
+    var none = panel.querySelector('[data-cup-none]');
+    if (all) all.addEventListener('click', function () { setAll(true); });
+    if (none) none.addEventListener('click', function () { setAll(false); });
+
+    if (search) {
+      search.addEventListener('input', function () {
+        var q = search.value.trim().toLowerCase();
+        var shown = 0;
+        panel.querySelectorAll('li[data-cup-name]').forEach(function (li) {
+          var hit = !q || li.getAttribute('data-cup-name').indexOf(q) !== -1;
+          li.hidden = !hit;
+          if (hit) shown++;
+        });
+        if (nomatch) nomatch.hidden = shown > 0;
+      });
+      // Enter in the search box must not submit the page half-chosen.
+      search.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
+    }
+
+    // Right-aligned under the button, flipped above when it would run off the
+    // bottom of the viewport.
+    function place() {
+      var r = btn.getBoundingClientRect();
+      var w = panel.offsetWidth, h = panel.offsetHeight, gap = 8;
+      var left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
+      var top = r.bottom + gap;
+      if (top + h > window.innerHeight - 8 && r.top - gap - h > 8) top = r.top - gap - h;
+      panel.style.left = left + 'px';
+      panel.style.top = Math.max(8, top) + 'px';
+    }
+
+    panel.addEventListener('toggle', function (e) {
+      var open = e.newState === 'open';
+      btn.setAttribute('aria-expanded', String(open));
+      if (!open) return;
+      place();
+      (search || boxes[0] || apply).focus();
+    });
+
+    function placeIfOpen() {
+      try { if (panel.matches(':popover-open')) place(); } catch (_) {}
+    }
+    window.addEventListener('resize', placeIfOpen);
+    window.addEventListener('scroll', placeIfOpen, true);
+    refresh();
+  })();
+</script>

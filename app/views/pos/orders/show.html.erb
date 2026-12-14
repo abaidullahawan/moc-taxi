@@ -1,0 +1,312 @@
+<%# Order / Purchase detail.
+
+    Was a 36-line scaffold stub (<p><strong>User:</strong> 3</p> — the raw
+    sys_user_id, no formatting, no line items), which is what the row menu's
+    "Show" link has been landing on. Rebuilt on the .crm-* component layer so it
+    matches the index page it is opened from.
+
+    Rendered on the Tailwind shell, like the list it is opened from
+    (TAILWIND_PAGES), and only for a signed-in user: #show skips
+    authenticate_user! for the links customers are sent, and those — with any
+    ?pdf= link and the print variants — get the PDF instead
+    (Pos::OrdersController#order_detail_page?). #show also skips check_access,
+    which the controller runs itself before this page, so @module_permission is
+    set; the guards below stay for a direct render, which has neither.
+    Component classes only, per doc/design.md §6. %>
+
+<% order          = @order %>
+<% sale_view      = order.sale_side? %>
+<%# #show skips authenticate_user!, so this can be reached with no session at
+    all — and in a context with no Warden proxy on the request (a direct
+    ApplicationController.render, which is how the PDF path exercises it),
+    current_user does not return nil, it RAISES. Hence the rescue rather than a
+    plain .present? check: an unauthenticated viewer must get the page without
+    the Edit/PDF actions, not a 500. %>
+<% signed_in      = (current_user.present? rescue false) %>
+<% perms          = @module_permission %>
+<% can_edit       = signed_in && perms.present? && check_can_update(perms) %>
+<% can_pdf        = signed_in && perms.present? && check_can_download_pdf(perms) %>
+<% can_create     = signed_in && perms.present? && check_can_create(perms) %>
+
+<%# The index computes Remaining the same way — order totals PLUS every delivery
+    row (OrderHeader#deliveries) — so the two screens agree. %>
+<% psd_discounts  = order.delivered_discount %>
+<% psd_paid       = order.delivered_amount %>
+<% total_bill     = order.total_bill.to_f %>
+<% discount_total = order.discount_price.to_f + psd_discounts %>
+<% paid_total     = order.amount.to_f + psd_paid %>
+<% remaining      = order.remaining %>
+<%# The order's code (VoucherCode), else its number; the same for the vouchers
+    delivered under it. %>
+<% voucher_name   = ->(record) { record.try(:code).presence || "#{record.voucher_id}##{record.id}" } %>
+
+<div class="crm-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: sale_view ? "fa-file-invoice" : "fa-shopping-basket",
+        title: (order.sys_user&.name.presence || "Order"),
+        badge: voucher_name.call(order),
+        sub: "#{sale_view ? 'Sale order' : 'Purchase order'} · #{order.created_at&.strftime('%d/%b/%y at %I:%M %p')}",
+        crumbs: [
+          { label: sale_view ? "Orders" : "Purchases", path: orders_list_path(sale: sale_view) },
+          { label: voucher_name.call(order) }
+        ],
+        actions: [
+          ({ label: "Edit", icon: "fa-edit",
+             path: edit_order_record_path(order, **(order.order_items.first&.product.present? ? (order.with_gst == "true" ? { product: true, with_gst: true } : { product: true }) : {})) } if can_edit && order.order_items.present?),
+          ({ label: "PDF", icon: "fa-print", style: "ghost",
+             path: order_record_path(order, pdf: true, **(order.with_gst == "true" ? { with_gst: true } : {})), target: "_blank" } if can_pdf),
+          ({ label: "Duplicate", icon: "fa-copy", style: "ghost",
+             path: duplicate_order_record_path(order) } if can_create && order.order_items.present?),
+          ({ label: (sale_view ? "Add to sales invoice" : "Add to purchase"), icon: "fa-file-invoice", style: "ghost",
+             path: order_delivery_path(order) } unless order.Cancel? || order.deleted_at.present?),
+          { label: "Back to list", icon: "fa-arrow-left", style: "ghost",
+            path: orders_list_path(sale: sale_view) }
+        ].compact %>
+
+  <%# Money first: this is the question the page exists to answer. Tone follows
+      the money-direction rule (design.md §1) — the settled state is the only one
+      that reads green, and an outstanding balance is amber rather than red
+      because "still to collect" is not an error. %>
+  <div class="crm-stats">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-file-invoice-dollar"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Total bill</span>
+        <span class="crm-stat-hint">Before discount</span>
+      </div>
+      <span class="crm-stat-count crm-t-num"><%= number_with_delimiter(total_bill.round(2)) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-tag"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Discount</span>
+        <span class="crm-stat-hint"><%= psd_discounts.to_f.positive? ? "Incl. deliveries" : "On this order" %></span>
+      </div>
+      <span class="crm-stat-count crm-t-num"><%= number_with_delimiter(discount_total.round(2)) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-check-circle"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Paid</span>
+        <span class="crm-stat-hint"><%= psd_paid.to_f.positive? ? "Incl. deliveries" : "On this order" %></span>
+      </div>
+      <span class="crm-stat-count crm-t-num"><%= number_with_delimiter(paid_total.round(2)) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static <%= remaining.abs < 0.01 ? 'crm-stat--teal' : 'crm-stat--amber' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-scale-balanced"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Remaining</span>
+        <span class="crm-stat-hint">
+          <%# Jama / Benam / Nil, the same vocabulary and the same colour mapping
+              the index table uses, so the words mean one thing across the app. %>
+          <% if remaining > 0 %>Jama / payable<% elsif remaining < 0 %>Benam / receivable<% else %>Settled<% end %>
+        </span>
+      </div>
+      <span class="crm-stat-count crm-t-num"><%= number_with_delimiter(remaining.round(2)) %></span>
+    </div>
+  </div>
+
+  <div class="crm-detail-split">
+    <div class="crm-detail-main">
+      <div class="crm-panel">
+        <div class="crm-section-head">
+          <h2 class="crm-section-title">Line items</h2>
+          <span class="crm-tab-count"><%= order.order_items.count %></span>
+        </div>
+        <% lines     = order.order_items.to_a %>
+        <% gst_order = lines.any? { |line| line.gst_amount.to_f.positive? } %>
+        <% rows      = (order.order_items_names_and_quantity if order.order_items_names_and_quantity != 0) || [] %>
+        <div class="crm-table-wrap">
+          <table class="crm-table">
+            <thead>
+              <tr>
+                <th>Product</th>
+                <th class="crm-t-right">Quantity</th>
+                <th class="crm-t-right">Rate</th>
+                <th class="crm-t-right">Total</th>
+                <% if gst_order %>
+                  <th class="crm-t-right">GST %</th>
+                  <th class="crm-t-right">GST</th>
+                  <th class="crm-t-right">Total incl. GST</th>
+                <% end %>
+                <th class="crm-t-nowrap">Expiry</th>
+              </tr>
+            </thead>
+            <tbody>
+              <%# order_items_names_and_quantity returns 0 (not []) when empty —
+                  the index guards it the same way. Its rows are the order's
+                  lines in order, so lines[i] is the line of row i; an order
+                  with GST on them shows it as the list's Order Details do. %>
+              <% rows.each_with_index do |name_quantity, i| %>
+                <tr>
+                  <td class="urdu-font"><%= name_quantity.first %></td>
+                  <td class="crm-t-num crm-t-right"><%= number_with_delimiter(name_quantity.second) %></td>
+                  <td class="crm-t-num crm-t-right"><%= number_with_delimiter(name_quantity.third) %></td>
+                  <td class="crm-t-num crm-t-right crm-t-strong"><%= number_with_delimiter(name_quantity.fourth) %></td>
+                  <% if gst_order %>
+                    <td class="crm-t-num crm-t-right"><%= number_with_precision(lines[i].gst.to_f, precision: 2, strip_insignificant_zeros: true) %>%</td>
+                    <td class="crm-t-num crm-t-right"><%= number_with_delimiter(lines[i].gst_amount.to_f.round(2)) %></td>
+                    <td class="crm-t-num crm-t-right crm-t-strong"><%= number_with_delimiter((name_quantity.fourth.to_f + lines[i].gst_amount.to_f).round(2)) %></td>
+                  <% end %>
+                  <td class="crm-t-nowrap crm-muted">
+                    <%= name_quantity.fifth.present? ? name_quantity.fifth.strftime("%d%b%y") : "—" %>
+                  </td>
+                </tr>
+              <% end %>
+              <% if gst_order %>
+                <tr class="crm-t-strong">
+                  <td colspan="3">Total</td>
+                  <td class="crm-t-num crm-t-right"><%= number_with_delimiter(rows.sum { |row| row.fourth.to_f }.round(2)) %></td>
+                  <td></td>
+                  <td class="crm-t-num crm-t-right"><%= number_with_delimiter(order.gst_total.round(2)) %></td>
+                  <td class="crm-t-num crm-t-right"><%= number_with_delimiter((rows.sum { |row| row.fourth.to_f } + order.gst_total).round(2)) %></td>
+                  <td></td>
+                </tr>
+              <% end %>
+              <% if rows.blank? %>
+                <tr><td colspan="<%= gst_order ? 8 : 5 %>" class="crm-muted">No line items recorded on this order.</td></tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <% if order.delivered? %>
+        <div class="crm-panel">
+          <div class="crm-section-head">
+            <h2 class="crm-section-title">Deliveries</h2>
+            <span class="crm-tab-count"><%= order.deliveries.size %></span>
+          </div>
+          <div class="crm-table-wrap">
+            <table class="crm-table">
+              <thead>
+                <tr>
+                  <th class="crm-col-id">#</th>
+                  <th class="crm-t-right">Items</th>
+                  <th class="crm-t-right">Total bill</th>
+                  <th class="crm-t-right">Discount</th>
+                  <th class="crm-t-right">Paid</th>
+                  <th class="crm-t-right">Remaining</th>
+                  <th class="crm-t-nowrap">Date/Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% order.deliveries.each do |psd| %>
+                  <% psd_remaining = psd.total_bill.to_f - psd.discount_price.to_f - psd.amount.to_f %>
+                  <tr>
+                    <td class="crm-col-id">
+                      <span class="crm-id"><%= voucher_name.call(psd) %></span>
+                      <% if psd.class.name.end_with?('Return') %>
+                        <span class="crm-pill crm-pill--warn">Return</span>
+                      <% end %>
+                    </td>
+                    <td class="crm-t-num crm-t-right"><%= psd.purchase_sale_items.count rescue 0 %></td>
+                    <td class="crm-t-num crm-t-right crm-t-strong"><%= number_with_delimiter(psd.total_bill.to_f.round(2)) %></td>
+                    <td class="crm-t-num crm-t-right"><%= number_with_delimiter(psd.discount_price.to_f.round(2)) %></td>
+                    <td class="crm-t-num crm-t-right"><%= number_with_delimiter(psd.amount.to_f.round(2)) %></td>
+                    <td class="crm-t-num crm-t-right"><%= number_with_delimiter(psd_remaining.round(2)) %></td>
+                    <td class="crm-t-nowrap crm-muted"><%= psd.created_at&.strftime("%d/%b/%y at %I:%M %p") %></td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      <% end %>
+
+      <% if order.persisted? && order.order_images.present? %>
+        <div class="crm-panel">
+          <div class="crm-section-head">
+            <h2 class="crm-section-title">Attachments</h2>
+          </div>
+          <div class="crm-panel-body crm-kv-inline">
+            <% order.order_images.each do |image| %>
+              <%= link_to image_tag(image, width: 160), image, target: "_blank", rel: "noopener" %>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+    </div>
+
+    <aside class="crm-detail-side">
+      <div class="crm-panel">
+        <div class="crm-section-head">
+          <h2 class="crm-section-title">Details</h2>
+        </div>
+        <div class="crm-panel-body">
+          <dl class="crm-kv">
+            <div class="crm-kv-row">
+              <dt class="crm-kv-key"><%= sale_view ? "Customer" : "Supplier" %></dt>
+              <dd class="crm-kv-val">
+                <% if order.sys_user.present? %>
+                  <%= link_to order.sys_user.name, sys_users_path('q[id_eq]': order.sys_user_id), class: "crm-id-link" %>
+                <% else %>—<% end %>
+              </dd>
+            </div>
+            <div class="crm-kv-row">
+              <dt class="crm-kv-key">Voucher</dt>
+              <dd class="crm-kv-val crm-t-num">
+                <%= voucher_name.call(order) %>
+                <% if order.with_gst.to_s == 'true' %>
+                  <span class="crm-gst-badge" title="GST order">
+                    <i class="fas fa-percent" aria-hidden="true"></i>GST
+                  </span>
+                <% end %>
+              </dd>
+            </div>
+            <div class="crm-kv-row">
+              <dt class="crm-kv-key">Transaction</dt>
+              <dd class="crm-kv-val"><%= order.transaction_type.presence || "—" %></dd>
+            </div>
+            <div class="crm-kv-row">
+              <dt class="crm-kv-key">Status</dt>
+              <dd class="crm-kv-val">
+                <% if order.status.present? %>
+                  <span class="crm-pill crm-pill--info"><%= order.status.humanize %></span>
+                <% else %>—<% end %>
+              </dd>
+            </div>
+            <div class="crm-kv-row">
+              <dt class="crm-kv-key">Account</dt>
+              <dd class="crm-kv-val"><%= (order.account&.title rescue nil) || "—" %></dd>
+            </div>
+            <div class="crm-kv-row">
+              <dt class="crm-kv-key">Created</dt>
+              <dd class="crm-kv-val"><%= order.created_at&.strftime("%d/%b/%y at %I:%M %p") || "—" %></dd>
+            </div>
+            <% if order.updated_at.present? && order.created_at.present? && order.updated_at.to_i != order.created_at.to_i %>
+              <div class="crm-kv-row">
+                <dt class="crm-kv-key">Last updated</dt>
+                <dd class="crm-kv-val"><%= order.updated_at.strftime("%d/%b/%y at %I:%M %p") %></dd>
+              </div>
+            <% end %>
+          </dl>
+        </div>
+      </div>
+
+      <% if order.comment.present? || order.external_comments.present? %>
+        <div class="crm-panel">
+          <div class="crm-section-head">
+            <h2 class="crm-section-title">Comments</h2>
+          </div>
+          <div class="crm-panel-body">
+            <dl class="crm-kv">
+              <% if order.comment.present? %>
+                <div class="crm-kv-row">
+                  <dt class="crm-kv-key">Internal</dt>
+                  <dd class="crm-kv-val"><%= order.comment %></dd>
+                </div>
+              <% end %>
+              <% if order.external_comments.present? %>
+                <div class="crm-kv-row">
+                  <dt class="crm-kv-key">External</dt>
+                  <dd class="crm-kv-val"><%= order.external_comments %></dd>
+                </div>
+              <% end %>
+            </dl>
+          </div>
+        </div>
+      <% end %>
+    </aside>
+  </div>
+</div>

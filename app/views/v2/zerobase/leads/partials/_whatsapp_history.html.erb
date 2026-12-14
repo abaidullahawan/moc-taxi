@@ -1,0 +1,347 @@
+<%# The lead page's WhatsApp history: the last 3 months with this lead's
+    phone(s), across every linked company number, and a composer to message
+    the lead from here.
+    locals: lead:
+
+    Sending goes through the chat dock's own endpoints (POST whatsapp-chats/
+    messages and /media, ?wa_number= for the number), so the same rules hold:
+    one message per click, only to a lead in the user's scope, from the user's
+    own number unless they have the whole inbox. The server saves the sent
+    message with the user's name, and the card reloads to show it.
+
+    Fetched after the page loads (WhatsappChatsController#lead_history) so a
+    slow or unlinked gateway never holds up the page. The messages come from
+    the app's saved copy (WhatsappMessage), topped up from the gateway on each
+    load, so history stays even when the gateway loses it. Bubbles reuse the chat
+    dock's .wa-* styles (whatsapp_chat.css); outgoing ones name the company
+    number they went out through and the users on it -- who contacted them.
+    Plain JS: this page is on the Bootstrap shell, but nothing here needs
+    jQuery or Alpine. %>
+<section class="crm-card lead-wa" id="lead-whatsapp"
+         data-lead-wa-url="<%= whatsapp_lead_history_path(lead_id: lead.id) %>"
+         data-lead-wa-send-url="<%= whatsapp_chat_messages_path %>"
+         data-lead-wa-media-url="<%= whatsapp_chat_media_path %>">
+  <div class="crm-card-head">
+    <h2 class="crm-card-title">
+      <i class="fab fa-whatsapp lead-wa-logo" aria-hidden="true"></i>
+      WhatsApp history <span class="crm-card-note" data-lead-wa-count>(last 3 months)</span>
+    </h2>
+    <div class="crm-card-actions">
+      <button type="button" class="crm-iconbtn" data-lead-wa-reload title="Reload" aria-label="Reload WhatsApp history">
+        <i class="fas fa-rotate-right" aria-hidden="true"></i>
+      </button>
+    </div>
+  </div>
+  <div class="crm-card-body lead-wa-body">
+    <div class="lead-wa-contact" data-lead-wa-contact hidden></div>
+    <div class="lead-wa-numbers" data-lead-wa-numbers hidden></div>
+    <p class="crm-muted lead-wa-status" data-lead-wa-status>
+      <i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Loading WhatsApp messages…
+    </p>
+    <ol class="wa-thread lead-wa-thread" data-lead-wa-thread hidden></ol>
+
+    <p class="crm-muted lead-wa-cant" data-lead-wa-cant hidden></p>
+    <div class="lead-wa-compose" data-lead-wa-compose hidden>
+      <div class="lead-wa-route" data-lead-wa-route></div>
+      <div class="wa-attach-preview lead-wa-preview" data-lead-wa-preview hidden>
+        <span class="wa-attach-thumb" data-lead-wa-thumb></span>
+        <span class="wa-attach-name" data-lead-wa-fname></span>
+        <button type="button" class="wa-attach-remove" data-lead-wa-unfile title="Remove file" aria-label="Remove file">
+          <i class="fas fa-times" aria-hidden="true"></i>
+        </button>
+      </div>
+      <form class="wa-composer lead-wa-composer" data-lead-wa-form>
+        <button type="button" class="wa-attach" data-lead-wa-attach title="Attach a photo or PDF" aria-label="Attach a photo or PDF">
+          <i class="fas fa-paperclip" aria-hidden="true"></i>
+        </button>
+        <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" hidden data-lead-wa-file>
+        <textarea rows="1" maxlength="4000" placeholder="Type a WhatsApp message" aria-label="WhatsApp message"
+                  data-lead-wa-input></textarea>
+        <button type="submit" class="wa-send" title="Send" aria-label="Send" data-lead-wa-send>
+          <i class="fas fa-paper-plane" aria-hidden="true"></i>
+        </button>
+      </form>
+    </div>
+  </div>
+</section>
+
+<script>
+(function () {
+  var card = document.getElementById('lead-whatsapp');
+  if (!card || card.dataset.leadWaBound) return;
+  card.dataset.leadWaBound = '1';
+
+  var url = card.dataset.leadWaUrl;
+  var $ = function (sel) { return card.querySelector(sel); };
+  var statusEl = $('[data-lead-wa-status]'), thread = $('[data-lead-wa-thread]');
+  var contactEl = $('[data-lead-wa-contact]'), numbersEl = $('[data-lead-wa-numbers]');
+  var countEl = $('[data-lead-wa-count]');
+  var composeEl = $('[data-lead-wa-compose]'), cantEl = $('[data-lead-wa-cant]'), routeEl = $('[data-lead-wa-route]');
+  var form = $('[data-lead-wa-form]'), input = $('[data-lead-wa-input]'), sendBtn = $('[data-lead-wa-send]');
+  var fileInput = $('[data-lead-wa-file]'), preview = $('[data-lead-wa-preview]');
+  var token = (document.querySelector('meta[name="csrf-token"]') || {}).content;
+  var MAX_FILE = 16 * 1024 * 1024;
+  // What the composer sends with; kept across reloads.
+  var pick = { from: null, to: null, file: null, sending: false };
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function initials(name) {
+    return String(name || '?').trim().split(/\s+/).slice(0, 2).map(function (w) { return w[0]; }).join('').toUpperCase();
+  }
+  function day(d) {
+    return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  }
+  function time(d) { return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }
+  function setStatus(html) {
+    statusEl.innerHTML = html;
+    statusEl.hidden = !html;
+  }
+
+  var NOTES = {
+    no_phone: 'This lead has no mobile number, so there is no WhatsApp chat to show.',
+    not_configured: 'WhatsApp is not set up on this server.',
+    close: 'No company WhatsApp number is linked. Link one under Settings → WhatsApp.'
+  };
+  var TICKS = { sent: 'fa-check', delivered: 'fa-check-double', read: 'fa-check-double is-read' };
+
+  function renderContact(c, data) {
+    var name = c.whatsapp_name || c.name;
+    var rows = [];
+    if (c.whatsapp_name && c.whatsapp_name !== c.name) rows.push('<span><i class="fas fa-user" aria-hidden="true"></i> Lead: ' + esc(c.name) + '</span>');
+    (c.phones || []).forEach(function (p) {
+      rows.push('<span><i class="fas fa-phone" aria-hidden="true"></i> +' + esc(p) + '</span>');
+    });
+    rows.push('<span><i class="fas fa-user-tie" aria-hidden="true"></i> Assigned to: ' + esc(c.assigned_to || 'nobody') + '</span>');
+    var firstIn = (data.messages || []).find(function (m) { return !m.from_me; });
+    var firstOut = (data.messages || []).find(function (m) { return m.from_me; });
+    if (firstIn) rows.push('<span><i class="fas fa-reply" aria-hidden="true"></i> Last 3 months: ' +
+      data.messages.filter(function (m) { return !m.from_me; }).length + ' received, ' +
+      data.messages.filter(function (m) { return m.from_me; }).length + ' sent</span>');
+    else if (firstOut) rows.push('<span><i class="fas fa-reply" aria-hidden="true"></i> No reply in the last 3 months</span>');
+
+    contactEl.innerHTML =
+      '<span class="wa-avatar lead-wa-avatar" aria-hidden="true">' + esc(initials(name)) + '</span>' +
+      '<div class="lead-wa-contact-text"><strong>' + esc(name) + '</strong>' +
+      (c.whatsapp_name ? ' <span class="crm-muted">(WhatsApp name)</span>' : '') +
+      '<div class="lead-wa-contact-meta">' + rows.join('') + '</div></div>';
+    contactEl.hidden = false;
+  }
+
+  function renderNumbers(numbers) {
+    if (!numbers.length) { numbersEl.hidden = true; return; }
+    numbersEl.innerHTML = '<span class="lead-wa-numbers-label">Contacted through</span>' + numbers.map(function (n) {
+      var who = n.users.length ? n.users.join(', ') : (n.is_default ? 'company default number' : 'no user assigned');
+      return '<span class="lead-wa-number"><i class="fab fa-whatsapp" aria-hidden="true"></i> <strong>' + esc(n.label) + '</strong>' +
+        (n.phone ? ' +' + esc(n.phone) : '') + ' · ' + esc(who) + ' · ' + n.count + ' msg' + (n.count === 1 ? '' : 's') + '</span>';
+    }).join('');
+    numbersEl.hidden = false;
+  }
+
+  function renderThread(data) {
+    var byId = {};
+    data.numbers.forEach(function (n) { byId[n.id] = n; });
+    var many = data.numbers.length > 1;
+    var who = data.contact.whatsapp_name || data.contact.name;
+    var lastDay = '', html = '';
+    data.messages.forEach(function (m) {
+      var d = new Date(m.at || m.ts * 1000);
+      var dk = d.toDateString();
+      if (dk !== lastDay) { html += '<li class="wa-day">' + esc(day(d)) + '</li>'; lastDay = dk; }
+      var n = byId[m.number_id] || {};
+      // The person who sent it from the app, when saved (dock and PDF sends);
+      // otherwise the number and the users on it.
+      var author = m.from_me
+        ? (m.sent_by ? m.sent_by + ' · ' + (n.label || 'Company')
+                     : (n.label || 'Company') + (n.users && n.users.length ? ' · ' + n.users.join(', ') : ''))
+        : who;
+      var photo = m.thumb && m.kind !== 'document';
+      var body = '';
+      if (photo) {
+        var img = '<img class="wa-msg-img" src="' + esc(m.thumb) + '" alt="">';
+        body += m.file_url ? '<a href="' + esc(m.file_url) + '" target="_blank" rel="noopener">' + img + '</a>' : img;
+      }
+      var text = esc(m.text || '');
+      if (m.media && m.file_url && !photo) text = '<a href="' + esc(m.file_url) + '" target="_blank" rel="noopener">' + (text || 'Open file') + '</a>';
+      var tick = m.from_me && TICKS[m.status] ? ' <i class="fas ' + TICKS[m.status] + '" aria-hidden="true"></i>' : '';
+      html += '<li class="wa-msg ' + (m.from_me ? 'wa-msg--out' : 'wa-msg--in') +
+        (m.media ? ' wa-msg--media' : '') + (photo ? ' wa-msg--photo' : '') + '">' +
+        ((m.from_me && (many || m.sent_by || (n.users && n.users.length))) || !m.from_me ? '<span class="wa-msg-author">' + esc(author) + '</span>' : '') +
+        body + '<span class="wa-msg-text">' + text + '</span>' +
+        '<span class="wa-msg-meta">' + esc(time(d)) + tick + '</span></li>';
+    });
+    thread.innerHTML = html;
+    thread.hidden = !html;
+    thread.scrollTop = thread.scrollHeight;
+  }
+
+  // ---- Composer ----------------------------------------------------------
+  function option(value, label, selected) {
+    return '<option value="' + esc(value) + '"' + (String(value) === String(selected) ? ' selected' : '') + '>' + esc(label) + '</option>';
+  }
+
+  function renderCompose(data) {
+    var send = data.send;
+    composeEl.hidden = cantEl.hidden = true;
+    if (!send) return;
+    if (send.reason) { cantEl.textContent = send.reason; cantEl.hidden = false; return; }
+    var phones = send.to || [];
+
+    var ids = send.choices.map(function (n) { return String(n.id); });
+    if (ids.indexOf(String(pick.from)) === -1) pick.from = send.from.id;
+    if (phones.indexOf(pick.to) === -1) pick.to = phones[0];
+    var numberLabel = function (n) { return n.label + (n.phone ? ' (+' + n.phone + ')' : ''); };
+
+    var html = '<span class="lead-wa-route-item"><span>From</span>';
+    html += send.choices.length > 1
+      ? '<select class="form-control" aria-label="Send from" data-lead-wa-from>' + send.choices.map(function (n) { return option(n.id, numberLabel(n), pick.from); }).join('') + '</select>'
+      : '<strong>' + esc(numberLabel(send.from)) + '</strong>';
+    html += '</span><span class="lead-wa-route-item"><span>To</span>';
+    html += phones.length > 1
+      ? '<select class="form-control" aria-label="Send to" data-lead-wa-to>' + phones.map(function (p) { return option(p, '+' + p, pick.to); }).join('') + '</select>'
+      : '<strong>+' + esc(phones[0]) + '</strong>';
+    routeEl.innerHTML = html + '</span>';
+    composeEl.hidden = false;
+  }
+
+  routeEl.addEventListener('change', function (e) {
+    if (e.target.matches('[data-lead-wa-from]')) pick.from = e.target.value;
+    if (e.target.matches('[data-lead-wa-to]')) pick.to = e.target.value;
+  });
+
+  function autosize() {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+  }
+  input.addEventListener('input', autosize);
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit ? form.requestSubmit() : send(); }
+  });
+
+  $('[data-lead-wa-attach]').addEventListener('click', function () { fileInput.click(); });
+  function clearFile() {
+    pick.file = null; fileInput.value = ''; preview.hidden = true;
+    input.placeholder = 'Type a WhatsApp message';
+  }
+  $('[data-lead-wa-unfile]').addEventListener('click', clearFile);
+  fileInput.addEventListener('change', function () {
+    var file = fileInput.files[0];
+    if (!file) return clearFile();
+    if (file.size > MAX_FILE) { clearFile(); setStatus('Files can be at most 16 MB.'); return; }
+    pick.file = file;
+    var thumb = $('[data-lead-wa-thumb]');
+    thumb.innerHTML = /^image\//.test(file.type)
+      ? '<img src="' + URL.createObjectURL(file) + '" alt="">'
+      : '<i class="fas fa-file-pdf" aria-hidden="true"></i>';
+    $('[data-lead-wa-fname]').textContent = file.name;
+    preview.hidden = false;
+    input.placeholder = 'Add a caption (optional)';
+    input.focus();
+  });
+
+  function pendingBubble(text, file) {
+    var li = document.createElement('li');
+    li.className = 'wa-msg wa-msg--out wa-msg--pending';
+    li.innerHTML = '<span class="wa-msg-text">' + esc(file ? (file.name + (text ? ' · ' + text : '')) : text) + '</span>' +
+      '<span class="wa-msg-meta"><i class="far fa-clock" aria-hidden="true"></i></span>';
+    thread.appendChild(li);
+    thread.hidden = false;
+    thread.scrollTop = thread.scrollHeight;
+    return li;
+  }
+
+  function post(target, body) {
+    var headers = { Accept: 'application/json', 'X-CSRF-Token': token };
+    var isForm = body instanceof FormData;
+    if (!isForm) headers['Content-Type'] = 'application/json';
+    return fetch(target + '?wa_number=' + encodeURIComponent(pick.from), {
+      method: 'POST', credentials: 'same-origin', headers: headers, body: isForm ? body : JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!r.ok || data.error) throw new Error(data.error || 'WhatsApp did not answer (' + r.status + ').');
+        return data;
+      });
+    });
+  }
+
+  function send() {
+    var text = input.value.trim(), file = pick.file;
+    if (pick.sending || (!text && !file) || !pick.to) return;
+    pick.sending = true;
+    sendBtn.disabled = true;
+    var bubble = pendingBubble(text, file);
+    var request;
+    if (file) {
+      var body = new FormData();
+      body.append('file', file);
+      body.append('text', text);
+      body.append('number', pick.to);
+      request = post(card.dataset.leadWaMediaUrl, body);
+    } else {
+      request = post(card.dataset.leadWaSendUrl, { number: pick.to, text: text });
+    }
+    request.then(function () {
+      input.value = ''; autosize(); clearFile();
+      load();
+    }).catch(function (err) {
+      bubble.classList.remove('wa-msg--pending');
+      bubble.classList.add('wa-msg--failed');
+      setStatus(esc(err.message));
+    }).then(function () {
+      pick.sending = false;
+      sendBtn.disabled = false;
+    });
+  }
+  form.addEventListener('submit', function (e) { e.preventDefault(); send(); });
+
+  // The server answers from its saved copy at once and fetches newer messages
+  // from WhatsApp in the background (syncing: true); the card asks again
+  // until that is done, for at most SYNC_POLLS × SYNC_EVERY.
+  var SYNC_EVERY = 3000, SYNC_POLLS = 20;
+  var sync = { polls: 0, timer: null, shown: null };
+
+  function load(again) {
+    clearTimeout(sync.timer);
+    if (!again) {
+      sync.polls = 0;
+      setStatus('<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Loading WhatsApp messages…');
+    }
+    fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (res) {
+        var data = res.j || {};
+        if (!res.ok) { setStatus(esc(data.error || 'Could not load WhatsApp messages.')); return; }
+        if (data.contact) renderContact(data.contact, data);
+        renderCompose(data);
+        if (data.state !== 'open') { setStatus(esc(NOTES[data.state] || 'WhatsApp is not available right now.')); thread.hidden = true; return; }
+
+        renderNumbers(data.numbers || []);
+        // Re-drawn only when something changed, so a poll does not scroll
+        // the thread back down while it is being read.
+        var last = data.messages[data.messages.length - 1] || {};
+        var shown = data.messages.length + '|' + (last.id || last.at || '') + '|' + (last.status || '');
+        if (!again || shown !== sync.shown) renderThread(data);
+        sync.shown = shown;
+        countEl.textContent = '(' + data.messages.length + (data.truncated ? '+' : '') + ' in last 3 months)';
+        var syncing = data.syncing && sync.polls < SYNC_POLLS;
+        var notes = [];
+        if (!data.messages.length && !syncing) notes.push('No WhatsApp messages with this lead in the last 3 months.');
+        if (data.truncated) notes.push('Showing the latest ' + data.messages.length + ' messages.');
+        (data.errors || []).forEach(function (e) { notes.push(esc(e)); });
+        if (syncing) {
+          notes.push('<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Checking WhatsApp for newer messages…');
+          sync.polls++;
+          sync.timer = setTimeout(function () { if (document.body.contains(card)) load(true); }, SYNC_EVERY);
+        }
+        setStatus(notes.join('<br>'));
+      })
+      .catch(function () { setStatus('Could not load WhatsApp messages.'); });
+  }
+
+  $('[data-lead-wa-reload]').addEventListener('click', function () { load(); });
+  load();
+})();
+</script>

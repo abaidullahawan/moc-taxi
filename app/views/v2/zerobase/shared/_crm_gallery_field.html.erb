@@ -1,0 +1,61 @@
+<%#
+  Multi-file upload plus a gallery of what is already attached.
+
+  shared/_crm_upload_field is the single-attachment version (products,
+  sys_users, staffs). This is the has_many_attached one — the expense form
+  drove it with an Alpine widget (x-ref/x-for previews and a "Remove all files"
+  button), and Alpine is not loaded on the Tailwind shell, so the previews and
+  the reset button were both inert there.
+
+  The chosen-file list and the clear button come from crm_scaffold.js
+  (initFileField), which reads the same [data-crm-file] contract as the
+  single-file partial.
+
+  locals:
+    f:          the form builder
+    attr:       attribute name (:images)
+    attachments: the ActiveStorage attachments, for the gallery
+    accept:     accept attribute (optional)
+    hint:       short note under the input (optional)
+    remove_url: optional lambda(attachment) -> DELETE path for one file
+%>
+<% attached = local_assigns[:attachments].present? && attachments.attached? %>
+
+<div class="crm-upload" data-crm-file>
+  <%# hide_label, not `label: false`: bootstrap_form ignores the latter on
+      file_field and renders the humanised attribute name anyway — so the field
+      printed a second "Images" caption directly under the section heading that
+      already said it. %>
+  <%= f.file_field attr,
+        class: "crm-input",
+        hide_label: true,
+        multiple: true,
+        accept: local_assigns[:accept] %>
+
+  <div class="crm-upload-row">
+    <span class="crm-upload-name" data-crm-file-name hidden></span>
+    <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-crm-file-clear hidden>
+      <i class="fas fa-xmark" aria-hidden="true"></i>Clear selection
+    </button>
+    <% if local_assigns[:hint].present? %>
+      <span><%= hint %></span>
+    <% end %>
+  </div>
+
+  <% if attached %>
+    <div class="crm-upload-row">
+      <% attachments.each do |file| %>
+        <span class="crm-upload-thumb">
+          <%= image_tag file.variant(resize_to_limit: [150, 150]), class: "crm-file-preview", alt: "" %>
+          <% if local_assigns[:remove_url].present? %>
+            <%= link_to remove_url.call(file), class: "crm-upload-thumb-x",
+                  title: "Remove this image", "aria-label": "Remove this image",
+                  data: { method: :delete, confirm: "Remove this image?", turbo: false } do %>
+              <i class="fas fa-xmark" aria-hidden="true"></i>
+            <% end %>
+          <% end %>
+        </span>
+      <% end %>
+    </div>
+  <% end %>
+</div>

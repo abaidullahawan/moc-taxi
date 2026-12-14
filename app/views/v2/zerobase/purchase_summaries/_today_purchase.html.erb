@@ -1,0 +1,88 @@
+<div class="card h-100">
+  <h6 class="mb-0 pt-2 pl-2">Today Purchase</h6>
+  <div id="todayPurchaseChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  function defaultTodayPurchaseDemo() {
+    return [
+      { x: "09:00", y: 1500 },
+      { x: "10:00", y: 3000 },
+      { x: "11:00", y: 2000 },
+      { x: "12:00", y: 4000 },
+      { x: "13:00", y: 3500 },
+      { x: "14:00", y: 5000 },
+      { x: "15:00", y: 4500 },
+      { x: "16:00", y: 6000 }
+    ];
+  }
+  function emptyTodayPurchaseHours() {
+    return [9, 10, 11, 12, 13, 14, 15, 16].map(function (h) {
+      return { x: (h < 10 ? "0" : "") + h + ":00", y: 0 };
+    });
+  }
+  function initTodayPurchaseChart(payload) {
+    var chartContainer = document.querySelector("#todayPurchaseChart");
+    if (!chartContainer) return;
+
+    if (chartContainer._v2TodayPurchaseTimer) {
+      clearTimeout(chartContainer._v2TodayPurchaseTimer);
+      chartContainer._v2TodayPurchaseTimer = null;
+    }
+    if (chartContainer._v2TodayPurchaseApex) {
+      try { chartContainer._v2TodayPurchaseApex.destroy(); } catch (e) {}
+      chartContainer._v2TodayPurchaseApex = null;
+    }
+    chartContainer.innerHTML = "";
+
+    var seriesData;
+    if (typeof PurchasePageV2 !== "undefined" && PurchasePageV2.isV2 && PurchasePageV2.isV2()) {
+      if (payload && payload.today_purchase_hourly && payload.today_purchase_hourly.length) {
+        seriesData = payload.today_purchase_hourly;
+      } else {
+        seriesData = emptyTodayPurchaseHours();
+      }
+    } else {
+      seriesData = defaultTodayPurchaseDemo();
+    }
+
+    chartContainer._v2TodayPurchaseTimer = setTimeout(function () {
+      var options = {
+        chart: { type: "area", height: 170, toolbar: { show: false }, zoom: { enabled: false } },
+        series: [{ name: "Purchase", data: seriesData }],
+        xaxis: { type: "category" },
+        yaxis: { labels: { show: false }, min: 0 },
+        colors: ["#28a745"],
+        stroke: { curve: "smooth", width: 2 },
+        fill: {
+          type: "gradient",
+          gradient: {
+            shade: "light", type: "vertical", shadeIntensity: 0.5,
+            gradientToColors: ["#28a745"], inverseColors: true,
+            opacityFrom: 0.7, opacityTo: 0.2, stops: [0, 100]
+          }
+        },
+        markers: { size: 0 },
+        dataLabels: { enabled: false },
+        tooltip: {
+          y: { formatter: function (val) { return Number(val).toLocaleString(); } }
+        }
+      };
+      var chart = new ApexCharts(chartContainer, options);
+      chartContainer._v2TodayPurchaseApex = chart;
+      chart.render();
+    }, 100);
+  }
+  (function () {
+    if (typeof PurchasePageV2 !== "undefined" && PurchasePageV2.onReady) {
+      PurchasePageV2.onReady(function (payload) { initTodayPurchaseChart(payload); });
+    } else {
+      if (document.readyState === "loading")
+        document.addEventListener("DOMContentLoaded", function () { initTodayPurchaseChart(null); });
+      else
+        initTodayPurchaseChart(null);
+      document.addEventListener("turbolinks:load", function () { initTodayPurchaseChart(null); });
+    }
+  })();
+</script>

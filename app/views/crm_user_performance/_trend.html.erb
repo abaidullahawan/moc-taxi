@@ -1,0 +1,106 @@
+<%# Trend + where this person's leads came from.
+
+    The chart markup (ids and data-ctp-* hooks) is the Team tab's, so
+    crm_summary/team/_scripts draws it with the same validated palette, legend
+    toggles and table fallback. %>
+<%
+  trend  = t[:trend]
+  series = [[:raw_leads, 'Raw leads'], [:dialled, 'Dialled'], [:visit_set, 'Visit set'], [:sale, 'Sale']]
+  series = ctp_used(series).map { |key, label| [key, ctp_words(label)] }
+  has_trend = trend[:series].present? && trend[:series].values.flatten.any?(&:positive?)
+  src = p[:sources]
+%>
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Trend &amp; sources</h3>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-7">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Performance trend</h4>
+          <span class="dza-panel-sub">Per <%= trend[:grain] || 'day' %></span>
+          <% if has_trend %>
+            <div class="dza-panel-tools">
+              <div class="dza-seg" role="tablist" aria-label="Trend view">
+                <button type="button" class="dza-seg-btn is-active" data-ctp-view="chart" aria-selected="true">Chart</button>
+                <button type="button" class="dza-seg-btn" data-ctp-view="table" aria-selected="false">Table</button>
+              </div>
+            </div>
+          <% end %>
+        </div>
+        <div class="dza-panel-body">
+          <% if has_trend %>
+            <div data-ctp-pane="chart">
+              <div class="dza-legend ctp-trend-legend" data-ctp-legend>
+                <% series.each_with_index do |(_, label), i| %>
+                  <button type="button" class="dza-legend-item" data-ctp-series="<%= i %>" aria-pressed="true">
+                    <span class="dza-legend-swatch ctp-series-<%= i + 1 %>"></span><%= label %>
+                  </button>
+                <% end %>
+              </div>
+              <div class="dza-chart dza-chart--tall" id="ctp-trend-chart"
+                   data-labels="<%= trend[:labels].to_json %>"
+                   data-series="<%= series.map { |key, label| { name: label, data: trend[:series][key] } }.to_json %>">
+              </div>
+            </div>
+            <div class="dza-table-wrap ctp-trend-table" data-ctp-pane="table">
+              <table class="dza-table">
+                <thead>
+                  <tr>
+                    <th><%= trend[:grain] == :month ? 'Month' : 'Day' %></th>
+                    <% series.each do |_, label| %><th class="dza-num"><%= label %></th><% end %>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% trend[:labels].each_with_index do |label, i| %>
+                    <tr>
+                      <td><%= label %></td>
+                      <% series.each do |key, _| %>
+                        <td class="dza-num"><%= number_with_delimiter(trend[:series][key][i]) %></td>
+                      <% end %>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">No activity to chart in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-5">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Lead sources &amp; projects</h4>
+          <span class="dza-panel-sub">Leads taken · won</span>
+        </div>
+        <div class="dza-panel-body">
+          <% if src[:sources].any? %>
+            <% [['Source', src[:sources]], ['Project', src[:projects]]].each do |heading, rows| %>
+              <h5 class="cup-subhead"><%= heading %></h5>
+              <div class="dza-bars">
+                <% rows.each do |r| %>
+                  <div class="dza-bar-row" title="<%= r[:title] %>: <%= r[:count] %> leads, <%= r[:won] %> at Token or Closed">
+                    <span class="dza-bar-name"><%= r[:title] %></span>
+                    <span class="dza-bar-value">
+                      <%= number_with_delimiter(r[:count]) %>
+                      <% if r[:won].positive? %><span class="cup-won"><%= r[:won] %> won</span><% end %>
+                    </span>
+                    <span class="dza-bar-track"><span class="dza-bar-fill" style="width: <%= [r[:share], 1].max %>%"></span></span>
+                  </div>
+                <% end %>
+              </div>
+            <% end %>
+          <% else %>
+            <p class="dza-empty">No leads were taken in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

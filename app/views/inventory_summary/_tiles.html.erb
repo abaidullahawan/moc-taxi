@@ -1,0 +1,52 @@
+<%# The inventory headline row — the shared summary_tiles component, so this
+    screen reads as the same product as Sales, Purchase, Expense and CRM
+    (doc/design.md §5).
+
+    These are POSITION figures: what is on the shelf right now. They deliberately
+    ignore the period selector, because "stock in September" is not a meaningful
+    quantity the way "September sales" is. The period governs the movement panel
+    below, which is labelled as such. That is why these tiles carry no deltas —
+    a delta here would imply a period comparison the numbers do not make.
+
+    Needs Order is the tile that matters on a stock screen: capital value tells
+    you what you own, but only the shortage list tells you what to do today. %>
+<%
+  pos = @position
+  report = ->(view) {
+    inventory_summary_index_path(period: params[:period], from: params[:from], to: params[:to],
+                                 tab: 'reports', view: view)
+  }
+
+  short = pos[:out] + pos[:low]
+
+  tiles = [
+    { label: 'At Cost',
+      hint: 'On hand now',
+      count: sales_money(pos[:cost_value]),
+      icon: :coins, tone: 'indigo', path: report.call('products') },
+
+    { label: 'At Retail',
+      hint: "#{number_with_precision(pos[:margin_pct], precision: 1)}% margin",
+      count: sales_money(pos[:retail_value]),
+      icon: :chart, tone: 'green', path: report.call('products') },
+
+    { label: 'SKUs',
+      hint: "#{sales_number(pos[:units])} units on hand",
+      count: sales_number(pos[:skus]),
+      icon: :tag, tone: 'blue', path: report.call('products') },
+
+    { label: 'Needs Order',
+      hint: pos[:out].positive? ? "#{pos[:out]} out of stock" : 'Under 14 days cover',
+      count: sales_number(short),
+      icon: :undo, tone: short.positive? ? 'amber' : 'slate',
+      path: report.call('reorder') },
+
+    { label: 'Not Moving',
+      hint: pos[:slow_value].positive? ? "#{sales_money(pos[:slow_value])} at cost" : 'Nothing stalled',
+      count: sales_number(pos[:slow] + pos[:idle]),
+      icon: :clock, tone: (pos[:slow] + pos[:idle]).positive? ? 'amber' : 'teal',
+      path: report.call('dead') }
+  ]
+%>
+
+<%= render 'shared/summary_tiles', tiles: tiles %>

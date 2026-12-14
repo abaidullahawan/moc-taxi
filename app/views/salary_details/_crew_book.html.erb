@@ -1,0 +1,242 @@
+<%#
+  One crew wage book — Pathair, Khakar, Nakasi or the fourth department —
+  on the Tailwind shell (batha tenants; see TAILWIND_BATHA_PAGES).
+
+  What each old page was: a Bootstrap page with a floating "PDF List" hover
+  dropdown positioned absolutely over the table's corner, Chosen and
+  datepicker plugins this shell does not load, a bootstrap-table with its own
+  search box, and one row per salary line with the worker's name repeated on
+  every row and a "running" debit/credit that restarted per worker without
+  saying so.
+
+  What it is: the workers the filter matches, each as a group — name, code,
+  their running balance (owed to them, or an advance they owe), period
+  subtotals — with their lines beneath. Stats above sum the whole filtered
+  period.
+
+  Lines are read by SalaryDetailsHelper#wage_book_lines for the workers on
+  this page; see the note there on why not `staff.salary_details`.
+
+  Unchanged: every Ransack param (q[id_in], q[salary_details_created_at_*]),
+  the 100-workers-per-page pagination, and every export button's name/value
+  — the controller branches on those names.
+
+  locals:
+    stage:   :pathair, :khakar, :nakasi, :vehicle
+    exports: [{ name:, value:, label:, icon: }]
+%>
+<%
+  meta   = SalaryDetailsHelper::WAGE_BOOK_STAGES[stage]
+  title  = wage_book_title(stage, @departments)
+  path   = wage_book_path(stage)
+  from   = daily_book_date_value(@created_at_gteq)
+  to     = daily_book_date_value(@created_at_lteq)
+  staff  = @salary_details.to_a
+  lines  = wage_book_lines(stage, staff.map(&:id), from.presence || Date.current, to.presence || Date.current).to_a
+  by_staff = lines.group_by(&:staff_id)
+  balances = wage_book_balances(staff.map(&:id))
+
+  # Whole-period totals: every matching worker, not just this page.
+  set_ids  = @q.result.unscope(:order).distinct.pluck(:id)
+  set      = wage_book_lines(stage, set_ids, from.presence || Date.current, to.presence || Date.current)
+  qty_col, qty_label =
+    case stage
+    when :khakar then ['khakar_remaning', 'Set down']
+    when :nakasi then ['quantity', 'Unloaded']
+    when :vehicle then ['quantity', 'Quantity']
+    else ['quantity', 'Moulded']
+    end
+  wage_expr = stage == :khakar ? 'COALESCE(salary_details.amount,0) + COALESCE(salary_details.khakar_credit,0)' : 'COALESCE(salary_details.amount,0)'
+  debit_col = stage == :khakar ? 'khakar_debit' : 'wage_debit'
+  totals = set.unscope(:order, :includes).pick(Arel.sql("COUNT(*)"), Arel.sql("COALESCE(SUM(salary_details.#{qty_col}),0)"),
+                                                Arel.sql("SUM(#{wage_expr})"), Arel.sql("COALESCE(SUM(salary_details.#{debit_col}),0)"))
+  # nil when no worker matches: where(staff_id: []) short-circuits to none.
+  n_lines, t_qty, t_wages, t_debit = (totals || [0, 0, 0, 0]).map(&:to_f)
+  show_debit = t_debit.positive?
+  show_qty   = stage != :vehicle || t_qty.positive?
+  wages_of = ->(l) { stage == :khakar ? l.amount.to_f + l.khakar_credit.to_f : l.amount.to_f }
+  qty_of   = ->(l) { l.public_send(qty_col).to_f }
+  debit_of = ->(l) { l.public_send(debit_col).to_f }
+  loc_label = { 'bhari' => 'Kiln', 'stock' => 'Yard', 'chapa' => 'Chapa' }
+
+  cols = ['Date']
+  cols += case stage
+          when :pathair then ['Book', 'Item', 'Moulded', 'Broken', 'Rate']
+          when :khakar  then ['From', 'Set down at', 'Picked', 'Broken', 'Set down', 'Rate / 1,000']
+          when :nakasi  then ['Book', 'Unloaded', 'Rate']
+          else ['Comment'] + (show_qty ? ['Quantity'] : []) + ['Rate']
+          end
+  cols += ['Wages']
+  cols << 'Debit' if show_debit
+  numeric = %w[Moulded Broken Rate Picked Set\ down Rate\ /\ 1,000 Unloaded Quantity Wages Debit]
+%>
+
+<div class="crm-page crm-index-page dbk-page wsb-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: meta[:icon], title: "#{title} wage book", crumb: "Wage books",
+        actions: capture {
+          if can?(:add, :all)
+            concat(link_to(advance_all_salary_details_path, class: "crm-btn crm-btn--primary") do
+              concat tag.i(nil, class: "fas fa-hand-holding-dollar", aria: { hidden: true })
+              concat "Credit wages"
+            end)
+          end
+        } %>
+
+  <div class="crm-stats crm-stats--4up">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-users"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Workers</span>
+        <span class="crm-stat-hint"><%= number_with_delimiter(n_lines.to_i) %> <%= 'line'.pluralize(n_lines.to_i) %> in this period</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(set_ids.size) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-cubes"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label"><%= qty_label %></span>
+        <span class="crm-stat-hint">Pieces in this period</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(t_qty.round) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-coins"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Wages earned</span>
+        <span class="crm-stat-hint">Credited to workers</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(t_wages.round) %></span>
+    </div>
+    <% set_bal = wage_book_balances(set_ids).values %>
+    <div class="crm-stat crm-stat--static crm-stat--rose">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-scale-unbalanced"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Advances out</span>
+        <span class="crm-stat-hint">Owed to workers: <%= number_with_delimiter(set_bal.select(&:positive?).sum.round) %></span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(set_bal.select(&:negative?).sum.abs.round) %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel">
+    <%= render "salary_details/book_tabs", active: stage, from: from, to: to %>
+
+    <%= search_form_for @q, url: path, class: "crm-filters", method: "get" do |f| %>
+      <div class="crm-filter-grid wsb-filters">
+        <div class="crm-field">
+          <label class="crm-label" for="q_id_in">Worker</label>
+          <%= f.select :id_in,
+                options_from_collection_for_select(@salary_searchs, "id", ->(st) { [st.name, st.code].compact_blank.join(' · ') }, f.object.id_in),
+                {}, { multiple: true, class: "crm-select", id: "q_id_in",
+                      data: { crm_multi: true, placeholder: "All workers" } } %>
+        </div>
+        <%= render "v2/zerobase/shared/crm_date_range",
+              label: "Date", id_prefix: "wage_book_range",
+              gteq_id: "q_salary_details_created_at_gteq", lteq_id: "q_salary_details_created_at_lteq",
+              from_value: from, to_value: to %>
+        <div class="crm-hidden">
+          <%= f.search_field :salary_details_created_at_gteq, id: "q_salary_details_created_at_gteq", value: (from.present? ? "#{from} 00:00:00" : nil) %>
+          <%= f.search_field :salary_details_created_at_lteq, id: "q_salary_details_created_at_lteq", value: (to.present? ? "#{to} 23:59:59" : nil) %>
+        </div>
+        <div class="crm-field crm-field--action">
+          <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+          </button>
+          <%= link_to "Reset", path, class: "crm-btn crm-btn--ghost" %>
+        </div>
+        <%# Submit buttons on the search form, names and values unchanged: the
+            controller branches on them, and being on this form is what makes
+            each export honour the workers and dates entered. %>
+        <div class="crm-field crm-field--action dbk-exports wsb-exports">
+          <% exports.each do |x| %>
+            <button class="crm-btn crm-btn--ghost crm-btn--sm" name="<%= x[:name] %>" type="submit"
+                    value="<%= x[:value] %>" formtarget="_blank">
+              <i class="fas <%= x[:icon] %>" aria-hidden="true"></i><%= x[:label] %>
+            </button>
+          <% end %>
+        </div>
+      </div>
+    <% end %>
+
+    <% if staff.any? %>
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-table--wide wsb-table">
+          <thead>
+            <tr>
+              <% cols.each do |c| %>
+                <th scope="col" class="<%= 'crm-col-num' if numeric.include?(c) %>"><%= c %></th>
+              <% end %>
+              <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+            </tr>
+          </thead>
+          <% staff.each do |worker| %>
+            <% ls = by_staff[worker.id] || [] %>
+            <% bal = balances[worker.id].to_f %>
+            <tbody class="wsb-group">
+              <tr class="wsb-group-head">
+                <th colspan="<%= cols.size + 1 %>" scope="rowgroup">
+                  <div class="wsb-worker">
+                    <span class="wsb-worker-name"><%= worker.name %></span>
+                    <span class="wsb-worker-meta"><%= [worker.code, worker.father.presence].compact.join(' · ') %></span>
+                    <span class="wsb-worker-figs">
+                      <span><%= pluralize(ls.size, 'line') %></span>
+                      <span><%= qty_label %> <b><%= number_with_delimiter(ls.sum { |l| qty_of.(l) }.round) %></b></span>
+                      <span>Wages <b><%= number_with_delimiter(ls.sum { |l| wages_of.(l) }.round) %></b></span>
+                      <% if bal.negative? %>
+                        <span class="crm-pill crm-pill--danger" title="Advance the worker still owes">Advance <%= number_with_delimiter(bal.abs.round) %></span>
+                      <% elsif bal.positive? %>
+                        <span class="crm-pill crm-pill--ok" title="Wages owed to the worker">Owed <%= number_with_delimiter(bal.round) %></span>
+                      <% else %>
+                        <span class="crm-pill crm-pill--muted">Settled</span>
+                      <% end %>
+                      <%= link_to "Ledger", staff_ledger_books_path('q[staff_id_eq]': worker.id), class: "wsb-worker-link" %>
+                    </span>
+                  </div>
+                </th>
+              </tr>
+              <% ls.each do |l| %>
+                <tr id="row_<%= l.id %>">
+                  <td class="crm-t-nowrap"><%= l.created_at&.strftime('%-d %b %Y') %><span class="crm-note-line"><%= l.created_at&.strftime('%A') %></span></td>
+                  <% case stage %>
+                  <% when :pathair %>
+                    <td><%= (p = salary_line_book_path(l)) ? link_to("Book ##{l.daily_book_id}", p) : tag.span('—', class: 'crm-muted') %></td>
+                    <td><%= l.raw_product&.title %></td>
+                    <td class="crm-col-num crm-t-strong"><%= number_with_delimiter(l.quantity.to_f.round) %></td>
+                    <td class="crm-col-num"><%= number_with_delimiter(l.extra.to_i) %></td>
+                    <td class="crm-col-num"><%= wage_amount(l.wage_rate) %></td>
+                  <% when :khakar %>
+                    <td><%= l.staff_pathera&.name || tag.span('Yard', class: 'crm-pill crm-pill--muted') %><span class="crm-note-line"><%= l.raw_product&.title %></span></td>
+                    <td><%= loc_label[l.transaction_location] || l.transaction_location.to_s.humanize %></td>
+                    <td class="crm-col-num"><%= number_with_delimiter(l.khakar_quanity.to_i) %></td>
+                    <td class="crm-col-num"><%= number_with_delimiter(l.khakar_wast.to_i) %></td>
+                    <td class="crm-col-num crm-t-strong"><%= number_with_delimiter(l.khakar_remaning.to_i) %></td>
+                    <td class="crm-col-num"><%= wage_amount(l.wage_rate) %></td>
+                  <% when :nakasi %>
+                    <td><%= (p = salary_line_book_path(l)) ? link_to("Book ##{l.daily_book_id}", p) : tag.span('—', class: 'crm-muted') %></td>
+                    <td class="crm-col-num crm-t-strong"><%= number_with_delimiter(l.quantity.to_f.round) %></td>
+                    <td class="crm-col-num"><%= wage_amount(l.wage_rate) %></td>
+                  <% else %>
+                    <td class="crm-cell-comment urdu-font"><%= l.comment.presence || tag.span('—', class: 'crm-muted') %></td>
+                    <% if show_qty %><td class="crm-col-num"><%= number_with_delimiter(l.quantity.to_f.round) %></td><% end %>
+                    <td class="crm-col-num"><%= wage_amount(l.wage_rate) %></td>
+                  <% end %>
+                  <td class="crm-col-num"><%= number_with_delimiter(wages_of.(l).round) %></td>
+                  <% if show_debit %><td class="crm-col-num"><%= number_with_delimiter(debit_of.(l).round) %></td><% end %>
+                  <td class="crm-col-action"><%= render "salary_details/line_menu", line: l %></td>
+                </tr>
+              <% end %>
+            </tbody>
+          <% end %>
+        </table>
+      </div>
+      <%= render "v2/zerobase/shared/crm_pagination", collection: @salary_details, entry_name: "worker" %>
+    <% else %>
+      <%= render "v2/zerobase/shared/crm_empty",
+            icon: meta[:icon], title: "No #{title} work in this period",
+            subtitle: "Widen the dates above, or pick other workers." %>
+    <% end %>
+  </div>
+</div>

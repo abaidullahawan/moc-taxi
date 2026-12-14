@@ -1,0 +1,136 @@
+<%#
+  The per-voucher line-item panel for the sale-returns index.
+
+  Mirrors v2/zerobase/purchase_returns/partials/_line_items_panel, with the
+  extra header and meta block this screen carries (the return side shows the
+  customer, the bill/ref numbers and per-item profit, which the purchase side
+  has no equivalent of).
+
+  A native <details>: the shell drops Bootstrap's JS, so the old
+  data-toggle="collapse" chevron never opened anything. This needs none, and
+  keeps keyboard and screen-reader behaviour for free.
+
+  locals:
+    record:     the voucher
+    line_items: its line items, already loaded by the caller
+    total_bill: the voucher's rounded total, computed by the caller
+%>
+<% qty_total    = line_items.sum { |i| i.quantity.to_f } %>
+<% amount_total = line_items.sum { |i| i.total_sale_price.to_f } %>
+<% gst_total    = line_items.sum { |i| i.gst_amount.to_f } %>
+<% profit_total = line_items.sum { |i|
+     (i.total_sale_price.to_f - i.total_cost_price.to_f) *
+       (i.purchase_sale_type.to_s == 'Return_type' ? -1 : 1)
+   }.round(2) %>
+
+<%# Only the values that are actually set — a column of blank labels reads as a
+    failed render rather than as a voucher with nothing extra on it. %>
+<%# l_c (a typed-in customer name) is a legacy voucher column; Damage /
+    Settlement, which also lists through this panel, has none. %>
+<% walk_in_name = record.try(:l_c) %>
+<% meta = [] %>
+<% meta << ["Customer", walk_in_name] if walk_in_name.present? %>
+<% meta << ["Account", record.account&.title] if record.account&.title.present? %>
+<% meta << ["Carriage", number_with_delimiter(record.carriage.to_f.round(2))] if record.carriage.to_f != 0 %>
+<% meta << ["Loading", number_with_delimiter(record.loading.to_f.round(2))] if record.loading.to_f != 0 %>
+<% meta << ["Internal Comment", record.comment] if record.comment.present? %>
+<% meta << ["External Comment", record.external_comments] if record.external_comments.present? %>
+
+<details class="crm-rowdetail">
+  <summary class="crm-rowdetail-toggle">
+    <i class="fas fa-chevron-right crm-rowdetail-chevron" aria-hidden="true"></i>
+    <span>
+      <%= pluralize(line_items.size, 'item') %> on voucher
+      <%= record.bill_no.presence || record.code_or_number %>
+    </span>
+    <span class="crm-rowdetail-total">
+      <span class="crm-label">Total bill</span>
+      <%= number_with_delimiter(total_bill) %>
+    </span>
+  </summary>
+
+  <div class="crm-rowdetail-body">
+    <%# Identity block: who the voucher is for, and how to find it on paper. %>
+    <div class="crm-rowdetail-head">
+      <span class="crm-rowdetail-icon"><i class="fas fa-file-invoice" aria-hidden="true"></i></span>
+      <div>
+        <div class="crm-rowdetail-title">
+          <%= record.sys_user&.name.presence || walk_in_name.presence || "Voucher" %>
+        </div>
+        <div class="crm-rowdetail-sub">
+          Voucher <strong>#<%= record.id %></strong>
+          <% if record.bill_no.present? %> &middot; Bill <%= record.bill_no %><% end %>
+          <% if record.reference_no.present? %> &middot; Ref <%= record.reference_no %><% end %>
+        </div>
+      </div>
+    </div>
+
+    <% if meta.any? %>
+      <div class="crm-rowdetail-meta">
+        <% meta.each do |label, value| %>
+          <div class="crm-kv-row crm-kv-row--stack">
+            <div class="crm-kv-key"><%= label %></div>
+            <div class="crm-kv-val"><%= value %></div>
+          </div>
+        <% end %>
+      </div>
+    <% end %>
+
+    <% if line_items.any? %>
+      <table class="crm-table crm-table--nested">
+        <thead>
+          <tr>
+            <th scope="col">Product / item</th>
+            <th class="crm-t-right" scope="col">Qty</th>
+            <th class="crm-t-right" scope="col">Rate</th>
+            <th class="crm-t-right" scope="col">Amount</th>
+            <th scope="col">Date</th>
+            <th class="crm-t-right" scope="col">Profit</th>
+            <th class="crm-t-right" scope="col">GST</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% line_items.each do |item| %>
+            <% is_return = item.purchase_sale_type.to_s == 'Return_type' %>
+            <% profit = item.total_sale_price.to_f - item.total_cost_price.to_f %>
+            <% profit = -profit if is_return %>
+            <tr>
+              <td>
+                <%= item.product&.title.presence || item.item&.title.presence ||
+                      content_tag(:span, "—", class: "crm-muted") %>
+                <% if is_return %>
+                  <span class="crm-pill crm-pill--warn">Return</span>
+                <% end %>
+              </td>
+              <td class="crm-t-num crm-t-right"><%= number_with_delimiter(item.quantity.to_f) %></td>
+              <td class="crm-t-num crm-t-right"><%= number_with_delimiter(item.sale_price.to_f) %></td>
+              <td class="crm-t-num crm-t-right crm-t-strong"><%= number_with_delimiter(item.total_sale_price.to_f) %></td>
+              <td class="crm-t-nowrap crm-muted"><%= item.created_at&.strftime("%d/%m/%Y") %></td>
+              <%# Sign is the signal here, so it is stated in text as well as
+                  colour -- colour alone fails for a colour-blind reader. %>
+              <td class="crm-t-num crm-t-right <%= profit.negative? ? 'crm-t-down' : 'crm-t-up' %>">
+                <%= number_with_delimiter(profit.round(2)) %>
+              </td>
+              <td class="crm-t-num crm-t-right">
+                <%= item.gst.present? ? number_with_delimiter(item.gst_amount.to_f) : content_tag(:span, "—", class: "crm-muted") %>
+              </td>
+            </tr>
+          <% end %>
+          <tr class="crm-row--total">
+            <td class="crm-t-strong">Total</td>
+            <td class="crm-t-num crm-t-right crm-t-strong"><%= number_with_delimiter(qty_total) %></td>
+            <td></td>
+            <td class="crm-t-num crm-t-right crm-t-strong"><%= number_with_delimiter(amount_total) %></td>
+            <td></td>
+            <td class="crm-t-num crm-t-right crm-t-strong <%= profit_total.negative? ? 'crm-t-down' : 'crm-t-up' %>">
+              <%= number_with_delimiter(profit_total) %>
+            </td>
+            <td class="crm-t-num crm-t-right crm-t-strong"><%= number_with_delimiter(gst_total) %></td>
+          </tr>
+        </tbody>
+      </table>
+    <% else %>
+      <p class="crm-rowdetail-empty">No line items on this voucher.</p>
+    <% end %>
+  </div>
+</details>

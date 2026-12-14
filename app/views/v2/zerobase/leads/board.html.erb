@@ -1,0 +1,174 @@
+<%#
+  Lead board: one column per lead status, one card per lead. Dragging a card
+  to another column changes the lead's status; dragging it within a column
+  changes its place. Admins can also drag a column by its header to reorder
+  the columns for everyone. See V2::Concerns::LeadBoard for the ordering and
+  app/assets/dashboard/lead_board.js for the drag engine.
+
+  A Trello-like layout: each column is a lane tinted in its own hue (see
+  column_hue below) over a stack of white cards. Kept sparse — on a
+  650px-tall laptop every row above the board is a row of cards lost — so
+  search and filters live in the page header (filters behind one button),
+  column headers are one line and cards are three.
+
+  Columns load 30 cards and fetch the next 30 as they are scrolled (some hold
+  thousands). The counts are the whole column, filters applied. Filters go
+  back to the server (a GET form), never a client-side hide, so the counts and
+  the paging agree with what is shown.
+%>
+<% sys          = @pos_setting_sys_type_downcase %>
+<% board_url    = v2_route("board_v2_#{sys}_leads_path") %>
+<% can_create   = check_can_create(@module_permission) %>
+<% q            = params[:q].respond_to?(:to_unsafe_h) ? params[:q].to_unsafe_h : {} %>
+<% filter_keys  = %w[assigned_to_id_eq lead_project_id_eq lead_source_id_eq] %>
+<% active_filters = filter_keys.count { |k| q[k].present? } %>
+<% status_by_id = @board_statuses.index_by(&:id) %>
+<% no_status    = V2::Concerns::LeadBoard::BOARD_NO_STATUS %>
+<%# [key, status, title, tone, total] for every column, in board order. %>
+<% board_columns = @board_cards.keys.map do |key|
+     status = status_by_id[key.to_i] unless key == no_status
+     title  = status ? status.title : "No status"
+     [key, status, title, (status ? board_status_tone(title) : 'muted'), @board_counts[status&.id].to_i]
+   end %>
+<%# Every column gets its own lane colour so neighbours never look alike:
+    won/lost keep green/red, "No status" is slate, the rest cycle a palette. %>
+<% lane_hues = %w[blue violet teal amber pink indigo orange cyan] %>
+<% lane_i    = -1 %>
+<% column_hue = lambda do |status, tone|
+     next 'slate' unless status
+     next 'green' if tone == 'success'
+     next 'red'   if tone == 'danger'
+     lane_hues[(lane_i += 1) % lane_hues.size]
+   end %>
+<% help = if @board_can_move
+            "Drag a card to another column to change its status" \
+            "#{@board_can_reorder ? '. Drag a column header to reorder columns' : ''}. " \
+            "Keyboard: focus a card, then Shift + arrow keys. Hover a card for its details."
+          else
+            "You can view the board but not move leads. Hover a card for its details."
+          end %>
+
+<% header_actions = capture do %>
+  <%= form_with url: board_url, method: :get, local: true, class: "lb-search-form", html: { role: "search" } do %>
+    <label class="lb-search">
+      <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+      <input type="search" name="q[name_or_code_cont]" value="<%= q['name_or_code_cont'] %>"
+             placeholder="Search leads" aria-label="Search leads by name or code">
+    </label>
+    <details class="lb-filters">
+      <summary class="lb-filters-btn<%= ' is-active' if active_filters.positive? %>">
+        <i class="fas fa-sliders" aria-hidden="true"></i>Filters
+        <% if active_filters.positive? %><span class="lb-filters-n"><%= active_filters %></span><% end %>
+      </summary>
+      <div class="lb-filters-panel">
+        <% if current_user.super_admin? || current_user.admin? || current_user.developer? %>
+          <label class="lb-field"><span>Agent</span>
+            <%= select_tag "q[assigned_to_id_eq]",
+                  options_from_collection_for_select(@board_agents, :id, :name, q['assigned_to_id_eq']),
+                  include_blank: "All agents", class: "crm-input crm-input--select", data: { crm_select: true } %>
+          </label>
+        <% end %>
+        <label class="lb-field"><span>Project</span>
+          <%= select_tag "q[lead_project_id_eq]",
+                options_from_collection_for_select(@lead_projects, :id, :title, q['lead_project_id_eq']),
+                include_blank: "All projects", class: "crm-input crm-input--select", data: { crm_select: true } %>
+        </label>
+        <label class="lb-field"><span>Source</span>
+          <%= select_tag "q[lead_source_id_eq]",
+                options_from_collection_for_select(@lead_sources, :id, :title, q['lead_source_id_eq']),
+                include_blank: "All sources", class: "crm-input crm-input--select", data: { crm_select: true } %>
+        </label>
+        <div class="lb-filters-actions">
+          <%= link_to "Clear", board_url, class: "crm-btn crm-btn--ghost" %>
+          <button type="submit" class="crm-btn crm-btn--primary">Apply</button>
+        </div>
+      </div>
+    </details>
+  <% end %>
+  <span class="lb-help" role="note" tabindex="0" title="<%= help %>" aria-label="<%= help %>">
+    <i class="fas fa-circle-info" aria-hidden="true"></i>
+  </span>
+  <%= link_to v2_route("v2_#{sys}_leads_path"), class: "crm-btn crm-btn--ghost" do %>
+    <i class="fas fa-list" aria-hidden="true"></i>List view
+  <% end %>
+  <% if can_create %>
+    <%= link_to v2_route("new_v2_#{sys}_lead_path"), class: "crm-btn crm-btn--primary" do %>
+      <i class="fas fa-plus" aria-hidden="true"></i>New lead
+    <% end %>
+  <% end %>
+<% end %>
+
+<div class="crm-page crm-index-page lb-page" data-lead-board
+     data-cards-url="<%= v2_route("board_cards_v2_#{sys}_leads_path") %>"
+     data-query="<%= { q: q.slice('name_or_code_cont', *filter_keys) }.to_query %>"
+     <% if @board_can_reorder %>data-reorder-url="<%= v2_route("reorder_board_columns_v2_#{sys}_leads_path", via: :patch) %>"<% end %>>
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-table-columns", title: "Lead Board", crumb: "Lead Board",
+        actions: header_actions %>
+
+  <%# Scroll the board one column at a time (lead_board.js disables each
+      button at its end). %>
+  <div class="lb-nav" role="group" aria-label="Scroll the board">
+    <button type="button" class="lb-nav-btn" data-lb-nav="-1" aria-label="Scroll left" title="Scroll left">
+      <i class="fas fa-chevron-left" aria-hidden="true"></i>
+    </button>
+    <button type="button" class="lb-nav-btn" data-lb-nav="1" aria-label="Scroll right" title="Scroll right">
+      <i class="fas fa-chevron-right" aria-hidden="true"></i>
+    </button>
+  </div>
+
+  <%# ---- The board -------------------------------------------------------- %>
+  <div class="lb-board" data-lb-board>
+    <% board_columns.each do |key, status, title, tone, total| %>
+      <% cards = @board_cards[key] %>
+      <section class="lb-col" data-lb-col data-key="<%= key %>" data-tone="<%= tone %>"
+               data-hue="<%= column_hue.call(status, tone) %>" data-accepts="<%= status ? 'true' : 'false' %>" aria-label="<%= title %>">
+        <header class="lb-col-head" <% if status && @board_can_reorder %>data-lb-col-handle title="Drag to reorder columns"<% end %>>
+          <span class="lb-col-chip">
+            <span class="lb-col-dot" aria-hidden="true"></span>
+            <h2 class="lb-col-title"><%= title %></h2>
+          </span>
+          <span class="lb-col-count" data-lb-count="<%= key %>" data-total="<%= total %>"><%= number_with_delimiter(total) %></span>
+          <% if status && can_create %>
+            <%= link_to v2_route("new_v2_#{sys}_lead_path", lead_status_id: status.id),
+                  class: "lb-col-add", draggable: "false",
+                  title: "New lead in #{title}", aria: { label: "New lead in #{title}" } do %>
+              <i class="fas fa-plus" aria-hidden="true"></i>
+            <% end %>
+          <% end %>
+        </header>
+
+        <div class="lb-col-body" data-lb-scroll>
+          <ol class="lb-list" data-lb-list>
+            <%= render partial: "v2/zerobase/leads/board/card", collection: cards, as: :lead %>
+          </ol>
+          <div class="lb-empty" data-lb-empty <%= 'hidden' if cards.any? %>>
+            <%= status ? (@board_can_move ? "Drop a lead here" : "No leads") : "No leads" %>
+          </div>
+          <% if cards.size == V2::Concerns::LeadBoard::BOARD_PAGE_SIZE %>
+            <div class="lb-more" data-lb-more aria-hidden="true">
+              <span class="lb-spinner"></span>Loading more…
+            </div>
+          <% end %>
+        </div>
+      </section>
+    <% end %>
+  </div>
+
+  <p class="lb-sr" aria-live="polite" data-lb-live></p>
+</div>
+
+<%# Fill the board down to the bottom of the window, before the first paint
+    (lead_board.js is deferred, and repeats this on resize). %>
+<script>
+  window.lbBoardFit = function (root) {
+    var board = root && root.querySelector('[data-lb-board]');
+    if (!board) return;
+    var top = board.getBoundingClientRect().top + window.pageYOffset;
+    board.style.height = Math.max(340, window.innerHeight - top - 16) + 'px';
+  };
+  window.lbBoardFit(document.querySelector('[data-lead-board]'));
+</script>
+<%= javascript_include_tag "lead_board", defer: true %>

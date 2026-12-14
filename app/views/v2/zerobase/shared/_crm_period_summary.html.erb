@@ -1,0 +1,143 @@
+<%#
+  Period drill-down table for the expense detail pages (expense_types,
+  expenses, expense_vouchers).
+
+  All three carried a byte-identical ~110-line Bootstrap copy of this: the same
+  breadcrumb of period links, the same Year -> Month -> Day -> Date table, the
+  same totals row. They now render this one.
+
+  Two things are different from the copies it replaces:
+
+    * @opening_balance and @closing_balance are shown. Every branch of
+      prepare_summary computes them and no template ever printed them, so the
+      running balance the drill-down is built around was invisible.
+    * the table is scoped by .crm-table rather than Bootstrap's .table
+      .table-bordered, which the record screens no longer load.
+
+  Driven off the same ivars the controllers already set: @user_summary,
+  @total_debit, @total_credit, @total_movement, @opening_balance,
+  @closing_balance, @current_year / @current_month / @current_day.
+
+  locals:
+    record:      the model object the drill-down belongs to
+    base_path:   path to that record (the drill-down links add year/month/day)
+    crumb_label: what to call the record in the period breadcrumb
+    entries_path_for: optional lambda(Date) -> path, rendering the day rows'
+                      "View entries" link. Omitted, the column is not rendered.
+%>
+<% day_view   = params[:day].present? %>
+<% entries_for = local_assigns[:entries_path_for] %>
+<% period_label = if params[:year].blank?  then "Year"
+                  elsif params[:month].blank? then "Month"
+                  elsif params[:day].blank?   then "Day"
+                  else "Date"
+                  end %>
+<% cols = 4 + (day_view && entries_for ? 1 : 0) %>
+
+<section class="crm-card">
+  <div class="crm-card-head">
+    <h2 class="crm-card-title">Summary</h2>
+
+    <nav class="crm-crumbs" aria-label="Period">
+      <ol>
+        <li><%= link_to crumb_label, base_path %></li>
+        <% if params[:year].present? %>
+          <li><%= link_to params[:year], "#{base_path}?#{{ year: params[:year] }.to_query}" %></li>
+        <% end %>
+        <% if params[:month].present? %>
+          <li>
+            <%= link_to Date::MONTHNAMES[params[:month].to_i],
+                  "#{base_path}?#{{ year: params[:year], month: params[:month] }.to_query}" %>
+          </li>
+        <% end %>
+        <% if day_view %>
+          <li aria-current="page"><%= params[:day] %></li>
+        <% end %>
+      </ol>
+    </nav>
+  </div>
+
+  <div class="crm-card-body crm-card-body--flush">
+    <div class="crm-table-wrap">
+      <table class="crm-table">
+        <thead>
+          <tr>
+            <th scope="col"><%= period_label %></th>
+            <% if day_view && entries_for %>
+              <th scope="col">Entries</th>
+            <% end %>
+            <th class="crm-col-num" scope="col">Debit</th>
+            <th class="crm-col-num" scope="col">Credit</th>
+            <th class="crm-col-num" scope="col">Movement</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          <tr>
+            <td colspan="<%= cols - 1 %>" class="crm-cell-muted">Opening balance</td>
+            <td class="crm-col-num"><%= number_with_delimiter(@opening_balance.to_f.round(2)) %></td>
+          </tr>
+
+          <% @user_summary.each do |key, values| %>
+            <% next if values.blank? %>
+            <%
+              # Fill in the next unset level of the drill-down, keeping whatever
+              # filters are already on the URL.
+              link_params = request.query_parameters.deep_dup
+              if link_params[:year].blank?
+                link_params[:year] = key
+                link_text = key
+              elsif link_params[:month].blank?
+                link_params[:month] = key
+                link_text = values[:month_name] || Date::MONTHNAMES[key] || key
+              elsif link_params[:day].blank?
+                link_params[:day] = key
+                link_text = values[:date] || key
+              else
+                link_text = values[:date] || key
+              end
+              link_params.reject! { |_, v| v.blank? }
+            %>
+            <tr>
+              <td class="crm-cell-strong">
+                <%= link_to link_text,
+                      (link_params.present? ? "#{base_path}?#{link_params.to_query}" : base_path),
+                      class: "crm-link" %>
+              </td>
+
+              <% if day_view && entries_for %>
+                <td>
+                  <% date_obj = values[:date_obj] || Date.new(@current_year, @current_month, @current_day) %>
+                  <%= link_to "View entries", entries_for.call(date_obj), class: "crm-link" %>
+                </td>
+              <% end %>
+
+              <td class="crm-col-num"><%= number_with_delimiter(values[:debit].to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(values[:credit].to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(values[:movement].to_f.round(2)) %></td>
+            </tr>
+          <% end %>
+
+          <% if @user_summary.blank? %>
+            <tr>
+              <td colspan="<%= cols %>" class="crm-cell-muted">No movement in this period.</td>
+            </tr>
+          <% end %>
+        </tbody>
+
+        <tfoot>
+          <tr>
+            <td colspan="<%= cols - 3 %>">Total</td>
+            <td class="crm-col-num"><%= number_with_delimiter(@total_debit.to_f.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(@total_credit.to_f.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(@total_movement.to_f.round(2)) %></td>
+          </tr>
+          <tr>
+            <td colspan="<%= cols - 1 %>">Closing balance</td>
+            <td class="crm-col-num"><%= number_with_delimiter(@closing_balance.to_f.round(2)) %></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+</section>

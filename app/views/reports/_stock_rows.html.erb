@@ -1,0 +1,87 @@
+<%#
+  One stock movement table, shared by the monthly and daily tabs — the v1 page
+  repeated this markup twice with identical headers.
+
+  Each row's value is [purchase, sale, movement, closing]. The v1 headers called
+  the last two "Remaning Stock" and "Total Stock", which described neither: the
+  third is that period's own movement and the fourth is the running cumulative.
+
+  locals:
+    rows:            [key, [purchase, sale, movement, closing]] pairs
+    label:           heading for the first column ("Month" / "Day")
+    purchase_total / sale_total: period totals from the controller
+    closing:         the closing balance (the LAST row's cumulative, not a sum
+                     of the cumulative column — see the view's header comment)
+    empty_title:     empty-state heading
+%>
+<% rows = local_assigns[:rows] || [] %>
+
+<% if rows.blank? %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-boxes-stacked",
+        title: local_assigns[:empty_title] || "Nothing recorded",
+        subtitle: "No purchase or sale falls in this period." %>
+<% else %>
+  <div class="crm-table-wrap">
+    <table class="crm-table crm-table--wide crm-tb-table" data-crm-table>
+      <thead>
+        <tr>
+          <th scope="col"><%= label %></th>
+          <th class="crm-col-num" scope="col">Purchased</th>
+          <th class="crm-col-num" scope="col">Sold</th>
+          <th class="crm-col-num" scope="col">Movement</th>
+          <th class="crm-col-num" scope="col">Closing</th>
+        </tr>
+      </thead>
+      <tbody>
+        <%# The closing column is accumulated HERE rather than taken from the
+            controller's fourth value. That one is built while the loop walks
+            BACKWARDS from the selected month, so it ran in reverse: the oldest
+            month carried the full -2,641,872.53 and the figure shrank towards
+            zero at the newest, which is upside down for a running balance.
+            Summing the movement column in display order gives the same
+            -2,641,872.53 at the LAST row, where a closing balance belongs. %>
+        <% running = 0.0 %>
+        <% rows.each do |key, values| %>
+          <% purchase, sale, movement, _controller_running = Array(values).map(&:to_f) %>
+          <% running += movement %>
+          <tr>
+            <td class="crm-cell-strong">
+              <%# The monthly hash is keyed by a ["Sep", 2026] ARRAY, which the
+                  v1 page printed raw, brackets and quotes included. %>
+              <%= key.is_a?(Array) ? key.join(" ") : key %>
+            </td>
+            <td class="crm-col-num<%= ' crm-fig-zero' if purchase.zero? %>">
+              <%= crm_amount(purchase) %>
+            </td>
+            <td class="crm-col-num<%= ' crm-fig-zero' if sale.zero? %>">
+              <%= crm_amount(sale) %>
+            </td>
+            <td class="crm-col-num<%= ' crm-fig-neg' if movement.negative? %>">
+              <%= crm_amount(movement) %>
+            </td>
+            <td class="crm-col-num<%= ' crm-fig-neg' if running.negative? %>">
+              <%= crm_amount(running) %>
+            </td>
+          </tr>
+        <% end %>
+      </tbody>
+      <tfoot>
+        <tr class="crm-tb-total-row">
+          <td>Total</td>
+          <td class="crm-col-num"><%= crm_amount(local_assigns[:purchase_total].to_f) %></td>
+          <td class="crm-col-num"><%= crm_amount(local_assigns[:sale_total].to_f) %></td>
+          <% movement_total = local_assigns[:purchase_total].to_f - local_assigns[:sale_total].to_f %>
+          <td class="crm-col-num<%= ' crm-fig-neg' if movement_total.negative? %>">
+            <%= crm_amount(movement_total) %>
+          </td>
+          <%# The closing balance, NOT a sum of the closing column — adding up a
+              running total is what produced the old -19.5M "Total Stock". %>
+          <td class="crm-col-num<%= ' crm-fig-neg' if local_assigns[:closing].to_f.negative? %>">
+            <%= crm_amount(local_assigns[:closing].to_f) %>
+          </td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+<% end %>

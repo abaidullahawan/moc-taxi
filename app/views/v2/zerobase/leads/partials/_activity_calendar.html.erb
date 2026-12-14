@@ -1,0 +1,473 @@
+<% cal_url = v2_route("activity_calendar_v2_#{@pos_setting_sys_type_downcase}_lead_path", @model_object, format: :json) %>
+
+<div class="crm-cols" id="lead-activity-calendar-wrapper" data-calendar-url="<%= cal_url %>">
+  <div class="crm-col">
+    <section class="crm-card crm-cal">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">Activity calendar</h2>
+        <div class="lead-cal-nav">
+          <button type="button" class="lead-cal-navbtn" id="leadActivityPrevMonth" aria-label="Previous month">
+            <i class="fas fa-chevron-left" aria-hidden="true"></i>
+          </button>
+          <h5 class="lead-cal-month" id="leadActivityMonthYear"></h5>
+          <button type="button" class="lead-cal-navbtn" id="leadActivityNextMonth" aria-label="Next month">
+            <i class="fas fa-chevron-right" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="lead-cal-today" id="leadActivityToday">Today</button>
+        </div>
+      </div>
+      <div class="lead-cal-legend">
+        <span><i class="lead-cal-dot lead-cal-dot--fu" aria-hidden="true"></i>Follow-up</span>
+        <span><i class="lead-cal-dot lead-cal-dot--note" aria-hidden="true"></i>Note</span>
+      </div>
+      <div class="crm-card-body">
+        <table class="calendar-table">
+          <thead>
+            <tr>
+              <th>Sun</th>
+              <th>Mon</th>
+              <th>Tue</th>
+              <th>Wed</th>
+              <th>Thu</th>
+              <th>Fri</th>
+              <th>Sat</th>
+            </tr>
+          </thead>
+          <tbody id="leadActivityCalendarBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div class="crm-col">
+    <section class="crm-card" id="leadActivityCalendarMenu">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">Activity summary</h2>
+        <span class="crm-card-note" id="leadActivitySelectedDate">Select a date</span>
+      </div>
+      <div class="crm-card-body crm-card-body--flush">
+        <div class="crm-cal-tally">
+          <div class="crm-cal-tally-row">
+            <span class="crm-cal-tag crm-cal-tag--fu">FU</span>
+            <span class="crm-cal-tally-label">Follow-ups</span>
+            <span class="crm-cal-tally-value" id="leadActivityFollowUpAmount">-</span>
+          </div>
+          <div class="crm-cal-tally-row">
+            <span class="crm-cal-tag crm-cal-tag--note">N</span>
+            <span class="crm-cal-tally-label">Notes</span>
+            <span class="crm-cal-tally-value" id="leadActivityNoteAmount">-</span>
+          </div>
+        </div>
+        <div id="leadActivityDetailPanel" class="crm-cal-detail"></div>
+      </div>
+    </section>
+  </div>
+</div>
+<style>
+  /* The month grid and summary column inherit the shared .crm-cal rules in
+     crm_components.css. What is here is this calendar's own.
+
+     .lead-cal-nav, NOT .crm-cal-nav: that class is defined twice with two
+     incompatible meanings -- a flex CONTAINER for this header, and a single
+     28px BUTTON in shared/_financial_calendar. Same specificity, and the button
+     rule comes later, so it won: the three children collapsed into one 28px
+     column, the prev/next arrows vanished and "September 2026" overflowed the
+     card as a clipped "Septe...". */
+  .lead-cal-nav {
+    display: flex; align-items: center; gap: 0.35rem; flex: none;
+  }
+  .lead-cal-navbtn {
+    display: inline-grid; place-items: center; width: 28px; height: 28px;
+    border: 1px solid var(--color-line); border-radius: 8px;
+    background: var(--color-card); color: var(--color-muted);
+    font-size: 0.7rem; line-height: 1; cursor: pointer;
+    transition: border-color .12s ease, color .12s ease;
+  }
+  .lead-cal-navbtn:hover { border-color: var(--color-accent); color: var(--color-accent); }
+  .lead-cal-month {
+    margin: 0; min-width: 9rem; text-align: center;
+    font-size: 0.85rem; font-weight: 700; color: var(--color-ink);
+  }
+  .lead-cal-today {
+    margin-left: 0.15rem; padding: 0.2rem 0.5rem;
+    border: 1px solid var(--color-line); border-radius: 7px;
+    background: var(--color-card); color: var(--color-muted);
+    font-size: 0.7rem; font-weight: 600; cursor: pointer;
+  }
+  .lead-cal-today:hover { border-color: var(--color-accent); color: var(--color-accent); }
+
+  /* The month grid itself — rounded day tiles, no lattice, blank cells inert —
+     lives in the SHARED block in crm_components.css ("ONE look for every
+     calendar in the app"), so this calendar and the analytics one cannot drift
+     apart. What is below is only this calendar's own: the activity markers.
+
+     Activity markers. Were the literal string "FU:1 N:0" printed into the cell
+     -- developer shorthand that reads as noise at a glance and wraps in a
+     narrow column. Dots carry the same two facts pre-attentively, and the exact
+     counts stay in the cell's title attribute and in the summary panel. */
+  .lead-calendar-wrapper .lead-cal-dots {
+    display: flex; align-items: center; gap: 3px; margin-top: 5px;
+    min-height: 7px;
+  }
+  .lead-calendar-wrapper .lead-cal-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+  }
+  .lead-calendar-wrapper .lead-cal-dot--fu   { background: var(--color-accent); }
+  .lead-calendar-wrapper .lead-cal-dot--note { background: var(--color-success); }
+  .lead-calendar-wrapper .lead-cal-more {
+    font-size: 0.6rem; font-weight: 700; color: var(--color-muted); line-height: 1;
+  }
+
+  /* A day with activity gets a raised card surface, so the busy days stand out
+     from the empty ones at a glance — that is what the grid is for. */
+  .lead-calendar-wrapper .calendar-day.has-activity {
+    background: var(--color-card);
+    box-shadow: inset 0 0 0 1px var(--color-line);
+  }
+
+  /* Today is marked even when another day is selected -- the old grid gave no
+     anchor, so a month with a selection looked the same as any other. */
+  .lead-calendar-wrapper .calendar-day.is-today > div:first-child {
+    display: inline-grid; place-items: center;
+    min-width: 1.3rem; height: 1.3rem; padding: 0 0.2rem;
+    border-radius: 999px;
+    background: var(--color-accent); color: #fff;
+    font-weight: 700;
+  }
+  .lead-calendar-wrapper .calendar-day.is-empty { cursor: default; background: transparent; }
+  #leadActivityCalendarBody .calendar-day { cursor: pointer; vertical-align: top; }
+
+  /* Legend, so the dots are self-explanatory rather than a guess. */
+  .lead-cal-legend {
+    display: flex; align-items: center; gap: 0.85rem;
+    padding: 0.55rem 1.1rem 0;
+    font-size: 0.7rem; color: var(--color-muted);
+  }
+  .lead-cal-legend span { display: inline-flex; align-items: center; gap: 0.3rem; }
+</style>
+<script>
+  function initLeadActivityCalendar() {
+    var calendarBody = document.getElementById("leadActivityCalendarBody");
+    if (!calendarBody) return;
+    if (calendarBody.dataset.leadActCalInit === "1") return;
+    calendarBody.dataset.leadActCalInit = "1";
+
+    var wrap = document.getElementById("lead-activity-calendar-wrapper");
+    var baseUrl = wrap && wrap.dataset.calendarUrl;
+    if (!baseUrl) return;
+
+    if (wrap) wrap.classList.add("lead-calendar-wrapper");
+
+    var monthYearEl = document.getElementById("leadActivityMonthYear");
+    var prevBtn = document.getElementById("leadActivityPrevMonth");
+    var nextBtn = document.getElementById("leadActivityNextMonth");
+    var selectedDateEl = document.getElementById("leadActivitySelectedDate");
+    var fuAmountEl = document.getElementById("leadActivityFollowUpAmount");
+    var noteAmountEl = document.getElementById("leadActivityNoteAmount");
+    var detailPanel = document.getElementById("leadActivityDetailPanel");
+
+    if (!monthYearEl || !prevBtn || !nextBtn || !selectedDateEl || !fuAmountEl || !noteAmountEl || !detailPanel) return;
+
+    var currentDate = new Date();
+    var transactions = {};
+
+    function fmtInt(n) {
+      if (n === null || typeof n === "undefined" || n === "") return "-";
+      var x = Number(n);
+      if (isNaN(x)) return "-";
+      return String(Math.round(x));
+    }
+
+    function escapeHtml(s) {
+      if (s == null) return "";
+      var div = document.createElement("div");
+      div.textContent = String(s);
+      return div.innerHTML;
+    }
+
+    function parseDateKeyLocal(key) {
+      var p = String(key).split("-");
+      return new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10));
+    }
+
+    function highlightDay(dateKey) {
+      var cells = document.querySelectorAll("#leadActivityCalendarBody .calendar-day");
+      cells.forEach(function (el) {
+        el.classList.toggle("analytics-cal-day-selected", el.dataset.date === dateKey);
+      });
+    }
+
+    function applyDaySummary(dateKey) {
+      var d = parseDateKeyLocal(dateKey);
+      var formatted = d.toLocaleDateString("en-GB", {
+        day: "2-digit",
+        month: "long",
+        year: "numeric"
+      });
+      selectedDateEl.innerText = formatted;
+
+      var t = transactions[dateKey] || {};
+      var fc = Number(t.follow_ups || 0);
+      var nc = Number(t.notes || 0);
+      fuAmountEl.innerText = fmtInt(fc);
+      noteAmountEl.innerText = fmtInt(nc);
+      highlightDay(dateKey);
+
+      var fus = t.follow_ups_list || [];
+      var notes = t.notes_list || [];
+
+      if (!fus.length && !notes.length) {
+        detailPanel.innerHTML =
+          '<p class="crm-cal-empty">No items for this day</p>';
+        return;
+      }
+
+      var html = "";
+      if (fus.length) {
+        html += '<div class="crm-cal-group"><span class="crm-cal-group-title">Follow-ups</span>';
+        fus.forEach(function (fu) {
+          var badge = fu.is_complete
+            ? '<span class="crm-cal-done">Done</span>'
+            : "";
+          html +=
+            '<div class="crm-cal-item">' +
+            '<div class="crm-cal-item-head">' +
+            '<span class="crm-cal-item-title">' +
+            escapeHtml(fu.task_type || "Follow-up") +
+            "</span>" +
+            badge +
+            "</div>" +
+            (fu.date_label
+              ? '<div class="crm-cal-item-line">' + escapeHtml(fu.date_label) + "</div>"
+              : "") +
+            (fu.priority
+              ? '<div class="crm-cal-item-line">Priority: <strong>' +
+                escapeHtml(fu.priority) +
+                "</strong></div>"
+              : "") +
+            (fu.assigned_to
+              ? '<div class="crm-cal-item-line">Assigned: <strong>' +
+                escapeHtml(fu.assigned_to) +
+                "</strong></div>"
+              : "") +
+            (fu.comment
+              ? '<div class="crm-cal-item-line">' + escapeHtml(fu.comment) + "</div>"
+              : "") +
+            "</div>";
+        });
+        html += "</div>";
+      }
+      if (notes.length) {
+        html += '<div class="crm-cal-group"><span class="crm-cal-group-title">Notes</span>';
+        notes.forEach(function (n) {
+          html +=
+            '<div class="crm-cal-item">' +
+            (n.date_label
+              ? '<div class="crm-cal-item-line">' + escapeHtml(n.date_label) + "</div>"
+              : "") +
+            '<div>' + escapeHtml(n.message || "") + "</div>" +
+            (n.assigned_to || n.by
+              ? '<div class="crm-cal-item-line">' +
+                (n.assigned_to ? "For " + escapeHtml(n.assigned_to) : "") +
+                (n.by ? (n.assigned_to ? " · " : "") + "by " + escapeHtml(n.by) : "") +
+                "</div>"
+              : "") +
+            "</div>";
+        });
+        html += "</div>";
+      }
+      detailPanel.innerHTML = html;
+    }
+
+    function clearSummary() {
+      selectedDateEl.innerText = "Select a date";
+      fuAmountEl.innerText = "-";
+      noteAmountEl.innerText = "-";
+      detailPanel.innerHTML = "";
+      highlightDay(null);
+    }
+
+    function trySelectToday() {
+      var now = new Date();
+      if (
+        currentDate.getFullYear() === now.getFullYear() &&
+        currentDate.getMonth() === now.getMonth()
+      ) {
+        applyDaySummary(todayKey());
+      } else {
+        // Landing on another month with nothing selected left the summary
+        // reading "-" with no explanation; point at the first day that
+        // actually has something on it instead.
+        var keys = Object.keys(transactions).filter(function (k) {
+          var t = transactions[k] || {};
+          return Number(t.follow_ups || 0) + Number(t.notes || 0) > 0;
+        }).sort();
+        if (keys.length) { applyDaySummary(keys[0]); } else { clearSummary(); }
+      }
+    }
+
+    function fetchMonth(y, mo) {
+      var url;
+      try {
+        url = new URL(baseUrl, window.location.origin);
+      } catch (e) {
+        return Promise.resolve();
+      }
+      url.searchParams.set("calendar_year", String(y));
+      url.searchParams.set("calendar_month", String(mo));
+
+      monthYearEl.innerText = "Loading…";
+
+      return fetch(url.toString(), {
+        headers: { Accept: "application/json" },
+        credentials: "same-origin"
+      })
+        .then(function (r) {
+          if (!r.ok) throw new Error("calendar fetch failed");
+          return r.json();
+        })
+        .then(function (data) {
+          transactions = data.calendar || {};
+          var m = data.meta || {};
+          if (m.calendar_year && m.calendar_month) {
+            currentDate = new Date(m.calendar_year, m.calendar_month - 1, 1);
+          }
+          renderCalendar();
+          trySelectToday();
+        })
+        .catch(function () {
+          monthYearEl.innerText = "Error";
+          transactions = {};
+          renderCalendar();
+          clearSummary();
+        });
+    }
+
+    function todayKey() {
+      var n = new Date();
+      return n.getFullYear() + "-" + String(n.getMonth() + 1).padStart(2, "0") +
+             "-" + String(n.getDate()).padStart(2, "0");
+    }
+
+    // One dot per item, capped, then "+n". Reading a count is a deliberate act;
+    // seeing three dots is not, and the busy days are what the grid is FOR.
+    function dotsFor(fc, nc) {
+      var MAX = 4;
+      var out = "", shown = 0, i;
+      for (i = 0; i < fc && shown < MAX; i++, shown++) {
+        out += '<i class="lead-cal-dot lead-cal-dot--fu"></i>';
+      }
+      for (i = 0; i < nc && shown < MAX; i++, shown++) {
+        out += '<i class="lead-cal-dot lead-cal-dot--note"></i>';
+      }
+      var extra = (fc + nc) - shown;
+      if (extra > 0) out += '<span class="lead-cal-more">+' + extra + "</span>";
+      return '<div class="lead-cal-dots">' + out + "</div>";
+    }
+
+    function createCell(day, month, year) {
+      var td = document.createElement("td");
+      var dateKey =
+        year +
+        "-" +
+        String(month + 1).padStart(2, "0") +
+        "-" +
+        String(day).padStart(2, "0");
+
+      td.className = "calendar-day";
+      td.dataset.date = dateKey;
+
+      var t = transactions[dateKey] || {};
+      var fc = Number(t.follow_ups || 0);
+      var nc = Number(t.notes || 0);
+
+      if (dateKey === todayKey()) td.classList.add("is-today");
+      if (fc > 0 || nc > 0) {
+        td.classList.add("has-activity");
+        // The exact counts stay reachable without printing them into the cell.
+        td.title = fc + " follow-up" + (fc === 1 ? "" : "s") +
+                   ", " + nc + " note" + (nc === 1 ? "" : "s");
+      }
+
+      td.innerHTML = "<div>" + day + "</div>" + (fc > 0 || nc > 0 ? dotsFor(fc, nc) : "");
+      return td;
+    }
+
+    function renderCalendar() {
+      calendarBody.innerHTML = "";
+      var month = currentDate.getMonth();
+      var year = currentDate.getFullYear();
+      monthYearEl.innerText = currentDate.toLocaleString("default", {
+        month: "long",
+        year: "numeric"
+      });
+
+      var firstDay = new Date(year, month, 1).getDay();
+      var daysInMonth = new Date(year, month + 1, 0).getDate();
+
+      // Every row gets SEVEN cells, always. The old loop did `break` as soon as
+      // it ran out of days, so the final row ended early and the table's bottom
+      // edge stopped mid-way across the card — a ragged step in the border. The
+      // leading and trailing blanks are real <td>s carrying .is-blank, which
+      // draws no surface and takes no hover.
+      // Walk one flat sequence of cells and slice it into rows of 7, rather than
+      // tracking "am I still in the leading blanks?" per row — that condition is
+      // ambiguous for a month starting on Sunday (firstDay === 0).
+      var totalCells = Math.ceil((firstDay + daysInMonth) / 7) * 7;
+      var row;
+
+      for (var cell = 0; cell < totalCells; cell++) {
+        if (cell % 7 === 0) {
+          row = document.createElement("tr");
+          calendarBody.appendChild(row);
+        }
+        var dayNum = cell - firstDay + 1;
+        if (dayNum < 1 || dayNum > daysInMonth) {
+          var blank = document.createElement("td");
+          blank.className = "is-blank";
+          row.appendChild(blank);
+        } else {
+          row.appendChild(createCell(dayNum, month, year));
+        }
+      }
+    }
+
+    calendarBody.addEventListener("click", function (e) {
+      var cell = e.target.closest(".calendar-day");
+      if (!cell) return;
+      applyDaySummary(cell.dataset.date);
+    });
+
+    prevBtn.onclick = function () {
+      currentDate.setMonth(currentDate.getMonth() - 1);
+      fetchMonth(currentDate.getFullYear(), currentDate.getMonth() + 1);
+    };
+
+    nextBtn.onclick = function () {
+      currentDate.setMonth(currentDate.getMonth() + 1);
+      fetchMonth(currentDate.getFullYear(), currentDate.getMonth() + 1);
+    };
+
+    // Getting back after browsing away took as many clicks as months travelled.
+    var todayBtn = document.getElementById("leadActivityToday");
+    if (todayBtn) {
+      todayBtn.onclick = function () {
+        var n = new Date();
+        currentDate = new Date(n.getFullYear(), n.getMonth(), 1);
+        fetchMonth(currentDate.getFullYear(), currentDate.getMonth() + 1);
+      };
+    }
+
+    fetchMonth(currentDate.getFullYear(), currentDate.getMonth() + 1);
+  }
+
+  document.addEventListener("turbo:before-cache", function () {
+    var cb = document.getElementById("leadActivityCalendarBody");
+    if (cb) cb.dataset.leadActCalInit = "0";
+  });
+
+  document.addEventListener("turbolinks:load", initLeadActivityCalendar);
+  document.addEventListener("turbo:load", initLeadActivityCalendar);
+  document.addEventListener("DOMContentLoaded", initLeadActivityCalendar);
+  initLeadActivityCalendar();
+</script>

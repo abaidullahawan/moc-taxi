@@ -1,0 +1,107 @@
+<%# Team performance overview: one row per member, every KPI, with the team
+    total underneath, beside the insights drawn from the same figures.
+
+    A member's name filters the whole page to them (the same ?member= the
+    picker in the hero sets), so the row is a route into that person's view
+    rather than a dead label. Score is achievement against the pace of their
+    own targets — see CrmTeamPerformancePayload#score_for. %>
+<%
+  cols = [
+    [:raw_leads, 'Raw'], [:furnished_leads, 'Furnished'], [:dialled, 'Dialled'],
+    [:connected, 'Connected'], [:qualified_calls, 'Qualified'], [:visit_set, 'Visit set'],
+    [:visit_done, 'Visit done'], [:token, 'Token'], [:sale, 'Sale']
+  ]
+  # In this company's stage words, without the KPIs it does not use.
+  cols = ctp_used(cols).map { |key, label| [key, ctp_words(label)] }
+  show_visit = ctp_uses?(:visit_set)
+  totals  = t[:totals]
+  members = t[:members]
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Team</h3>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-8">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Team performance overview</h4>
+          <span class="dza-panel-sub"><%= members.size %> <%= 'member'.pluralize(members.size) %></span>
+          <% if @member || @members.present? %>
+            <div class="dza-panel-tools">
+              <%= link_to 'Show whole team', crm_summary_team_path(ctp_filter_params(member: nil, members: nil)), class: 'dza-btn-ghost' %>
+            </div>
+          <% end %>
+        </div>
+        <div class="dza-panel-body dza-panel-body--flush">
+          <% if members.any? %>
+            <div class="dza-table-wrap ctp-table-wrap">
+              <table class="dza-table ctp-table">
+                <thead>
+                  <tr>
+                    <th class="ctp-sticky">Member</th>
+                    <th class="dza-num">Score</th>
+                    <th class="dza-num" title="Average active CRM time a day">Time / day</th>
+                    <% cols.each do |_, label| %><th class="dza-num"><%= label %></th><% end %>
+                    <% if show_visit %><th class="dza-num" title="<%= ctp_words('Visit set as a share of raw leads') %>"><%= ctp_words('Lead → Visit') %></th><% end %>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% members.each do |m| %>
+                    <% x = m[:metrics] %>
+                    <tr>
+                      <td class="ctp-sticky">
+                        <%= link_to m[:name], crm_summary_team_path(ctp_filter_params(member: m[:id])), class: 'ctp-member-link' %>
+                      </td>
+                      <td class="dza-num"><%= m[:score] ? "#{m[:score]}%" : '—' %></td>
+                      <td class="dza-num"><%= t[:time_tracking] ? ctp_minutes(x[:crm_minutes]) : '—' %></td>
+                      <% cols.each do |key, _| %>
+                        <td class="dza-num <%= 'ctp-zero' if x[key].zero? %>"><%= number_with_delimiter(x[key]) %></td>
+                      <% end %>
+                      <% if show_visit %><td class="dza-num"><%= ctp_pct_label(ctp_ratio(x[:visit_set], x[:raw_leads])) %></td><% end %>
+                    </tr>
+                  <% end %>
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td class="ctp-sticky">Total</td>
+                    <td class="dza-num">—</td>
+                    <td class="dza-num"><%= t[:time_tracking] ? ctp_minutes(totals[:crm_minutes]) : '—' %></td>
+                    <% cols.each do |key, _| %>
+                      <td class="dza-num"><%= number_with_delimiter(totals[key]) %></td>
+                    <% end %>
+                    <% if show_visit %><td class="dza-num"><%= ctp_pct_label(ctp_ratio(totals[:visit_set], totals[:raw_leads])) %></td><% end %>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">No team members are visible for this filter.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Key insights</h4>
+        </div>
+        <div class="dza-panel-body">
+          <% if t[:insights].any? %>
+            <div class="dza-insights">
+              <% t[:insights].each do |line| %>
+                <p class="dza-insight"><%= line %></p>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="dza-empty">Nothing stands out in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

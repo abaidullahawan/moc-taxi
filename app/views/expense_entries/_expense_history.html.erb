@@ -1,0 +1,157 @@
+<%#
+  Logs pane: the PaperTrail history for ExpenseEntry.
+
+  The real bug here was the changeset. Every row read
+
+    log&.changeset&.try(:[], 'amount')&.first
+
+  and PaperTrail's #changeset returns {} on this data — Psych 4 refuses to load
+  the Time objects in the stored object_changes YAML — so the Amount and
+  Comment columns were BLANK on every row of every page. LogsHelper#log_changeset
+  exists for exactly this (it falls back to YAML.safe_load with the permitted
+  classes) and is what this uses. Verified against version #9592: #changeset is
+  empty, the helper returns seven keys.
+
+  Two N+1 loops are gone with it: the old row did `User.find_by(id: whodunnit)`
+  AND `ExpenseEntry.find_by(id: item_id)&.account&.title` per row — 50 queries
+  for a 25-row page, and the account lookup returned nil for every DESTROYED
+  record, which is the one event where you most want to know the account. Both
+  are preloaded in the controller now (@user_list, @entry_accounts), and the
+  account falls back to the changeset for a destroyed row.
+
+  The table itself was a bootstrap-table with a hard `bg-dark text-light` head
+  and per-row `follow_up_color` / `cms-table-row1` / `bg-light` classes — fixed
+  colours that did not follow the theme. Uses the crm-table components and the
+  event pill, matching v2/zerobase/logs/_logs.
+
+  Amount was rendered with `.to_i`, truncating every decimal in the log.
+%>
+<div class="crm-panel-section">
+  <%= search_form_for @q, url: view_history_expense_entries_path,
+        class: "crm-filters", method: "get", remote: true,
+        html: { data: { turbo: false } } do |f| %>
+    <div class="crm-filter-grid">
+      <div class="crm-field">
+        <label class="crm-label">Entry ID</label>
+        <%= f.search_field :item_id_eq, value: @item_id, class: "crm-input",
+              placeholder: "Search by id" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label">Event</label>
+        <%= f.select :event_eq, options_for_select(@event, f.object.event_eq),
+              { include_blank: "All events" },
+              { class: "crm-select", data: { crm_single: true } } %>
+      </div>
+
+      <%= render "v2/zerobase/shared/crm_date_range",
+            label: "Changed", id_prefix: "expense_log_range",
+            gteq_id: "q_log_created_at_gteq", lteq_id: "q_log_created_at_lteq",
+            from_value: @start_date.try(:strftime, '%Y-%m-%d').presence || @start_date,
+            to_value: @end_date.try(:strftime, '%Y-%m-%d').presence || @end_date %>
+
+      <div class="crm-hidden">
+        <%= f.search_field :created_at_gteq, id: "q_log_created_at_gteq" %>
+        <%= f.search_field :created_at_lteq, id: "q_log_created_at_lteq" %>
+      </div>
+
+      <div class="crm-field crm-field--action">
+        <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+        </button>
+        <%# Same button, same name and same formtarget as before. %>
+        <button class="crm-btn crm-btn--ghost" name="submit_pdf" type="submit"
+                value="Logs PDF A4" formtarget="_blank">
+          <i class="fas fa-file-pdf" aria-hidden="true"></i>Logs PDF
+        </button>
+      </div>
+    </div>
+  <% end %>
+
+  <% if @expense_logs.any? %>
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--logs" data-crm-table>
+        <thead>
+          <tr>
+            <th scope="col">Event</th>
+            <th scope="col">Who done it</th>
+            <th scope="col">Date</th>
+            <th class="crm-col-id" scope="col">Entry</th>
+            <th scope="col">Account</th>
+            <th scope="col">Changes</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @expense_logs.each do |log| %>
+            <% changes = log_changeset(log) %>
+            <tr>
+              <td>
+                <% if log.event.present? %>
+                  <span class="crm-pill crm-pill--<%= { "create" => "ok", "destroy" => "danger",
+                                                       "update" => "warn" }.fetch(log.event.to_s, "off") %>">
+                    <%= log.event %>
+                  </span>
+                <% end %>
+              </td>
+              <td><%= @user_list[log.whodunnit.to_i].presence || content_tag(:span, "system", class: "crm-muted") %></td>
+              <td class="crm-cell-muted"><%= log.created_at&.strftime("%d %b %y, %H:%M") %></td>
+              <td class="crm-col-id">
+                <% if log.item_id.present? %>
+                  <%= link_to "##{log.item_id}", expense_entries_path('q[id_eq]': log.item_id),
+                        class: "crm-id-link" %>
+                <% end %>
+              </td>
+              <td>
+                <%# Falls back to the changeset for a destroyed row, whose
+                    ExpenseEntry no longer exists to be looked up. %>
+                <% account = @entry_accounts[log.item_id] %>
+                <% if account.present? %>
+                  <%= account %>
+                <% elsif (aid = Array(changes['account_id']).compact.last).present? %>
+                  <%= @accounts_by_id&.dig(aid.to_i) || "##{aid}" %>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <td>
+                <% if changes.present? %>
+                  <details class="crm-changeset" <%= "open" if changes.size <= 4 %>>
+                    <summary><%= pluralize(changes.size, "field") %> changed</summary>
+                    <dl class="crm-changeset-list">
+                      <% changes.each do |key, (before, after)| %>
+                        <div class="crm-changeset-row">
+                          <dt><%= key %></dt>
+                          <dd>
+                            <% if before.present? %>
+                              <span class="crm-changeset-was"><%= truncate(before.to_s, length: 60) %></span>
+                              <span class="crm-changeset-arrow" aria-hidden="true">&rarr;</span>
+                            <% end %>
+                            <span class="crm-changeset-now"><%= truncate(after.to_s, length: 60).presence || "—" %></span>
+                          </dd>
+                        </div>
+                      <% end %>
+                    </dl>
+                  </details>
+                <% else %>
+                  <span class="crm-muted">No changes</span>
+                <% end %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination",
+          collection: @expense_logs, entry_name: "change", remote: true %>
+  <% else %>
+    <%= render "v2/zerobase/shared/crm_empty",
+          icon: "fa-clock-rotate-left", title: "No history yet",
+          subtitle: "Changes to expense entries will show up here." %>
+  <% end %>
+</div>

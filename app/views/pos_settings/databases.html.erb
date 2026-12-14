@@ -1,0 +1,419 @@
+<%#
+  SYSTEM SETTINGS — database overview (pos_settings#databases)
+
+  One card per tenant database, each listing the PosSetting records it holds and
+  letting a superadmin edit their expiry dates inline.
+
+  Served through the Bootstrap-free shell (ApplicationController::TAILWIND_PAGES),
+  so none of what this page used to lean on is available and all of it has been
+  replaced rather than restyled:
+
+    - jQuery. Every handler here was $(document).on(...); this shell loads
+      dashboard_compat.js, whose shim throws on the methods this page called
+      (.closest().find().addClass() chains, $.ajax). Rewritten as vanilla DOM
+      with fetch().
+    - toastr. Not loaded on this shell, so both the success and the failure
+      toast were silent — an expiry-date save that failed looked identical to
+      one that worked. Replaced with the shell's own #crm-flash element, which
+      is what the CRM pages report through.
+    - d-none / .badge / .table-striped / .card. Replaced with the .crm-*
+      component layer (crm_components.css), which is themed: the status pills
+      and the table read correctly in dark mode, which the hardcoded Bootstrap
+      badge colours did not.
+    - FontAwesome.dom.i2svg(). FontAwesome is stylesheet-only here, so the
+      call was a no-op at best and a ReferenceError at worst; dropped.
+
+  The expiry date is shown once, in its own column, rather than twice as it was
+  before (a read-only "Expiry Date" column AND an editable "Action" cell holding
+  the same value) — the column IS the control.
+%>
+<div class="crm-page settings-databases">
+  <%# Target for the flash messages the save handler raises. %>
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <header class="crm-head">
+    <div class="crm-head-main">
+      <span class="crm-head-icon" aria-hidden="true"><i class="fas fa-database"></i></span>
+      <div class="crm-head-text">
+        <h1 class="crm-head-title">Database Overview</h1>
+        <nav class="crm-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="<%= root_path %>">Dashboard</a></li>
+            <li><a href="<%= pos_settings_path %>">System Settings</a></li>
+            <li aria-current="page">Database Overview</li>
+          </ol>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <%# A roll-up of the cards below. On a deployment with a dozen tenants the
+      one thing worth knowing at a glance is whether any of them are failing to
+      connect or have lapsed, which previously meant reading every card. %>
+  <% total_dbs   = @database_settings.size %>
+  <% failed_dbs  = @database_settings.count { |d| d[:connection_status] != 'success' } %>
+  <% all_settings = @database_settings.select { |d| d[:connection_status] == 'success' }
+                                      .flat_map { |d| d[:pos_settings].to_a } %>
+  <% expired = all_settings.count { |s| s.expiry_date && s.expiry_date.to_date <= Date.today } %>
+  <% expiring = all_settings.count { |s| s.expiry_date && s.expiry_date.to_date > Date.today &&
+                                          s.expiry_date.to_date <= Date.today + 30.days } %>
+
+  <section class="crm-stats crm-stats--tiles" aria-label="Summary">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-database"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Databases</span>
+        <span class="crm-stat-hint">Tenants configured</span>
+      </div>
+      <span class="crm-stat-count"><%= total_dbs %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static <%= failed_dbs.positive? ? 'crm-stat--rose' : 'crm-stat--teal' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-plug-circle-exclamation"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Unreachable</span>
+        <span class="crm-stat-hint">Failed to connect</span>
+      </div>
+      <span class="crm-stat-count"><%= failed_dbs %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-sliders-h"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Systems</span>
+        <span class="crm-stat-hint">Settings records</span>
+      </div>
+      <span class="crm-stat-count"><%= all_settings.size %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-hourglass-half"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Expiring soon</span>
+        <span class="crm-stat-hint">Within 30 days</span>
+      </div>
+      <span class="crm-stat-count"><%= expiring %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static crm-stat--rose">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-circle-xmark"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Expired</span>
+        <span class="crm-stat-hint">Past expiry date</span>
+      </div>
+      <span class="crm-stat-count"><%= expired %></span>
+    </div>
+  </section>
+
+  <% @database_settings.each do |db_setting| %>
+    <% connected = db_setting[:connection_status] == 'success' %>
+    <section class="crm-card settings-db-card">
+      <header class="settings-db-head">
+        <span class="settings-db-icon" aria-hidden="true"><i class="fas fa-server"></i></span>
+        <div class="settings-db-name">
+          <h2><%= db_setting[:database_name] %></h2>
+          <% if db_setting[:company_name] != 'default' %>
+            <span class="crm-muted"><%= db_setting[:company_name] %></span>
+          <% end %>
+        </div>
+        <% if connected %>
+          <span class="crm-pill crm-pill--ok">Connected</span>
+        <% else %>
+          <span class="crm-pill crm-pill--danger">Connection failed</span>
+        <% end %>
+      </header>
+
+      <%# Developers can send a company its daily report email on demand. The
+          recipients come from the central users table, so reading them here
+          does not switch this request's database. %>
+      <% company = db_setting[:company_name] %>
+      <% if current_user.developer? && connected && DailyDigestJob.tenants.include?(company) %>
+        <% recipients = DailyDigest.new(company).recipients.values.flatten %>
+        <div class="settings-db-report" data-report-row data-company="<%= company %>">
+          <div class="settings-db-report-text">
+            <span class="settings-db-report-title">Daily report email</span>
+            <span class="crm-muted">
+              <% if recipients.any? %>
+                To <%= recipients.first(3).join(', ') %><%= " and #{recipients.size - 3} more" if recipients.size > 3 %>
+              <% else %>
+                No user in this company has Email To, CC or BCC filled in
+              <% end %>
+            </span>
+          </div>
+          <div class="settings-db-report-actions">
+            <input type="date" class="crm-input settings-expiry-input" data-report-date
+                   value="<%= Time.zone.yesterday.iso8601 %>" max="<%= Time.zone.today.iso8601 %>"
+                   aria-label="Day to report on">
+            <button type="button" class="crm-btn crm-btn--primary crm-btn--sm" data-report-send
+                    <%= 'disabled' if recipients.empty? %>>
+              <i class="fas fa-paper-plane" aria-hidden="true"></i> Send email
+            </button>
+          </div>
+        </div>
+      <% end %>
+
+      <% if !connected %>
+        <div class="crm-empty-state">
+          <span class="crm-empty-icon settings-db-fail" aria-hidden="true"><i class="fas fa-triangle-exclamation"></i></span>
+          <h3 class="crm-empty-title">Could not connect</h3>
+          <p class="crm-empty-sub"><%= db_setting[:error_message].presence || "This database could not be reached." %></p>
+        </div>
+      <% elsif db_setting[:pos_settings].blank? %>
+        <div class="crm-empty-state">
+          <span class="crm-empty-icon" aria-hidden="true"><i class="fas fa-circle-info"></i></span>
+          <h3 class="crm-empty-title">No settings records</h3>
+          <p class="crm-empty-sub">This database is reachable but holds no system settings.</p>
+        </div>
+      <% else %>
+        <div class="crm-table-wrap">
+          <table class="crm-table">
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Display name</th>
+                <th scope="col">System type</th>
+                <th scope="col">Created</th>
+                <th scope="col">Status</th>
+                <th scope="col">Expires</th>
+                <% if current_user.developer? %>
+                  <th scope="col"><span class="crm-sr-only">Actions</span></th>
+                <% end %>
+              </tr>
+            </thead>
+            <tbody>
+              <% db_setting[:pos_settings].each do |pos_setting| %>
+                <% expiry = pos_setting.expiry_date&.to_date %>
+                <% days   = expiry ? (expiry - Date.today).to_i : nil %>
+                <tr>
+                  <td class="crm-cell-strong"><%= pos_setting.name.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+                  <td><%= pos_setting.display_name.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+                  <td><%= pos_setting.sys_type.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+                  <td class="crm-cell-muted"><%= pos_setting.created_at&.strftime('%d %b %Y') || "—" %></td>
+                  <td>
+                    <% if expiry.nil? %>
+                      <span class="crm-pill crm-pill--muted">No expiry</span>
+                    <% elsif days > 30 %>
+                      <span class="crm-pill crm-pill--ok">Active</span>
+                    <% elsif days > 0 %>
+                      <span class="crm-pill crm-pill--warn">
+                        <%= pluralize(days, 'day') %> left
+                      </span>
+                    <% else %>
+                      <span class="crm-pill crm-pill--danger">
+                        <%= days.zero? ? "Expires today" : "Expired #{pluralize(days.abs, 'day')} ago" %>
+                      </span>
+                    <% end %>
+                  </td>
+                  <%# The expiry cell is the control: the date is shown as text
+                      until Edit is pressed, which swaps in the date input. %>
+                  <td class="settings-expiry"
+                      data-expiry-cell
+                      data-pos-setting-id="<%= pos_setting.id %>"
+                      data-database="<%= db_setting[:database_name] %>">
+                    <div class="settings-expiry-read" data-expiry-read>
+                      <span data-expiry-text><%= expiry&.strftime('%d %b %Y') || "Not set" %></span>
+                      <button type="button" class="crm-iconbtn" data-expiry-edit
+                              title="Change this expiry date" aria-label="Change expiry date">
+                        <i class="fas fa-pen" aria-hidden="true"></i>
+                      </button>
+                    </div>
+                    <div class="settings-expiry-edit" data-expiry-form hidden>
+                      <input type="date" class="crm-input settings-expiry-input"
+                             data-expiry-input
+                             value="<%= expiry&.strftime('%Y-%m-%d') %>"
+                             aria-label="Expiry date">
+                      <button type="button" class="crm-btn crm-btn--primary crm-btn--sm" data-expiry-save>Save</button>
+                      <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-expiry-cancel>Cancel</button>
+                    </div>
+                  </td>
+                  <% if current_user.developer? %>
+                    <td class="settings-row-actions">
+                      <button type="button" class="crm-iconbtn crm-iconbtn--danger" data-setting-delete
+                              data-pos-setting-id="<%= pos_setting.id %>"
+                              data-database="<%= db_setting[:database_name] %>"
+                              data-name="<%= pos_setting.name %>"
+                              title="Delete this settings record" aria-label="Delete <%= pos_setting.name %>">
+                        <i class="fas fa-trash" aria-hidden="true"></i>
+                      </button>
+                    </td>
+                  <% end %>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </section>
+  <% end %>
+</div>
+
+<script>
+  // Inline expiry-date editing. Vanilla DOM + fetch: jQuery and $.ajax are not
+  // loaded on this shell, and the jQuery shim throws on the chains the previous
+  // implementation used. Delegated from the page root so it survives any
+  // re-render, exactly as the $(document).on() version did.
+  (function () {
+    var page = document.querySelector('.settings-databases');
+    if (!page || page.dataset.expiryBound) return;
+    page.dataset.expiryBound = 'true';
+
+    var ENDPOINT = "<%= j update_expiry_date_pos_settings_path %>";
+
+    // Same toast as every other CRM message (see crm_scaffold.js). The banner
+    // and the alert remain as fallbacks, in that order.
+    function flash(message, ok) {
+      if (typeof window.crmToast === 'function') {
+        return window.crmToast(message, ok ? 'ok' : 'bad');
+      }
+      var box = document.getElementById('crm-flash');
+      if (!box) return window.alert(message);
+      box.textContent = message;
+      box.hidden = false;
+      box.className = 'crm-flash ' + (ok ? 'crm-flash--ok' : 'crm-flash--bad');
+      box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+
+    function setEditing(cell, editing) {
+      cell.querySelector('[data-expiry-read]').hidden = editing;
+      cell.querySelector('[data-expiry-form]').hidden = !editing;
+    }
+
+    function csrfToken() {
+      var m = document.querySelector('meta[name="csrf-token"]');
+      return m ? m.getAttribute('content') : '';
+    }
+
+    // "Send email" on a card: queues that company's daily report (Sidekiq).
+    var REPORT_ENDPOINT = "<%= j send_daily_report_pos_settings_path %>";
+    page.addEventListener('click', function (event) {
+      var sendBtn = event.target.closest('[data-report-send]');
+      if (!sendBtn) return;
+      var row = sendBtn.closest('[data-report-row]');
+      var date = row.querySelector('[data-report-date]').value;
+      var label = sendBtn.innerHTML;
+
+      sendBtn.disabled = true;
+      sendBtn.textContent = 'Sending…';
+      fetch(REPORT_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'X-CSRF-Token': csrfToken(),
+          'Accept': 'application/json'
+        },
+        credentials: 'same-origin',
+        body: new URLSearchParams({ company: row.dataset.company, date: date }).toString()
+      })
+        .then(function (r) { return r.json().catch(function () { return {}; }); })
+        .then(function (data) {
+          flash((data && data.message) || 'Could not send the daily report.', !!(data && data.success && !data.warn));
+        })
+        .catch(function () { flash('Could not reach the server to send the daily report.', false); })
+        .then(function () { sendBtn.disabled = false; sendBtn.innerHTML = label; });
+    });
+
+    // Delete on a row: removes that settings record from its tenant database.
+    var DELETE_ENDPOINT = "<%= j destroy_database_setting_pos_settings_path %>";
+    page.addEventListener('click', function (event) {
+      var btn = event.target.closest('[data-setting-delete]');
+      if (!btn) return;
+      var label = btn.dataset.name || 'this settings record';
+      if (!window.confirm('Delete "' + label + '" from ' + btn.dataset.database + '?\n\n' +
+                          'Anyone working in that company loses its settings (name, logo, expiry) until a new record is made. This cannot be undone here.')) return;
+
+      btn.disabled = true;
+      fetch(DELETE_ENDPOINT, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'X-CSRF-Token': csrfToken(),
+          'Accept': 'application/json'
+        },
+        credentials: 'same-origin',
+        body: new URLSearchParams({
+          pos_setting_id: btn.dataset.posSettingId,
+          database_name:  btn.dataset.database
+        }).toString()
+      })
+        .then(function (r) { return r.json().catch(function () { return {}; }); })
+        .then(function (data) {
+          if (data && data.success) {
+            // The summary tiles count these rows, so reload rather than patch.
+            flash(data.message, true);
+            window.location.reload();
+          } else {
+            flash((data && data.message) || 'Could not delete the settings record.', false);
+            btn.disabled = false;
+          }
+        })
+        .catch(function () {
+          flash('Could not reach the server to delete the settings record.', false);
+          btn.disabled = false;
+        });
+    });
+
+    page.addEventListener('click', function (event) {
+      var cell = event.target.closest('[data-expiry-cell]');
+      if (!cell) return;
+
+      if (event.target.closest('[data-expiry-edit]')) {
+        setEditing(cell, true);
+        cell.querySelector('[data-expiry-input]').focus();
+        return;
+      }
+
+      if (event.target.closest('[data-expiry-cancel]')) {
+        // Put the input back to the value the row was rendered with, so
+        // cancelling twice in a row cannot leave a half-typed date behind.
+        var input = cell.querySelector('[data-expiry-input]');
+        input.value = input.defaultValue;
+        setEditing(cell, false);
+        return;
+      }
+
+      if (event.target.closest('[data-expiry-save]')) {
+        var saveBtn = event.target.closest('[data-expiry-save]');
+        var value   = cell.querySelector('[data-expiry-input]').value;
+        var body    = new URLSearchParams({
+          pos_setting_id: cell.dataset.posSettingId,
+          database_name:  cell.dataset.database,
+          expiry_date:    value
+        });
+
+        saveBtn.disabled = true;
+        fetch(ENDPOINT, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-CSRF-Token': csrfToken(),
+            'Accept': 'application/json'
+          },
+          credentials: 'same-origin',
+          body: body.toString()
+        })
+          .then(function (r) { return r.json().catch(function () { return {}; }); })
+          .then(function (data) {
+            if (data && data.success) {
+              flash('Expiry date updated.', true);
+              // The status pill is derived server-side from the date, so the
+              // row is reloaded rather than patched in place.
+              window.location.reload();
+            } else {
+              // Validation failures come back as `errors` (an array); the
+              // database-not-found and rescue branches send a single `message`
+              // instead, so both are read or the reason is lost.
+              var why = (data && data.errors && data.errors.length)
+                ? [].concat(data.errors).join(', ')
+                : ((data && data.message) || 'the server rejected it');
+              flash('Could not update the expiry date: ' + why, false);
+              saveBtn.disabled = false;
+            }
+          })
+          .catch(function () {
+            flash('Could not reach the server to update the expiry date.', false);
+            saveBtn.disabled = false;
+          });
+      }
+    });
+  })();
+</script>

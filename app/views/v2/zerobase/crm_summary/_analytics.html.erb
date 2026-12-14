@@ -1,0 +1,279 @@
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<div id="v2crm-analytics-root" class="d-none" data-dashboard-url="<%= v2_namespaced_crm_summary_dashboard_path(format: :json) %>"></div>
+<style>
+  .v2crm-analytics-content { min-height: 120px; position: relative; }
+  .v2crm-dashboard-loader {
+    position: absolute;
+    inset: 0;
+    min-height: 320px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.9rem;
+    background: rgba(255, 255, 255, 0.92);
+    z-index: 20;
+    transition: opacity 0.2s ease;
+  }
+  .v2crm-dashboard-loader.v2crm-loader-hidden {
+    display: none !important;
+  }
+  /* Replaces Bootstrap's .spinner-border, which the Tailwind shell has no CSS for. */
+  .crm-spinner {
+    width: 2.1rem;
+    height: 2.1rem;
+    border-radius: 50%;
+    border: 3px solid #e6eaf2;
+    border-top-color: #2563eb;
+    animation: crm-spin 0.7s linear infinite;
+  }
+  @keyframes crm-spin { to { transform: rotate(360deg); } }
+  .crm-loader-text { margin: 0; font-size: 0.82rem; color: #64748b; }
+  .crm-alert {
+    margin: 0 0 0.85rem;
+    padding: 0.7rem 0.95rem;
+    border-radius: 10px;
+    border: 1px solid #fde68a;
+    background: #fffbeb;
+    color: #92400e;
+    font-size: 0.84rem;
+  }
+  .v2crm-analytics-content.v2crm--chart-pending [data-v2crm-tile-count] {
+    color: transparent;
+    background: linear-gradient(90deg, #e9ecef 0%, #f8f9fa 50%, #e9ecef 100%);
+    background-size: 200% 100%;
+    animation: v2crm-tile-pulse 1.2s ease-in-out infinite;
+    border-radius: 4px;
+    min-width: 2.5rem;
+  }
+  @keyframes v2crm-tile-pulse {
+    0% { background-position: 0% 0; }
+    100% { background-position: -200% 0; }
+  }
+  .v2crm-analytics-content.v2crm--ready [data-v2crm-tile-count] {
+    animation: none;
+    color: inherit;
+    background: none;
+  }
+
+  .v2crm-analytics-content .v2crm-assignee-card {
+    position: relative;
+    z-index: 1;
+  }
+</style>
+<div id="v2crm-analytics-content" class="v2crm-analytics-content v2crm--chart-pending">
+  <div id="v2crm-dashboard-loader" class="v2crm-dashboard-loader" role="status" aria-live="polite" aria-busy="true">
+    <span class="crm-spinner" aria-hidden="true"></span>
+    <p class="crm-loader-text">Loading analytics&hellip;</p>
+  </div>
+  <p id="v2crm-dashboard-error" class="crm-alert d-none" role="alert"></p>
+<%= render partial: "v2/zerobase/crm_summary/analytics_stats_card" %>
+
+<%# Three lead-volume sparklines. %>
+<div class="crm-grid-3">
+  <%= render partial: "v2/zerobase/crm_summary/today_leads" %>
+  <%= render partial: "v2/zerobase/crm_summary/week_lead" %>
+  <%= render partial: "v2/zerobase/crm_summary/monthly_lead" %>
+</div>
+
+<%# Leads trend + today's follow-ups side by side. %>
+<div class="crm-grid-main">
+  <div class="card crm-card leads-card">
+    <div class="ss-chart-head">
+      <h6 class="ss-chart-title">Leads Summary</h6>
+      <div class="ss-seg">
+        <button class="btn ss-seg-btn custom-btn filter-btn active" data-target="days">Days</button>
+        <button class="btn ss-seg-btn custom-btn filter-btn" data-target="months">Months</button>
+        <button class="btn ss-seg-btn custom-btn filter-btn" data-target="years">Years</button>
+      </div>
+    </div>
+    <div id="days" class="leads-section">
+      <%= render partial: "v2/zerobase/crm_summary/leads_summary_partial/month_days" %>
+    </div>
+    <div id="months" class="leads-section d-none">
+      <%= render partial: "v2/zerobase/crm_summary/leads_summary_partial/months" %>
+    </div>
+    <div id="years" class="leads-section d-none">
+      <%= render partial: "v2/zerobase/crm_summary/leads_summary_partial/years" %>
+    </div>
+  </div>
+  <%= render partial: "v2/zerobase/crm_summary/followups" %>
+</div>
+
+<%= render partial: "v2/zerobase/crm_summary/comparission" %>
+<%= render partial: "v2/zerobase/crm_summary/perfomance" %>
+
+<%# The calendar is a secondary drill-down that cost ~330px near the top of the
+    page, so it now opens on demand. <details> needs no JS — the previous
+    data-bs-toggle="collapse" depended on Bootstrap's JS, which the Tailwind
+    shell does not load. The calendar's own script is id-scoped inside
+    #crm-summary-calendar and runs regardless of open state. %>
+<details class="ss-collapse crm-collapse">
+  <summary class="ss-collapse-head">
+    <span class="ss-collapse-title">Lead calendar</span>
+    <span class="ss-collapse-hint">Daily leads, follow-ups &amp; notes</span>
+    <svg class="ss-collapse-chev" width="16" height="16" viewBox="0 0 24 24" fill="none"
+         stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+         aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+  </summary>
+  <div class="ss-collapse-body">
+    <%= render partial: "v2/zerobase/crm_summary/calender" %>
+  </div>
+</details>
+</div>
+<script>
+(function () {
+  function v2crmGetLoader() {
+    return document.getElementById("v2crm-dashboard-loader");
+  }
+  function v2crmGetErrorEl() {
+    return document.getElementById("v2crm-dashboard-error");
+  }
+  function v2crmGetShell() {
+    return document.getElementById("v2crm-analytics-content");
+  }
+  function v2crmSetDashboardLoading(loading) {
+    var el = v2crmGetLoader();
+    if (el) {
+      if (loading) {
+        el.classList.remove("v2crm-loader-hidden");
+        el.setAttribute("aria-busy", "true");
+      } else {
+        el.classList.add("v2crm-loader-hidden");
+        el.setAttribute("aria-busy", "false");
+      }
+    }
+  }
+  function v2crmSetDashboardError(msg) {
+    var err = v2crmGetErrorEl();
+    var shell = v2crmGetShell();
+    if (err) {
+      if (msg) {
+        err.classList.remove("d-none");
+        err.textContent = msg;
+      } else {
+        err.classList.add("d-none");
+        err.textContent = "";
+      }
+    }
+    if (shell && msg) {
+      shell.classList.remove("v2crm--ready", "v2crm--chart-pending");
+    }
+  }
+  function v2crmMarkDashboardReady() {
+    var shell = v2crmGetShell();
+    if (shell) {
+      shell.classList.remove("v2crm--chart-pending");
+      shell.classList.add("v2crm--ready");
+    }
+  }
+  function v2crmUpdateTileCounts(t) {
+    if (!t) return;
+    var map = { leads: t.leads, followups: t.followups, unassigned: t.unassigned };
+    Object.keys(map).forEach(function (key) {
+      var n = map[key];
+      var el = document.querySelector("[data-v2crm-tile-count=\"" + key + "\"]");
+      if (el) el.textContent = n.toLocaleString();
+    });
+  }
+
+  function v2crmRunDashboardCharts(d) {
+    if (!d) {
+      v2crmSetDashboardLoading(false);
+      v2crmSetDashboardError("We couldn’t load analytics (empty response).");
+      if (v2crmGetShell()) v2crmGetShell().classList.remove("v2crm--chart-pending", "v2crm--ready");
+      return;
+    }
+    window.__V2_CRM_DASH = d;
+    v2crmUpdateTileCounts(d.tiles);
+    if (typeof window.v2crmApplyEmbeddedCalendar === "function") {
+      try { window.v2crmApplyEmbeddedCalendar(d); } catch (e) { }
+    }
+    var fns = [
+      window.v2crmInitTodayChart,
+      window.v2crmInitWeekChart,
+      window.v2crmInitYearMonthsChart,
+      window.v2crmInitLeadsSummaryDay,
+      window.v2crmInitLeadsSummaryMonth,
+      window.v2crmInitLeadsSummaryYear,
+      window.v2crmInitAssigneeBar
+    ];
+    fns.forEach(function (fn) {
+      if (typeof fn === "function") { try { fn(d); } catch (e) { } }
+    });
+    try {
+      window.dispatchEvent(new CustomEvent("v2crm:dashboard-ready", { detail: { dashboard: d } }));
+    } catch (e) { }
+    v2crmMarkDashboardReady();
+    setTimeout(function () {
+      v2crmSetDashboardLoading(false);
+    }, 100);
+  }
+
+  function v2crmLoadSummaryDashboard() {
+    var el = document.getElementById("v2crm-analytics-root");
+    if (!el) return;
+    var url = el.getAttribute("data-dashboard-url");
+    if (!url) return;
+    v2crmSetDashboardError(null);
+    v2crmSetDashboardLoading(true);
+    if (v2crmGetShell()) { v2crmGetShell().classList.add("v2crm--chart-pending"); v2crmGetShell().classList.remove("v2crm--ready"); }
+    fetch(new URL(url, window.location.origin), {
+      credentials: "same-origin",
+      headers: { "Accept": "application/json" }
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(v2crmRunDashboardCharts)
+      .catch(function () {
+        v2crmSetDashboardLoading(false);
+        v2crmSetDashboardError("We couldn’t load analytics. Check your connection and try refreshing the page.");
+        if (v2crmGetShell()) v2crmGetShell().classList.remove("v2crm--chart-pending", "v2crm--ready");
+      });
+  }
+
+  function initLeadsCards() {
+    document.querySelectorAll(".leads-card").forEach(function (card) {
+      if (card.dataset.initialized === "true") return;
+      card.dataset.initialized = "true";
+      var buttons = card.querySelectorAll(".filter-btn");
+      var sections = card.querySelectorAll(".leads-section");
+      buttons.forEach(function (button) {
+        button.addEventListener("click", function () {
+          var target = button.getAttribute("data-target");
+          sections.forEach(function (section) { section.classList.add("d-none"); });
+          var show = card.querySelector("#" + target);
+          if (show) show.classList.remove("d-none");
+          buttons.forEach(function (b) { b.classList.remove("active"); });
+          button.classList.add("active");
+          setTimeout(function () {
+            if (window.__V2_CRM_DASH) {
+              if (target === "days" && window.v2crmInitLeadsSummaryDay) window.v2crmInitLeadsSummaryDay(window.__V2_CRM_DASH);
+              if (target === "months" && window.v2crmInitLeadsSummaryMonth) window.v2crmInitLeadsSummaryMonth(window.__V2_CRM_DASH);
+              if (target === "years" && window.v2crmInitLeadsSummaryYear) window.v2crmInitLeadsSummaryYear(window.__V2_CRM_DASH);
+            }
+          }, 200);
+        });
+      });
+    });
+  }
+
+  var v2crmBootDebounce;
+  function bootV2CrmSummaryPage() {
+    clearTimeout(v2crmBootDebounce);
+    v2crmBootDebounce = setTimeout(function () {
+      if (!document.getElementById("v2crm-analytics-root")) return;
+      v2crmLoadSummaryDashboard();
+      initLeadsCards();
+    }, 0);
+  }
+
+  document.addEventListener("DOMContentLoaded", bootV2CrmSummaryPage);
+  document.addEventListener("turbolinks:load", bootV2CrmSummaryPage);
+  document.addEventListener("turbo:load", bootV2CrmSummaryPage);
+  document.addEventListener("turbo:before-cache", function () { window.__V2_CRM_DASH = null; });
+  document.addEventListener("turbolinks:before-cache", function () { window.__V2_CRM_DASH = null; });
+})();
+</script>

@@ -1,0 +1,76 @@
+<table class="table mb-0">
+  <thead>
+    <tr>
+      <th>Product</th><th>Marka</th><th>Challan</th><th>Room</th><th>Rack</th>
+      <th class="text-right">Stock In</th><th class="text-right">Still Held</th>
+      <th class="text-right">Rent</th><th class="text-right">Rent Bill</th>
+    </tr>
+  </thead>
+  <tbody>
+    <% @model_object.cold_storage_inward_items.each do |item| %>
+      <tr>
+        <td class="urdu-font"><%= item.title %></td>
+        <td><%= item.marka %></td>
+        <td><%= item.challan_no %></td>
+        <td><%= item.room_no %></td>
+        <td><%= item.rack_no %></td>
+        <td class="text-right"><%= number_with_delimiter item.stock_qty.to_f.round(2) %></td>
+        <td class="text-right">
+          <% if item.balance_qty.to_f.abs < 0.005 %>
+            <span class="badge badge-secondary">Cleared</span>
+          <% else %>
+            <%= number_with_delimiter item.balance_qty.to_f.round(2) %>
+          <% end %>
+        </td>
+        <td class="text-right"><%= number_with_delimiter item.rent_pandri.to_f.round(2) %></td>
+        <td class="text-right"><%= number_with_delimiter item.total_pandri_bill.to_f.round(2) %></td>
+      </tr>
+
+      <%# Every release drawn against this lot, so the party can see how the
+          rent bill was arrived at. %>
+      <% outwards = item.outward_items.includes(:cold_storage_outward).order(:closed_date) %>
+      <% if outwards.any? %>
+        <tr class="bg-light">
+          <td colspan="9" class="py-2">
+            <p class="small text-muted mb-1">Released against this lot</p>
+            <table class="table table-sm mb-0">
+              <thead>
+                <tr class="small">
+                  <th>Issue</th><th>Closed</th><th class="text-right">Qty</th>
+                  <th class="text-right">Periods</th><th class="text-right">Bill</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% outwards.each do |out| %>
+                  <tr class="small">
+                    <td>
+                      <%= link_to "##{out.cold_storage_outward_id}",
+                            send("v2_#{@pos_setting_sys_type_downcase}_cold_storage_outward_path", out.cold_storage_outward_id) %>
+                    </td>
+                    <td><%= out.closed_date&.strftime('%d-%b-%y') %></td>
+                    <td class="text-right"><%= number_with_delimiter out.stock_qty.to_f.round(2) %></td>
+                    <td class="text-right"><%= out.panelty_pandri.to_f.round %></td>
+                    <td class="text-right"><%= number_with_delimiter out.total_pandri_bill.to_f.round(2) %></td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </td>
+        </tr>
+      <% end %>
+    <% end %>
+  </tbody>
+  <tfoot>
+    <tr class="font-weight-bold">
+      <td colspan="5">Total</td>
+      <td class="text-right"><%= number_with_delimiter @model_object.items_stock.round(2) %></td>
+      <td class="text-right">
+        <%= number_with_delimiter @model_object.cold_storage_inward_items.sum { |i| i.balance_qty.to_f }.round(2) %>
+      </td>
+      <td></td>
+      <td class="text-right">
+        <%= number_with_delimiter @model_object.cold_storage_inward_items.sum { |i| i.total_pandri_bill.to_f }.round(2) %>
+      </td>
+    </tr>
+  </tfoot>
+</table>

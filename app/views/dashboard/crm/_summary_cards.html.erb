@@ -1,0 +1,170 @@
+<%# CRM headline KPIs.
+
+    Card choice is deliberate. The POS dashboard leads with money in/out today;
+    a CRM tenant has no money to show, and "leads today" is too noisy to lead
+    with (intake here swings from 20 in a month to 8,544). So the cards answer
+    the four questions a pipeline owner actually opens the page for:
+
+      how big is the pipeline · what came in recently ·
+      what is promised today  · what is late
+
+    "Overdue" is a danger card rather than a neutral count, and it is NOT
+    folded into "open follow-ups". On this tenant 5,099 of 5,432 open
+    follow-ups are already past their date; a single "open" figure would read
+    as ordinary workload and hide that 94%. The dashboard's job is to make that
+    visible, not to render it as a calm number. %>
+<%
+  funnel = crm[:funnel]
+  fu     = crm[:follow_ups]
+
+  leads_path   = crm_path_for(:leads)
+  overdue_path = crm_path_for(:follow_ups)
+
+  # Share of open follow-ups that are late, shown as the overdue card's meta
+  # line so the figure carries its own context.
+  overdue_share =
+    if fu[:open].to_i.positive?
+      ((fu[:overdue].to_f / fu[:open]) * 100).round
+    end
+
+  # CRM Summary passes its date range (crm[:range]); the lead cards then read
+  # the leads taken inside it. The home dashboard has no range.
+  range = @range if crm[:range]
+
+  # Staff / salesman see only the leads assigned to them, so the cards say
+  # so — "Active Pipeline" on one agent's book reads as the company's.
+  personal = crm_personal_dashboard?
+  first_name = current_user&.name.to_s.split.first
+%>
+
+<%# With head_extra (CRM Summary) the hero takes the summary pages' layout,
+    .ss-hero + .ss-hero-tools (summary_hero.css), so its tabs, date range and
+    PDF wrap onto their own row on a phone instead of running off the band,
+    whose overflow: hidden clipped the range menu and PDF out of reach. %>
+<div class="dz-page-head<%= ' ss-hero' if local_assigns[:head_extra].present? %>">
+  <span class="dz-page-icon">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M4.5 6.375a4.125 4.125 0 1 1 8.25 0 4.125 4.125 0 0 1-8.25 0ZM14.25 8.625a3.375 3.375 0 1 1 6.75 0 3.375 3.375 0 0 1-6.75 0ZM1.5 19.125a7.125 7.125 0 0 1 14.25 0v.003l-.001.119a.75.75 0 0 1-.363.63 13.067 13.067 0 0 1-6.761 1.873c-2.472 0-4.786-.684-6.76-1.873a.75.75 0 0 1-.364-.63l-.001-.122ZM17.25 19.128l-.001.144a2.25 2.25 0 0 1-.233.96 10.088 10.088 0 0 0 5.06-1.01.75.75 0 0 0 .42-.643 4.875 4.875 0 0 0-6.957-4.611 8.586 8.586 0 0 1 1.71 5.157v.003Z"></path>
+    </svg>
+  </span>
+  <div class="ss-hero-text">
+    <% role_title = { manager: 'Manager Dashboard', team_lead: 'Team Lead Dashboard', agent: 'My Dashboard' } %>
+    <h2 class="dz-page-title"><%= local_assigns[:title].presence || role_title.fetch(crm_dashboard_role, 'Dashboard') %></h2>
+    <p class="dz-page-subtitle">
+      <%= "Welcome back, #{first_name} · " if personal && first_name.present? %><%= Date.current.strftime('%A, %-d %B %Y') %>
+    </p>
+  </div>
+  <%# The hero's one control is the filter. CRM Summary hands in its own
+      (tabs + date range) as head_extra; the home dashboard gets a Filter menu
+      over the same SummaryRange, applied server-side by
+      DashboardController#index. "No filter" is the standing whole-book view
+      the dashboard showed before the menu existed. %>
+  <% if local_assigns[:head_extra].present? %>
+    <div class="ss-hero-tools"><%= local_assigns[:head_extra] %></div>
+  <% else %>
+    <% presets = V2::Analytics::SummaryRange::PRESETS.map do |key, text|
+         { label: text, href: "#{request.path}?#{{ range: key }.to_query}", active: @range&.key == key }
+       end %>
+    <%= render 'v2/zerobase/shared/summary_hero_menu',
+               label: 'Filter', icon: :filter,
+               current_label: @range ? @range.label : 'Filter',
+               options: [{ label: 'No filter', href: request.path, active: @range.nil? }] + presets,
+               custom: { action: request.path, active: @range&.custom?,
+                         from: (@range&.from || 29.days.ago.to_date).iso8601,
+                         to: (@range&.to || Date.current).iso8601,
+                         max: Date.current.iso8601 } %>
+  <% end %>
+</div>
+
+<div class="dz-kpi-grid">
+
+  <%# --- pipeline ------------------------------------------------------- %>
+  <%= crm_link_to leads_path, class: "dz-kpi-card dz-kpi-card--ink" do %>
+    <div class="dz-kpi-top">
+      <span class="dz-kpi-label"><%= personal ? 'My Active Leads' : 'Active Pipeline' %></span>
+      <span class="dz-kpi-icon dz-kpi-icon--ink">
+        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M3 5h18M6 12h12M10 19h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </span>
+    </div>
+    <div class="dz-kpi-value"><%= number_with_delimiter(funnel[:working]) %></div>
+    <div class="dz-kpi-meta">
+      of <%= number_with_delimiter(funnel[:total]) %> <%= range ? "taken #{range.phrase}" : 'total' %>
+      <%= "· #{funnel[:lost]} dead" if funnel[:lost].to_i.positive? %>
+    </div>
+  <% end %>
+
+  <%# --- new leads this month ---------------------------------------------
+      Labelled by the calendar month, not "30d": the figure comes from
+      crm_lead_trend's last bucket, which is month-to-date. Labelling it 30d
+      while reading a month would misread every figure in the first week. %>
+  <%= crm_link_to leads_path, class: "dz-kpi-card dz-kpi-card--success" do %>
+    <div class="dz-kpi-top">
+      <span class="dz-kpi-label">
+        <%= personal ? 'My New Leads' : 'New Leads' %><%= " (#{Date.current.strftime('%b')})" unless range %>
+      </span>
+      <span class="dz-kpi-icon dz-kpi-icon--success">
+        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M3 17l6-6 4 4 8-8m0 0h-5m5 0v5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+    </div>
+    <div class="dz-kpi-value"><%= number_with_delimiter(range ? crm[:intake][:current] : crm[:trend].last&.dig(:count).to_i) %></div>
+    <div class="dz-kpi-meta">
+      <% if range && range.previous %>
+        <%= summary_delta(crm[:intake][:current], crm[:intake][:previous], range) %>
+      <% elsif funnel[:conversion] %>
+        <%= funnel[:conversion] %>% converted all-time
+      <% else %>
+        Intake this month
+      <% end %>
+    </div>
+  <% end %>
+
+  <%# --- due today -------------------------------------------------------- %>
+  <%= crm_link_to overdue_path, class: "dz-kpi-card" do %>
+    <div class="dz-kpi-top">
+      <span class="dz-kpi-label">Due Today</span>
+      <span class="dz-kpi-icon">
+        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M8 2v4M16 2v4M3 10h18M5 6h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+    </div>
+    <div class="dz-kpi-value"><%= number_with_delimiter(fu[:due_today]) %></div>
+    <div class="dz-kpi-meta">
+      <% if fu[:any_visible] %>
+        <%= number_with_delimiter(fu[:upcoming]) %> due in next 7 days
+      <% else %>
+        None assigned to you
+      <% end %>
+    </div>
+  <% end %>
+
+  <%# --- overdue ---------------------------------------------------------- %>
+  <%= crm_link_to overdue_path, class: "dz-kpi-card dz-kpi-card--danger" do %>
+    <div class="dz-kpi-top">
+      <span class="dz-kpi-label">Overdue Follow-ups</span>
+      <span class="dz-kpi-icon dz-kpi-icon--danger">
+        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M12 8v5M12 16h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+    </div>
+    <div class="dz-kpi-value"><%= number_with_delimiter(fu[:overdue]) %></div>
+    <div class="dz-kpi-meta">
+      <% if overdue_share %>
+        <%= overdue_share %>% of <%= number_with_delimiter(fu[:open]) %> open
+      <% elsif fu[:any_visible] %>
+        Nothing outstanding
+      <% else %>
+        <%# No follow-up is assigned to this user or their team, which is not
+            the same as having none left to do. Saying "nothing outstanding"
+            here would misreport a tenant that has thousands. %>
+        None assigned to you
+      <% end %>
+    </div>
+  <% end %>
+
+</div>

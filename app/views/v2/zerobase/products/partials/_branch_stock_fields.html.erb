@@ -1,0 +1,25 @@
+<%#
+  Stock by branch (two or more branches): a field per branch, the product's
+  stock being their total (BranchStock). The user types the stock of the
+  branches they may use; the others are shown. A product tracked by serial
+  keeps its stock from its invoices: shown, not typed over -- move it between
+  branches with a stock transfer.
+%>
+<% posted = params[:branch_stock].respond_to?(:to_unsafe_h) ? params[:branch_stock].to_unsafe_h : {} %>
+<% figures = model_object.persisted? ? BranchStock.breakdown(model_object).to_h { |branch, qty| [branch.id, qty] } : {} %>
+<% tracked = model_object.persisted? && model_object.with_serial_in_database %>
+<% Branch.choices.each do |branch| %>
+  <% field_id = "branch_stock_#{branch.id}" %>
+  <% mine = allowed_branch_ids.include?(branch.id) %>
+  <% value = posted.fetch(branch.id.to_s, figures.fetch(branch.id, model_object.persisted? ? 0 : nil)) %>
+  <div class="crm-field">
+    <label class="crm-label" for="<%= field_id %>">Stock · <%= branch.title %></label>
+    <%= number_field_tag "branch_stock[#{branch.id}]", (value.is_a?(Numeric) ? value.round(6) : value), step: "any", id: field_id,
+          class: "crm-input", placeholder: "0", readonly: tracked, disabled: !mine && !tracked %>
+    <% if tracked && branch == Branch.choices.first %>
+      <span class="crm-field-note">Tracked by serial: the stock changes with invoices and stock transfers.</span>
+    <% elsif !mine && !tracked %>
+      <span class="crm-field-note">Not one of your branches.</span>
+    <% end %>
+  </div>
+<% end %>

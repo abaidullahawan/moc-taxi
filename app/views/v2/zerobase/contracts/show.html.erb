@@ -1,0 +1,132 @@
+<%#
+  Contract detail page, rebuilt on the crm record components so it matches the
+  contracts index.
+
+  The Bootstrap version drew its own header, breadcrumb, cards and a ~35-line
+  inline copy of the activity timeline; that timeline is now the shared
+  crm_activity_log partial.
+
+  It also had a real bug. The Versions card opened its <ul> and then, before the
+  loop, emitted a stray copy-paste of the Details card's markup — Type, Party A,
+  Party B and Title as <dt>/<dd> pairs inside a list, with a dangling
+  "Reference" label. So the versions list rendered four duplicated fields and a
+  loose word above the actual versions. Those lines are gone; the card now shows
+  only versions, and says so when there are none.
+
+  Stays on the Bootstrap shell (the add-version form and the rest of the module
+  do), which is fine — crm_components.css ships in both Tailwind bundles.
+%>
+<% i18n_scope = "system_type.#{@pos_setting_sys_type_downcase}.#{@i18n_model_segment}" %>
+<% crumb      = t("#{i18n_scope}.breadcrumb", default: "Contracts") %>
+<% index_path = contracts_index_path_for(@model_object) %>
+<% can_edit   = check_can_update(@module_permission) %>
+<% edit_path  = v2_route("edit_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", @model_object) if can_edit %>
+<% today      = Time.zone.today %>
+<% days_left  = @model_object.expires_on.present? ? (@model_object.expires_on - today).to_i : nil %>
+
+<div class="crm-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-file-alt",
+        title: @model_object.title.presence || @model_object.reference_code.presence || "Contract",
+        badge: "##{@model_object.id}",
+        sub: [
+          @model_object.contract_type&.name,
+          (if days_left.nil?
+             "No expiry date set"
+           elsif days_left.negative?
+             "Expired #{pluralize(days_left.abs, 'day')} ago"
+           elsif days_left.zero?
+             "Expires today"
+           else
+             "Expires in #{pluralize(days_left, 'day')}"
+           end)
+        ].compact.join(" · "),
+        crumbs: [{ label: crumb, path: index_path }, { label: "##{@model_object.id}" }],
+        actions: [
+          ({ label: "Edit", path: edit_path, icon: "fa-edit" } if can_edit),
+          { label: "Back to list", path: index_path, icon: "fa-arrow-left", style: "ghost" }
+        ].compact %>
+
+  <div class="crm-cols">
+    <div class="crm-col">
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title"><%= t("#{i18n_scope}.show.detail", default: "Details") %></h2>
+          <% if can_edit %>
+            <div class="crm-card-actions">
+              <%= link_to edit_path, class: "crm-iconbtn", title: "Edit", "aria-label": "Edit" do %>
+                <i class="fas fa-edit" aria-hidden="true"></i>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+        <div class="crm-card-body">
+          <%= render partial: "/v2/zerobase/contracts/partials/show",
+                locals: { model_object: @model_object } %>
+        </div>
+      </section>
+
+      <%# The signed document and its version history are one subject, so they
+          are one card rather than a card for the download link and another for
+          the list. %>
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">Document</h2>
+          <% if @model_object.document.attached? %>
+            <div class="crm-card-actions">
+              <%= link_to rails_blob_path(@model_object.document, disposition: 'attachment'),
+                          class: "crm-btn crm-btn--ghost crm-btn--sm" do %>
+                <i class="fas fa-download" aria-hidden="true"></i>Download current
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+        <div class="crm-card-body">
+          <% if @contract_versions.present? %>
+            <ul class="crm-versions">
+              <% @contract_versions.each do |v| %>
+                <li class="crm-version">
+                  <span class="crm-version-name">Version <%= v.position %></span>
+                  <span class="crm-version-date"><%= v.created_at&.strftime("%d %b %Y") %></span>
+                  <% if v.file.attached? %>
+                    <%= link_to rails_blob_path(v.file, disposition: 'attachment'),
+                                class: "crm-chip crm-chip--pdf", title: "Download version #{v.position}" do %>
+                      Download
+                    <% end %>
+                  <% else %>
+                    <span class="crm-muted">no file</span>
+                  <% end %>
+                </li>
+              <% end %>
+            </ul>
+          <% elsif !@model_object.document.attached? %>
+            <p class="crm-empty-inline">
+              No document has been attached to this contract yet.
+            </p>
+          <% end %>
+
+          <% if can_edit %>
+            <%= form_with url: v2_dms_add_version_contract_path(@model_object), method: :post,
+                          local: true, html: { multipart: true }, class: 'crm-version-form' do %>
+              <label class="crm-label" for="contract-version-file">
+                Add version <span class="crm-label-hint">PDF, Word or image · max 15 MB</span>
+              </label>
+              <div class="crm-version-form-row">
+                <%= file_field_tag :file, id: "contract-version-file", class: 'crm-input crm-input--file' %>
+                <%= submit_tag 'Upload', class: 'crm-btn crm-btn--primary', data: { disable_with: 'Uploading…' } %>
+              </div>
+            <% end %>
+          <% end %>
+        </div>
+      </section>
+    </div>
+
+    <div class="crm-col">
+      <%= render "v2/zerobase/shared/crm_activity_log",
+            versions: @versions,
+            user_list: @user_list,
+            view_all_path: v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+                                q: { item_id_eq: params[:id] }, tab: "logs") %>
+    </div>
+  </div>
+</div>

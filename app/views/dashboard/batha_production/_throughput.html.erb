@@ -1,0 +1,142 @@
+<%# SECTION — Throughput.
+
+    Thirty days of the three recorded stages on one chart. Plotted together
+    because the gaps between the lines are the point: moulding running ahead
+    of carrying means stock piling up on the ground (where rain ruins it), and
+    carrying ahead of unloading means the kiln is the bottleneck.
+
+    Lines of a trailing 7-day average, not daily bars. Daily bars were 90
+    slivers with a hole every rest day, and the stage comparison — the reason
+    the chart exists — was lost in them. The actual day's figure is in the
+    tooltip and in the table view (see DashboardBatha#batha_trend_payload).
+
+    Fixed at 30 days rather than following the period selector — a trend over
+    "today" is a single point.
+
+    Drawn by dashboard/batha_production/_chart_scripts. The table is both the
+    fallback when the ApexCharts CDN does not arrive and a view of its own
+    (the "Table" toggle): the third series colour sits under 3:1 on the light
+    card, and the exact figures have to be reachable without it. %>
+<%
+  trend    = batha[:trend]
+  moulders = batha[:moulders]
+  has_trend = (trend[:moulded] + trend[:carried] + trend[:unloaded]).any?(&:positive?)
+  mould_max = moulders.map { |m| m[:moulded] }.max.to_f
+  crew_broken = batha[:pathair][:broken_pct]
+
+  # Days with any activity, newest first, for the table view.
+  active_days = trend[:labels].each_index
+                              .select { |i| trend[:moulded][i] + trend[:carried][i] + trend[:unloaded][i] > 0 }
+                              .reverse
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Throughput</h3>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-8">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Output by stage</h4>
+          <span class="dza-panel-sub"><%= trend[:window] %>-day average · last 30 days</span>
+          <% if has_trend %>
+            <span class="dza-panel-tools">
+              <button type="button" class="dza-btn-ghost" data-batha-chart-toggle aria-pressed="false" hidden>Table</button>
+            </span>
+          <% end %>
+        </div>
+        <div class="dza-panel-body">
+          <% if has_trend %>
+            <div class="dza-chart dza-chart--tall" id="batha-throughput-chart"
+                 data-batha-chart="throughput"
+                 data-labels="<%= trend[:labels].to_json %>"
+                 data-moulded="<%= trend[:moulded_avg].to_json %>"
+                 data-carried="<%= trend[:carried_avg].to_json %>"
+                 data-unloaded="<%= trend[:unloaded_avg].to_json %>"
+                 data-moulded-day="<%= trend[:moulded].to_json %>"
+                 data-carried-day="<%= trend[:carried].to_json %>"
+                 data-unloaded-day="<%= trend[:unloaded].to_json %>">
+              <div class="dza-chart-sk" aria-hidden="true">
+                <% 12.times do %><span></span><% end %>
+              </div>
+            </div>
+
+            <%# Daily actuals, newest first. Scrolls inside the panel so the
+                table view is no taller than the chart it replaces. %>
+            <div class="dza-table-wrap" data-batha-chart-fallback style="max-height: 268px; overflow-y: auto;">
+              <table class="dza-table">
+                <thead>
+                  <tr>
+                    <th>Day</th>
+                    <th class="dza-num">Moulded</th>
+                    <th class="dza-num">Carried</th>
+                    <th class="dza-num">Unloaded</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% active_days.each do |i| %>
+                    <tr>
+                      <td><%= trend[:labels][i] %></td>
+                      <td class="dza-num"><%= number_with_delimiter(trend[:moulded][i]) %></td>
+                      <td class="dza-num"><%= number_with_delimiter(trend[:carried][i]) %></td>
+                      <td class="dza-num"><%= number_with_delimiter(trend[:unloaded][i]) %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">No production entered in the last 30 days.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <%# Moulders. Output with breakage beside it: the rate is what tells a
+        fast moulder from a careless one, so it gets its own column rather
+        than a tooltip. Follows the period selector. %>
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Top moulders</h4>
+          <span class="dza-panel-sub"><%= DashboardBatha::BATHA_PERIODS[batha[:period]] %></span>
+          <span class="dza-panel-tools">
+            <%= link_to 'Pathair ledger', pather_salary_details_path, class: 'dza-btn-ghost' %>
+          </span>
+        </div>
+        <div class="dza-panel-body">
+          <% if moulders.any? %>
+            <div class="dza-bars">
+              <% moulders.each_with_index do |m, i| %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name" title="<%= m[:name] %>">
+                    <span class="dza-rank"><%= i + 1 %></span><%= m[:name] %>
+                  </span>
+                  <span class="dza-bar-value">
+                    <%= number_with_delimiter(m[:moulded]) %>
+                    <% if m[:broken_pct] %>
+                      <%# Flagged against this kiln's own rate, not a fixed
+                          threshold: acceptable breakage depends on soil and
+                          season, and the useful signal is "worse than the
+                          rest of the crew". %>
+                      <span class="dza-bar-share <%= 'dzk-neg' if crew_broken.to_f.positive? && m[:broken_pct] > crew_broken * 1.5 %>"
+                            title="Share broken on the ground (crew average <%= crew_broken || 0 %>%)"><%= m[:broken_pct] %>% broken</span>
+                    <% end %>
+                  </span>
+                  <span class="dza-bar-track">
+                    <span class="dza-bar-fill <%= 'dza-bar-fill--muted' if i.positive? %>" style="width: <%= dza_bar_width(m[:moulded], mould_max) %>%"></span>
+                  </span>
+                </div>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="dza-empty">No moulding entered in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

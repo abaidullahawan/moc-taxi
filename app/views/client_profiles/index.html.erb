@@ -1,0 +1,75 @@
+<%# Developer Tools → Client profiles (ClientProfilesController#index): every profile, drafts too. %>
+<% filters = [[nil, 'All'], ['published', 'Published'], ['draft', 'Drafts']] %>
+<div class="crm-page blog-admin">
+  <%= render 'layouts/shared/page_header',
+        title: 'Client profiles',
+        subtitle: 'The businesses we are the tech partner of, at /clients on the product sites',
+        icon: :buildings,
+        crumbs: [['Dashboard', root_path], ['Developer Tools', nil], ['Client profiles', nil]],
+        actions: link_to(new_client_profile_path, class: 'crm-btn crm-btn--primary', data: { turbo: false }) {
+                   tag.i(class: 'fas fa-plus', 'aria-hidden': 'true') + ' New client'
+                 } %>
+
+  <div class="blog-admin-bar">
+    <nav class="blog-admin-tabs" aria-label="Status">
+      <% filters.each do |value, label| %>
+        <%= link_to label, client_profiles_path(status: value, site: @site), class: ('is-active' if @status == value),
+                    'aria-current': (('page') if @status == value) %>
+      <% end %>
+    </nav>
+    <%= form_with url: client_profiles_path, method: :get, local: true, class: 'blog-admin-site' do %>
+      <%= hidden_field_tag :status, @status, id: nil if @status %>
+      <%= select_tag :site, options_for_select([['Every site', '']] + ClientProfile::SITES.map { |k, v| [v, k] }, @site),
+                     class: 'crm-input', 'aria-label': 'Site', onchange: 'this.form.submit()' %>
+    <% end %>
+    <span class="blog-admin-links">
+      Live pages:
+      <a href="http://<%= Rails.env.production? ? 'shop.munshionclick.com' : "shop.localhost:#{request.port}" %>/clients" target="_blank" rel="noopener">Shop</a> ·
+      <a href="http://<%= Rails.env.production? ? 'crm.munshionclick.com' : "crm.localhost:#{request.port}" %>/clients" target="_blank" rel="noopener">CRM</a> ·
+      <a href="http://<%= Rails.env.production? ? 'food.munshionclick.com' : "food.localhost:#{request.port}" %>/clients" target="_blank" rel="noopener">Restaurant</a>
+    </span>
+  </div>
+
+  <% if @clients.empty? %>
+    <section class="crm-card">
+      <div class="crm-card-body blog-admin-empty">
+        <i class="fas fa-building" aria-hidden="true"></i>
+        <strong><%= @counts.values.sum.zero? ? 'No client profiles yet' : 'No clients match' %></strong>
+        <span>Add a client, choose which product site lists it, and publish it to that site’s /clients page.</span>
+        <%= link_to 'Add the first client', new_client_profile_path, class: 'crm-btn crm-btn--primary crm-btn--sm', data: { turbo: false } if @counts.values.sum.zero? %>
+      </div>
+    </section>
+  <% else %>
+    <section class="crm-card">
+      <ul class="blog-admin-list">
+        <% @clients.each do |client| %>
+          <li class="blog-admin-row">
+            <span class="blog-admin-thumb client-admin-logo" aria-hidden="true">
+              <% if client.logo_url.present? %><img src="<%= client.logo_url %>" alt="" loading="lazy"><% else %><%= client.initials %><% end %>
+            </span>
+            <span class="blog-admin-text">
+              <%= link_to client.name, edit_client_profile_path(client), class: 'blog-admin-title', data: { turbo: false } %>
+              <span class="blog-admin-meta">
+                <span class="crm-badge <%= 'crm-badge--success' if client.live? %>"><%= client.live? ? 'Published' : 'Draft' %></span>
+                <% if client.featured %><span class="crm-badge crm-badge--accent">Featured</span><% end %>
+                <span><%= ClientProfile::SITES[client.site].split(' — ').first %></span>
+                <% if client.industry.present? %><span>·</span><span><%= client.industry %></span><% end %>
+                <% if client.location.present? %><span>·</span><span><%= client.location %></span><% end %>
+                <span>·</span>
+                <span>/clients/<%= client.slug %></span>
+              </span>
+            </span>
+            <span class="blog-admin-actions">
+              <%= link_to client_path(client.slug, preview: 1), class: 'crm-btn crm-btn--ghost crm-btn--sm', target: '_blank', rel: 'noopener' do %>
+                <i class="fas fa-external-link-alt" aria-hidden="true"></i> <%= client.live? ? 'View' : 'Preview' %>
+              <% end %>
+              <%= link_to edit_client_profile_path(client), class: 'crm-btn crm-btn--ghost crm-btn--sm', data: { turbo: false } do %>
+                <i class="fas fa-pen" aria-hidden="true"></i> Edit
+              <% end %>
+            </span>
+          </li>
+        <% end %>
+      </ul>
+    </section>
+  <% end %>
+</div>

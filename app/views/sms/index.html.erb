@@ -1,0 +1,100 @@
+<%#
+  SMS, on the Tailwind shell.
+
+  What it was: Bootstrap pill-tabs (data-bs-toggle) over three panes, with a
+  jQuery block at the bottom that re-read the URL on a 50ms setTimeout to decide
+  which pill to light — so the active tab flickered on every load and, on this
+  shell, never resolved at all. Each pane then carried its own bootstrap-table,
+  its own `.hidden` wrapper that jQuery un-hid on ready, and Chosen on every
+  select.
+
+  What replaces each:
+
+    pill-tabs + the setTimeout    -> data-crm-tabs, with the server choosing the
+                                     open pane from params[:from_tabe]
+    bootstrap-table               -> the crm table
+    the `.hidden` + removeClass   -> nothing; the panes render server-side
+    Chosen                        -> data-crm-single (crm_scaffold.js)
+
+  Four things on the old page that were not true, all preserved in behaviour
+  only where they were deliberate:
+
+    * every sort_link pointed at :property_type or :area_in_marla — columns of
+      some other model that exist on NEITHER SysUser, Staff nor SmsLog. Ransack
+      silently sorts by nothing for an unknown key, so all eleven sort headers
+      across the three panes were inert. They name real columns now.
+    * both the user and the staff pane opened with a stray <textarea
+      name="sms_msg"> holding every matching phone number, sitting OUTSIDE the
+      form and sharing its name with the real message box inside it. It was not
+      submitted (it is outside the form) and it showed the recipients in a box
+      labelled as the message. It is a read-only recipients summary now, with
+      a control that copies the list into the real "Send to" field.
+    * the staff pane linked each staff row to edit_sys_user_path(staff) — a
+      Staff id resolved against the SysUser table, so it opened an unrelated
+      customer or 404'd. It points at the staff record now.
+    * the Action column on both tables was an empty <th> with an empty <td> on
+      every row. Dropped.
+
+  Every endpoint, every param name (sms_to / sms_msg / sms_submit /
+  sms_submit_urdu / from_tabe) and both Ransack objects are unchanged.
+%>
+<% open_tab = case params[:from_tabe]
+              when 'pills-staff-tab', 'pills-staff' then 'staff'
+              when 'pills-log-tab',   'pills-log'   then 'log'
+              else 'user'
+              end %>
+
+<div class="crm-page sms-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-comment-sms",
+        title: "SMS",
+        crumb: "SMS" %>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= open_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: open_tab,
+          tabs: [
+            { key: 'user',  label: 'SMS to users',  count: @sys_users.total_count },
+            { key: 'staff', label: 'SMS to staff',  count: @staffs.total_count },
+            { key: 'log',   label: 'SMS log',       count: @sms_log.total_count }
+          ] %>
+
+    <section data-crm-pane="user" role="tabpanel" <%= 'hidden' unless open_tab == 'user' %>>
+      <%= render "sms/user" %>
+    </section>
+
+    <section data-crm-pane="staff" role="tabpanel" <%= 'hidden' unless open_tab == 'staff' %>>
+      <%= render "sms/staff" %>
+    </section>
+
+    <section data-crm-pane="log" role="tabpanel" <%= 'hidden' unless open_tab == 'log' %>>
+      <%= render "sms/log" %>
+    </section>
+  </div>
+</div>
+
+<script>
+  // "Use these numbers" copies the matched recipients into the real Send-to
+  // field. The old page put that list in a textarea of its own that shared the
+  // message box's name and sat outside the form, so it could neither be sent
+  // nor be got at — this makes the list actually usable without reintroducing
+  // a second field with the same name.
+  (function () {
+    var page = document.querySelector('.sms-page');
+    if (!page || page.dataset.smsBound) return;
+    page.dataset.smsBound = 'true';
+
+    page.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-sms-use]');
+      if (!btn) return;
+      var pane = btn.closest('[data-crm-pane]');
+      var src  = pane && pane.querySelector('[data-sms-recipients]');
+      var dest = pane && pane.querySelector('textarea[name="sms_to"]');
+      if (!src || !dest) return;
+      dest.value = src.value;
+      dest.focus();
+    });
+  })();
+</script>

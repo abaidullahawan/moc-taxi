@@ -1,0 +1,96 @@
+<div class="card h-100 p-2">
+  <h6 class="mb-0">Yearly Sales Comparison</h6>
+  <div id="yearCompareAreaChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initYearCompareAreaChart(payload) {
+    var el = document.querySelector("#yearCompareAreaChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+
+    var categories = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    var previousYearSales = [1200, 1500, 1000, 1700, 2000, 900, 1300, 1600, 1400, 1200, 1800, 1100];
+    var currentYearSales = [1500, 1800, 1200, 2000, 2200, 1000, 1600, 1800, 1600, 1500, 2000, 1300];
+    if (payload && payload.comparison && payload.comparison.year) {
+      var yr = payload.comparison.year;
+      if (yr.categories) categories = yr.categories;
+      if (yr.previous) previousYearSales = yr.previous;
+      if (yr.current) currentYearSales = yr.current;
+    } else if (typeof SalesPageV2 !== "undefined" && SalesPageV2.isV2 && SalesPageV2.isV2()) {
+      previousYearSales = Array(12).fill(0);
+      currentYearSales = Array(12).fill(0);
+    }
+
+    var periodKey = "year";
+    window.ComparisonSummaryData = window.ComparisonSummaryData || {};
+    window.ComparisonSummaryData[periodKey] = {
+      categories: categories,
+      previous: previousYearSales,
+      current: currentYearSales
+    };
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 260,
+        toolbar: { show: false },
+        zoom: { enabled: false },
+        events: {
+          dataPointSelection: function (_event, _chartContext, config) {
+            if (!window.SalesSummary) return;
+            var i = config.dataPointIndex;
+            if (i < 0) return;
+            window.SalesSummary.set("comparison-summary", {
+              label: categories[i],
+              metrics: {
+                previous_sales: previousYearSales[i],
+                current_sales: currentYearSales[i]
+              }
+            });
+          }
+        }
+      },
+      series: [
+        { name: "Previous Year", data: previousYearSales },
+        { name: "Current Year", data: currentYearSales }
+      ],
+      colors: ["#001427", "#f85e00"],
+      stroke: { curve: "smooth", width: 3 },
+      markers: { size: 0 },
+      dataLabels: { enabled: false },
+      xaxis: {
+        categories: categories,
+        labels: { show: true, rotate: -45, style: { fontSize: "12px" } }
+      },
+      fill: {
+        type: "gradient",
+        gradient: { shadeIntensity: 0.3, opacityFrom: 0.5, opacityTo: 0.1 }
+      },
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val, opts) {
+            var seriesIndex = opts.seriesIndex;
+            var series = opts.w.globals.series[seriesIndex];
+            var total = series.reduce(function (a, b) { return a + b; }, 0);
+            var percentage = total > 0 ? ((val / total) * 100).toFixed(2) : "0.00";
+            return val + " (" + percentage + "%)";
+          }
+        }
+      }
+    };
+    new ApexCharts(el, options).render();
+  }
+  (function () {
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.onReady) {
+      SalesPageV2.onReady(function (p) { initYearCompareAreaChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initYearCompareAreaChart(null); });
+      document.addEventListener("turbolinks:load", function () { initYearCompareAreaChart(null); });
+    }
+  })();
+</script>

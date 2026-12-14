@@ -1,0 +1,78 @@
+<%#
+  Downloads a background PDF or CSV export when it is ready.
+
+  ApplicationController#download_pdf_file queues PdfExportJob and redirects
+  back here with the job's token in flash[:export_token]. This polls
+  ExportsController#status until the job reports ready, then fetches the file.
+  The download is served as an attachment, so the page stays where it is.
+
+  Plain DOM and self-contained: it runs on both shells, and uses the Tailwind
+  shell's toast (crm_scaffold.js) when that has loaded, the Bootstrap shell's
+  alert bar otherwise.
+
+  locals:
+    token:  the export token
+    format: 'pdf' (default) or 'csv' -- only changes the wording
+%>
+<% kind = local_assigns[:format].to_s == 'csv' ? 'CSV' : 'PDF' %>
+<script>
+(function () {
+  // The navbar's Downloads tray (export_tray.js) already polls this export
+  // and downloads it when ready, on whatever page the user is on by then.
+  // This only runs where the navbar is absent, so the file is not fetched
+  // twice.
+  //
+  // The tray downloads only exports it has WATCHED running -- and a small
+  // PDF is often finished before this page has even loaded, so the tray never
+  // sees it running and would just list it. This page asked for it, so it is
+  // marked watched here, before the tray (a deferred script) starts.
+  if (document.getElementById('dash-exports')) {
+    try {
+      var token = <%= raw token.to_json %>;
+      var watched = JSON.parse(localStorage.getItem('dz-exports-watched') || '[]');
+      if (watched.indexOf(token) === -1) {
+        watched.push(token);
+        localStorage.setItem('dz-exports-watched', JSON.stringify(watched.slice(-200)));
+      }
+    } catch (e) {}
+    return;
+  }
+
+  var statusUrl   = "<%= j export_status_path(token) %>";
+  var downloadUrl = "<%= j export_download_path(token) %>";
+  var reportsHint = "It will also be in this page's Reports tab for 7 days.";
+  var kind        = "<%= kind %>";
+  var started = Date.now();
+  var LIMIT_MS = 3 * 60 * 1000;
+
+  function say(message, ok) {
+    if (typeof window.crmToast === 'function') { window.crmToast(message, ok ? 'ok' : 'bad'); return; }
+    var legacy = document.getElementById('custom-alert');
+    var text = document.querySelector('.custom-alert-text');
+    if (legacy && text) { text.textContent = message; legacy.classList.remove('d-none'); return; }
+    if (!ok) window.alert(message);
+  }
+
+  function poll() {
+    fetch(statusUrl, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : { state: 'failed', error: 'HTTP ' + r.status }; })
+      .then(function (s) {
+        if (s.state === 'ready') {
+          window.location.assign(downloadUrl);
+          say('Your ' + kind + ' is ready and downloading. ' + reportsHint, true);
+        } else if (s.state === 'failed') {
+          say('The ' + kind + ' could not be generated' + (s.error ? ': ' + s.error : '.'), false);
+        } else if (Date.now() - started > LIMIT_MS) {
+          say('The ' + kind + ' is taking longer than usual. ' + reportsHint, false);
+        } else {
+          window.setTimeout(poll, 2000);
+        }
+      })
+      .catch(function () {
+        if (Date.now() - started < LIMIT_MS) window.setTimeout(poll, 4000);
+      });
+  }
+
+  window.setTimeout(poll, 1500);
+})();
+</script>

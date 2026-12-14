@@ -1,0 +1,527 @@
+<div class="border-0">
+  <div class="hidden col-lg-1 col-sm-6 form-group">
+    <%= form.hidden_field :order_id %>
+    <%= form.hidden_field :id %>
+    <%= form.hidden_field :area_in_marla, label: "Marla" %>
+  </div>
+  <div class="row installment-plan-card__fields">
+    <div class="col-lg-4 form-group">
+      <%= form.number_field :price_per_marla, step: :any, label: 'Price Per Sq.Ft' %>
+    </div>
+    <div class="col-lg-4 form-group">
+      <%= form.number_field :total_price, step: :any, disabled: true, id: :order_property_plans_attributes_0_total_price_diabled %>
+      <%= form.hidden_field :total_price %>
+    </div>
+    <div class="col-lg-4 form-group">
+      <%= form.select :payment_type, options_for_select(PropertyPlan.payment_types.map { |key, value| [key.humanize, key] }, form.object.payment_type), { required: true, prompt: 'Select Payment Type' },class:"form-control"%>
+    </div>
+    <div class="col-lg-3 form-group float-left hidden">
+      <%= form.select :payment_plan, options_for_select(PropertyPlan.payment_plans.map { |key, value| [key.humanize, key] }, form.object.payment_plan), { prompt: 'Select Payment Plan' },class:"form-control"%>
+    </div>
+    <div class="installments_div col-lg-3 form-group float-left hidden">
+      <%= form.number_field :no_of_installments%>
+    </div>
+    <div class="installments_div col-lg-3 form-group float-left hidden">
+    <%= form.number_field :advance, step: :any, label: 'Down Payment' %>
+  </div>
+  <div class="installments_div col-lg-3 form-group float-left hidden">
+    <%= form.number_field :digging, step: :any, label: 'Digging Amount' %>
+  </div>
+
+  <div class="installments_div col-lg-3 form-group float-left hidden">
+    <%= form.number_field :installment, step: :any, label: 'Monthly Installment' %>
+  </div>
+
+  <div class="installments_div col-lg-3 form-group float-left hidden">
+    <%= form.number_field :six_month_installment, step: :any, label: 'After 6 Month' %>
+  </div>
+
+  <div class="installments_div col-lg-3 form-group float-left hidden">
+    <%= form.number_field :grey, step: :any, label: 'At Grey Structure' %>
+  </div>
+
+  <div class="installments_div col-lg-3 form-group float-left hidden">
+    <%= form.number_field :possession, step: :any, label: 'Possession' %>
+  </div>
+
+  <div class="installments_div col-lg-3 form-group float-left hidden">
+    <%= form.number_field :balloon_payment, step: :any, label: 'Balloon Payment' %>
+  </div>
+
+  <div class="installments_div installments_div_cash col-lg-4 form-group float-left hidden">
+    <%if form.object.due_date.blank? and @order.id.blank?%>
+      <%@next_month=Date.today.at_beginning_of_month.next_month%>
+      <%form.object.due_date=@next_month%>
+    <%elsif form.object.due_date.blank?%>
+      <%@next_month=@order.created_at.at_beginning_of_month.next_month%>
+      <%form.object.due_date=@next_month%>
+    <%elsif form.object.due_date.present?%>
+    <%@next_month=form.object.due_date%>
+    <%end%>
+    <%= form.date_select :due_date,{},class:"form-control" %>
+  </div>
+  <div class="installment_no_show installments_div_cash col-lg-4 form-group float-left hidden">
+    <%= form.select :due_status, options_for_select(PropertyPlan.due_statuses.map { |key, value| [key.humanize, key] }, form.object.due_status), { class: "form-control", prompt: 'Select Paid Status' },class:"form-control"%>
+  </div>
+  <div class="installment_no_show col-lg-4 form-group float-left">
+    <%= form.select :payment_method, options_for_select(PropertyPlan.payment_methods.map { |key, value| [key, key] }, form.object.payment_method), { class: "form-control", prompt: 'Select Payment method' },class:"form-control"%>
+  </div>
+  <div class="installment_no_show col-lg-3 form-group float-left">
+    <%= form.text_field :bank_detail %>
+  </div>
+  <div class="installment_no_show col-lg-3 form-group float-left hidden">
+    <%= form.number_field :high_amount_installments%>
+  </div>
+
+  <div class="installment_no_show col-lg-3 form-group float-left hidden">
+    <%= form.number_field :total_high_amount, step: :any %>
+  </div>
+
+  <div class="installment_no_show col-lg-3 form-group float-left">
+    <%= form.number_field :last_instalment, step: :any, label: 'Possession Amount'%>
+  </div>
+
+  <div class="clearfix"></div>
+  <div id="installments_detailed_list_outer" class="<%= form.object.persisted? ? '' : 'hidden'%>" style='width: 100%;'>
+    <hr />
+    <div class="clearfix"></div>
+    <div id="installments_detailed_list">
+      <% if form.object.persisted? %>
+        <% @num_of_installment = 0 %>
+        <%= form.fields_for :property_installments do |property_installment| %>
+          <%= render 'property_installment', f: property_installment%>
+        <% end %>
+      <% end %>
+    </div>
+    <div class="clearfix"></div>
+    <hr />
+  </div>
+
+  <div class="clearfix"></div>
+  <div class="actions " >
+    <div class="ml-3" style='margin-top: 30px;'>
+      <%= button_tag 'Check Installments', type: 'button', onclick: 'generateInstallmentPlan()', class: "btn btn-primary "%>
+    </div>
+  </div>
+
+  <script>
+  document.addEventListener("turbolinks:load", function() {
+    payment_type = $("#order_property_plans_attributes_0_payment_type").val();
+    installment_show_hide(payment_type);
+
+    $("#order_property_plans_attributes_0_area_in_marla").keyup(function(){
+      calculate_total_price();
+    });
+    $("#order_property_plans_attributes_0_price_per_marla").keyup(function(){
+      calculate_total_price();
+    });
+
+    $("#order_property_plans_attributes_0_payment_type").on('change', function(){
+      payment_type = $(this).val();
+      installment_show_hide(payment_type);
+    })
+
+    $("#order_property_plans_attributes_0_payment_plan").on('change', function(){
+      payment_plan = $(this).val();
+      if(payment_plan.toLowerCase() == 'unequal_installments'){
+        $('.unequal_installments_div').removeClass('hidden');
+      }else{
+        $('.unequal_installments_div').addClass('hidden');
+      }
+    });
+  });
+
+  function calculate_total_price(){
+    area = parseFloat($("#order_property_plans_attributes_0_area_in_marla").val());
+    marla_price = parseFloat($("#order_property_plans_attributes_0_price_per_marla").val());
+    if (area > 0 && marla_price > 0){
+      total_price = (area * marla_price).toFixed(3);
+      $("#order_property_plans_attributes_0_total_price_diabled").val(total_price);
+      $("#order_property_plans_attributes_0_total_price").val(total_price);
+    }else{
+      $("#order_property_plans_attributes_0_total_price_diabled").val('');
+      $("#order_property_plans_attributes_0_total_price").val('');
+    }
+  }
+
+  function installment_show_hide(payment_type) {
+    if(payment_type.toLowerCase() == 'installments'){
+      $('.installments_div').removeClass('hidden');
+      $('.installment_no_show').addClass('hidden')
+      if($("#order_property_plans_attributes_0_payment_plan").val().toLowerCase() == 'unequal_installments'){
+        $('.unequal_installments_div').removeClass('hidden');
+      }
+    }else{
+      $('.installments_div').addClass('hidden');
+      $('.installment_no_show').removeClass('hidden')
+      $('.installments_div_cash').removeClass('hidden');
+      $('.unequal_installments_div').addClass('hidden');
+    }
+  }
+
+  function generateInstallmentPlan() {
+    const selectedMonth = parseInt($("#order_property_plans_attributes_0_due_date_2i").val());
+    const selectedYear = parseInt($("#order_property_plans_attributes_0_due_date_1i").val());
+    var numInstallments = parseInt($("#order_property_plans_attributes_0_no_of_installments").val());
+    const downPayment = parseInt($("#order_property_plans_attributes_0_advance").val());
+    const diggingAmount = parseInt($("#order_property_plans_attributes_0_digging").val());
+    const monthlyInstallment = parseInt($("#order_property_plans_attributes_0_installment").val());
+    const sixMonthInstallment = parseInt($("#order_property_plans_attributes_0_six_month_installment").val());
+    const greyStructureAmount = parseInt($("#order_property_plans_attributes_0_grey").val());
+    const possessionAmount = parseInt($("#order_property_plans_attributes_0_possession").val());
+    const balloonPaymentAmount = parseInt($("#order_property_plans_attributes_0_balloon_payment").val());
+    var installmentsCount = 0;
+    var installments = '<div class="row">'
+    if (numInstallments <= 0) {
+      alert("Number of installments should be greater than 0");
+      return;
+    }
+
+    const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+    function generateInstallmentHtml(installmentNumber, amount, month, year, day, installment_type) {
+      const installmentHtml = `
+        <div class="col-lg-6 col-md-6 col-sm-6 form-group float-left">
+          <div class="form-group">
+            <label>Installment#${installmentNumber}</label>
+            <input class="form-control hidden" type="text" value="${installment_type}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_type]">
+            <input class="form-control hidden" type="text" value="${installmentNumber}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_no]">
+            <input class="form-control" type="text" value="${amount}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_price]">
+            <input class="form-control" type="hidden" value="${amount}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][normal_price]">
+          </div>
+        </div>
+
+        <div class="installments_div installments_div_cash col-lg-3 col-md-3 col-sm-3 form-group float-left">
+          <div class="form-group">
+            <label for="order_property_plans_attributes_0_property_installments_attributes_${installmentsCount}_due_date">Due date</label>
+            <div class="rails-bootstrap-forms-date-select">
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${installmentsCount}_due_date_1i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(1i)]" class="form-control valid" aria-invalid="false">
+                ${generateYearOptions(year)}
+              </select>
+
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${installmentsCount}_due_date_2i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(2i)]" class="form-control">
+                ${generateMonthOptions(month)}
+              </select>
+
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${installmentsCount}_due_date_3i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(3i)]" class="form-control">
+                ${generateDayOptions(day)}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="installments_div installments_div_cash col-lg-3 col-md-3 col-sm-3 form-group float-left">
+          <div class="form-group">
+            <label for="order_property_plans_attributes_0_property_installments_attributes_${installmentsCount}_due_status">Due status</label>
+            <select class="form-control" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_status]" id="order_property_plans_attributes_0_property_installments_attributes_${installmentsCount}_due_status">
+              <option value="">Select Paid Status</option>
+              <option value="Unpaid">Unpaid</option>
+              <option value="Paid">Paid</option>
+            </select>
+          </div>
+        </div>`;
+      installmentsCount += 1
+      return installmentHtml;
+    }
+
+    function generateYearOptions(selectedYear) {
+      let options = '';
+      for (let i = selectedYear - 5; i < selectedYear + 5; i++) {
+        options += `<option value=${i} ${selectedYear === i ? 'selected="selected"' : ''}>${i}</option>`;
+      }
+      return options;
+    }
+
+    function generateMonthOptions(selectedMonth) {
+      let options = '';
+      for (let i = 1; i <= 12; i++) {
+        options += `<option value=${i} ${selectedMonth === monthNames[i-1] ? 'selected="selected"' : ''}>${monthNames[i - 1]}</option>`;
+      }
+      return options;
+    }
+
+    function generateDayOptions(day) {
+      let options = '';
+      for (let i = 1; i <= 31; i++) {
+        options += `<option value=${i} ${day === i ? 'selected="selected"' : ''}>${i}</option>`;
+      }
+      return options;
+    }
+    const installmentPlan = [];
+
+    // Add down payment
+    const downPaymentDate = new Date(selectedYear, selectedMonth - 1, 10);
+    if (downPayment > 0) {
+      const downPaymentHtml = `
+        <h1 class="col-12">Installments Detail:</h1>
+        <div class="col-lg-6 col-md-6 col-sm-6 form-group float-left">
+          <div class="form-group">
+            <label>Down payment</label>
+            <input class="form-control hidden" type="text" value="Down Payment" name="order[property_plans_attributes][0][property_installments_attributes][${0}][installment_type]">
+            <input class="form-control hidden" type="text" value="${0}" name="order[property_plans_attributes][0][property_installments_attributes][${0}][installment_no]">
+            <input class="form-control" type="text" value="${downPayment}" name="order[property_plans_attributes][0][property_installments_attributes][${0}][installment_price]">
+            <input class="form-control" type="hidden" value="${downPayment}" name="order[property_plans_attributes][0][property_installments_attributes][${0}][normal_price]">
+          </div>
+        </div>
+
+        <div class="installments_div installments_div_cash col-lg-3 col-md-3 col-sm-3 form-group float-left">
+          <div class="form-group">
+            <label for="order_property_plans_attributes_0_property_installments_attributes_${0}_due_date">Due date</label>
+            <div class="rails-bootstrap-forms-date-select">
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${0}_due_date_1i" name="order[property_plans_attributes][0][property_installments_attributes][${0}][due_date(1i)]" class="form-control valid" aria-invalid="false">
+                ${generateYearOptions(downPaymentDate.getFullYear())}
+              </select>
+
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${0}_due_date_2i" name="order[property_plans_attributes][0][property_installments_attributes][${0}][due_date(2i)]" class="form-control">
+                ${generateMonthOptions(downPaymentDate.toLocaleString('default', { month: 'long' }))}
+              </select>
+
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${0}_due_date_3i" name="order[property_plans_attributes][0][property_installments_attributes][${0}][due_date(3i)]" class="form-control">
+                ${generateDayOptions(downPaymentDate.getDate())}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="installments_div installments_div_cash col-lg-3 col-md-3 col-sm-3 form-group float-left">
+          <div class="form-group">
+            <label for="order_property_plans_attributes_0_property_installments_attributes_${0}_due_status">Due status</label>
+            <select class="form-control" name="order[property_plans_attributes][0][property_installments_attributes][${0}][due_status]" id="order_property_plans_attributes_0_property_installments_attributes_${0}_due_status">
+              <option value="">Select Paid Status</option>
+              <option value="Unpaid">Unpaid</option>
+              <option value="Paid">Paid</option>
+            </select>
+          </div>
+        </div>
+      `;
+      installments += downPaymentHtml;
+      installmentsCount += 1
+    }
+
+    if (diggingAmount > 0) {
+      var diggingHtml = `
+        <div class="col-lg-6 col-md-6 col-sm-6 form-group float-left">
+          <div class="form-group">
+            <label>Digging Amount</label>
+            <input class="form-control hidden" type="text" value="Digging Amount" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_type]">
+            <input class="form-control hidden" type="text" value="${numInstallments}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_no]">
+            <input class="form-control" type="text" value="${diggingAmount}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_price]">
+            <input class="form-control" type="hidden" value="${diggingAmount}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][normal_price]">
+          </div>
+        </div>
+
+        <div class="installments_div installments_div_cash col-lg-3 col-md-3 col-sm-3 form-group float-left">
+          <div class="form-group">
+            <label for="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date">Due date</label>
+            <div class="rails-bootstrap-forms-date-select">
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date_1i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(1i)]" class="form-control valid" aria-invalid="false">
+                ${generateYearOptions(downPaymentDate.getFullYear())}
+              </select>
+
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date_2i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(2i)]" class="form-control">
+                ${generateMonthOptions(downPaymentDate.toLocaleString('default', { month: 'long' }))}
+              </select>
+
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date_3i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(3i)]" class="form-control">
+                ${generateDayOptions(downPaymentDate.getDate())}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="installments_div installments_div_cash col-lg-3 col-md-3 col-sm-3 form-group float-left">
+          <div class="form-group">
+            <label for="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_status">Due status</label>
+            <select class="form-control" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_status]" id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_status">
+              <option value="">Select Paid Status</option>
+              <option value="Unpaid">Unpaid</option>
+              <option value="Paid">Paid</option>
+            </select>
+          </div>
+        </div>
+      `;
+      installments += diggingHtml;
+      installmentsCount += 1
+    }
+
+    // Add regular monthly installments and 6-month installment
+    for (let i = 1; i <= numInstallments; i++) {
+      const dueMonth = selectedMonth + i;
+      const dueYear = selectedYear + Math.floor((dueMonth - 1) / 12);
+      const dueDate = new Date(dueYear, (dueMonth - 1) % 12, 10);
+
+      if (i % 6 === 0) {
+        if (sixMonthInstallment > 0){
+          installments += generateInstallmentHtml(i, sixMonthInstallment, monthNames[dueDate.getMonth()], dueDate.getFullYear(), dueDate.getDate(), 'Six Month Installment');
+        }
+        else{
+          installments += generateInstallmentHtml(i, monthlyInstallment, monthNames[dueDate.getMonth()], dueDate.getFullYear(), dueDate.getDate(), 'Monthly Installment');
+        }
+      } else {
+        installments += generateInstallmentHtml(i, monthlyInstallment, monthNames[dueDate.getMonth()], dueDate.getFullYear(), dueDate.getDate(), 'Monthly Installment');
+      }
+      installmentsCount += 1
+    }
+
+    var lastDueDate = new Date(
+      selectedYear + Math.floor((selectedMonth + numInstallments) / 12),
+      (selectedMonth + numInstallments) % 12,
+      1
+    );
+
+    if (greyStructureAmount > 0) {
+      numInstallments = numInstallments + 1
+      var atGreyStructureHtml = `
+        <div class="col-lg-6 col-md-6 col-sm-6 form-group float-left">
+          <div class="form-group">
+            <label>At Grey Structure</label>
+            <input class="form-control hidden" type="text" value="At Grey Structure" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_type]">
+            <input class="form-control hidden" type="text" value="${numInstallments}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_no]">
+            <input class="form-control" type="text" value="${greyStructureAmount}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_price]">
+            <input class="form-control" type="hidden" value="${greyStructureAmount}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][normal_price]">
+          </div>
+        </div>
+
+        <div class="installments_div installments_div_cash col-lg-3 col-md-3 col-sm-3 form-group float-left">
+          <div class="form-group">
+            <label for="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date">Due date</label>
+            <div class="rails-bootstrap-forms-date-select">
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date_1i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(1i)]" class="form-control valid" aria-invalid="false">
+                ${generateYearOptions(lastDueDate.getFullYear())}
+              </select>
+
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date_2i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(2i)]" class="form-control">
+                ${generateMonthOptions(monthNames[lastDueDate.getMonth()])}
+              </select>
+
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date_3i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(3i)]" class="form-control">
+                ${generateDayOptions(lastDueDate.getDate())}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="installments_div installments_div_cash col-lg-3 col-md-3 col-sm-3 form-group float-left">
+          <div class="form-group">
+            <label for="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_status">Due status</label>
+            <select class="form-control" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_status]" id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_status">
+              <option value="">Select Paid Status</option>
+              <option value="Unpaid">Unpaid</option>
+              <option value="Paid">Paid</option>
+            </select>
+          </div>
+        </div>
+      `;
+      installments += atGreyStructureHtml;
+      installmentsCount += 1
+    }
+
+    lastDueDate = new Date(
+      selectedYear + Math.floor((selectedMonth + numInstallments) / 12),
+      (selectedMonth + numInstallments) % 12,
+      1
+    );
+
+    if (possessionAmount > 0) {
+      numInstallments = numInstallments + 1
+      var possessionHtml = `
+        <div class="col-lg-6 col-md-6 col-sm-6 form-group float-left">
+          <div class="form-group">
+            <label>Possession</label>
+            <input class="form-control hidden" type="text" value="Possession" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_type]">
+            <input class="form-control hidden" type="text" value="${numInstallments}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_no]">
+            <input class="form-control" type="text" value="${possessionAmount}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_price]">
+            <input class="form-control" type="hidden" value="${possessionAmount}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][normal_price]">
+          </div>
+        </div>
+
+        <div class="installments_div installments_div_cash col-lg-3 col-md-3 col-sm-3 form-group float-left">
+          <div class="form-group">
+            <label for="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date">Due date</label>
+            <div class="rails-bootstrap-forms-date-select">
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date_1i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(1i)]" class="form-control valid" aria-invalid="false">
+                ${generateYearOptions(lastDueDate.getFullYear())}
+              </select>
+
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date_2i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(2i)]" class="form-control">
+                ${generateMonthOptions(monthNames[lastDueDate.getMonth()])}
+              </select>
+
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date_3i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(3i)]" class="form-control">
+                ${generateDayOptions(lastDueDate.getDate())}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="installments_div installments_div_cash col-lg-3 col-md-3 col-sm-3 form-group float-left">
+          <div class="form-group">
+            <label for="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_status">Due status</label>
+            <select class="form-control" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_status]" id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_status">
+              <option value="">Select Paid Status</option>
+              <option value="Unpaid">Unpaid</option>
+              <option value="Paid">Paid</option>
+            </select>
+          </div>
+        </div>
+      `;
+      installments += possessionHtml;
+      installmentsCount += 1
+    }
+
+    if (balloonPaymentAmount > 0) {
+      numInstallments = numInstallments + 1
+      var balloonPaymentHtml = `
+        <div class="col-lg-6 col-md-6 col-sm-6 form-group float-left">
+          <div class="form-group">
+            <label>Balloon Payment</label>
+            <input class="form-control hidden" type="text" value="Balloon Payment" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_type]">
+            <input class="form-control hidden" type="text" value="${numInstallments}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_no]">
+            <input class="form-control" type="text" value="${balloonPaymentAmount}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][installment_price]">
+            <input class="form-control" type="hidden" value="${balloonPaymentAmount}" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][normal_price]">
+          </div>
+        </div>
+
+        <div class="installments_div installments_div_cash col-lg-3 col-md-3 col-sm-3 form-group float-left">
+          <div class="form-group">
+            <label for="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date">Due date</label>
+            <div class="rails-bootstrap-forms-date-select">
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date_1i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(1i)]" class="form-control valid" aria-invalid="false">
+                ${generateYearOptions(lastDueDate.getFullYear())}
+              </select>
+
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date_2i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(2i)]" class="form-control">
+                ${generateMonthOptions(monthNames[lastDueDate.getMonth()])}
+              </select>
+
+              <select id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_date_3i" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_date(3i)]" class="form-control">
+                ${generateDayOptions(lastDueDate.getDate())}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="installments_div installments_div_cash col-lg-3 col-md-3 col-sm-3 form-group float-left">
+          <div class="form-group">
+            <label for="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_status">Due status</label>
+            <select class="form-control" name="order[property_plans_attributes][0][property_installments_attributes][${installmentsCount}][due_status]" id="order_property_plans_attributes_0_property_installments_attributes_${numInstallments}_due_status">
+              <option value="">Select Paid Status</option>
+              <option value="Unpaid">Unpaid</option>
+              <option value="Paid">Paid</option>
+            </select>
+          </div>
+        </div>
+      `;
+      installments += balloonPaymentHtml;
+      installmentsCount += 1
+    }
+
+    installments += '</div>'
+    $("#installments_detailed_list").html(installments);
+    $("#installments_detailed_list_outer").removeClass('hidden');
+
+    return installmentPlan;
+  }
+
+  </script>
+</div>

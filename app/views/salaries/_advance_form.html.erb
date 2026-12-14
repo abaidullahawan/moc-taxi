@@ -1,0 +1,106 @@
+<%= bootstrap_form_for(salary) do |f| %>
+  <% if salary.errors.any? %>
+    <div id="error_explanation">
+      <h2><%= pluralize(salary.errors.count, "error") %> prohibited this advance from being saved:</h2>
+      <ul>
+      <% salary.errors.full_messages.each do |message| %>
+        <li><%= message %></li>
+      <% end %>
+      </ul>
+    </div>
+  <% end %>
+    <% if salary.persisted? %>
+      <div class="col-lg-12 form-group has-warning">
+        <label for="student_section_id">Paid to</label>
+        <%= text_field_tag "salary_paid_to", salary.paid_to, class: "form-control", readonly: true %>
+      </div>
+
+      <div class="col-lg-12 form-group has-warning">
+        <label for="student_section_id">Name</label>
+        <%= text_field_tag "salary_paid_to_name", salary.staff.name, class: "form-control", readonly: true %>
+      </div>
+      <div class="col-lg-12 staff_options_list">
+        <%= f.select :staff_id, options_from_collection_for_select(@staffs_list, "id", ->(st){arrow_label(st.name, st.father, st.code)},f.object.staff_id),{prompt: "Select the Staff"}, { onchange: "set_staff_advance_info(this.value,'balance'); return false;",class: "chosen-select",required: true }%>
+      </div>
+    <% else %>
+      <div class="col-lg-12 staff_options_list">
+        <%= f.select :staff_id, options_from_collection_for_select(@staffs_list, "id", ->(st){arrow_label(st.name, st.father, st.code)}),{prompt: "Select the Staff"}, { onchange: "set_staff_advance_info(this.value,'balance'); return false;",class: "chosen-select",required: true }%>
+      </div>
+    <% end %>
+
+    <% if f.object.persisted? %>
+      <div class="col-lg-12 field form-group">
+        <label for="student_fee_student_id">Already Advance due</label>
+        <% advance_amount = f.object.staff.advance_amount
+          already_advance_amount = advance_amount.to_i - f.object.advance.to_i
+        %>
+        <%= text_field_tag :advance_amount, already_advance_amount, class: "form-control", disabled: true %>
+        
+      </div>
+    <% else %>
+      <div class="col-lg-12 field form-group hidden" id="advance_amount_taken_div">
+        <label for="">Already Advance due</label>
+        <%= text_field_tag :advance_amount_taken, '', class: "form-control", disabled: true %>
+      </div>
+    <% end %>
+    <div class="col-lg-12 field form-group">
+      <%= f.number_field :advance, label: "New Advance amount", class: 'advance-payment-field',onkeyup:"price_in_words(this.value,'price_in_words');", onchange:"price_in_words(this.value,'price_in_words');", required: true%>
+    </div>
+
+    <div class="col-lg-12 field form-group">
+    <%= f.hidden_field :balance, label: "New Balance", required: true%>
+    <%= f.hidden_field :total_balance, label: "New Total Balance", required: true%>
+    <%= f.hidden_field :payment_type %>
+    </div>
+    <div class="col-lg-12 row ">
+      <% if params[:salary_sheet].present? %>
+        <% @account = Account.find_by(title: 'SalaryLoan')%>
+        <%= f.number_field :account_id, value: "#{@account&.id}", class: 'd-none', hide_label: true%>
+      <% else %>
+        <div class="col-lg-6 form-group float-left">
+          <%= f.select :account_id , options_from_collection_for_select(@accounts, 'id', 'title', (f.object.account_id.present? ? f.object.account_id : @account)), {prompt: "Select the Account"}, class:"form-control chosen-select",required: true%>
+        </div>
+      <% end %>
+      <div class="col-lg-6 form-group float-left">
+        <%= f.datetime_select :created_at,{},class:"form-control" %>
+      </div>
+    </div>
+    <div class="row p-2 ml-1">
+        <h5>Payment in Words: <span id="price_in_words" style="font-size:20px;color:blue;">0.0</span></h5>
+    </div>
+    <div class="col-lg-12">
+      <%= f.text_area :comment%>
+    </div>
+
+    <div class="clearfix">
+      <hr>
+      <div class="row m-1">
+        <div class="col form-group float-left">
+          <%= link_to 'Cancel', salaries_path, class:"btn btn-light btn-outline-secondary" %>
+        </div>
+        
+          <div class="actions col form-group float-right font-weight-bold">
+            <%=f.object.id.nil? ? (f.submit class: "btn btn-success submit-btn", style: "float: right",value: "Save")  :  (f.submit class: "btn btn-warning submit-btn", style: "float: right",value: "Update")%>
+            <%= f.submit class: "btn btn-primary mr-2 submit-btn", style: "float: right",value: "Save with Print",target: "_blank" %>
+          </div>
+
+      </div>
+    </div>
+
+  <% end %>
+<%= javascript_include_tag 'hover', 'data-turbolinks-track': 'reload' %>
+
+<% if params[:salary_sheet].present? %>
+  <script>
+    $(document).ready(function(){
+      var current_balance = 0;
+      $('.advance-payment-field').on('keyup', function(){
+        if (current_balance == 0){
+          current_balance = parseFloat($('#balance').text())
+        }
+        var fieldValue = $(this).val()
+        $('#balance').text(current_balance - fieldValue)
+      })
+    })
+  </script>
+<% end %>

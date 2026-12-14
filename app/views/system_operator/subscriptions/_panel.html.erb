@@ -1,0 +1,155 @@
+<style>
+  /* Let a row's ⋮ action menu overflow the table instead of being clipped by .content-table{overflow:hidden}. */
+  #subscriptions_panel .content-table { overflow: visible; }
+  #subscriptions_panel .admin-controls { overflow: visible; }
+  #subscriptions_panel .pagination-limit .select-wrapper {
+    min-width: 5.5rem;
+    width: 5.5rem;
+  }
+  #subscriptions_panel .pagination-limit .chosen-container {
+    min-width: 5.5rem;
+  }
+  #subscriptions_panel .admin-controls .chosen-container {
+    width: 100% !important;
+  }
+</style>
+<% sort_link = ->(key) {
+     active = (@sort == key)
+     ndir   = (active && @dir == 'asc') ? 'desc' : 'asc'
+     icon   = active ? (@dir == 'asc' ? 'fa-sort-up' : 'fa-sort-down') : 'fa-sort'
+     link_to(raw("<i class=\"fas #{icon}\"></i>"),
+             system_operator_subscriptions_path(filter: @filter, q: @q.presence, limit: @per, sort: key, dir: ndir),
+             class: "sorting-button float-right #{active ? 'text-primary' : 'text-muted'}", style: "text-decoration:none;")
+   } %>
+
+<!-- Tabs Navigation -->
+<div class="tabs-header d-flex justify-content-between align-items-center">
+  <nav class="tabs-nav flex-grow-1">
+    <%= link_to system_operator_subscriptions_path(filter: 'all', q: @q.presence, limit: @per, sort: @sort, dir: @dir), class: "tab-btn #{'active' if @filter == 'all'}", style: "text-decoration:none;" do %>All Companies <%= @all_count %><% end %>
+    <%= link_to system_operator_subscriptions_path(filter: 'active', q: @q.presence, limit: @per, sort: @sort, dir: @dir), class: "tab-btn #{'active' if @filter == 'active'}", style: "text-decoration:none;" do %>Active <%= @active_count %><% end %>
+    <%= link_to system_operator_subscriptions_path(filter: 'inactive', q: @q.presence, limit: @per, sort: @sort, dir: @dir), class: "tab-btn #{'active' if @filter == 'inactive'}", style: "text-decoration:none;" do %>Inactive / Expired <%= @inactive_count %><% end %>
+    <%= link_to system_operator_subscriptions_path(filter: 'dues', q: @q.presence, limit: @per, sort: @sort, dir: @dir), class: "tab-btn #{'active' if @filter == 'dues'}", style: "text-decoration:none;" do %>With Dues <%= @dues_count %><% end %>
+  </nav>
+</div>
+
+<!-- All Companies tab -->
+<div class="tab-pane active no-tab-border" id="subscriptions" role="tabpanel">
+  <!-- Filters (v2 admin-controls) -->
+  <%= form_tag(system_operator_subscriptions_path, method: :get, class: "admin-controls", id: "subscriptions-search") do %>
+    <div class="p-3">
+      <div class="row">
+        <%= hidden_field_tag :filter, @filter %>
+        <div class="col-lg-4 col-md-6 form-group float-left">
+          <%= select_tag :q,
+                options_for_select(@company_options, @q),
+                {
+                  multiple: true,
+                  class: "form-control chosen-select",
+                  data: { placeholder: "Search by company or owner" }
+                } %>
+        </div>
+        <div class="col-lg-2 col-md-4 form-group float-left">
+          <div class="pagination-limit">
+            <span class="label-text">Show</span>
+            <div class="select-wrapper">
+              <%= select_tag :limit, options_for_select([25, 50, 100, 250, 500], @per), class: "limit-select form-control chosen-select", id: "subs-pagination-limit", style: "cursor: pointer;", onchange: "this.form.submit()" %>
+            </div>
+            <span class="label-text">entries</span>
+          </div>
+        </div>
+        <div class="col-lg-1 col-md-2 form-group float-left">
+          <%= button_tag(type: "submit", name: "search_submit", value: "Search", class: "form-control btn btn-primary") do %><i class="fa fa-search"></i><% end %>
+        </div>
+        <% if @q.present? %>
+          <div class="col-lg-2 form-group float-left">
+            <%= link_to "Clear", system_operator_subscriptions_path(filter: @filter, limit: @per), class: "btn btn-link text-muted" %>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  <% end %>
+
+  <% if @subscriptions.total_count > 0 %>
+    <div class="p-3 border-top position-relative">
+      <table class="content-table" style="width:100%;">
+        <thead>
+          <tr>
+            <th>Company <%= sort_link.('company') %></th>
+            <th>Owner <%= sort_link.('owner') %></th>
+            <th>Status <%= sort_link.('status') %></th>
+            <th>Plan <%= sort_link.('plan') %></th>
+            <th>Expires On <%= sort_link.('expires') %></th>
+            <th>Days Left</th>
+            <th>Outstanding <%= sort_link.('outstanding') %></th>
+            <th class="border_none text-center">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @subscriptions.each do |sub| %>
+            <tr id="row_<%= sub.id %>">
+              <td><%= link_to sub.company_type, system_operator_subscription_path(sub), class: "font-weight-bold" %></td>
+              <td><%= @owner_names[sub.company_type].presence || '—' %></td>
+              <td>
+                <% if sub.inactive? %>
+                  <span class="badge badge-danger">Inactive</span>
+                <% elsif sub.active_now? %>
+                  <span class="badge badge-success">Active</span>
+                <% else %>
+                  <span class="badge badge-warning">Expired</span>
+                <% end %>
+              </td>
+              <td><%= sub.plan.presence || '—' %></td>
+              <td><%= sub.expires_on&.strftime('%d %b %Y') || '—' %></td>
+              <td>
+                <% if sub.expires_on %>
+                  <span class="<%= 'text-danger' if sub.expires_on < Date.current %>"><%= (sub.expires_on - Date.current).to_i %></span>
+                <% else %>
+                  <span class="text-muted">N/A</span>
+                <% end %>
+              </td>
+              <td>
+                <% if sub.outstanding_total.to_f > 0 %>
+                  <span class="badge badge-danger"><%= number_with_delimiter(sub.outstanding_total) %> due<% if sub.dues_count > 1 %> &middot; <%= sub.dues_count %> mo<% end %></span>
+                <% else %>
+                  <span class="text-success small"><i class="fas fa-check-circle"></i> Paid up</span>
+                <% end %>
+              </td>
+              <td class="p-2 text-center">
+                <div x-data="{ open: false, up: false }" class="custom-dropdown-wrapper relative d-inline-block">
+                  <span @click="open = !open; if (open) { up = (window.innerHeight - $event.currentTarget.getBoundingClientRect().bottom) < 260 }" class="custom-dropdown-toggle cursor-pointer">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path fill-rule="evenodd" clip-rule="evenodd" d="M6 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S4.25 12.972 4.25 12v-.01c0-.967.783-1.745 1.75-1.745Zm12 0c.967 0 1.75.783 1.75 1.75v.01c0 .967-.783 1.75-1.75 1.75S16.25 12.972 16.25 12v-.01c0-.967.783-1.745 1.75-1.745ZM12 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S10.25 12.972 10.25 12v-.01c0-.967.783-1.745 1.75-1.745Z" fill="currentColor"/></svg>
+                  </span>
+                  <div x-show="open" @click.outside="open = false" x-transition class="custom-dropdown-menu" :class="up ? 'bottom-full top-unset mb-2' : ''" style="display:none;">
+                    <%= link_to "View detail", system_operator_subscription_path(sub), class: "custom-dropdown-item" %>
+                    <% if sub.active? %>
+                      <%= link_to "Deactivate", deactivate_system_operator_subscription_path(sub), method: :patch,
+                            data: { confirm: "Deactivate #{sub.company_type}? Its users will be logged out and blocked." }, class: "custom-dropdown-item text-danger" %>
+                    <% else %>
+                      <%= link_to "Activate", activate_system_operator_subscription_path(sub), method: :patch, class: "custom-dropdown-item text-success" %>
+                    <% end %>
+                    <%= link_to "Renew +1 month", renew_system_operator_subscription_path(sub), method: :patch, class: "custom-dropdown-item" %>
+                    <%= link_to "Invoices", system_operator_invoices_path(subscription_id: sub.id), class: "custom-dropdown-item" %>
+                    <%= link_to "Manage Payments", system_operator_subscription_payments_path(sub), class: "custom-dropdown-item" %>
+                    <%= link_to "Edit", edit_system_operator_subscription_path(sub), class: "custom-dropdown-item" %>
+                  </div>
+                </div>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+    <div class="border-top pt-4">
+      <div class="d-flex flex-column flex-xl-row align-items-xl-center justify-content-xl-between">
+        <p class="pb-3 pb-xl-0 text-center text-sm-start fw-medium text-muted mb-0 fs-1 px-3">
+          <%= page_entries_info @subscriptions, entry_name: 'company' %>
+        </p>
+        <div class="d-flex align-items-center justify-content-center justify-content-xl-end pt-3 pt-xl-0 px-3">
+          <%= paginate @subscriptions, params: { filter: @filter, q: @q.presence, limit: @per, sort: @sort, dir: @dir }, outer_window: 0, window: 1 %>
+        </div>
+      </div>
+    </div>
+  <% else %>
+    <div class="alert alert-info m-3 mb-0"><i class="fa fa-info-circle mr-2"></i> No companies match this filter<%= " for “#{@q.join(', ')}”" if @q.present? %>.</div>
+  <% end %>
+</div>

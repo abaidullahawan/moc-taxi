@@ -1,0 +1,81 @@
+<div class="card p-3">
+  <h6 class="mb-0">Debit Group</h6>
+  <div id="userDebitGroupChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  function defaultDebitByGroup() {
+    return {
+      categories: ["Supplier", "Customer", "Salesman", "Other", "Own", "Investor", "Investment"],
+      amounts: [0, 0, 0, 0, 0, 0, 0]
+    };
+  }
+  function v2DebitGroupBarSeries(payload) {
+    if (!payload || !payload.debit_by_group) return defaultDebitByGroup();
+    var g = payload.debit_by_group;
+    if (!g.labels || !g.labels.length) return defaultDebitByGroup();
+    return { categories: g.labels, amounts: g.series || [] };
+  }
+  var DEBIT_GROUP_CHART_COLORS = ["#4a5759", "#005f73", "#414833", "#3a5a40", "#001d3d", "#669bbc", "#33415c", "#5e6472", "#99c2e7", "#6c757d", "#240046", "#656d4a", "#373d20", "#134074", "#780116"];
+  window.initUserDebitGroupChart = function (payload) {
+    var el = document.getElementById("userDebitGroupChart");
+    if (!el || !document.getElementById("v2-user-summary-wrap")) return;
+
+    if (el._v2DebitGroupTimer) {
+      clearTimeout(el._v2DebitGroupTimer);
+      el._v2DebitGroupTimer = null;
+    }
+    if (el._v2DebitGroupApex) {
+      try { el._v2DebitGroupApex.destroy(); } catch (e) {}
+      el._v2DebitGroupApex = null;
+    }
+    el.innerHTML = "";
+
+    var series = v2DebitGroupBarSeries(payload);
+    var categories = series.categories;
+    var amounts = series.amounts;
+    var barColors = [];
+    for (var i = 0; i < amounts.length; i++) {
+      barColors.push(DEBIT_GROUP_CHART_COLORS[i % DEBIT_GROUP_CHART_COLORS.length]);
+    }
+
+    var renderGen = (el._v2DebitGroupGen = (el._v2DebitGroupGen || 0) + 1);
+
+    el._v2DebitGroupTimer = setTimeout(function () {
+      if (!document.getElementById("userDebitGroupChart") || el._v2DebitGroupGen !== renderGen) return;
+
+      var options = {
+        chart: { type: "bar", height: 400, toolbar: { show: false } },
+        series: [{ name: "Debit", data: amounts }],
+        xaxis: { categories: categories },
+        colors: barColors,
+        plotOptions: {
+          bar: {
+            distributed: true,
+            columnWidth: "30%",
+            dataLabels: { position: "top" }
+          }
+        },
+        dataLabels: {
+          enabled: true,
+          formatter: function (val) {
+            return Number(val || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+          },
+          offsetY: -17,
+          style: { fontSize: "12px", colors: ["#000"] }
+        },
+        tooltip: {
+          y: { formatter: function (val) { return Number(val || 0).toLocaleString(); } }
+        }
+      };
+      var chart = new ApexCharts(el, options);
+      el._v2DebitGroupApex = chart;
+      chart.render();
+    }, 0);
+  };
+
+  if (typeof UsersPageV2 !== "undefined" && UsersPageV2.onReady) {
+    UsersPageV2.onReady(function (payload) { window.initUserDebitGroupChart(payload); });
+  }
+</script>

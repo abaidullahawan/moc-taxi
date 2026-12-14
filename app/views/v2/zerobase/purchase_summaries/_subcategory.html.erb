@@ -1,0 +1,62 @@
+<div class="card p-3">
+  <h6 class="mb-0">Purchase by Subcategory</h6>
+  <div id="subcategoryPurchaseChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  function v2SubcategoryBarSeries(payload) {
+    if (!document.getElementById("v2purchase-api-root")) {
+      return {
+        categories: ["Electronics", "Clothing", "Books", "Toys", "Groceries"],
+        purchase: [500, 300, 200, 150, 400]
+      };
+    }
+    if (payload == null) return { categories: ["—"], purchase: [0] };
+    var rows = payload.purchases_by_subcategory;
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return { categories: ["No purchases (this month)"], purchase: [0] };
+    }
+    return {
+      categories: rows.map(function (r) { return r.name; }),
+      purchase: rows.map(function (r) { return r.value; })
+    };
+  }
+  var SUBCATEGORY_CHART_COLORS = ["#4a5759", "#005f73", "#414833", "#3a5a40", "#001d3d", "#669bbc", "#33415c", "#5e6472", "#99c2e7", "#6c757d", "#240046", "#656d4a", "#373d20", "#134074", "#780116"];
+  function initSubcategoryPurchaseChart(payload) {
+    var el = document.querySelector("#subcategoryPurchaseChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+
+    var series = v2SubcategoryBarSeries(payload);
+    var barColors = [];
+    for (var i = 0; i < series.purchase.length; i++) {
+      barColors.push(SUBCATEGORY_CHART_COLORS[i % SUBCATEGORY_CHART_COLORS.length]);
+    }
+
+    var options = {
+      chart: { type: "bar", height: 400, toolbar: { show: false } },
+      series: [{ name: "Purchase", data: series.purchase }],
+      xaxis: { categories: series.categories, title: { text: "Subcategories" } },
+      colors: barColors,
+      plotOptions: {
+        bar: { distributed: true, columnWidth: "10%", dataLabels: { position: "top" } }
+      },
+      dataLabels: {
+        enabled: true,
+        formatter: function (val) { return val; },
+        offsetY: -17,
+        style: { fontSize: "12px", colors: ["#000"] }
+      }
+    };
+    new ApexCharts(el, options).render();
+  }
+  (function () {
+    if (typeof PurchasePageV2 !== "undefined" && PurchasePageV2.onReady) {
+      PurchasePageV2.onReady(function (p) { initSubcategoryPurchaseChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initSubcategoryPurchaseChart(null); });
+      document.addEventListener("turbolinks:load", function () { initSubcategoryPurchaseChart(null); });
+    }
+  })();
+</script>

@@ -1,0 +1,265 @@
+<%#
+  Shared body for Receivable / Payable listings
+  (Pos::SysUsersController#receiveable / #payable), on the Tailwind CRM shell.
+
+  Same conversion as pos/sys_users/_directory: Bootstrap tabs, Chosen selects,
+  bootstrap-table and the hover icon stack do not work on this shell. Endpoints,
+  Ransack params and submit-button names are unchanged so PDF / CSV / export
+  keep working.
+
+  locals:
+    kind: :receiveable or :payable
+%>
+<%
+  receivable = kind.to_sym == :receiveable
+  title      = receivable ? "Receivable Details" : "Payable Details"
+  noun       = receivable ? "Receivable" : "Payable"
+  plural     = receivable ? "Receivables" : "Payables"
+  form_url   = receivable ? receiveable_pos_sys_users_path : payable_sys_users_pos_sys_users_path
+  other_url  = receivable ? payable_sys_users_pos_sys_users_path : receiveable_pos_sys_users_path
+  other_label = receivable ? "Payable" : "Receivable"
+  csv_name   = receivable ? "submit_csv_sys_user_receivable" : "submit_csv_staff_with"
+  collection = @sys_users
+  can_select = check_can_delete(@module_permission)
+
+  has_tools = check_can_download_pdf(@module_permission) ||
+              check_can_download_csv(@module_permission) ||
+              check_can_import_export(@module_permission)
+
+  open_tab = %w[records tools].include?(params[:tab]) ? params[:tab] : "records"
+  open_tab = "records" if open_tab == "tools" && !has_tools
+%>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: receivable ? "fa-arrow-down-to-bracket" : "fa-arrow-up-from-bracket",
+        title: title,
+        crumb: title,
+        actions: capture {
+          concat(link_to(pos_sys_users_path, class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-users", aria: { hidden: true })
+            concat "Users"
+          end)
+          concat(link_to(other_url, class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas #{receivable ? 'fa-arrow-up-from-bracket' : 'fa-arrow-down-to-bracket'}", aria: { hidden: true })
+            concat other_label
+          end)
+          if @help.present? && @help.help_links.present?
+            concat(link_to(@help.help_links.first[1], class: "crm-btn crm-btn--ghost",
+                           target: "_blank", rel: "noopener") do
+              concat tag.i(nil, class: "fas fa-circle-question", aria: { hidden: true })
+              concat "Help"
+            end)
+          end
+        } %>
+
+  <div class="crm-stats">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-users"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Parties</span>
+        <span class="crm-stat-hint">With a <%= noun.downcase %> balance</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(@ledger_total_count.to_i) %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static <%= receivable ? 'crm-stat--rose' : 'crm-stat--amber' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-scale-balanced"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Total <%= noun.downcase %></span>
+        <span class="crm-stat-hint">Sum of matching balances</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(@ledger_total_balance) %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-circle-check"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Active</span>
+        <span class="crm-stat-hint">Status is Active</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(@ledger_active.to_i) %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= open_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: open_tab,
+          active_scope: open_tab,
+          tabs: [
+            { key: 'records', label: plural, count: @ledger_total_count,
+              url: form_url, active_when: 'records' },
+            (has_tools ? { key: 'tools', label: 'Export & tools',
+                           url: "#{form_url}?tab=tools", active_when: 'tools' } : nil)
+          ].compact %>
+
+    <%# One form PER PANE, with .crm-filter-grid as a DIRECT child of
+        form.crm-filters — see pos/sys_users/_directory for why. %>
+    <section data-crm-pane="records" role="tabpanel">
+      <%= search_form_for @q, url: form_url,
+            class: "crm-filters", id: "search-form-#{kind}-records", method: "get" do |f| %>
+        <div class="crm-filter-grid">
+          <div class="crm-field">
+            <label class="crm-label">Name or code</label>
+            <%= f.search_field :name_or_code_cont,
+                  class: "crm-input", placeholder: "Search name or code" %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label">User group</label>
+            <%= f.select :user_group_eq,
+                  options_for_select(SysUser.user_groups, f.object.user_group_eq),
+                  { include_blank: "Any group" },
+                  { class: "crm-select" } %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label">Status</label>
+            <%= f.select :status_eq,
+                  SysUser.statuses.map { |key, value| [key.humanize, value] },
+                  { include_blank: "Any status" },
+                  { class: "crm-select" } %>
+          </div>
+
+          <div class="crm-field crm-field--action">
+            <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+            </button>
+            <%= link_to "Reset", form_url, class: "crm-btn crm-btn--ghost" %>
+          </div>
+        </div>
+
+        <div class="crm-toolbar">
+          <div class="crm-toolbar-actions">
+            <% if can_select %>
+              <button class="crm-btn crm-btn--danger crm-btn--sm delete-selected"
+                      type="button" value="SysUser">
+                <i class="fas fa-trash" aria-hidden="true"></i>Delete selected
+              </button>
+            <% end %>
+          </div>
+
+          <div class="crm-toolbar-filter">
+            <label class="crm-filter">
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+              <input type="search" data-crm-filter placeholder="Filter these results"
+                     aria-label="Filter the rows shown below">
+            </label>
+          </div>
+        </div>
+
+        <% if collection.any? %>
+          <div class="crm-table-wrap">
+            <table class="crm-table crm-table--wide" data-crm-table>
+              <thead>
+                <tr>
+                  <% if can_select %>
+                    <th class="crm-col-check" scope="col">
+                      <input type="checkbox" id="master" class="select-all-checkbox"
+                             aria-label="Select all rows on this page">
+                    </th>
+                  <% end %>
+                  <th class="crm-col-id" scope="col">ID <%= crm_sort_link(@q, :id) %></th>
+                  <th scope="col">Code <%= crm_sort_link(@q, :code) %></th>
+                  <th scope="col">Name <%= crm_sort_link(@q, :name) %></th>
+                  <th scope="col">Type <%= crm_sort_link(@q, :user_type_id) %></th>
+                  <th scope="col">Group <%= crm_sort_link(@q, :user_group) %></th>
+                  <th scope="col">Status</th>
+                  <th class="crm-col-num" scope="col">Opening</th>
+                  <th class="crm-col-num" scope="col">Balance <%= crm_sort_link(@q, :balance) %></th>
+                  <th scope="col">Last payment <%= crm_sort_link(@q, :ledger_book_created_at) %></th>
+                  <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+                </tr>
+              </thead>
+
+              <tbody>
+                <%= render partial: "pos/sys_users/ledger_row",
+                      collection: collection, as: :row,
+                      locals: { can_select: can_select, receivable: receivable } %>
+              </tbody>
+
+              <tfoot>
+                <tr>
+                  <td colspan="<%= can_select ? 8 : 7 %>">Total (this page)</td>
+                  <td class="crm-col-num">
+                    <%= crm_amount(collection.sum { |u| u.balance.to_f.abs }) %>
+                  </td>
+                  <td colspan="2"></td>
+                </tr>
+              </tfoot>
+            </table>
+
+            <div class="crm-nofilter" data-crm-empty hidden>
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+              No rows match that filter.
+            </div>
+          </div>
+
+          <%= render "v2/zerobase/shared/crm_pagination",
+                collection: collection, entry_name: "party" %>
+        <% else %>
+          <%= render "v2/zerobase/shared/crm_empty",
+                icon: "fa-scale-balanced",
+                title: "Nothing #{noun.downcase}",
+                subtitle: "No party currently has a #{noun.downcase} balance — clear the filters above, or check #{other_label}." %>
+        <% end %>
+      <% end %>
+    </section>
+
+    <% if has_tools %>
+    <section data-crm-pane="tools" role="tabpanel" hidden>
+      <%= search_form_for @q, url: form_url,
+            class: "crm-filters", id: "search-form-#{kind}-tools", method: "get" do |f| %>
+        <div class="crm-panel-section">
+          <div class="crm-io-actions">
+            <% if check_can_download_pdf(@module_permission) %>
+              <button class="crm-btn crm-btn--ghost crm-btn--sm" name="submit_pdf_staff_with"
+                      type="submit" value="Accounts PDF A4" formtarget="_blank">
+                <i class="fas fa-file-pdf" aria-hidden="true"></i><%= noun %> PDF
+              </button>
+            <% end %>
+
+            <% if check_can_download_csv(@module_permission) %>
+              <button class="crm-btn crm-btn--ghost crm-btn--sm" name="<%= csv_name %>"
+                      type="submit" value="Accounts CSV A4" formtarget="_blank">
+                <i class="fas fa-file-csv" aria-hidden="true"></i><%= noun %> CSV
+              </button>
+            <% end %>
+
+            <% if check_can_import_export(@module_permission) %>
+              <button class="crm-btn crm-btn--ghost crm-btn--sm" name="export_data"
+                      type="submit" value="export_data">
+                <i class="fas fa-file-export" aria-hidden="true"></i>Export data
+              </button>
+            <% end %>
+          </div>
+
+          <p class="crm-dialog-hint">
+            Each export carries the search currently set on the
+            <%= plural %> tab, not the whole table.
+          </p>
+        </div>
+      <% end %>
+    </section>
+    <% end %>
+
+    <% if check_can_import_export(@module_permission) %>
+      <div class="crm-panel-section">
+        <%= render "v2/zerobase/shared/crm_import_panel",
+              label: "Import parties",
+              url: bulk_import_data_path,
+              table_name: "SysUser",
+              field_id: "sys_user_#{kind}_bulk_import_file",
+              instructions: [
+                "Use a <code>.csv</code> file (UTF-8 encoded).".html_safe,
+                "Headers must be exactly, and in this order: <code>id, code, cnic, name, user_type_id, user_group, status, occupation, credit_status, credit_limit, opening_balance, balance, gst, ntn, father, nom_name, nom_father, nom_cnic, nom_relation</code>.".html_safe,
+                "<strong>New records:</strong> leave <code>id</code> blank.".html_safe,
+                "<strong>Updating records:</strong> give a valid existing <code>id</code>.".html_safe,
+                "Tip: export first — the file it gives you already has the exact header row."
+              ] %>
+      </div>
+    <% end %>
+  </div>
+</div>

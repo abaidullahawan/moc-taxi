@@ -1,0 +1,46 @@
+<%# Credits a minute of CRM time for every minute this page is actually in use.
+
+    "In use" means the tab is visible AND the user has touched the page (key,
+    pointer, scroll) within IDLE_MS. A tab left open over lunch stops counting
+    after two minutes; switching to another tab stops it at once. The server
+    ignores a ping that comes too soon after the last one (see
+    CrmTimeLogsController), so several open CRM tabs still count one minute.
+
+    Plain fetch + DOM: the Tailwind shell has no jQuery. %>
+<script>
+  (function () {
+    'use strict';
+    if (window.__crmHeartbeat) return;
+    window.__crmHeartbeat = true;
+
+    var URL = <%= raw crm_time_ping_path.to_json %>;
+    var INTERVAL_MS = 60 * 1000;
+    var IDLE_MS = 2 * 60 * 1000;
+    var lastActive = Date.now();
+
+    function touch() { lastActive = Date.now(); }
+    ['keydown', 'pointerdown', 'pointermove', 'scroll', 'wheel', 'touchstart'].forEach(function (evt) {
+      window.addEventListener(evt, touch, { passive: true, capture: true });
+    });
+
+    function token() {
+      var meta = document.querySelector('meta[name="csrf-token"]');
+      return meta ? meta.getAttribute('content') : '';
+    }
+
+    function ping() {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastActive > IDLE_MS) return;
+      try {
+        fetch(URL, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'X-CSRF-Token': token(), 'X-Requested-With': 'XMLHttpRequest' },
+          keepalive: true
+        }).catch(function () {});
+      } catch (e) {}
+    }
+
+    setInterval(ping, INTERVAL_MS);
+  })();
+</script>

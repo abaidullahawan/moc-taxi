@@ -1,0 +1,201 @@
+<%#
+  Pathair (moulding) daily books, on the Tailwind shell.
+
+  What it was: a Bootstrap page hidden behind `.hidden` until jQuery removed
+  the class, a bootstrap-table with its own client-side search box, Bootstrap
+  datepickers, and a per-cell DailyBook#salary_details_* call for every figure
+  (each a pluck over the book's details — ~200 queries for a page of 25).
+
+  What it is: the shared kiln header and stage tabs, whole-period stat tiles,
+  one filter bar, and a table whose figures come from two grouped queries
+  (DailyBooksHelper#daily_book_sums / #daily_book_split).
+
+  Column changes:
+    * Department is gone — every row on this list is Pathair by definition.
+    * Moulded is split into bricks and tiles, the split the owner prices on.
+    * "On ground" is new: moulded output no Khakar has collected yet, which is
+      the figure that tells you what is still exposed to the weather.
+    * Gift and Coverage only render when the period actually has any. They
+      are legacy piece-rate extras that are zero on current entries, and two
+      columns of zeros pushed the real figures apart.
+    * The Price column was wages; it is labelled Wages.
+
+  Totals: the tiles sum the whole filtered period; the table footer sums the
+  page and says so. The old footer summed the page while labelled "Total".
+
+  Every Ransack param, the pagination and the submit_pdf / email branches in
+  DailyBooksController#index are unchanged.
+%>
+<%
+  from = daily_book_date_value(@book_date_gteq)
+  to   = daily_book_date_value(@book_date_lteq)
+  cols = %w[quantity extra cement amount gift_pay coverge_pay pather_remaning_quanity]
+
+  books = @daily_books.to_a
+  ids   = books.map(&:id)
+  sums  = daily_book_sums(ids, cols)
+  split = daily_book_split(ids, :raw_product_id, :quantity)
+  crew  = SalaryDetail.where(daily_book_id: ids).group(:daily_book_id).distinct.count(:staff_id)
+  set   = daily_book_set_sums(@q.result, cols)
+  count = @q.result.unscope(:order).distinct.count(:id)
+
+  raw_ids   = split.values.flat_map(&:keys).uniq.sort
+  show_gift = set['gift_pay'].positive? || set['coverge_pay'].positive?
+  show_cem  = set['cement'].positive?
+  broken_pct = set['quantity'].positive? ? (set['extra'] / set['quantity'] * 100).round(1) : nil
+  page = Hash.new(0.0)
+  books.each { |b| cols.each { |c| page[c] += sums.dig(b.id, c).to_f } }
+%>
+
+<div class="crm-page crm-index-page dbk-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-hands", title: "#{@departments.first&.title || 'Pathair'} daily books",
+        crumb: "Daily books",
+        actions: capture {
+          if can?(:add, :all)
+            concat(link_to(new_daily_book_path(department_id: @departments.first&.id), class: "crm-btn crm-btn--primary") do
+              concat tag.i(nil, class: "fas fa-plus", aria: { hidden: true })
+              concat "New Pathair book"
+            end)
+          end
+        } %>
+
+  <div class="crm-stats crm-stats--4up">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-cubes"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Moulded</span>
+        <span class="crm-stat-hint"><%= number_with_delimiter(count) %> <%= 'book'.pluralize(count) %> in this period</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(set['quantity'].round) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--rose">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-heart-crack"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Broken</span>
+        <span class="crm-stat-hint"><%= broken_pct ? "#{broken_pct}% of moulded" : 'Nothing moulded' %></span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(set['extra'].round) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-cloud-sun-rain"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">On ground</span>
+        <span class="crm-stat-hint">Not yet collected by Khakar</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(set['pather_remaning_quanity'].round) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-coins"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Wages</span>
+        <span class="crm-stat-hint">Piece-rate earned</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(set['amount'].round) %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel">
+    <%= render "daily_books/stage_tabs", active: :pathair, from: from, to: to %>
+
+    <%= search_form_for @q, url: daily_books_path, class: "crm-filters", method: "get" do |f| %>
+      <%= render "daily_books/filters", f: f, gteq: :book_date_gteq, lteq: :book_date_lteq,
+            from: from, to: to, label: "Book date", reset_path: daily_books_path,
+            exports: [
+              { name: 'submit_pdf', value: 'Daily Production Details PDF A4', label: 'Daily details PDF', icon: 'fa-file-pdf' },
+              { name: 'email', value: 'Email', label: 'Email', icon: 'fa-envelope' }
+            ] %>
+    <% end %>
+
+    <% if books.any? %>
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-table--wide">
+          <thead>
+            <tr>
+              <th scope="col">Date <%= crm_sort_link(@q, :book_date) %></th>
+              <th class="crm-col-num" scope="col">Moulders</th>
+              <% raw_ids.each do |rid| %>
+                <th class="crm-col-num" scope="col"><%= daily_book_raw_titles[rid] || 'Other' %></th>
+              <% end %>
+              <th class="crm-col-num" scope="col">Moulded</th>
+              <th class="crm-col-num" scope="col">Broken</th>
+              <th class="crm-col-num" scope="col" title="Moulded, not yet collected by Khakar">On ground</th>
+              <% if show_cem %><th class="crm-col-num" scope="col">Cement</th><% end %>
+              <% if show_gift %>
+                <th class="crm-col-num" scope="col">Gift</th>
+                <th class="crm-col-num" scope="col">Coverage</th>
+              <% end %>
+              <th class="crm-col-num" scope="col">Wages</th>
+              <th scope="col">Comment</th>
+              <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <% books.each do |book| %>
+              <% s = sums[book.id] || Hash.new(0.0) %>
+              <% moulded = s['quantity'].to_f %>
+              <tr id="row_<%= book.id %>">
+                <td class="crm-t-nowrap">
+                  <span class="crm-t-strong"><%= book.book_date&.strftime('%-d %b %Y') %></span>
+                  <span class="crm-note-line"><%= book.book_date&.strftime('%A') %></span>
+                </td>
+                <td class="crm-col-num"><%= crew[book.id].to_i %></td>
+                <% raw_ids.each do |rid| %>
+                  <% v = split.dig(book.id, rid).to_f %>
+                  <td class="crm-col-num"><%= v.positive? ? number_with_delimiter(v.round) : tag.span('—', class: 'crm-muted') %></td>
+                <% end %>
+                <td class="crm-col-num crm-t-strong"><%= number_with_delimiter(moulded.round) %></td>
+                <td class="crm-col-num">
+                  <%= number_with_delimiter(s['extra'].to_f.round) %>
+                  <% if moulded.positive? %>
+                    <span class="crm-note-line"><%= (s['extra'].to_f / moulded * 100).round(1) %>%</span>
+                  <% end %>
+                </td>
+                <td class="crm-col-num">
+                  <% ground = s['pather_remaning_quanity'].to_f %>
+                  <%= ground.positive? ? tag.span(number_with_delimiter(ground.round), class: 'crm-pill crm-pill--warn') : tag.span('Collected', class: 'crm-muted') %>
+                </td>
+                <% if show_cem %><td class="crm-col-num"><%= number_with_delimiter(s['cement'].to_f.round) %></td><% end %>
+                <% if show_gift %>
+                  <td class="crm-col-num"><%= number_with_delimiter(s['gift_pay'].to_f.round) %></td>
+                  <td class="crm-col-num"><%= number_with_delimiter(s['coverge_pay'].to_f.round) %></td>
+                <% end %>
+                <td class="crm-col-num"><%= number_with_delimiter(s['amount'].to_f.round) %></td>
+                <td class="crm-cell-comment urdu-font"><%= book.comment.presence || tag.span('—', class: 'crm-muted') %></td>
+                <td class="crm-col-action">
+                  <%= render "daily_books/row_menu", book: book, view_path: daily_book_path(book),
+                        edit_path: edit_daily_book_path(book) %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="<%= 2 + raw_ids.size %>">Total (this page)</td>
+              <td class="crm-col-num"><%= number_with_delimiter(page['quantity'].round) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(page['extra'].round) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(page['pather_remaning_quanity'].round) %></td>
+              <% if show_cem %><td class="crm-col-num"><%= number_with_delimiter(page['cement'].round) %></td><% end %>
+              <% if show_gift %>
+                <td class="crm-col-num"><%= number_with_delimiter(page['gift_pay'].round) %></td>
+                <td class="crm-col-num"><%= number_with_delimiter(page['coverge_pay'].round) %></td>
+              <% end %>
+              <td class="crm-col-num"><%= number_with_delimiter(page['amount'].round) %></td>
+              <td colspan="2"></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <%= render "v2/zerobase/shared/crm_pagination", collection: @daily_books, entry_name: "book" %>
+    <% else %>
+      <%= render "v2/zerobase/shared/crm_empty",
+            icon: "fa-hands", title: "No Pathair books in this period",
+            subtitle: "Widen the dates above, or start today's moulding book.",
+            new_path: (can?(:add, :all) ? new_daily_book_path(department_id: @departments.first&.id) : nil),
+            new_label: "New Pathair book" %>
+    <% end %>
+  </div>
+</div>

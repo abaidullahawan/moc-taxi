@@ -1,0 +1,69 @@
+<%#
+  One follow-up line on the Tailwind-shell forms (expenses, expense_vouchers).
+
+  crms/_v2_follow_ups_new is the Bootstrap-shell version and stays exactly as it
+  is — the modules that have NOT been converted still render it and are still
+  served the Bootstrap shell, where its .col-md-* grid and its Chosen init both
+  work. This is the same fields, same names, drawn for the shell that has
+  neither; payments, ledger_books and staff_ledger_books render this one.
+
+  locals:
+    f: the fields_for builder for this follow-up
+%>
+<%
+  # Unchanged from the Bootstrap partial: reminder_type carries the module the
+  # follow-up was raised from.
+  controller_path = params['controller'] || ''
+  reminder_type_value = defined?(@table_name) && @table_name.present? ? @table_name : controller_path.split('/').last
+%>
+
+<div class="nested-fields crm-nested-row">
+  <%= f.hidden_field :created_by, value: current_user.id %>
+  <%= f.hidden_field :reminder_type, value: reminder_type_value %>
+  <%= f.hidden_field :id %>
+
+  <div class="crm-nested-grid crm-nested-grid--wide">
+    <%= f.select :assigned_to_id,
+          options_from_collection_for_select(@users, 'id', 'name',
+            f.object&.assigned_to_id.presence || current_user.id),
+          { include_blank: "Select assignee", label: "Assigned to" },
+          { data: { crm_single: true } } %>
+
+    <%= f.select :task_type_id,
+          options_from_collection_for_select(TaskType.all, 'id', 'title', f.object&.task_type_id),
+          { include_blank: "Select task type", label: "Task type" },
+          { data: { crm_single: true } } %>
+
+    <%= f.select :priority,
+          FollowUp.priorities.map { |key, _| [key.humanize, key] },
+          { include_blank: "Select priority", label: "Priority" },
+          { data: { crm_single: true } } %>
+
+    <%# data-crm-datetime swaps Rails' five dropdowns for the calendar popover
+        (initDateTimeField). The dropdowns stay in the DOM and are still what
+        posts, so date(1i)..(5i) are unchanged. The prompts make this field
+        optional, which is what gives the picker its Clear button. %>
+    <div data-crm-datetime>
+      <%= f.datetime_select :date,
+            { order: [:day, :month, :year],
+              prompt: { day: 'Day', month: 'Month', year: 'Year' },
+              start_year: Date.today.year, end_year: Date.today.year + 1,
+              label: "Due" },
+            {} %>
+    </div>
+
+    <div class="crm-nested-wide">
+      <%= f.text_area :comment, label: "Comment", rows: 1, placeholder: "Enter comment…" %>
+    </div>
+
+    <div class="crm-nested-del">
+      <% if f.object.id.nil? || check_can_delete(@module_permission) %>
+        <%= link_to_remove_association f,
+              class: "crm-btn crm-btn--danger-ghost crm-btn--sm",
+              title: "Remove this follow-up" do %>
+          <i class="fas fa-trash" aria-hidden="true"></i>Remove
+        <% end %>
+      <% end %>
+    </div>
+  </div>
+</div>

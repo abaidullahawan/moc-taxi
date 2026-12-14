@@ -1,0 +1,70 @@
+<%
+  # Dense ranked breakdown for Reports tabs (e.g. Sales/Purchase by Category).
+  # Rows are [{ name:, value: }]. Kept deliberately compact — one line per row,
+  # with a thin share track inline rather than a full-width bar per row.
+  title  = local_assigns[:title] || "Breakdown"
+  # Column header for the value column; defaults to the metric in the title
+  # ("Sales by Category" -> "Sales") so the partial isn't sales-specific.
+  metric = local_assigns[:metric] || title.to_s[/\A(\w+)\s+by\s+/i, 1] || "Value"
+  period = local_assigns[:period]
+  rows   = local_assigns[:rows] || []
+  max    = rows.map { |r| r[:value].to_f }.max || 0
+  total  = rows.sum { |r| r[:value].to_f }
+
+  # Categorical palette — distinct hues so rows are separable at a glance,
+  # instead of five shades of the same blue.
+  palette = %w[#4f46e5 #0d9488 #d97706 #db2777 #2563eb #65a30d #9333ea #dc2626]
+%>
+
+<div class="card ss-w-full ss-rank-card">
+  <div class="ss-rank-head">
+    <h6 class="ss-card-title"><%= title %></h6>
+    <% if period.present? %>
+      <span class="ss-chip"><%= period %></span>
+    <% end %>
+  </div>
+
+  <table class="ss-rank-table">
+    <thead>
+      <tr>
+        <th class="ss-rk-n">#</th>
+        <th class="ss-rk-name"><%= title.to_s.sub(/\A\w+\s+by\s+/i, '') %></th>
+        <th class="ss-rk-bar"></th>
+        <th class="ss-rk-val"><%= metric %></th>
+        <th class="ss-rk-share">Share</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% rows.each_with_index do |row, i| %>
+        <%
+          value = row[:value].to_f
+          share = total > 0 ? (value / total * 100) : 0
+          width = max  > 0 ? (value / max   * 100) : 0
+          color = palette[i % palette.length]
+        %>
+        <tr>
+          <td class="ss-rk-n"><%= i + 1 %></td>
+          <td class="ss-rk-name">
+            <span class="ss-rk-dot" style="background: <%= color %>"></span><%= row[:name] %>
+          </td>
+          <td class="ss-rk-bar">
+            <span class="ss-rk-track">
+              <span class="ss-rk-fill" style="width: <%= width.round(1) %>%; background: <%= color %>"></span>
+            </span>
+          </td>
+          <td class="ss-rk-val"><%= number_with_delimiter(row[:value]) %></td>
+          <td class="ss-rk-share"><%= share.round %>%</td>
+        </tr>
+      <% end %>
+    </tbody>
+    <tfoot>
+      <tr>
+        <td></td>
+        <td class="ss-rk-name">Total</td>
+        <td></td>
+        <td class="ss-rk-val"><%= number_with_delimiter(total.round) %></td>
+        <td class="ss-rk-share">100%</td>
+      </tr>
+    </tfoot>
+  </table>
+</div>

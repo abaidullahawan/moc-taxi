@@ -1,0 +1,283 @@
+<%#
+  Team member CRM data — the same SysUser contacts as crms#index, scoped to one
+  team member (or to everyone the current user can see).
+
+  Converted to the Tailwind shell and rebuilt against crms/_index_shared, which
+  lists the same records through the same Ransack query. The old page was on the
+  Bootstrap shell and visibly broken there: the filter inputs clipped mid-word
+  ("Search By Cl…"), the "Show Entries" select was absolutely positioned on top
+  of the table header, the "Viewing:" badge was white-on-white, and the stat
+  cards and charts sat inside a wrapper hard-coded with class="hidden" so they
+  never rendered at all. bootstrap-table, Chosen, the Bootstrap modal plugin and
+  jQuery are all absent on this shell, so each is replaced by its crm_scaffold.js
+  equivalent rather than carried over.
+
+  Every route, Ransack predicate, permission check and export button is
+  unchanged — only the markup around them.
+%>
+<%
+  # Ransack date values come back as timestamps; the range control wants dates.
+  q_raw = params[:q]
+  date_part = lambda do |key|
+    raw = q_raw&.dig(key.to_s) || q_raw&.dig(key.to_sym)
+    next '' if raw.blank?
+    begin
+      Time.zone.parse(raw.to_s).strftime('%Y-%m-%d')
+    rescue StandardError
+      ''
+    end
+  end
+
+  # Carried on the filter form, the pagination links and the export buttons, so
+  # the scope survives every round trip.
+  scope_params = params[:team_member_id].present? ? { team_member_id: params[:team_member_id] } : {}
+  viewing      = @team_member&.name.presence || "All team members"
+%>
+
+<div class="crm-page crm-index-page">
+  <%# Target for the flash messages crm_scaffold.js raises. Replaces the old
+      #custom-alert div, which needed the Bootstrap alert plugin to dismiss. %>
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-users",
+        title: "Team member CRM data",
+        crumb: "CRM data" %>
+
+  <%# Who this page is scoped to. Was a .badge-info that rendered white-on-white
+      and was effectively invisible. %>
+  <div class="crm-subactions">
+    <span class="crm-pill crm-pill--muted">
+      <i class="fas fa-user" aria-hidden="true"></i>
+      Viewing: <strong><%= viewing %></strong>
+    </span>
+    <%= link_to team_members_path, class: "crm-btn crm-btn--ghost crm-btn--sm" do %>
+      <i class="fas fa-arrow-left" aria-hidden="true"></i>Back to team members
+    <% end %>
+  </div>
+
+  <%# --- Deal status KPI tiles ---------------------------------------------
+      Present in the old markup but unreachable: the wrapper carried a literal
+      class="hidden", so these never appeared on the page. %>
+  <% if @deal_status_count.present? %>
+    <%= render "v2/zerobase/shared/crm_stat_tiles",
+          tiles: @deal_status_count.map { |deal_status, count|
+            label = deal_status.to_s == '""' || deal_status.blank? ? "No status" : deal_status.to_s.titleize
+            { url: crms_path(q: { cms_data_i_cont: deal_status }),
+              tone: (case label.downcase
+                     when 'closed' then 'teal'
+                     when 'in process' then 'amber'
+                     when 'no status' then 'accent'
+                     else 'rose' end),
+              icon: 'fa-chart-line', title: label, subtitle: 'Deals', count: count }
+          } %>
+  <% end %>
+
+  <%# Chart data read by the analytics scripts; unchanged contract. %>
+  <%= hidden_field_tag "agentName", @agent_name, id: "agentName" %>
+  <%= hidden_field_tag "agentCount", @agent_count, id: "agentCount" %>
+  <%= hidden_field_tag "clientName", @ct_name, id: "clientName" %>
+  <%= hidden_field_tag "clientType", @ct_type, id: "clientType" %>
+  <%= hidden_field_tag "dealStatus", @deal_status, id: "dealStatus" %>
+  <%= hidden_field_tag "dealCount", @deal_count, id: "dealCount" %>
+  <%= hidden_field_tag "ctgName", @ctg_name, id: "ctgName" %>
+  <%= hidden_field_tag "ctgCount", @ctg_count, id: "ctgCount" %>
+  <%= hidden_field_tag "prgName", @prg_name, id: "prgName" %>
+  <%= hidden_field_tag "prgCount", @prg_count, id: "prgCount" %>
+
+  <div class="crm-panel">
+    <%= search_form_for @q, url: crm_data_team_members_path, class: "crm-filters",
+          id: "search-form", method: "get" do |f| %>
+      <%= hidden_field_tag :team_member_id, params[:team_member_id] if params[:team_member_id].present? %>
+
+      <div class="crm-filter-grid">
+        <div class="crm-field">
+          <label class="crm-label">Client name</label>
+          <%= f.search_field :name, class: "crm-input", placeholder: "Search names" %>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label">Agents</label>
+          <%= f.select :credit_status_in,
+                options_for_select(@all_agents.map { |key, value| [key, value] }, f.object.credit_status_in), {},
+                { multiple: true, class: "crm-select",
+                  data: { crm_multi: true, placeholder: "Any agent" } } %>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label">Plot size</label>
+          <%= f.select :ntn_in, options_for_select(@all_plot_sizes, f.object.ntn_in), {},
+                { multiple: true, class: "crm-select",
+                  data: { crm_multi: true, placeholder: "Any plot size" } } %>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label">Client type</label>
+          <%= f.select :cms_data_cont, options_for_select(@client_type, f.object.cms_data_cont),
+                { include_blank: "Any client type" },
+                { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label">Category</label>
+          <%= f.select :cms_data_cont_any, options_for_select(@category, f.object.cms_data_cont_any),
+                { include_blank: "Any category" },
+                { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label">Project</label>
+          <%= f.select :cms_data_i_cont_any, options_for_select(@project_name, f.object.cms_data_i_cont_any),
+                { include_blank: "Any project" },
+                { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label">Deal status</label>
+          <%= f.select :cms_data_i_cont, options_for_select(@deal_stat, f.object.cms_data_i_cont),
+                { include_blank: "Any deal status" },
+                { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label">Source</label>
+          <%= f.select :cms_data_i_cont_all, options_for_select(@source, f.object.cms_data_i_cont_all),
+                { include_blank: "Any source" },
+                { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label">Block</label>
+          <%= f.search_field :nom_name_cont, class: "crm-input", placeholder: "Search block" %>
+        </div>
+
+        <div class="crm-field">
+          <label class="crm-label">Client number</label>
+          <%= f.search_field :occupation_cont, class: "crm-input", placeholder: "Search client number" %>
+        </div>
+
+        <%# The old page branched on old_date_format to show two bare date inputs
+            or a daterangepicker. crm_date_range writes the same hidden
+            q[created_at_gteq] / q[created_at_lteq] values either way, so the
+            Ransack query is identical and the branch is no longer needed. %>
+        <%= render "v2/zerobase/shared/crm_date_range",
+              label: "Created date", id_prefix: "tm_crm_created_range", format: "slash",
+              gteq_id: "q_created_at_gteq", lteq_id: "q_created_at_lteq",
+              from_value: date_part.call(:created_at_gteq), to_value: date_part.call(:created_at_lteq) %>
+
+        <div class="crm-hidden">
+          <%= f.search_field :created_at_gteq, id: "q_created_at_gteq" %>
+          <%= f.search_field :created_at_lteq, id: "q_created_at_lteq" %>
+        </div>
+
+        <div class="crm-field crm-field--narrow">
+          <label class="crm-label" for="pagination-limit">Per page</label>
+          <%= select_tag :limit,
+                options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+                class: "crm-input crm-input--select", id: "pagination-limit" %>
+        </div>
+
+        <div class="crm-field crm-field--action">
+          <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+          </button>
+          <%# Export buttons post THIS form, so they inherit the active filters
+              and the team_member_id above. They were in a separate absolutely
+              positioned block that overlapped the table header. %>
+          <% if check_can_download_pdf(@module_permission) %>
+            <details class="crm-export dash-row-menu">
+              <summary class="crm-btn crm-btn--ghost crm-btn--sm">
+                <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+              </summary>
+              <div class="crm-menu">
+                <button class="crm-menu-item" type="submit" name="pdf" value="pdf"
+                        formtarget="_blank" title="Download CRM PDF">General</button>
+                <button class="crm-menu-item" type="submit" name="pdf_associated_data" value="pdf_with_both"
+                        formtarget="_blank" title="With notes and follow ups">Notes &amp; follow ups</button>
+                <button class="crm-menu-item" type="submit" name="pdf_associated_data" value="pdf_with_follow_ups"
+                        formtarget="_blank" title="With follow ups">Follow ups only</button>
+                <button class="crm-menu-item" type="submit" name="pdf_associated_data" value="pdf_with_notes"
+                        formtarget="_blank" title="With notes">Notes only</button>
+              </div>
+            </details>
+          <% end %>
+          <% if check_can_download_csv(@module_permission) %>
+            <button class="crm-btn crm-btn--ghost crm-btn--sm" type="submit"
+                    name="csv" value="csv" title="Download CRM CSV">
+              <i class="fas fa-file-csv" aria-hidden="true"></i>CSV
+            </button>
+          <% end %>
+        </div>
+      </div>
+    <% end %>
+
+    <%# Not .crm-panel-body: that class is a WRAPPING FLEX ROW for inline
+        controls, so the empty state became a flex item sized to its own content
+        (370px in a 1094px panel) and sat left-aligned instead of centred. %>
+    <div>
+      <% if @sys_users.any? %>
+        <div data-crm-bulk>
+          <div class="crm-toolbar">
+            <div class="crm-toolbar-actions">
+              <% if check_can_delete(@module_permission) %>
+                <button class="crm-btn crm-btn--danger-ghost crm-btn--sm delete-selected" type="button"
+                        data-crm-needs-selection value="SysUser" data-delete-type="soft">
+                  <i class="fas fa-trash" aria-hidden="true"></i>Delete selected
+                </button>
+              <% end %>
+            </div>
+
+            <div class="crm-toolbar-filter">
+              <label class="crm-filter">
+                <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+                <input type="search" data-crm-filter placeholder="Filter these results"
+                       aria-label="Filter the rows shown below">
+              </label>
+            </div>
+          </div>
+
+          <%# Same columns as crms#index, and the same converted row partial --
+              this listing is the same model, so it should not diverge. %>
+          <div class="crm-table-wrap">
+            <table class="crm-table crm-table--wide" data-crm-table>
+              <thead>
+                <tr>
+                  <th class="crm-col-check" scope="col">
+                    <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+                  </th>
+                  <th scope="col">Date</th>
+                  <th scope="col">Client <%= sort_link(@q, :name, "", {}, class: 'crm-sort') %></th>
+                  <th scope="col">Contact info</th>
+                  <th scope="col">Agent <%= sort_link(@q, :father, "", {}, class: 'crm-sort') %></th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Project</th>
+                  <th scope="col">Source</th>
+                  <th scope="col">Deal</th>
+                  <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <%= render partial: 'crms/sys_users', collection: @sys_users %>
+              </tbody>
+            </table>
+
+            <div class="crm-nofilter" data-crm-empty hidden>
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+              No rows match that filter.
+            </div>
+          </div>
+
+          <%# page_params keeps team_member_id on every page link -- without it
+              page 2 silently widens to every visible team member. %>
+          <%= render "v2/zerobase/shared/crm_pagination",
+                collection: @sys_users, entry_name: "contact", page_params: scope_params %>
+        </div>
+      <% else %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-user-group",
+              title: "No CRM data found",
+              subtitle: "#{viewing} has no contacts matching these filters." %>
+      <% end %>
+    </div>
+  </div>
+</div>

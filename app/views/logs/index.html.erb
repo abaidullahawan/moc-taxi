@@ -1,0 +1,177 @@
+<div class="hidden m-4" id="account_list">
+  <div class="float-left">
+    <h2 class="ml-2 logo-back"><i class="fa fa-history mr-2"></i>Logs</h2>
+    <ol class="breadcrumb">
+      <li class="breadcrumb-item">
+        <a href="<%= root_path %>">Dashboard</a>
+      </li>
+      <li class="breadcrumb-item active">
+        <a href="<%= logs_path  %>">Logs</a>
+      </li>
+    </ol>
+  </div>
+  <div class="clearfix"></div>
+   <div class="row ml-1">
+    <ul class="nav nav-tabs" role="tablist">
+      <li class="nav-item">
+        <a class="nav-link tab-label active " data-bs-toggle="tab" href="#search" role="tab"><i class="fa fa-search mr-2"></i>Search</a>
+      </li>
+	  </ul>
+  </div>
+  <div class="tab-content">
+    <div class="tab-pane active no-tab-border mt-2 mx-3 " id="search" role="tabpanel">
+      <div class="row card shadow mb-3 p-4 ">
+        <div class="col-lg-12 col-sm-12">
+          <%= search_form_for @q, url: logs_path, class: "admin-controls", method: "get" do |f| %>
+            <div class="col-lg-2 form-group float-left">
+              <%= f.select :event_eq, options_for_select(@event, f.object.event_eq), {:include_blank => "Select Event"},:class=>"form-control chosen-select" %>
+            </div>
+            <div class="col-lg-2 form-group float-left">
+              <%= f.select :item_type_eq, options_for_select(@tables, f.object.item_type_eq), {:include_blank => "Select Record Of"},:class=>"form-control chosen-select" %>
+            </div>
+            <div class="col-lg-6 form-group float-left d-flex">
+              <% if @pos_setting.try(:extra_settings).try(:[], 'old_date_format').present? %>              
+                <div class="ml-1">
+                  <p>From:</p>
+                </div>
+                <div class="col-lg-5 form-group float-left">
+                  <%= f.search_field :created_at_gteq, value: @created_at_gteq, class: 'form-control input-sm datepicker', 'datepicker' => true, placeholder: "YYYY-MM-DD" %>
+                </div>
+                <div class="ml-1">
+                  <p>To:</p>
+                </div>
+                <div class="col-lg-5 form-group float-left">
+                  <%= f.search_field :created_at_lteq, value: @created_at_lteq, class: 'form-control input-sm datepicker', 'datepicker' => true, placeholder: "YYYY-MM-DD" %>
+                </div>
+              <% else %>
+                <div class="col-lg-6 form-group float-left d-flex">
+                  <%= f.search_field :created_at, id: "reportrange", class: 'form-control' %>
+                </div>
+                <div class="d-none">
+                  <%= f.search_field :created_at_gteq, class: 'form-control input-sm datepicker',placeholder: "YYYY-MM-DD" %>
+                  <%= f.search_field :created_at_lteq, class: 'form-control input-sm datepicker' ,placeholder: "YYYY-MM-DD"%>
+                </div>
+              <% end %>
+              <div class="col-lg-1 form-group float-left">
+                <button class="form-control btn btn-primary" name="search_submit" type="submit" value="Search" style="width:100px"><i class="fa fa-search"></i></button>
+              </div>
+            </div>
+            <div class="col-lg-1.5 form-group float-right">
+              <button class="form-control btn-danger file-btn-color" name="submit_pdf" type="submit" value="Logs PDF A4" formtarget="_blank">PDF</button>
+            </div>
+          <% end %>
+        </div>
+      </div>
+    </div>
+    <div class="card p-3">
+      <table data-toggle="table" data-search="true">
+        <thead>
+          <tr>
+            <th>Log</th>
+            <th>Event</th>
+            <th>Who Done it</th>
+            <th>Date</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @logs.each do |log| %>
+            <tr>
+              <td class="urdu-font">
+                <%= link_to sys_users_path(id:log.item_id) do %>
+                  <%=log.item_type %>
+                <%end%>
+              </td>
+              <td class="urdu-font"><%=log.event %></td>
+              <td class="urdu-font"><%=log&.whodunnit %> <%=@users[log&.whodunnit.to_i] %></td>
+              <td class="urdu-font"><%= log.created_at.present? ? log.created_at.strftime("%d%b%y at %I:%M %p") : '' %></td>
+              <td class="urdu-font">
+                <%= link_to log_path(id:log.id) do %>
+                  <i class="fa fa-eye " aria-hidden="true"></i>
+                <%end %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+      <div class="col-lg-12 digg_pagination">
+        <div class="float-left page_info">
+          <%= page_entries_info @logs %>
+        </div>
+        <div class="float-right ">
+          <%= paginate @logs ,:container => false %>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="clearfix"></div>
+<script>
+  $(document).ready(function() {
+    if ($(".bootstrap-table").length == 0){
+      $("table").bootstrapTable();
+    }
+    $("#account_list").removeClass('hidden');
+    FontAwesome.dom.i2svg();
+  });
+  $(document).ready(function() {
+    setTimeout(function(){
+      $(".chosen-select").chosen({
+  allow_single_deselect: true,
+  width: '100%'
+});
+    }, 50);
+  });
+
+   $(function() {
+
+    var start = moment();
+    var end = moment();
+
+    function cb(start, end) {
+        $('#reportrange span').html(start.format('YYYY/MM/DD') + ' - ' + end.format('YYYY/MM/DD'));
+    }
+
+    var gteq = $('#q_created_at_gteq').val()
+    var lteq = $('#q_created_at_lteq').val()
+    if (gteq !== ''){
+      start = moment(new Date(gteq))
+    }
+    if(lteq !== ''){
+      end = moment(new Date(lteq))
+    }
+
+    $('#reportrange').daterangepicker({
+        startDate: start,
+        endDate: end,
+      ranges: {
+          'Select Date Range':[],
+           'Today': [moment(), moment()],
+           'Yesterday': [moment().subtract(1, 'days'), moment().subtract(1, 'days')],
+           'Last 7 Days': [moment().subtract(6, 'days'), moment()],
+           'Last 30 Days': [moment().subtract(29, 'days'), moment()],
+           '1 Year': [moment().subtract(1, 'years')],
+           '5 Year': [moment().subtract(5, 'years')],
+           'This Month': [moment().startOf('month'), moment().endOf('month')],
+           'Last Month': [moment().subtract(1, 'month').startOf('month'), moment().subtract(1, 'month').endOf('month')],
+           'This Month Last Year': [moment().subtract(1, 'years').startOf('month'), moment().subtract(1, 'years').endOf('month')],
+           'This Year': [moment().startOf('year'), moment().endOf('year')],
+           'Last Year': [moment().subtract(1, 'year').startOf('year'), moment().subtract(1, 'year').endOf('year')]
+        },
+        locale: {
+          format: 'YYYY/MM/DD'
+        }
+    }, cb);
+
+    cb(start, end);
+
+    $('#reportrange').on('change', function(){
+      var value = $(this).val()
+      var greater_eq = value.split(' - ')[0]
+      var less_eq = value.split(' - ')[1]
+      $('#q_created_at_gteq').val(greater_eq)
+      $('#q_created_at_lteq').val(less_eq)
+    })
+
+  });
+</script>

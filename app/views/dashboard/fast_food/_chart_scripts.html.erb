@@ -1,0 +1,183 @@
+<%# ApexCharts renderer for the fast-food "When orders come in" chart.
+
+    Same contract as dashboard/cold_storage/_chart_scripts: ApexCharts and
+    window.Apex come from the Tailwind shell's layout, the skeleton is removed
+    explicitly (Apex appends to its host), and the series colours are picked
+    per mode at render time and re-picked when the theme flips. The pair is
+    the kiln / cold-store chart's validated blue and orange.
+
+    Takings are bars on the left axis, bills a line on the right: two units,
+    so two axes, and the line stays readable over the bars. The By hour / By
+    day switch re-renders from the other set of data-* attributes. %>
+<script>
+  (function () {
+    'use strict';
+
+    var mode = 'hours';
+
+    function parseData(el, key) {
+      try { return JSON.parse(el.getAttribute('data-' + key) || '[]'); }
+      catch (e) { return []; }
+    }
+
+    function dropSkeleton(el) {
+      var sk = el && el.querySelector('.dza-chart-sk');
+      if (sk) sk.remove();
+    }
+
+    function compact(v) {
+      var a = Math.abs(v);
+      if (a >= 1000000) return (v / 1000000).toFixed(1) + 'M';
+      if (a >= 1000) return (v / 1000).toFixed(a >= 10000 ? 0 : 1) + 'K';
+      return Math.round(v);
+    }
+
+    // Takings, bills.
+    var SERIES_COLORS = {
+      light: ['#2563eb', '#eb6834'],
+      dark:  ['#5b8cf7', '#d95926']
+    };
+
+    function isDark() {
+      var attr = document.documentElement.getAttribute('data-theme');
+      return attr === 'dark' ||
+        (attr !== 'light' && window.matchMedia &&
+         window.matchMedia('(prefers-color-scheme: dark)').matches);
+    }
+
+    function renderSales() {
+      var el = document.querySelector('[data-rst-chart="sales"]');
+      if (!el) return;
+      if (!window.ApexCharts) { dropSkeleton(el); return; }
+      if (el.__chart) { try { el.__chart.destroy(); } catch (e) {} el.__chart = null; }
+
+      var prefix = mode === 'days' ? 'day-' : 'hour-';
+      var labels = parseData(el, prefix + 'labels');
+      if (!labels.length) { dropSkeleton(el); return; }
+      dropSkeleton(el);
+
+      var chart = new ApexCharts(el, {
+        chart: {
+          type: 'line', height: 220, parentHeightOffset: 0,
+          toolbar: { show: false }, animations: { enabled: false }, zoom: { enabled: false },
+          fontFamily: "'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif"
+        },
+        series: [
+          { name: 'Takings', type: 'column', data: parseData(el, prefix + 'net') },
+          { name: 'Bills', type: 'line', data: parseData(el, prefix + 'orders') }
+        ],
+        colors: SERIES_COLORS[isDark() ? 'dark' : 'light'],
+        stroke: { curve: 'smooth', width: [0, 2] },
+        // Solid: the layout's global gradient fill would fade the line.
+        fill: { type: 'solid', opacity: [0.85, 1] },
+        plotOptions: { bar: { columnWidth: labels.length > 16 ? '70%' : '55%', borderRadius: 3 } },
+        dataLabels: { enabled: false },
+        markers: { size: labels.length > 16 ? 0 : 3, strokeWidth: 0, hover: { size: 5 } },
+        grid: {
+          strokeDashArray: 4,
+          xaxis: { lines: { show: false } },
+          padding: { left: 4, right: 12, top: 0, bottom: 0 }
+        },
+        xaxis: {
+          categories: labels,
+          tickAmount: labels.length > 16 ? 8 : undefined,
+          axisBorder: { show: false }, axisTicks: { show: false },
+          tooltip: { enabled: false },
+          labels: { style: { fontSize: '11px' }, rotate: 0, hideOverlappingLabels: true }
+        },
+        yaxis: [
+          { labels: { style: { fontSize: '11px' }, formatter: compact } },
+          { opposite: true, min: 0, forceNiceScale: true,
+            labels: { style: { fontSize: '11px' }, formatter: function (v) { return Math.round(v); } } }
+        ],
+        legend: {
+          show: true, position: 'top', horizontalAlign: 'left', fontSize: '12px',
+          markers: { width: 10, height: 10, radius: 2 },
+          itemMargin: { horizontal: 10, vertical: 0 }
+        },
+        tooltip: {
+          shared: true, intersect: false,
+          style: { fontSize: '12px' },
+          y: {
+            formatter: function (v, o) {
+              return o.seriesIndex === 0 ? 'Rs. ' + Math.round(v).toLocaleString() : Math.round(v) + ' bills';
+            }
+          }
+        }
+      });
+
+      chart.render();
+      el.__chart = chart;
+
+      var fallback = document.querySelector('[data-rst-chart-fallback]');
+      var toggle = document.querySelector('[data-rst-chart-toggle]');
+      var showingTable = toggle && toggle.getAttribute('aria-pressed') === 'true';
+      if (fallback) fallback.style.display = showingTable ? '' : 'none';
+      el.style.display = showingTable ? 'none' : '';
+      if (toggle) toggle.hidden = mode === 'days';
+    }
+
+    document.addEventListener('click', function (e) {
+      var grain = e.target.closest && e.target.closest('[data-rst-chart-mode]');
+      if (grain) {
+        mode = grain.getAttribute('data-rst-chart-mode');
+        document.querySelectorAll('[data-rst-chart-mode]').forEach(function (b) {
+          var on = b === grain;
+          b.classList.toggle('is-active', on);
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        // The table lists hours only; leave it for the chart when going by day.
+        var tbl = document.querySelector('[data-rst-chart-toggle]');
+        if (tbl && mode === 'days') { tbl.setAttribute('aria-pressed', 'false'); tbl.textContent = 'Table'; }
+        renderSales();
+        return;
+      }
+
+      var btn = e.target.closest && e.target.closest('[data-rst-chart-toggle]');
+      if (!btn) return;
+      var on = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.textContent = on ? 'Chart' : 'Table';
+      var el = document.querySelector('[data-rst-chart="sales"]');
+      var fallback = document.querySelector('[data-rst-chart-fallback]');
+      if (el) el.style.display = on ? 'none' : '';
+      if (fallback) fallback.style.display = on ? '' : 'none';
+    });
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', renderSales);
+    } else {
+      renderSales();
+    }
+
+    // Rebuild on theme flip; window.Apex is recomputed first (copy of the
+    // block in dashboard/cold_storage/_chart_scripts).
+    function refreshApexTheme() {
+      if (!window.Apex) return;
+      var dark = isDark();
+      var text = dark ? '#8e9dc0' : '#64748b';
+      var line = dark ? '#26314d' : '#e9edf5';
+      if (window.Apex.chart) window.Apex.chart.foreColor = text;
+      window.Apex.colors = dark
+        ? ['#5b8cf7', '#85aaff', '#2fbe86', '#e0a13c', '#f2686b', '#a78bfa']
+        : ['#2563eb', '#0f1d59', '#059669', '#f59e0b', '#dc2626', '#7c3aed'];
+      window.Apex.grid = { borderColor: line, strokeDashArray: 4 };
+      window.Apex.tooltip = { theme: dark ? 'dark' : 'light' };
+      if (window.Apex.xaxis) {
+        window.Apex.xaxis.axisBorder = { color: line };
+        window.Apex.xaxis.axisTicks = { color: line };
+      }
+    }
+
+    if (window.MutationObserver) {
+      new MutationObserver(function (muts) {
+        for (var i = 0; i < muts.length; i++) {
+          if (muts[i].attributeName === 'data-theme') {
+            setTimeout(function () { refreshApexTheme(); renderSales(); }, 0);
+            return;
+          }
+        }
+      }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    }
+  })();
+</script>

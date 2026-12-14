@@ -1,0 +1,186 @@
+<%#
+  Trial Balance pane for BOTH ledger modules -- ledger_books and
+  staff_ledger_books -- on the Tailwind shell. trial_balance.js.erb renders it
+  into #show-trial-balance.
+
+  The legacy pages render shared/trial_balance/report, which leans on Alpine,
+  Chosen, bootstrap-table, daterangepicker and inline <script> tags. None of
+  those load on this shell, and markup injected with innerHTML runs no script
+  anyway, so this is the same report in the crm_scaffold.js idiom:
+
+    Alpine bucket panes      -> a nested data-crm-tabs box
+    Chosen multi-selects     -> data-crm-multi
+    daterangepicker          -> shared/crm_date_range, writing tb[created_at_*]
+    bootstrap-table search   -> data-crm-table plus a [data-crm-filter] per bucket
+    the page-size jQuery     -> the Per page field, sent with the form
+
+  THE BUCKET TABS ONLY WORK BECAUSE THIS PANE IS LAZY. initTabs collects a
+  box's buttons and panes with a descendant querySelectorAll, once per box.
+  This markup arrives after the index's own tab box has initialised, so that
+  box never sees the bucket buttons and panes below. Render it on first paint
+  and the outer box captures them and hides every bucket. The bucket keys
+  (mismatch, debit_mismatch, ...) are kept distinct from the outer tab keys
+  (records, only_credit, trial_balance, ...) for the same reason.
+
+  The filter form and the pagination go out remote: crm_scaffold.js fetches
+  them as JS and trial_balance.js.erb swaps this whole pane. The report keeps
+  its own ransack key (tb) and its own per-bucket page params, so it never
+  fights the listing tabs.
+
+  locals:
+    report:      TrialBalanceReport
+    q:           the ransack object behind the filter (@trial_balance_q)
+    url:         this module's trial_balance path
+    parties:     collection for the party filter
+    accounts:    collection for the account filter
+    party_param: :sys_user_id_in (ledger books) or :staff_id_in (staff)
+    per_page:    current page size
+%>
+<% sys         = @pos_setting_sys_type_downcase %>
+<% bucket_keys = report.buckets.map { |bucket| bucket.key.to_s } %>
+<% open_bucket = bucket_keys.include?(params[:bucket].to_s) ? params[:bucket].to_s : bucket_keys.first %>
+<% date_part   = ->(value) { value.respond_to?(:strftime) ? value.strftime('%Y-%m-%d') : value.to_s.first(10) } %>
+<% from_value  = date_part.call(q.created_at_gteq) %>
+<% to_value    = date_part.call(q.created_at_lteq) %>
+<% selected    = ->(values) { Array(values).map(&:to_s) } %>
+
+<%= search_form_for q,
+      as: :tb,
+      url: url,
+      class: "crm-filters",
+      id: "search-form-trial_balance",
+      remote: true,
+      method: "get" do |f| %>
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label"><%= report.party_label %></label>
+      <%= f.select party_param,
+            options_for_select(parties.map { |party| ["#{party.name} \u{27F6} #{party.code}", party.id.to_s] },
+                               selected.call(f.object.public_send(party_param))),
+            {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "Any #{report.party_label.downcase}" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Account</label>
+      <%= f.select :account_id_in,
+            options_for_select(accounts.map { |account| ["#{account.title} \u{27F6} #{account.code}", account.id.to_s] },
+                               selected.call(f.object.account_id_in)),
+            {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "Any account" } } %>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_date_range",
+          label: "Posted date", id_prefix: "tb_created_range",
+          gteq_id: "tb_created_at_gteq_trial_balance", lteq_id: "tb_created_at_lteq_trial_balance",
+          from_value: from_value, to_value: to_value %>
+
+    <%# The fields Ransack actually reads; the range widget above writes them. %>
+    <div class="crm-hidden">
+      <%= f.search_field :created_at_gteq, id: "tb_created_at_gteq_trial_balance", value: from_value %>
+      <%= f.search_field :created_at_lteq, id: "tb_created_at_lteq_trial_balance", value: to_value %>
+    </div>
+
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit-trial_balance">Per page</label>
+      <%= select_tag :limit,
+            options_for_select([5, 10, 15, 20, 25, 50, 100], selected: per_page.to_i),
+            class: "crm-input crm-input--select", id: "pagination-limit-trial_balance" %>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+    </div>
+  </div>
+<% end %>
+
+<div data-crm-tabs data-active-tab="<%= open_bucket %>">
+  <%= render "v2/zerobase/shared/crm_tabs",
+        variant: "form",
+        active: open_bucket,
+        tabs: report.buckets.map { |bucket|
+          { key: bucket.key.to_s, label: bucket.label, count: number_with_delimiter(bucket.total) }
+        } %>
+
+  <% report.buckets.each do |bucket| %>
+    <% payment_credit_total = bucket.entries.sum { |row| report.payment_credit_for(row) } %>
+    <% payment_debit_total  = bucket.entries.sum { |row| report.payment_debit_for(row) } %>
+    <section data-crm-pane="<%= bucket.key %>" role="tabpanel" <%= 'hidden' unless bucket.key.to_s == open_bucket %>>
+      <p class="crm-hint"><%= bucket.hint %>. Newest first.</p>
+
+      <% if bucket.entries.any? %>
+        <div class="crm-toolbar-filter">
+          <label class="crm-filter">
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+            <input type="search" data-crm-filter placeholder="Filter these rows" aria-label="Filter the rows shown below">
+          </label>
+        </div>
+
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--wide" data-crm-table>
+            <thead>
+              <tr>
+                <th class="crm-col-id" scope="col">ID</th>
+                <th scope="col"><%= report.party_label %></th>
+                <th scope="col">Account</th>
+                <th class="crm-col-num" scope="col">Credit</th>
+                <th class="crm-col-num" scope="col">Debit</th>
+                <th class="crm-col-num" scope="col">Payment credit</th>
+                <th class="crm-col-num" scope="col">Payment debit</th>
+                <th scope="col">Issue</th>
+                <th scope="col">Comment</th>
+                <th scope="col">Posted</th>
+                <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <%= render partial: "v2/zerobase/shared/crm_trial_balance_row",
+                    collection: bucket.entries, as: :row,
+                    locals: { report: report, sys: sys } %>
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colspan="3">Total (this page)</td>
+                <td class="crm-col-num"><%= number_with_delimiter(bucket.totals[:credit].round(2)) %></td>
+                <td class="crm-col-num"><%= number_with_delimiter(bucket.totals[:debit].round(2)) %></td>
+                <td class="crm-col-num"><%= number_with_delimiter(payment_credit_total.round(2)) %></td>
+                <td class="crm-col-num"><%= number_with_delimiter(payment_debit_total.round(2)) %></td>
+                <td colspan="4"></td>
+              </tr>
+            </tfoot>
+          </table>
+
+          <div class="crm-nofilter" data-crm-empty hidden>
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+            No rows match that filter.
+          </div>
+        </div>
+
+        <div class="crm-pagefoot">
+          <p class="crm-pagefoot-info">
+            <%= page_entries_info bucket.entries, entry_name: 'entry' %>
+          </p>
+          <div class="crm-pagefoot-nav">
+            <%# Each bucket pages on its own param; `bucket` brings the
+                re-rendered pane back open on this one. %>
+            <%= paginate bucket.entries,
+                  param_name: bucket.page_param,
+                  params: { bucket: bucket.key },
+                  remote: true,
+                  outer_window: 0,
+                  window: 1 %>
+          </div>
+        </div>
+      <% else %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-scale-balanced",
+              title: "Nothing to reconcile here",
+              subtitle: "No #{bucket.label.downcase} lines for the selected filters." %>
+      <% end %>
+    </section>
+  <% end %>
+</div>

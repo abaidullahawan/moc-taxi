@@ -1,0 +1,520 @@
+<% if order.errors.any? %>
+  <div id="error_explanation">
+    <h2><%= pluralize(order.errors.count, "error") %> prohibited this order from being saved:</h2>
+
+    <ul>
+    <% order.errors.full_messages.each do |message| %>
+      <li><%= message %></li>
+    <% end %>
+    </ul>
+  </div>
+<% end %>
+
+<div class="row ff-order-form">
+  <%# LEFT: Line Items + Product + Add Items + Customer/Comments %>
+  <div class="col-lg-8 col-md-12 mb-3">
+    <div class="card border-left-primary mb-3 ff-line-items">
+      <div class="card-body d-flex flex-column py-3">
+        <div class="d-flex align-items-center justify-content-between flex-shrink-0 mb-3 ff-panel-heading">
+          <h5 class="text-uppercase font-weight-bold mb-0 mr-2" style="font-size: 0.85rem; letter-spacing: 0.04em;">Line Items</h5>
+          <input type="search" id="ff_line_items_search" class="form-control form-control-sm ff-panel-search-input" placeholder="Search..." autocomplete="off">
+        </div>
+        <div class="ff-line-items__scroll">
+          <%= render 'order_items_type'%>
+        </div>
+      </div>
+    </div>
+
+    <div class="card border-left-primary mb-3 ff-product-panel">
+      <div class="card-body d-flex flex-column">
+        <div class="d-flex align-items-center justify-content-between flex-shrink-0 mb-2 ff-panel-heading">
+          <h5 class="text-uppercase font-weight-bold mb-0 mr-2" style="font-size: 0.85rem; letter-spacing: 0.04em;">Product</h5>
+          <input type="search" id="ff_products_search" class="form-control form-control-sm ff-panel-search-input" placeholder="Search..." autocomplete="off">
+        </div>
+        <div id='item_type_products' class="item_type_products ff-product-panel__list">
+          <div class="ff-product-panel__empty">Please select a line item first</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card border-left-primary mb-3 ff-add-items d-none" aria-hidden="true">
+      <div class="card-body">
+        <h5 class="ff-add-items__title text-uppercase font-weight-bold">Add Items</h5>
+
+        <div class="row ff-add-items__headers align-items-end">
+          <%if @order.transaction_type=='Sale' || params[:transaction_type]=='sale'%>
+            <div class="col-md-5 col-lg-5 form-group">
+              <label class="ff-add-items__label"><%= params[:product].present? ? 'Product' : 'Item' %></label>
+            </div>
+            <div class="col-md-1 col-lg-1 form-group mb-2 hidden"><label class="ff-add-items__label">Stock</label></div>
+            <div class="col-3 col-md-2 col-lg-2 form-group mb-2"><label class="ff-add-items__label">Qty</label></div>
+            <div class="col-3 col-md-2 col-lg-2 form-group mb-2"><label class="ff-add-items__label">Rate</label></div>
+            <div class="col-4 col-md-2 col-lg-2 form-group mb-2"><label class="ff-add-items__label">Total</label></div>
+            <div class="col-md-1 col-lg-1 form-group mb-2 hidden"><label class="ff-add-items__label">%</label></div>
+          <%else%>
+            <div class="col-md-4 col-lg-4 form-group">
+              <label class="ff-add-items__label"><%= params[:product].present? ? 'Product' : 'Item' %></label>
+            </div>
+            <div class="col-3 col-md-2 col-lg-2 form-group mb-2"><label class="ff-add-items__label">Qty</label></div>
+            <div class="col-3 col-md-2 col-lg-2 form-group mb-2"><label class="ff-add-items__label">Cost</label></div>
+            <div class="col-3 col-md-2 col-lg-2 form-group mb-2"><label class="ff-add-items__label">Total</label></div>
+            <div class="col-3 col-md-2 col-lg-2 form-group mb-2"><label class="ff-add-items__label">Sale</label></div>
+            <div class="col-md-1 col-lg-1 form-group mb-2 hidden"><label class="ff-add-items__label"></label></div>
+          <%end%>
+        </div>
+
+        <%if @order.order_items.present?%>
+          <%= f.fields_for :order_items do |order_item| %>
+          <%= render 'order_items_fields_new', f: order_item%>
+          <% end %>
+        <%end%>
+
+        <div class="links ff-add-items__add font-weight-bold text-success text-uppercase d-none" aria-hidden="true">
+          <%= link_to_add_association f, :order_items, partial: 'order_items_fields_new'  do %>
+            <i class="fa fa-plus"></i> Add More Items (<span id="total_product_quantity"></span>)
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="mb-2">
+      <button type="button" id="ff_toggle_customer_details" class="btn btn-outline-primary btn-sm font-weight-bold text-uppercase">
+        <i class="fa fa-user"></i> Customer Details / Additional Info
+      </button>
+    </div>
+
+    <div id="ff_customer_details_section" class="card border-left-primary" style="display: none;">
+      <div class="card-body">
+        <div class="row">
+          <div class="col-lg-6">
+            <h5 class="text-uppercase font-weight-bold mb-3" style="font-size: 0.85rem; letter-spacing: 0.04em;">Customer Details</h5>
+
+            <div class='hidden'>
+              <%if params[:transaction_type].present? or @order.transaction_type=='Sale'%>
+              <%= f.hidden_field :transaction_type, value: "Sale" %>
+              <%else%>
+              <%= f.hidden_field :transaction_type, value: Order.transaction_types.first.first%>
+              <%end%>
+              <%= f.select :status, Order.statuses.map { |key, value| [key.humanize, key] },{hide_label:true, selected: "UnPrint",class: "form-control", required: true} %>
+            </div>
+
+            <div class="form-group font-weight-bold">
+              <label class="form-label text-uppercase">Customer/Supplier</label>
+              <%if params[:transaction_type].present? or @order.transaction_type=='Sale'%>
+                <%= f.select :sys_user_id, options_from_collection_for_select(@customers, 'id', 'name', f.object.sys_user_id), {hide_label:true,prompt: "Select the Customer"},class:"form-control chosen-select", required: true %>
+              <%else%>
+                <%= f.select :sys_user_id, options_from_collection_for_select(@suppliers, 'id', 'name', f.object.sys_user_id), {hide_label:true,prompt: "Select the Supplier"},class:"form-control chosen-select", required: true %>
+              <%end%>
+            </div>
+
+            <%# Account - temporarily hidden %>
+            <!--
+            <div class="form-group font-weight-bold">
+              <label class="form-label text-uppercase">Account</label>
+              <%#= f.select :account_id , options_from_collection_for_select(@accounts, 'id', 'title', (f.object.account_id.present? ? f.object.account_id : @account)), {hide_label:true} %>
+            </div>
+            -->
+            <%= f.hidden_field :account_id, value: (f.object.account_id.present? ? f.object.account_id : @account) %>
+
+            <%# Order Images - temporarily hidden %>
+            <!--
+            <div class="form-group font-weight-bold">
+              <label class="form-label text-uppercase">Order Images</label>
+              <%# if f.object.persisted? && f.object.order_images.present? %>
+                <%# f.object.order_images.each do |image| %>
+                  <%#= image_tag image, width: 200, style: 'margin-right:20px;' %>
+                <%# end %>
+              <%# end %>
+              <%#= f.file_field :order_images, multiple: true,'Filelimit' => 10, accept: 'image/*,.png', placeholder: '100 MB', class: "cursor-pointer upload_field" %>
+            </div>
+            -->
+
+            <div class="form-group font-weight-bold">
+              <%= f.datetime_select :created_at%>
+            </div>
+          </div>
+
+          <div class="col-lg-6">
+            <h5 class="text-uppercase font-weight-bold mb-3" style="font-size: 0.85rem; letter-spacing: 0.04em;">Additional Info</h5>
+
+            <div class="form-group font-weight-bold">
+              <label class="form-label text-uppercase">Internal Comment</label>
+              <%= f.text_area :comment, placeholder:"Enter Internal Comment", value: "", hide_label:true%>
+            </div>
+
+            <div class="form-group font-weight-bold">
+              <label class="form-label text-uppercase">External Comment</label>
+              <%= f.text_area :external_comments, placeholder:"Enter External Comment", value: "", hide_label:true%>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%# RIGHT: Payment Entry + Cart + Totals + Actions %>
+  <div class="col-lg-4 col-md-12 mb-3">
+    <div class="card border-left-primary ff-payment-entry">
+      <div class="card-body p-3">
+        <div class="d-flex align-items-center justify-content-between mb-3 ff-payment-entry__heading">
+          <h5 class="text-uppercase font-weight-bold mb-0" style="font-size: 0.85rem; letter-spacing: 0.04em;">Payment Entry</h5>
+          <span id="ff_product_count" class="ff-payment-entry__count">0 Products</span>
+        </div>
+
+        <div id="ff_payment_cart" class="ff-payment-cart mb-3">
+          <div class="ff-payment-cart__empty">No items added yet</div>
+        </div>
+
+        <div class="ff-payment-summary mb-3">
+          <div class="ff-payment-summary__row ff-payment-summary__row--total">
+            <span>Sub Total : </span>
+            <span id="ff_sub_total_display">0.00</span>
+          </div>
+          <div class="ff-payment-summary__divider"></div>
+          <div class="ff-payment-summary__row ff-payment-summary__row--total">
+            <span>Total Amount : </span>
+            <span class="purchase_sale_discount_amount" id="ff_total_amount_display">0.00</span>
+          </div>
+          <div class="ff-payment-summary__row ff-payment-summary__row--total">
+            <span>Remaining :</span>
+            <span class="purchase_sale_detail_amount">0.00</span>
+          </div>
+        </div>
+
+        <div class="d-none">
+          <span class="purchase_sale_detail_total_bill" id="charge_cal">0.00</span>
+        </div>
+
+        <div class="ff-payment-entry__fields">
+          <div class="form-group font-weight-bold mb-2">
+            <label class="ff-amount-box__label">Paid Amount</label>
+            <%= f.hidden_field :total_bill%>
+            <%= f.number_field :amount, value: (f.object.amount || 0), step: :any, hide_label: true, onchange: "remaingUpdateAmountOrder()", onkeyup: "remaingUpdateAmountOrder()", required: true %>
+          </div>
+
+          <div class="row">
+            <div class="col-6 form-group font-weight-bold mb-2">
+              <label class="ff-amount-box__label">Discount (Amt)</label>
+              <%= f.number_field :discount_price,step: :any,hide_label:true,onchange:"remaingUpdateAmountOrder()",onkeyup:"remaingUpdateAmountOrder()"%>
+            </div>
+            <div class="col-6 form-group font-weight-bold mb-2">
+              <label class="ff-amount-box__label" for="order_detail_discount_price_per">Discount (%)</label>
+              <input step="any" onchange="discountCalOder()" onkeyup="discountCalOder()" value=<%=params[:discount_price].to_f%> class="form-control" type="number" name="order_detail_discount_price_per" id="order_detail_discount_price_per">
+            </div>
+          </div>
+
+          <div class="row">
+            <%if (@order.sys_user&.user_type_id.in? [3,4])%>
+              <div class="col-6 form-group font-weight-bold mb-2">
+                <label class="ff-amount-box__label">Service Charges</label>
+                <%= f.number_field :carriage,value:0.0,hide_label:true,onchange:"costUpdateReturnOrder(); ffUpdateServiceChargeDisplay();",onkeyup:"costUpdateReturnOrder(); ffUpdateServiceChargeDisplay();", required: true, readonly: true, id: (f.object.carriage.present? ? nil : nil), class: "form-control ff-service-charge-input"%>
+              </div>
+              <div class="col-6 form-group font-weight-bold mb-2">
+                <label class="ff-amount-box__label">Other Charges</label>
+                <%= f.number_field :loading,value:0.0,hide_label:true,onchange:"costUpdateReturnOrder()()",onkeyup:"costUpdateReturnOrder()()", required: true, readonly: true%>
+              </div>
+            <%else%>
+              <div class="col-6 form-group font-weight-bold mb-2">
+                <label class="ff-amount-box__label">Service Charges</label>
+                <%= f.number_field :carriage,value:0.0,hide_label:true,onchange:"costUpdateReturnOrder(); if(window.ffUpdateServiceChargeDisplay){ffUpdateServiceChargeDisplay();}",onkeyup:"costUpdateReturnOrder(); if(window.ffUpdateServiceChargeDisplay){ffUpdateServiceChargeDisplay();}", class: "form-control ff-service-charge-input"%>
+              </div>
+              <div class="col-6 form-group font-weight-bold mb-2">
+                <label class="ff-amount-box__label">Other Charges</label>
+                <%= f.number_field :loading,value:0.0,hide_label:true,onchange:"costUpdateReturnOrder()()",onkeyup:"costUpdateReturnOrder()()"%>
+              </div>
+            <%end%>
+          </div>
+        </div>
+
+        <div class="ff-payment-entry__actions mt-2">
+          <%if params[:transaction_type].present? or @order.transaction_type=='Sale'%>
+            <div class="actions mb-2">
+              <%= f.submit class: "btn btn-success col-lg-12", value: "Save with Print", onclick:"save_sale_order()", formtarget:"_blank" %>
+            </div>
+            <div class="mb-2">
+              <%= f.submit class: "btn btn-success col-lg-12", value: "Save", onclick:"save_sale_order()" %>
+            </div>
+            <%if current_user.super_admin?%>
+              <div class="text-center font-weight-bold my-2">OR</div>
+              <%= link_to 'Daily Sale', fastfood_orders_path(sale: :true), class: "btn btn-info col-lg-12" %>
+            <%end%>
+          <%else%>
+            <div class="mb-2">
+              <%= link_to 'Purchase', fastfood_orders_path, class: "btn btn-info col-lg-12" %>
+            </div>
+            <div>
+              <%= f.submit class: "btn btn-success col-lg-12", value: "Save", onclick:"save_sale_order()" %>
+            </div>
+          <%end%>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<%= javascript_include_tag 'hover', 'data-turbolinks-track': 'reload' %>
+
+<script>
+  (function () {
+    function collapseSidebarForOrderForm() {
+      if (window.innerWidth < 1024) {
+        $('#sidebar-container').removeClass('active');
+      } else {
+        $('#sidebar').addClass('active');
+        $('#sidebar-container').addClass('active');
+        $('#content').addClass('active');
+      }
+    }
+
+    function filterLineItems() {
+      var q = ($('#ff_line_items_search').val() || '').toLowerCase().trim();
+      $('#item_type .ff-item-type-btn').each(function () {
+        var text = ($(this).data('ff-label') || $(this).find('.ff-item-type-btn__label').text() || $(this).text()).toLowerCase();
+        $(this).toggle(!q || text.indexOf(q) !== -1);
+      });
+    }
+
+    function bindLineItemActiveState() {
+      $(document).off('click.ffLineItemActive', '#item_type .ff-item-type-btn');
+      $(document).on('click.ffLineItemActive', '#item_type .ff-item-type-btn', function () {
+        $('#item_type .ff-item-type-btn').removeClass('active');
+        $(this).addClass('active');
+      });
+    }
+
+    function filterProducts() {
+      var q = ($('#ff_products_search').val() || '').toLowerCase().trim();
+      $('#item_type_products .ff-dish-card').each(function () {
+        var text = ($(this).data('ff-label') || $(this).find('.ff-dish-card__title').text() || $(this).text()).toLowerCase();
+        $(this).toggle(!q || text.indexOf(q) !== -1);
+      });
+    }
+
+    function ffVisibleNestedFields() {
+      return $('.ff-add-items .nested-fields').filter(function () {
+        var destroyVal = $(this).find('input[name*="_destroy"]').val();
+        return destroyVal !== '1' && destroyVal !== 'true';
+      });
+    }
+
+    function ffFindOrderRow(productId) {
+      var $found = $();
+      ffVisibleNestedFields().each(function () {
+        if (String($(this).find('select.product').val()) === String(productId)) {
+          $found = $(this);
+          return false;
+        }
+      });
+      return $found;
+    }
+
+    function ffProductQty(productId) {
+      var $row = ffFindOrderRow(productId);
+      if (!$row.length) { return 0; }
+      return Number($row.find('.quantity-price').val() || 0);
+    }
+
+    function ffFormatMoney(n) {
+      var num = Number(n || 0);
+      if (isNaN(num)) { num = 0; }
+      return num.toFixed(2);
+    }
+
+    function ffUpdateServiceChargeDisplay() {
+      var service = Number($('#order_carriage').val() || $('.ff-service-charge-input').val() || 0);
+      if (isNaN(service)) { service = 0; }
+      $('#ff_service_charge_display').text(ffFormatMoney(service));
+    }
+    window.ffUpdateServiceChargeDisplay = ffUpdateServiceChargeDisplay;
+
+    function ffRefreshPaymentCart() {
+      var $cart = $('#ff_payment_cart');
+      if (!$cart.length) { return; }
+      var html = '';
+      var subTotal = 0;
+      var productCount = 0;
+      window.ffProductMeta = window.ffProductMeta || {};
+
+      ffVisibleNestedFields().each(function () {
+        var $row = $(this);
+        var $select = $row.find('select.product');
+        var productId = String($select.val() || '');
+        if (!productId) { return; }
+
+        var qty = Number($row.find('.quantity-price').val() || 0);
+        var rate = Number($row.find('.cost-price').val() || 0);
+        var lineTotal = Number($row.find('.total-cost-price').val() || (qty * rate));
+        if (isNaN(qty)) { qty = 0; }
+        if (isNaN(rate)) { rate = 0; }
+        if (isNaN(lineTotal)) { lineTotal = qty * rate; }
+        if (qty <= 0) { return; }
+
+        productCount += 1;
+        subTotal += lineTotal;
+
+        var meta = window.ffProductMeta[productId] || {};
+        var title = meta.title || ($select.find('option:selected').text() || '').split(/\u27F6|→|->/)[0].trim() || ('Product #' + productId);
+        var image = meta.image || '';
+        var thumbHtml = image
+          ? '<img src="' + image + '" alt="">'
+          : '<i class="fa fa-utensils" aria-hidden="true"></i>';
+
+        html +=
+          '<div class="ff-payment-cart__item" data-product-id="' + productId + '">' +
+            '<div class="ff-payment-cart__thumb">' + thumbHtml + '</div>' +
+            '<div class="ff-payment-cart__info">' +
+              '<div class="ff-payment-cart__title">' + $('<div>').text(title).html() + '</div>' +
+              '<div class="ff-payment-cart__meta">' +
+                '<span class="ff-payment-cart__price">Rs. ' + ffFormatMoney(rate) + '</span>' +
+                '<span class="ff-payment-cart__qty">× ' + qty + '</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="ff-payment-cart__total">Rs. ' + ffFormatMoney(lineTotal) + '</div>' +
+          '</div>';
+      });
+
+      if (!html) {
+        $cart.html('<div class="ff-payment-cart__empty">No items added yet</div>');
+      } else {
+        $cart.html(html);
+      }
+
+      $('#ff_product_count').text(productCount + (productCount === 1 ? ' Product' : ' Products'));
+      $('#ff_sub_total_display').text(ffFormatMoney(subTotal));
+      ffUpdateServiceChargeDisplay();
+    }
+    window.ffRefreshPaymentCart = ffRefreshPaymentCart;
+
+    function wrapCostUpdateForCart() {
+      if (window._ffCostUpdateWrapped) { return; }
+      var original = window.costUpdateReturnOrder;
+      if (typeof original !== 'function') { return; }
+      window._ffCostUpdateWrapped = true;
+      window.costUpdateReturnOrder = function () {
+        var result = original.apply(this, arguments);
+        ffRefreshPaymentCart();
+        return result;
+      };
+    }
+
+    function ffSyncDishCards() {
+      $('#item_type_products .ff-dish-card').each(function () {
+        var qty = ffProductQty($(this).data('product-id'));
+        $(this).toggleClass('is-selected', qty > 0);
+        $(this).find('.ff-dish-card__qty-val').text(qty > 0 ? qty : 1);
+      });
+      ffRefreshPaymentCart();
+    }
+    window.ffSyncDishCards = ffSyncDishCards;
+
+    function ffAddDish(productId) {
+      var $row = ffFindOrderRow(productId);
+      if ($row.length) {
+        var $qty = $row.find('.quantity-price');
+        $qty.val(Number($qty.val() || 0) + 1);
+        if (typeof costUpdateReturnOrder === 'function') { costUpdateReturnOrder(); }
+        ffSyncDishCards();
+        return false;
+      }
+      productAssign(productId);
+      setTimeout(ffSyncDishCards, 250);
+      setTimeout(ffSyncDishCards, 900);
+      return false;
+    }
+
+    function ffChangeDishQty(productId, delta) {
+      var $row = ffFindOrderRow(productId);
+      if (!$row.length) {
+        return delta > 0 ? ffAddDish(productId) : false;
+      }
+      var $qty = $row.find('.quantity-price');
+      var next = Number($qty.val() || 0) + delta;
+      if (next <= 0) {
+        $row.find('a.remove_fields').first().trigger('click');
+        setTimeout(function () {
+          if (typeof costUpdateReturnOrder === 'function') { costUpdateReturnOrder(); }
+          ffSyncDishCards();
+        }, 70);
+        return false;
+      }
+      $qty.val(next);
+      if (typeof costUpdateReturnOrder === 'function') { costUpdateReturnOrder(); }
+      ffSyncDishCards();
+      return false;
+    }
+
+    function bindDishCards() {
+      $(document).off('click.ffDishCard');
+      $(document).on('click.ffDishCard', '.ff-dish-card', function (e) {
+        if ($(e.target).closest('.ff-dish-card__round').length) { return; }
+        e.preventDefault();
+        ffAddDish($(this).data('product-id'));
+      });
+      $(document).on('click.ffDishCard', '.ff-dish-card__round', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        ffChangeDishQty($(this).closest('.ff-dish-card').data('product-id'), Number($(this).data('delta')));
+      });
+    }
+
+    function bindPanelSearch() {
+      $('#ff_line_items_search').off('input.ffSearch').on('input.ffSearch', filterLineItems);
+      $('#ff_products_search').off('input.ffSearch').on('input.ffSearch', filterProducts);
+      filterLineItems();
+      filterProducts();
+    }
+
+    function bindCustomerDetailsToggle() {
+      $('#ff_toggle_customer_details').off('click.ffCustomerDetails').on('click.ffCustomerDetails', function () {
+        var $section = $('#ff_customer_details_section');
+        $section.slideToggle(200);
+        $(this).toggleClass('active');
+      });
+    }
+
+    collapseSidebarForOrderForm();
+    bindPanelSearch();
+    bindCustomerDetailsToggle();
+    bindLineItemActiveState();
+    bindDishCards();
+    wrapCostUpdateForCart();
+    ffRefreshPaymentCart();
+    $(document).on('turbolinks:load.fastfoodOrderForm', function () {
+      collapseSidebarForOrderForm();
+      bindPanelSearch();
+      bindCustomerDetailsToggle();
+      bindLineItemActiveState();
+      bindDishCards();
+      wrapCostUpdateForCart();
+      ffRefreshPaymentCart();
+    });
+    $(document).on('ajax:success.ffProductSearch', '#item_type a', function () {
+      setTimeout(function () {
+        filterProducts();
+        ffSyncDishCards();
+      }, 50);
+    });
+    $(document).ajaxComplete(function (_event, _xhr, settings) {
+      if (settings && settings.url && settings.url.indexOf('item_type') !== -1) {
+        setTimeout(function () {
+          filterProducts();
+          ffSyncDishCards();
+        }, 50);
+      }
+    });
+    $(document).on('cocoon:after-insert.ffPaymentCart cocoon:after-remove.ffPaymentCart', function () {
+      setTimeout(ffRefreshPaymentCart, 50);
+    });
+    $(document).on('change.ffPaymentCart keyup.ffPaymentCart', '.ff-add-items .quantity-price, .ff-add-items .cost-price, .ff-add-items .total-cost-price, .ff-add-items select.product', function () {
+      ffRefreshPaymentCart();
+    });
+    $(document).one('turbolinks:before-cache.fastfoodOrderForm', function () {
+      $(document).off('turbolinks:load.fastfoodOrderForm');
+      $(document).off('ajax:success.ffProductSearch');
+      $(document).off('click.ffLineItemActive');
+      $(document).off('click.ffDishCard');
+      $(document).off('cocoon:after-insert.ffPaymentCart cocoon:after-remove.ffPaymentCart');
+      $(document).off('change.ffPaymentCart keyup.ffPaymentCart');
+    });
+  })();
+</script>

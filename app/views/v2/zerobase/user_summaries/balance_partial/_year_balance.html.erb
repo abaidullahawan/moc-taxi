@@ -1,0 +1,112 @@
+<div class="card h-100 p-2">
+  <h6 class="mb-0">Yearly Balance (<%= Time.zone.today.strftime('%Y') %>)</h6>
+  <div id="yearBalanceChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initYearBalanceChart(payload) {
+    var el = document.querySelector("#yearBalanceChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+    el.innerHTML = "";
+
+    var yearCategories = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    var yearCredit = Array(12).fill(0);
+    var yearDebit = Array(12).fill(0);
+    if (payload && payload.recovery && payload.recovery.year) {
+      var y = payload.recovery.year;
+      if (y.categories) yearCategories = y.categories;
+      if (y.credit) yearCredit = y.credit;
+      if (y.debit) yearDebit = y.debit;
+    } else if (typeof UsersPageV2 !== "undefined" && UsersPageV2.isV2 && UsersPageV2.isV2()) {
+      yearCredit = Array(12).fill(0);
+      yearDebit = Array(12).fill(0);
+    }
+    var yearBalance = yearCredit.map(function (v, i) { return v - yearDebit[i]; });
+
+    var periodKey = "year";
+    window.BalanceSummaryData = window.BalanceSummaryData || {};
+    window.BalanceSummaryData[periodKey] = {
+      categories: yearCategories,
+      credit: yearCredit,
+      debit: yearDebit,
+      balance: yearBalance
+    };
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 260,
+        toolbar: { show: false },
+        zoom: { enabled: false },
+        events: {
+          dataPointSelection: function (_event, _chartContext, config) {
+            if (!window.SalesSummary) return;
+            var i = config.dataPointIndex;
+            if (i < 0) return;
+            window.SalesSummary.set("balance-summary", {
+              label: yearCategories[i],
+              metrics: { credit: yearCredit[i], debit: yearDebit[i], balance: yearBalance[i] }
+            });
+          }
+        }
+      },
+      series: [
+        { name: "Credit", data: yearCredit },
+        { name: "Debit", data: yearDebit },
+        { name: "Balance", data: yearBalance }
+      ],
+      colors: ["#007bff", "#dc3545", "#28a745"],
+      stroke: { curve: "smooth", width: 3 },
+      markers: { size: 0 },
+      dataLabels: { enabled: false },
+      xaxis: {
+        categories: yearCategories,
+        labels: { show: true, rotate: -45, style: { fontSize: "12px" } }
+      },
+      fill: {
+        type: "gradient",
+        gradient: { shadeIntensity: 0.3, opacityFrom: 0.5, opacityTo: 0.1 }
+      },
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val, ctx) {
+            var seriesIndex = ctx.seriesIndex;
+            var i = ctx.dataPointIndex;
+            if (i < 0) return val;
+
+            var c = yearCredit[i] || 0;
+            var d = yearDebit[i] || 0;
+            var b = yearBalance[i] || 0;
+
+            var dPct = c > 0 ? ((d / c) * 100).toFixed(1) : "0.0";
+            var bPct = c > 0 ? ((b / c) * 100).toFixed(1) : "0.0";
+
+            if (seriesIndex === 0) return val + " (100%)";
+            if (seriesIndex === 1) return val + " (" + dPct + "%)";
+            if (seriesIndex === 2) return val + " (" + bPct + "%)";
+            return val;
+          }
+        }
+      }
+    };
+    if (typeof ApexCharts !== "undefined") {
+      new ApexCharts(el, options).render();
+    }
+
+    if (window.setBalanceSummaryByPeriod) window.setBalanceSummaryByPeriod(periodKey);
+  }
+
+  (function () {
+    if (typeof UsersPageV2 !== "undefined" && UsersPageV2.onReady) {
+      UsersPageV2.onReady(function (p) { initYearBalanceChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initYearBalanceChart(null); });
+      document.addEventListener("turbolinks:load", function () { initYearBalanceChart(null); });
+    }
+  })();
+</script>

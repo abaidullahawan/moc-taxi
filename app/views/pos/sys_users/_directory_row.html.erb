@@ -1,0 +1,77 @@
+<%#
+  One customer / supplier row.
+
+  locals:
+    row       : the SysUser
+    can_select: whether the bulk-select checkbox column is rendered
+    show_bal  : whether the Balance / Opening columns are rendered
+%>
+<tr>
+  <% if can_select %>
+    <td class="crm-col-check">
+      <%= check_box_tag 'object_ids[]', row.id, false,
+            id: "select-#{row.id}",
+            aria: { label: "Select #{row.name}" } %>
+    </td>
+  <% end %>
+
+  <td class="crm-col-id"><%= row.id %></td>
+
+  <td>
+    <span class="crm-code"><%= row.code.presence || '—' %></span>
+  </td>
+
+  <%# The name carries the record: it is what people scan for, so it is the
+      emphasised cell and the one that links through to the detail page. %>
+  <td>
+    <% if check_can_read(@module_permission) %>
+      <%= link_to pos_sys_user_path(row), class: "crm-link urdu-font" do %>
+        <%= row.name.presence || "##{row.id}" %>
+      <% end %>
+    <% else %>
+      <span class="urdu-font"><%= row.name.presence || "##{row.id}" %></span>
+    <% end %>
+  </td>
+
+  <%# Labelled Contact, not Occupation. The column is `occupation`, but on this
+      tenant 10,874 of 13,257 values are phone numbers — the field is used as a
+      contact number in practice, and heading it "Occupation" made the most
+      useful column on the page look like noise. The value is rendered as a
+      tel: link when it parses as a number and as plain text otherwise, so the
+      genuine occupations still read correctly. %>
+  <td>
+    <% contact = row.occupation.to_s.strip %>
+    <% if contact.blank? %>
+      <span class="crm-muted">—</span>
+    <% elsif contact.match?(/\A[+0-9][0-9 ()\-]{6,}\z/) %>
+      <%= link_to contact, "tel:#{contact.delete(' ()-')}", class: "crm-link crm-nowrap" %>
+    <% else %>
+      <%= contact %>
+    <% end %>
+  </td>
+
+  <td><%= row.user_type&.title.presence || '—' %></td>
+
+  <%# Status is an enum (Active / Passive / Deleted). Rendered as a pill so a
+      Passive or Deleted row is visible while scanning rather than being one
+      lowercase word among ten columns. %>
+  <td>
+    <% status = row.status.to_s %>
+    <span class="crm-pill <%= { 'Active' => 'crm-pill--success',
+                                'Passive' => 'crm-pill--muted',
+                                'Deleted' => 'crm-pill--danger' }[status] %>">
+      <%= status.presence || '—' %>
+    </span>
+  </td>
+
+  <% if show_bal %>
+    <td class="crm-col-num"><%= crm_amount(row.opening_balance) %></td>
+    <%# .abs, as the old table had it: these are customer balances and the sign
+        convention is carried by the ledger, not by this listing. %>
+    <td class="crm-col-num"><%= crm_amount(row.balance.to_f.abs) %></td>
+  <% end %>
+
+  <td class="crm-col-action">
+    <%= render "pos/sys_users/directory_row_menu", row: row %>
+  </td>
+</tr>

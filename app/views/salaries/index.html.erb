@@ -1,0 +1,242 @@
+<%#
+  Salary debit (salaries#index) on the Tailwind shell: every payment made to
+  staff — Salary, Advance and Loan — each one a debit in the staff ledger.
+
+  What it was: a Bootstrap page with nav-tabs, Chosen selects, a
+  moment.js/daterangepicker widget writing two hidden Ransack fields, a
+  bootstrap-table, a hover icon stack per row and remote .js.erb tabs for
+  Analytics (Chart.js) and Logs — none of which loads on this shell.
+
+  What replaces each:
+    nav-tabs                 -> the Payroll tab strip + Payments / Change log
+    Chosen                   -> data-crm-multi
+    daterangepicker          -> shared/crm_date_range (same hidden fields)
+    the hover icon stack     -> salaries/_row_menu
+    the Logs tab             -> salaries/_change_log, rendered server-side
+
+  Corrected on the way:
+    * the Paid cell printed paid_salary and advance side by side with no
+      separator ("1,000" next to "200" read as "1,000200"); it now shows what
+      the payment booked (Salary#booked_amount) -- for a Salary the paid
+      amount, with the advance it deducted noted under it;
+    * the Total row summed the page on screen; the totals strip covers the
+      whole filtered set (SalariesController#index).
+
+  Not carried over: bulk delete (each delete reverses the staff balance and
+  the account payment, so they are made one at a time from the row menu) and
+  the Analytics tab (its charts never drew on this shell).
+
+  Unchanged: every Ransack param and the submit_pdf / csv exports. Ticked
+  rows get the same PDF / CSV through the toolbar's Export PDF / Export CSV
+  (salaries/_export_selected).
+%>
+<%
+  tab      = params[:tab] == 'logs' ? 'logs' : 'records'
+  raw_q    = params[:q] || {}
+  from     = daily_book_date_value(raw_q[:created_at_gteq])
+  to       = daily_book_date_value(raw_q[:created_at_lteq])
+  rows     = @salaries.to_a
+  type_pill = { 'Salary' => 'crm-pill--ok', 'Advance' => 'crm-pill--info', 'Loan' => 'crm-pill--warn' }
+  kiln     = %w[batha Factory].include?(@pos_setting&.sys_type)
+  bulk     = check_can_download_pdf(@module_permission) || check_can_download_csv(@module_permission)
+%>
+
+<div class="crm-page crm-index-page wsb-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-money-bill-transfer", title: "Salary debit", crumb: "Payroll",
+        actions: capture {
+          if kiln
+            concat(link_to(work_detail_salaries_path, class: "crm-btn crm-btn--ghost") do
+              concat tag.i(nil, class: "fas fa-scale-balanced", aria: { hidden: true })
+              concat "Work / salary detail"
+            end)
+          end
+          if check_can_create(@module_permission)
+            # Pay everyone listed in one run (salaries#advance_all), the
+            # weekly labour kharcha. Kiln tenants only, as in the old POS:
+            # everyone else pays staff one at a time from "Pay salary".
+            if kiln
+              concat(link_to(advance_all_salaries_path, class: "crm-btn crm-btn--ghost") do
+                concat tag.i(nil, class: "fas fa-check-double", aria: { hidden: true })
+                concat "Weekly labour kharcha"
+              end)
+            end
+            concat(link_to(loan_salaries_path, class: "crm-btn crm-btn--ghost") do
+              concat tag.i(nil, class: "fas fa-handshake", aria: { hidden: true })
+              concat "Loan / pashgyi"
+            end)
+            concat(link_to(advance_salaries_path, class: "crm-btn crm-btn--primary") do
+              concat tag.i(nil, class: "fas fa-hand-holding-dollar", aria: { hidden: true })
+              concat "Pay salary"
+            end)
+          end
+        } %>
+
+  <div class="crm-stats crm-stats--4up">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-coins"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Total paid</span>
+        <span class="crm-stat-hint"><%= pluralize(number_with_delimiter(@salary_count), 'payment') %> matching the filters</span></div>
+      <span class="crm-stat-count"><%= wage_amount(@salary_total.round) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-money-check-dollar"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Salary</span>
+        <span class="crm-stat-hint">Settles the advances taken</span></div>
+      <span class="crm-stat-count"><%= wage_amount(@salary_type_totals['Salary'].to_f.round) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--violet">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-hand-holding-dollar"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Advance</span>
+        <span class="crm-stat-hint">Paid ahead of salary</span></div>
+      <span class="crm-stat-count"><%= wage_amount(@salary_type_totals['Advance'].to_f.round) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-handshake"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Loan</span>
+        <span class="crm-stat-hint">Lent to staff</span></div>
+      <span class="crm-stat-count"><%= wage_amount(@salary_type_totals['Loan'].to_f.round) %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel">
+    <%= render "salaries/payroll_tabs", active: :debit %>
+
+    <nav class="wsb-subtabs" aria-label="View">
+      <%= link_to "Payments", salaries_path(request.query_parameters.except('tab', 'page')),
+            class: "wsb-subtab#{' is-active' if tab == 'records'}", 'aria-current': (tab == 'records' ? 'page' : nil) %>
+      <%= link_to "Change log", salaries_path(tab: 'logs'),
+            class: "wsb-subtab#{' is-active' if tab == 'logs'}", 'aria-current': (tab == 'logs' ? 'page' : nil) %>
+    </nav>
+
+    <% if tab == 'records' %>
+      <%= search_form_for @q, url: salaries_path, class: "crm-filters", method: "get" do |f| %>
+        <div class="crm-filter-grid">
+          <div class="crm-field">
+            <label class="crm-label" for="q_staff_id_in">Staff</label>
+            <%= f.select :staff_id_in,
+                  options_from_collection_for_select(@salary_searchs, "id", ->(st) { [st.name, st.code].compact_blank.join(' · ') }, f.object.staff_id_in),
+                  {}, { multiple: true, class: "crm-select", id: "q_staff_id_in",
+                        data: { crm_multi: true, placeholder: "All staff" } } %>
+          </div>
+          <div class="crm-field">
+            <label class="crm-label" for="q_payment_type_eq">Type</label>
+            <%# Values as strings: the param comes back as "1", and an Integer
+                option value never matched it, so the old select always
+                reset to blank after a search. %>
+            <%= f.select :payment_type_eq, options_for_select(Salary.payment_types.map { |k, v| [k, v.to_s] }, @payment_type.to_s),
+                  { include_blank: "All types" }, class: "crm-input crm-input--select", id: "q_payment_type_eq" %>
+          </div>
+          <div class="crm-field">
+            <label class="crm-label" for="q_staff_department_id_eq">Department</label>
+            <%= f.select :staff_department_id_eq,
+                  options_from_collection_for_select(@departments, 'id', 'title', @department),
+                  { include_blank: "All departments" }, class: "crm-input crm-input--select", id: "q_staff_department_id_eq" %>
+          </div>
+          <%= render "v2/zerobase/shared/crm_date_range",
+                label: "Date", id_prefix: "salaries_range",
+                gteq_id: "q_created_at_gteq", lteq_id: "q_created_at_lteq",
+                from_value: from, to_value: to %>
+          <div class="crm-hidden">
+            <%= f.search_field :created_at_gteq, id: "q_created_at_gteq", value: (from.present? ? "#{from} 00:00:00" : nil) %>
+            <%= f.search_field :created_at_lteq, id: "q_created_at_lteq", value: (to.present? ? "#{to} 23:59:59" : nil) %>
+          </div>
+          <div class="crm-field crm-field--action">
+            <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+            </button>
+            <%= link_to "Reset", salaries_path, class: "crm-btn crm-btn--ghost" %>
+          </div>
+          <div class="crm-field crm-field--action dbk-exports wsb-exports">
+            <button class="crm-btn crm-btn--ghost crm-btn--sm" name="submit_pdf" type="submit" value="Salaries Detail PDF A8" formtarget="_blank">
+              <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+            </button>
+            <button class="crm-btn crm-btn--ghost crm-btn--sm" name="csv" type="submit" value="Salaries Detail CSV">
+              <i class="fas fa-file-csv" aria-hidden="true"></i>CSV
+            </button>
+          </div>
+        </div>
+      <% end %>
+
+      <% if rows.any? %>
+        <div data-crm-bulk>
+          <% if bulk %>
+            <% export_q = request.query_parameters.except('page', 'ids', 'tab', 'csv', 'submit_pdf', 'search_submit') %>
+            <%= render "salaries/export_selected",
+                  url: salaries_path(export_q.merge('submit_pdf' => 'Salaries Detail PDF A8')),
+                  csv_url: salaries_path(export_q.merge('csv' => 'Salaries Detail CSV')) %>
+          <% end %>
+          <div class="crm-table-wrap">
+            <table class="crm-table crm-table--wide">
+              <thead>
+                <tr>
+                  <% if bulk %>
+                    <th class="crm-col-check" scope="col"><%= render "v2/zerobase/shared/crm_checkbox", all: true %></th>
+                  <% end %>
+                  <th class="crm-col-id" scope="col">ID <%= crm_sort_link(@q, :id) %></th>
+                  <th scope="col">Date <%= crm_sort_link(@q, :created_at) %></th>
+                  <th scope="col">Staff <%= crm_sort_link(@q, :staff_name) %></th>
+                  <th scope="col">Type</th>
+                  <th class="crm-col-num" scope="col">Amount <%= crm_sort_link(@q, :paid_salary) %></th>
+                  <th scope="col">Paid from</th>
+                  <th class="crm-col-num" scope="col" title="Balance recorded on the payment">Balance after</th>
+                  <th class="crm-col-num" scope="col" title="The staff member's current wage balance">Wage balance now</th>
+                  <th class="crm-col-num" scope="col">Leaves</th>
+                  <th scope="col">Comment</th>
+                  <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <% rows.each do |s| %>
+                  <% amount = s.booked_amount %>
+                  <tr id="row_<%= s.id %>">
+                    <% if bulk %>
+                      <td class="crm-col-check"><%= render "v2/zerobase/shared/crm_checkbox", record: s %></td>
+                    <% end %>
+                    <td class="crm-col-id"><%= s.id %></td>
+                    <td class="crm-t-nowrap">
+                      <%= s.created_at&.strftime('%-d %b %Y') %>
+                      <span class="crm-note-line"><%= s.created_at&.strftime('%H:%M') %><% if s.updated_at && s.created_at && s.updated_at.to_date != s.created_at.to_date %> · edited <%= s.updated_at.strftime('%-d %b') %><% end %></span>
+                    </td>
+                    <td><span class="crm-t-strong"><%= s.staff&.name %></span><span class="crm-note-line"><%= s.staff&.department&.title %></span></td>
+                    <td><span class="crm-pill <%= type_pill[s.payment_type] || 'crm-pill--muted' %>"><%= s.payment_type %></span></td>
+                    <td class="crm-col-num crm-t-strong">
+                      <%= wage_amount(amount) %>
+                      <% if s.Salary? && s.advance.to_f.nonzero? %>
+                        <span class="crm-note-line"><%= wage_amount(s.advance) %> advance deducted</span>
+                      <% elsif s.paid_salary.to_f.nonzero? && s.advance.to_f.nonzero? %>
+                        <span class="crm-note-line"><%= wage_amount(s.paid_salary) %> + <%= wage_amount(s.advance) %> adv.</span>
+                      <% end %>
+                    </td>
+                    <td><%= s.account&.title || tag.span('—', class: 'crm-muted') %></td>
+                    <td class="crm-col-num"><%= wage_amount(s.total_balance) %></td>
+                    <td class="crm-col-num"><%= wage_amount(s.staff&.wage_debit) %></td>
+                    <td class="crm-col-num"><%= s.leaves_in_month.presence || tag.span('—', class: 'crm-muted') %></td>
+                    <td class="crm-cell-comment urdu-font"><%= s.comment.presence || tag.span('—', class: 'crm-muted') %></td>
+                    <td class="crm-col-action"><%= render "salaries/row_menu", salary: s %></td>
+                  </tr>
+                <% end %>
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="<%= bulk ? 5 : 4 %>">Total (this page)</td>
+                  <td class="crm-col-num"><%= wage_amount(rows.sum(&:booked_amount)) %></td>
+                  <td colspan="6"></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+        <%= render "v2/zerobase/shared/crm_pagination", collection: @salaries, entry_name: "payment" %>
+      <% else %>
+        <%= render "v2/zerobase/shared/crm_empty", icon: "fa-money-bill-transfer",
+              title: "No payments match", subtitle: "Widen the dates or clear the staff, type and department filters." %>
+      <% end %>
+
+    <% else %>
+      <%= render "salaries/change_log" %>
+    <% end %>
+  </div>
+</div>

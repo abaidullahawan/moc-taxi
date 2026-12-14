@@ -1,0 +1,150 @@
+<%#
+  Serial stock-take: the products tracked by serial whose serials in stock
+  (the warranty pages' Remaining) are not their stock, each with a link to
+  count its shelf; every one with stock 0 at once; then the stock-takes
+  saved, each with what it did.
+%>
+<% qty = ->(value) { (value.to_f % 1).zero? ? number_with_delimiter(value.to_i) : value.to_f.to_s } %>
+<% can_save = check_can_create(@module_permission) %>
+<% more = @rows.count { |row| row[:in_stock] > row[:stock] } %>
+<% fewer = @rows.size - more %>
+
+<div class="crm-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-clipboard-check",
+        title: "Serial stock-take",
+        sub: "Make each product's serials in stock the units on its shelf. The stock figure does not change.",
+        crumbs: [{ label: "Warranties In & Out", path: product_warranties_path }, { label: "Serial stock-take" }],
+        actions: [{ label: "Warranties In & Out", path: product_warranties_path, icon: "fa-shield-halved", style: "ghost" }] %>
+
+  <section class="crm-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">
+        Products whose serials do not match the stock <span class="crm-card-note">(<%= @rows.size %>)</span>
+      </h2>
+    </div>
+    <div class="crm-card-body">
+      <% if @rows.empty? %>
+        <p class="crm-muted">Every product tracked by serial has as many serials in stock as its stock.</p>
+      <% else %>
+        <p class="crm-field-note">
+          <%= pluralize(more, "product") %> with more serials than stock, <%= pluralize(fewer, "product") %> with fewer.
+          For each, scan what is on the shelf: the serials scanned stay, the rest first go on that product's sales
+          saved without their serials, then are written off. A serial on the shelf the system never had is added.
+        </p>
+      <% end %>
+    </div>
+
+    <% if @zero.any? && can_save %>
+      <div class="crm-card-body">
+        <%= form_with url: zero_stock_serial_adjustments_path, method: :post, local: true, class: "crm-form" do %>
+          <p>
+            <strong><%= pluralize(@zero.size, "product") %> with stock 0</strong> still have
+            <%= pluralize(@zero.sum { |row| row[:in_stock] }, "serial") %> in stock. If their shelves are empty, do them all at once.
+          </p>
+          <div class="crm-checkrow">
+            <label class="crm-toggle crm-toggle--chip" for="zero_confirm">
+              <%= check_box_tag :confirm, "1", false, id: "zero_confirm" %>
+              <span>I checked: none of these <%= @zero.size %> products is on the shelf</span>
+            </label>
+          </div>
+          <div class="crm-form-foot">
+            <%= button_tag type: "submit", class: "crm-btn crm-btn--primary",
+                  onclick: "return confirm('Take #{@zero.sum { |row| row[:in_stock] }} serials of #{@zero.size} products out of stock?');" do %>
+              <i class="fas fa-broom" aria-hidden="true"></i>Do all <%= @zero.size %> with stock 0
+            <% end %>
+          </div>
+        <% end %>
+      </div>
+    <% end %>
+
+    <% if @rows.any? %>
+      <div class="crm-card-body crm-card-body--flush">
+        <div class="crm-table-wrap">
+          <table class="crm-table">
+            <thead>
+              <tr>
+                <th scope="col">Product</th>
+                <th class="crm-col-num" scope="col">Stock</th>
+                <th class="crm-col-num" scope="col">Serials in stock</th>
+                <th class="crm-col-num" scope="col">Difference</th>
+                <th class="crm-col-num" scope="col">Missing on sales</th>
+                <th scope="col"><span class="sr-only">Action</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @rows.each do |row| %>
+                <% product = row[:product] %>
+                <% diff = row[:in_stock] - row[:stock] %>
+                <tr>
+                  <td class="crm-cell-strong">
+                    <%= product.title %>
+                    <span class="crm-cell-sub">#<%= product.id %><%= " · #{product.code}" if product.code.present? %></span>
+                  </td>
+                  <td class="crm-col-num"><%= qty.call(row[:stock]) %></td>
+                  <td class="crm-col-num"><%= link_to number_with_delimiter(row[:in_stock]), product_warranties_path(q: { product_id_eq: product.id }) %></td>
+                  <td class="crm-col-num"><%= diff.positive? ? "+#{qty.call(diff)}" : "−#{qty.call(-diff)}" %></td>
+                  <td class="crm-col-num"><%= row[:missing].positive? ? number_with_delimiter(row[:missing]) : "—" %></td>
+                  <td class="crm-col-num">
+                    <% if can_save %>
+                      <%= link_to new_serial_adjustment_path(product_id: product.id), class: "crm-btn crm-btn--sm crm-btn--ghost" do %>
+                        <i class="fas fa-barcode" aria-hidden="true"></i>Count shelf
+                      <% end %>
+                    <% end %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    <% end %>
+  </section>
+
+  <section class="crm-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Stock-takes saved <span class="crm-card-note">(newest <%= SerialAdjustmentsController::RECENT %>)</span></h2>
+    </div>
+    <div class="crm-card-body crm-card-body--flush">
+      <% if @recent.empty? %>
+        <p class="crm-muted crm-card-body">None yet.</p>
+      <% else %>
+        <div class="crm-table-wrap">
+          <table class="crm-table">
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                <th scope="col">Product</th>
+                <th class="crm-col-num" scope="col">Kept</th>
+                <th class="crm-col-num" scope="col">Put on sales</th>
+                <th class="crm-col-num" scope="col">Written off</th>
+                <th class="crm-col-num" scope="col">Added</th>
+                <th scope="col">By</th>
+                <th scope="col"><span class="sr-only">Open</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @recent.each do |list| %>
+                <% first = list.min_by(&:id) %>
+                <% write_off = list.find(&:write_off?) %>
+                <% opening = list.find { |a| a.kind == "OpeningStock" } %>
+                <tr class="<%= 'crm-muted' if first.deleted_at %>">
+                  <td><%= first.created_at.strftime("%d %b %Y %H:%M") %><% if first.deleted_at %><span class="crm-cell-sub">Undone</span><% end %></td>
+                  <td class="crm-cell-strong"><%= first.product&.title %><span class="crm-cell-sub">#<%= first.product_id %></span></td>
+                  <td class="crm-col-num"><%= first.kept_list.size %></td>
+                  <td class="crm-col-num"><%= write_off ? write_off.filled_list.sum { |f| f["serials"].size } : 0 %></td>
+                  <td class="crm-col-num"><%= write_off ? write_off.product_warranties.with_deleted.sum { |w| w.serial_titles.size } : 0 %></td>
+                  <td class="crm-col-num"><%= opening ? opening.product_warranties.with_deleted.sum { |w| w.serial_titles.size } : 0 %></td>
+                  <td><%= first.user_name.presence || "—" %></td>
+                  <td class="crm-col-num"><%= link_to "Open", serial_adjustment_path(first), class: "crm-btn crm-btn--sm crm-btn--ghost" %></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </div>
+  </section>
+</div>

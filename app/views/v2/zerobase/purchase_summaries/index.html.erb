@@ -1,0 +1,209 @@
+<script>
+  window.PurchasePageV2 = window.PurchasePageV2 || {};
+  window.PurchasePageV2.isV2 = function () {
+    return !!document.getElementById("v2purchase-api-root");
+  };
+  window.PurchasePageV2.onReady = function (fn) {
+    if (window.PurchasePageV2.isV2()) {
+      document.addEventListener("v2purchase:dashboard", function () {
+        fn(window.purchaseDashboardPayload || null);
+      });
+    } else {
+      var run = function () { fn(null); };
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", run);
+      } else {
+        run();
+      }
+      document.addEventListener("turbolinks:load", run);
+    }
+  };
+</script>
+
+<div id="v2purchase-api-root" class="d-none" data-dashboard-url="<%= v2_namespaced_purchase_dashboard_path(format: :json, **@range.to_param) %>" data-calendar-url="<%= v2_namespaced_purchase_calendar_month_path(format: :json) %>"></div>
+
+<%# Converted to the shared ss-*/crm-* summary system (doc/design.md) so this
+    screen reads as the same product as Sales, CRM, Expense and Inventory
+    Summary.
+
+    The wrapper carries `sales-summary-page crm-summary-page` deliberately: the
+    ss-* overrides in dashboard.tailwind.css are keyed on those two class names
+    and the doc warns against copying those long selector lists for a new
+    wrapper (a `,` binding looser than `:hover` silently breaks them). The
+    third class is this page's own hook for the few rules it needs alone.
+
+    Load-bearing, and not to be "tidied":
+
+    1. #v2purchase-api-root and the v2purchase:dashboard event are the contract
+       between the fetch below and both v2_purchase_analytics.js and the
+       calendar partial, which does its own month fetch off the same
+       data-calendar-url.
+    2. The loader ids are hidden by name in v2EndPurchaseLoad(); the analytics
+       loader is the shared skeleton, which keys off the .d-none it adds. %>
+<div class="sales-summary-page crm-summary-page v2-purchase-summary-page mt-3 position-relative" id="v2-purchase-summary-wrap">
+  <p id="v2purchase-dashboard-error" class="ss-alert d-none" role="alert"></p>
+  <div id="v2purchase-loader" class="ss-loading" role="status">Loading purchase analytics&hellip;</div>
+
+  <%# Paging a Reports table is a full page load, so the pane has to survive it
+      — otherwise page 2 silently throws the reader back to Analytics. Any of
+      the Reports paginators' params means "they were on Reports". %>
+  <% show_reports_panel = %w[purchase_category_page purchase_subcategory_page purchase_overview_page].any? { |k| params[k].present? } %>
+  <%= render layout: "v2/zerobase/shared/summary_hero",
+             locals: { title: "Purchase Summary",
+                       tab_groups: [{ label: "Summary view", tabs: [
+                 { id: "v2purchase-tab-analytics", label: "Analytics", onclick: "showPurchaseSummaryAnalyticsPanel()", active: !show_reports_panel },
+                 { id: "v2purchase-tab-reports", label: "Reports", onclick: "showPurchaseSummaryReportsPanel()", active: show_reports_panel }
+             ] }],
+                       extra: summary_range_menu(@range, v2_namespaced_purchase_summaries_path) } do %>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M3 6h18l-1.5 10.5a2 2 0 0 1-2 1.5H6.5a2 2 0 0 1-2-1.5Z"/>
+    <path d="M8 6V4.5A2.5 2.5 0 0 1 10.5 2h3A2.5 2.5 0 0 1 16 4.5V6"/>
+    </svg>
+  <% end %>
+  <%= render partial: "v2/zerobase/purchase_summaries/exec_strip" %>
+
+  <div class="row <%= 'd-none' unless show_reports_panel %>" id="purchase_summary_reports">
+    <div class="col-12">
+      <%= render partial: "v2/zerobase/purchase_summaries/purchase_details" %>
+    </div>
+  </div>
+
+  <div class="position-relative" id="v2purchase-analytics-wrap">
+    <%= render "v2/zerobase/shared/summary_skeleton", id: "v2purchase-analytics-loader", label: "Loading charts and calendar…" %>
+
+    <%# Analytics composition, ordered by the questions a buyer actually asks,
+        widest first:
+          how much did we spend (strip)
+          -> is that more or less than last period (performance + momentum)
+          -> on what (category / subcategory)
+          -> how much came in and which products (intake / most purchased)
+          -> when (calendar)
+          -> and what does the whole run look like (overview).
+
+        Sections are deliberately different widths; equal panels would flatten
+        that hierarchy. Everything below the strip paints from
+        window.purchaseDashboardPayload via v2_purchase_analytics.js, and each
+        panel reveals a written empty state rather than an empty axis when the
+        period has no data. %>
+    <div id="purchase_summary_analytics" class="<%= 'd-none' if show_reports_panel %>">
+      <%= render "v2/zerobase/shared/summary_section_head", title: "Performance" %>
+      <%= render partial: "v2/zerobase/purchase_summaries/performance" %>
+      <%= render "v2/zerobase/shared/summary_section_head", title: "Purchase mix" %>
+      <%= render partial: "v2/zerobase/purchase_summaries/breakdown" %>
+      <%= render "v2/zerobase/shared/summary_section_head", title: "Stock intake" %>
+      <%= render partial: "v2/zerobase/purchase_summaries/intake" %>
+
+      <%# Calendar keeps its own partial: it owns a separate fetch
+          (calendar_month) and its own month navigation. %>
+      <%= render partial: "v2/zerobase/purchase_summaries/calender" %>
+
+      <%= render "v2/zerobase/shared/summary_section_head", title: "Overview" %>
+
+      <%= render partial: "v2/zerobase/purchase_summaries/overview" %>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Selection state lives here so both entry points can only ever set it one
+  // way — the old pair of functions swapped the panes but never moved the lit
+  // class off the server-rendered default, so clicking Reports changed the
+  // content while Analytics stayed highlighted.
+  function setPurchaseViewTab(view) {
+    var tabs = {
+      analytics: document.getElementById("v2purchase-tab-analytics"),
+      reports: document.getElementById("v2purchase-tab-reports")
+    };
+    Object.keys(tabs).forEach(function (key) {
+      var tab = tabs[key];
+      if (!tab) return;
+      var on = key === view;
+      tab.classList.toggle("active", on);
+      tab.setAttribute("aria-selected", String(on));
+    });
+  }
+
+  function showPurchaseSummaryAnalyticsPanel() {
+    var r = document.getElementById("purchase_summary_reports");
+    var a = document.getElementById("purchase_summary_analytics");
+    if (r) r.classList.add("d-none");
+    if (a) a.classList.remove("d-none");
+    setPurchaseViewTab("analytics");
+  }
+
+  function showPurchaseSummaryReportsPanel() {
+    var r = document.getElementById("purchase_summary_reports");
+    var a = document.getElementById("purchase_summary_analytics");
+    if (a) a.classList.add("d-none");
+    if (r) r.classList.remove("d-none");
+    setPurchaseViewTab("reports");
+  }
+</script>
+
+<script>
+  (function () {
+    // Bootstrap's .d-flex and .d-none both use !important and d-flex can win,
+    // keeping the overlay visible over a loaded page. Force-hide with an
+    // inline important display so the analytics overlay always goes away.
+    function v2EndPurchaseLoad() {
+      var top = document.getElementById("v2purchase-loader");
+      if (top) {
+        top.classList.add("d-none");
+        top.style.setProperty("display", "none", "important");
+      }
+      var inner = document.getElementById("v2purchase-analytics-loader");
+      if (inner) {
+        inner.classList.add("d-none");
+        inner.classList.remove("d-flex", "flex-column", "align-items-center", "justify-content-center", "text-center");
+        inner.style.setProperty("display", "none", "important");
+        inner.style.setProperty("pointer-events", "none", "important");
+        inner.setAttribute("aria-busy", "false");
+        inner.setAttribute("aria-hidden", "true");
+      }
+    }
+    window.v2EndPurchaseLoad = v2EndPurchaseLoad;
+
+    var root = document.getElementById("v2purchase-api-root");
+    if (!root) return;
+    var url = root.dataset.dashboardUrl;
+    if (!url || url === "#") {
+      v2EndPurchaseLoad();
+      document.dispatchEvent(new CustomEvent("v2purchase:dashboard", { detail: null }));
+      return;
+    }
+    var errEl = document.getElementById("v2purchase-dashboard-error");
+    var token = document.querySelector('meta[name="csrf-token"]');
+    var headers = { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" };
+    if (token) headers["X-CSRF-Token"] = token.getAttribute("content");
+    headers["Cache-Control"] = "no-cache";
+    headers["Pragma"] = "no-cache";
+    function parseJsonResponse(r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.text().then(function (text) {
+        if (!text || !String(text).trim()) {
+          throw new Error("empty response body (often 304 + cached empty); retry with no-store");
+        }
+        return JSON.parse(text);
+      });
+    }
+    fetch(url, { credentials: "same-origin", headers: headers, cache: "no-store" })
+      .then(parseJsonResponse)
+      .then(function (data) {
+        window.purchaseDashboardPayload = data;
+        if (errEl) errEl.classList.add("d-none");
+        document.dispatchEvent(new CustomEvent("v2purchase:dashboard", { detail: data }));
+      })
+      .catch(function () {
+        if (errEl) {
+          errEl.textContent = "Could not load purchase analytics. You can still browse; charts may be empty.";
+          errEl.classList.remove("d-none");
+        }
+        document.dispatchEvent(new CustomEvent("v2purchase:dashboard", { detail: null }));
+      })
+      // After success or handled error, always hide loaders (.catch above
+      // keeps the chain fulfilled).
+      .then(function () {
+        v2EndPurchaseLoad();
+      });
+  })();
+</script>

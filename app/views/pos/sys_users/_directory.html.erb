@@ -1,0 +1,395 @@
+<%#
+  Shared body for the Customer and Supplier directories
+  (Pos::SysUsersController#customer / #supplier), on the Tailwind shell.
+
+  Both actions listed the same model with the same columns, the same six-icon
+  hover stack and the same six tab-panes; they were two near-identical 340-line
+  Bootstrap templates. This is one partial, parameterised by `kind`.
+
+  What it replaces:
+
+    nav-pills + data-bs-toggle panes  -> data-crm-tabs (the Bootstrap collapse
+                                         JS is absent on this shell, so those
+                                         panes measured 0px and the Create /
+                                         PDF / CSV / Email / Import tabs were
+                                         unreachable)
+    #sys_users_list behind .hidden    -> nothing; the page renders server-side
+    bootstrap-table data-search       -> the crm table plus one labelled row
+                                         filter (narrows what is on screen)
+    Chosen selects                    -> data-crm-multi
+    the hover icon stack              -> a <details> row menu
+    the email Bootstrap modal         -> a native <dialog>
+    the import Bootstrap modal        -> shared/crm_import_panel's <details>
+
+  Four things the old page got wrong, all fixed here:
+
+    * The totals row had EIGHT cells against ELEVEN columns, so every figure in
+      it sat under the wrong heading.
+    * It was labelled "total" while summing only the rendered page — and since
+      the action had no pagination at all, that meant rendering all 13,257 rows
+      (a 31.5MB response) to compute it.
+    * `balance` is NULL on all 13,257 customer rows, so that total was always
+      0.00. The Balance and Opening columns are now only rendered when the set
+      actually carries a balance, the same call _entries_table makes for its
+      Credit column.
+    * The "Occupation" column is `occupation`, but 10,874 of 13,257 values are
+      phone numbers. It is headed Contact and rendered as a tel: link when it
+      parses as one.
+
+  Every endpoint, Ransack param and submit-button name is unchanged, so the
+  PDF / CSV / email / import / export round-trips behave exactly as before.
+
+  locals:
+    kind: :customer or :supplier
+%>
+<%
+  customer   = kind.to_sym == :customer
+  noun       = customer ? "Customer" : "Supplier"
+  plural     = customer ? "Customers" : "Suppliers"
+  form_url   = customer ? customer_pos_sys_users_path : supplier_pos_sys_users_path
+  collection = @sys_users
+
+  can_create = check_can_create(@module_permission)
+  can_select = check_can_delete(@module_permission)
+
+  # Balance columns are rendered only when the visible set carries one. On this
+  # tenant balance is NULL on every customer row, so the column was a full
+  # height of 0.00 taking width from the columns that do carry information.
+  # Driven off the page in view; it returns the moment any row has a balance.
+  show_bal = collection.any? { |u| u.balance.to_f.nonzero? || u.opening_balance.to_f.nonzero? }
+
+  # The Export & tools tab is only offered when this user actually has one of
+  # the four exports. On the dev login all four flags are false, and the old
+  # page still rendered four nav-pill tabs (PDF / CSV / Email / Import-Export)
+  # holding nothing — four tabs that opened empty panes.
+  has_tools = check_can_download_pdf(@module_permission) ||
+              check_can_download_csv(@module_permission) ||
+              check_can_send_email(@module_permission) ||
+              check_can_import_export(@module_permission)
+
+  open_tab = %w[records tools].include?(params[:tab]) ? params[:tab] : "records"
+  open_tab = "records" if open_tab == "tools" && !has_tools
+%>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: customer ? "fa-users" : "fa-truck-field",
+        title: "#{noun} Details",
+        crumb: "#{noun} Details",
+        actions: capture {
+          if can_create
+            concat(link_to(new_pos_sys_user_path, class: "crm-btn crm-btn--primary") do
+              concat tag.i(nil, class: "fas fa-plus", aria: { hidden: true })
+              concat "New #{noun}"
+            end)
+          end
+          if @help.present? && @help.help_links.present?
+            concat(link_to(@help.help_links.first[1], class: "crm-btn crm-btn--ghost",
+                           target: "_blank", rel: "noopener") do
+              concat tag.i(nil, class: "fas fa-circle-question", aria: { hidden: true })
+              concat "Help"
+            end)
+          end
+        } %>
+
+  <%# --- summary ---------------------------------------------------------
+      Three figures that are true of the WHOLE filtered set, not of the page.
+      The old page had no summary at all; its only aggregate was the broken
+      totals row. %>
+  <div class="crm-stats">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-users"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label"><%= plural %></span>
+        <span class="crm-stat-hint">Matching the current filters</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(@directory_total.to_i) %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-circle-check"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Active</span>
+        <span class="crm-stat-hint">Status is Active</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(@directory_active.to_i) %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-phone"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">With contact number</span>
+        <span class="crm-stat-hint">Reachable by phone</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(@directory_with_contact.to_i) %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= open_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: open_tab,
+          active_scope: open_tab,
+          tabs: [
+            { key: 'records', label: plural, count: @directory_total,
+              url: form_url, active_when: 'records' },
+            (has_tools ? { key: 'tools', label: 'Export & tools',
+                           url: "#{form_url}?tab=tools", active_when: 'tools' } : nil)
+          ].compact %>
+
+    <%# --- the directory --------------------------------------------------
+        Filters and table share ONE form: the PDF / CSV / email / export
+        buttons are submit buttons that must carry whatever the filter bar
+        currently holds, exactly as they did on the old page. %>
+    <%# One form PER PANE, with .crm-filter-grid as a DIRECT child of
+        form.crm-filters.
+
+        crm_scaffold.js's initFilterPanel does form.insertBefore(btn, grid) to
+        add the collapse toggle. insertBefore throws NotFoundError when the
+        grid is not a direct child, and that exception aborts initAll — so a
+        grid nested one level deeper silently killed the row filter, the tabs,
+        the row menus and the toasts along with the filter panel. Every
+        converted index has this shape for that reason. %>
+    <section data-crm-pane="records" role="tabpanel">
+      <%= search_form_for @q, url: form_url,
+            class: "crm-filters", id: "search-form-#{kind}-records", method: "get" do |f| %>
+        <div class="crm-filter-grid">
+          <div class="crm-field">
+            <label class="crm-label">Name or code</label>
+            <%# Was a Chosen select listing every one of the 13,257 customers
+                as an <option> — roughly 1.2MB of markup on its own, and
+                unusable without Chosen, which this shell does not load. A text
+                field posts the same Ransack param. %>
+            <%= f.search_field :name_or_code_cont, value: @name,
+                  class: "crm-input", placeholder: "Search name or code" %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label">Status</label>
+            <%= f.select :status_eq,
+                  SysUser.statuses.map { |key, value| [key.humanize, value] },
+                  { include_blank: "Any status" },
+                  { class: "crm-select" } %>
+          </div>
+
+          <div class="crm-field crm-field--action">
+            <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+            </button>
+            <%= link_to "Reset", form_url, class: "crm-btn crm-btn--ghost" %>
+          </div>
+        </div>
+
+        <div class="crm-toolbar">
+          <div class="crm-toolbar-actions">
+            <% if can_select %>
+              <button class="crm-btn crm-btn--danger crm-btn--sm delete-selected"
+                      type="button" value="SysUser">
+                <i class="fas fa-trash" aria-hidden="true"></i>Delete selected
+              </button>
+            <% end %>
+          </div>
+
+          <div class="crm-toolbar-filter">
+            <label class="crm-filter">
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+              <input type="search" data-crm-filter placeholder="Filter these results"
+                     aria-label="Filter the rows shown below">
+            </label>
+          </div>
+        </div>
+
+        <% if collection.any? %>
+          <div class="crm-table-wrap">
+            <table class="crm-table crm-table--wide" data-crm-table>
+              <thead>
+                <tr>
+                  <% if can_select %>
+                    <th class="crm-col-check" scope="col">
+                      <input type="checkbox" id="master" class="select-all-checkbox"
+                             aria-label="Select all rows on this page">
+                    </th>
+                  <% end %>
+                  <th class="crm-col-id" scope="col">ID <%= crm_sort_link(@q, :id) %></th>
+                  <th scope="col">Code <%= crm_sort_link(@q, :code) %></th>
+                  <th scope="col">Name <%= crm_sort_link(@q, :name) %></th>
+                  <th scope="col">Contact</th>
+                  <th scope="col">User type</th>
+                  <th scope="col">Status <%= crm_sort_link(@q, :status) %></th>
+                  <% if show_bal %>
+                    <th class="crm-col-num" scope="col">Opening</th>
+                    <th class="crm-col-num" scope="col">Balance <%= crm_sort_link(@q, :balance) %></th>
+                  <% end %>
+                  <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+                </tr>
+              </thead>
+
+              <tbody>
+                <%= render partial: "pos/sys_users/directory_row",
+                      collection: collection, as: :row,
+                      locals: { can_select: can_select, show_bal: show_bal } %>
+              </tbody>
+
+              <%# Rendered only when there is a balance to total, and labelled
+                  "this page" because that is what it sums. The old row said
+                  "total" while summing the page — and was always 0.00 besides,
+                  because balance is NULL on every row. %>
+              <% if show_bal %>
+                <tfoot>
+                  <tr>
+                    <td colspan="<%= can_select ? 7 : 6 %>">Total (this page)</td>
+                    <td class="crm-col-num">
+                      <%= crm_amount(collection.sum { |u| u.opening_balance.to_f }) %>
+                    </td>
+                    <td class="crm-col-num">
+                      <%= crm_amount(collection.sum { |u| u.balance.to_f.abs }) %>
+                    </td>
+                    <td></td>
+                  </tr>
+                </tfoot>
+              <% end %>
+            </table>
+
+            <div class="crm-nofilter" data-crm-empty hidden>
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+              No rows match that filter.
+            </div>
+          </div>
+
+          <%= render "v2/zerobase/shared/crm_pagination",
+                collection: collection, entry_name: noun.downcase %>
+        <% else %>
+          <%= render "v2/zerobase/shared/crm_empty",
+                icon: customer ? "fa-users" : "fa-truck-field",
+                title: "No #{plural.downcase} found",
+                subtitle: "Nothing matches this search — clear the filters above, or add a new #{noun.downcase}.",
+                new_path: (can_create ? new_pos_sys_user_path : nil),
+                new_label: "New #{noun}" %>
+        <% end %>
+
+      <%# --- email dialog ---------------------------------------------------
+          Was a Bootstrap modal (data-bs-toggle/data-bs-target), which is inert
+          on this shell — the button opened nothing. A native <dialog> needs no
+          framework. It stays INSIDE the shared form so the Send button still
+          submits name="email", carrying the current search with it. %>
+      <dialog id="directoryEmailDialog" class="crm-dialog" aria-labelledby="directoryEmailTitle">
+        <div class="crm-dialog-head">
+          <h2 class="crm-dialog-title" id="directoryEmailTitle">Email this list</h2>
+          <button type="button" class="crm-dialog-x" data-dz-close aria-label="Close">&times;</button>
+        </div>
+
+        <div class="crm-dialog-body">
+          <div class="crm-field">
+            <label class="crm-label" for="email_value">Email</label>
+            <%= text_field_tag 'email_value', current_user.email,
+                  class: 'crm-input email-fields', type: 'email' %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label" for="subject">Subject</label>
+            <%= text_field_tag 'subject',
+                  "#{pos_setting_display_name} - #{noun} List Detail report from MunshiOnClick",
+                  class: 'crm-input email-fields' %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label" for="body">Body</label>
+            <%= text_area_tag 'body', nil, class: 'crm-input', rows: 4 %>
+          </div>
+
+          <fieldset class="crm-field">
+            <legend class="crm-label">Attach</legend>
+            <label class="crm-check-row"><%= radio_button_tag :email_choice, 'CSV', false, required: true %> CSV</label>
+            <label class="crm-check-row"><%= radio_button_tag :email_choice, 'PDF', false, required: true %> PDF</label>
+            <label class="crm-check-row"><%= radio_button_tag :email_choice, 'Both', false, required: true %> Both (CSV + PDF)</label>
+          </fieldset>
+        </div>
+
+        <div class="crm-dialog-foot">
+          <button type="button" class="crm-btn crm-btn--ghost"
+                  data-dz-close>Cancel</button>
+          <button name="email" type="submit" value="email"
+                  class="crm-btn crm-btn--primary email-send-btn">Send</button>
+        </div>
+      </dialog>
+      <% end %>
+    </section>
+
+    <% if has_tools %>
+    <section data-crm-pane="tools" role="tabpanel" hidden>
+      <%= search_form_for @q, url: form_url,
+            class: "crm-filters", id: "search-form-#{kind}-tools", method: "get" do |f| %>
+        <div class="crm-panel-section">
+          <div class="crm-io-actions">
+            <% if check_can_download_pdf(@module_permission) %>
+              <button class="crm-btn crm-btn--ghost crm-btn--sm" name="submit_pdf_staff_with"
+                      type="submit" value="Accounts PDF A4" formtarget="_blank">
+                <i class="fas fa-file-pdf" aria-hidden="true"></i><%= noun %> PDF
+              </button>
+            <% end %>
+
+            <% if check_can_download_csv(@module_permission) %>
+              <button class="crm-btn crm-btn--ghost crm-btn--sm" name="submit_csv_staff_with"
+                      type="submit" value="<%= noun %> CSV" formtarget="_blank">
+                <i class="fas fa-file-csv" aria-hidden="true"></i><%= noun %> CSV
+              </button>
+            <% end %>
+
+            <% if check_can_import_export(@module_permission) %>
+              <button class="crm-btn crm-btn--ghost crm-btn--sm" name="export_data"
+                      type="submit" value="export_data">
+                <i class="fas fa-file-export" aria-hidden="true"></i>Export data
+              </button>
+            <% end %>
+
+            <% if check_can_send_email(@module_permission) %>
+              <button class="crm-btn crm-btn--ghost crm-btn--sm" type="button"
+                      onclick="document.getElementById('directoryEmailDialog').showModal()">
+                <i class="fas fa-envelope" aria-hidden="true"></i>Email this list
+              </button>
+            <% end %>
+          </div>
+
+          <p class="crm-dialog-hint">
+            Each export carries the search currently set on the
+            <%= plural %> tab, not the whole table.
+          </p>
+        </div>
+      <% end %>
+    </section>
+    <% end %>
+
+    <%# --- import --------------------------------------------------------
+        Outside the search form on purpose: shared/crm_import_panel posts its
+        own multipart form, and nesting one form inside another drops the inner
+        one at parse time.
+
+        The old "Import Data" button opened a Bootstrap modal, which is inert on
+        this shell — it did nothing at all here. The shared panel is a native
+        <details> needing no JS, posting to the same bulk_import_data endpoint.
+
+        The header list is the one BulkImportsController checks: it compares
+        csv.headers against ImportMapping's included_fields with #eql?, so the
+        order matters and any deviation silently imports nothing. The old modal
+        documented none of this. %>
+    <% if check_can_import_export(@module_permission) %>
+      <div class="crm-panel-section">
+        <%= render "v2/zerobase/shared/crm_import_panel",
+              label: "Import #{plural.downcase}",
+              url: bulk_import_data_path,
+              table_name: "SysUser",
+              field_id: "sys_user_bulk_import_file",
+              instructions: [
+                "Use a <code>.csv</code> file (UTF-8 encoded).".html_safe,
+                "Headers must be exactly, and in this order: <code>id, code, cnic, name, user_type_id, user_group, status, occupation, credit_status, credit_limit, opening_balance, balance, gst, ntn, father, nom_name, nom_father, nom_cnic, nom_relation</code>.".html_safe,
+                "<strong>New records:</strong> leave <code>id</code> blank.".html_safe,
+                "<strong>Updating records:</strong> give a valid existing <code>id</code>.".html_safe,
+                "<code>user_group</code> is <code>0</code> for Customer and <code>1</code> for Supplier.".html_safe,
+                "<code>status</code> is <code>0</code> Active, <code>1</code> Passive, <code>2</code> Deleted.".html_safe
+              ],
+              tip: "Tip: export first — the file it gives you already has the exact header row." %>
+      </div>
+    <% end %>
+  </div>
+</div>

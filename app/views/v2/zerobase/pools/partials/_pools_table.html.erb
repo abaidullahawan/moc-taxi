@@ -1,0 +1,107 @@
+<%#
+  Records table for pools.
+
+  Pools carry their own columns (project, member count, assignment rule,
+  status), so this is the pools-shaped sibling of shared/_crm_settings_table
+  rather than a caller of it — everything around it (toolbar, checkboxes, row
+  menu, pagination, empty state) is the shared component set.
+
+  data-toggle="table" is gone with the rest: bootstrap-table is not loaded on
+  this shell, and it was what drew the second search box and the red
+  "No matching records found" row. Sorting is the same server-side Ransack
+  links; the toolbar's filter box narrows the rows already on screen.
+
+  locals:
+    collection: paginated pools
+    search:     Ransack object, for the sort links
+    archived:   archived tab variant
+    label_text: model label, used in the empty state
+%>
+<% archived = local_assigns[:archived] || false %>
+<% sys = @pos_setting_sys_type_downcase %>
+
+<% if collection.any? %>
+  <div data-crm-bulk>
+    <%= render "v2/zerobase/shared/crm_toolbar", archived: archived, reports: @reports %>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th class="crm-col-id" scope="col">
+              ID <%= listing_sort_link(search, :id, "", {}, class: "crm-sort") %>
+            </th>
+            <th scope="col">
+              Name <%= listing_sort_link(search, :name, "", {}, class: "crm-sort") %>
+            </th>
+            <th scope="col">Project</th>
+            <th class="crm-t-center" scope="col">Members</th>
+            <th scope="col">
+              Rule <%= listing_sort_link(search, :rule, "", {}, class: "crm-sort") %>
+            </th>
+            <th scope="col">
+              Status <%= listing_sort_link(search, :status, "", {}, class: "crm-sort") %>
+            </th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% collection.each do |record| %>
+            <tr id="row_<%= record.id %>">
+              <td class="crm-col-check">
+                <%= render "v2/zerobase/shared/crm_checkbox", record: record %>
+              </td>
+              <td class="crm-col-id"><span class="crm-id"><%= record.id %></span></td>
+              <td class="crm-cell-strong">
+                <%= link_to record.name, v2_route("v2_#{sys}_#{@object_name}_path", record), class: "crm-link" %>
+              </td>
+              <td>
+                <%= record.lead_project&.title.presence || content_tag(:span, "—", class: "crm-muted") %>
+              </td>
+              <td class="crm-t-center"><span class="crm-count"><%= record.members_count %></span></td>
+              <%# rule_description explains what the rule does; it was a Bootstrap
+                  tooltip, which needs a plugin that is not loaded here — the
+                  native title attribute says the same thing. %>
+              <td>
+                <span class="crm-hint" title="<%= record.rule_description %>">
+                  <%= record.rule&.titleize %>
+                </span>
+              </td>
+              <td>
+                <span class="crm-pill <%= record.active? ? 'crm-pill--ok' : 'crm-pill--off' %>">
+                  <%= record.status&.titleize %>
+                </span>
+              </td>
+              <td class="crm-col-action">
+                <%= render "v2/zerobase/pools/partials/row_menu", record: record, archived: archived %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+
+      <%# Shown only when the client-side filter hides every row. %>
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination", collection: collection, entry_name: label_text %>
+  </div>
+<% elsif archived %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-archive",
+        title: "Nothing archived",
+        subtitle: "Deleted pools appear here and can be restored." %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-layer-group",
+        title: "No pools yet",
+        subtitle: "A pool groups team members under a project so new leads can be shared out between them.",
+        new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{sys}_#{@object_name}_path") : nil),
+        new_label: "Create pool" %>
+<% end %>

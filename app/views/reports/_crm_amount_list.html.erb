@@ -1,0 +1,52 @@
+<%#
+  A label/amount listing with a total — the shape the Chart of Account and
+  Trial Balance reports use for expense, purchase, sale and salary breakdowns
+  (a grouped Hash of title => amount).
+
+  The v1 markup repeated this table six times with `sort_link(@k, :staff_type,
+  'Title')` headers copied across all of them — sorting a Staff scope from a
+  table of expense types, which did nothing. Plain headers here.
+
+  locals:
+    rows:       Hash or array of pairs, label => amount
+    label:      heading for the first column
+    total:      optional explicit total; otherwise the rows are summed
+    empty_text: what to say when there is nothing
+%>
+<% rows  = local_assigns[:rows] || {} %>
+<% label = local_assigns[:label] || "Title" %>
+<% total = local_assigns.key?(:total) ? local_assigns[:total].to_f : rows.sum { |_k, v| v.to_f } %>
+
+<% if rows.blank? %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-receipt",
+        title: local_assigns[:empty_text] || "Nothing recorded",
+        subtitle: "No amounts have been posted here yet." %>
+<% else %>
+  <div class="crm-table-wrap">
+    <table class="crm-table crm-tb-table" data-crm-table>
+      <thead>
+        <tr>
+          <th scope="col"><%= label %></th>
+          <th class="crm-col-num" scope="col">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% rows.each do |name, amount| %>
+          <tr>
+            <td><%= name.presence || "—" %></td>
+            <td class="crm-col-num<%= ' crm-fig-zero' if amount.to_f.zero? %>">
+              <%= crm_amount(amount.to_f) %>
+            </td>
+          </tr>
+        <% end %>
+      </tbody>
+      <tfoot>
+        <tr class="crm-tb-total-row">
+          <td><%= pluralize(rows.size, 'entry') %></td>
+          <td class="crm-col-num"><%= crm_amount(total.abs) %></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+<% end %>

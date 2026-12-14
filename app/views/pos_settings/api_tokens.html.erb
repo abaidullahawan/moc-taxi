@@ -1,0 +1,280 @@
+<%#
+  DEVELOPER TOOLS — API Tokens (pos_settings#api_tokens)
+
+  Generate a company token for a company's app, valid ApiToken::TTL. The app
+  logs its users in with it (POST /api/auth/login); each user then reads with
+  their own role. Revoking a company token logs out everyone who used it.
+
+  Shares Email Settings' page styles (.settings-email) and, like it, uses only
+  the .crm-* component layer and vanilla JS (ApplicationController::TAILWIND_PAGES).
+%>
+<%
+  when_fmt = ->(time) { time&.strftime('%d %b %Y, %-I:%M %p') }
+  ttl_days = (ApiToken::TTL / 1.day).round
+  base_url = request.base_url
+  status_of = lambda do |token|
+    if token.revoked? then ['Revoked', 'crm-pill--muted']
+    elsif token.expired? then ['Expired', 'crm-pill--danger']
+    else ['Active', 'crm-pill--ok']
+    end
+  end
+%>
+<div class="crm-page settings-email">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <header class="crm-head">
+    <div class="crm-head-main">
+      <span class="crm-head-icon" aria-hidden="true"><i class="fas fa-key"></i></span>
+      <div class="crm-head-text">
+        <h1 class="crm-head-title">API Tokens</h1>
+        <nav class="crm-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="<%= root_path %>">Dashboard</a></li>
+            <li>Developer Tools</li>
+            <li aria-current="page">API Tokens</li>
+          </ol>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <%# ---- Just generated: shown once ------------------------------------- %>
+  <% if @issued %>
+    <section class="crm-card settings-email-card" aria-labelledby="issued-title">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title" id="issued-title">New company token for <%= @issued[:record].company %></h2>
+        <span class="crm-pill crm-pill--warn">Shown once</span>
+      </div>
+      <div class="crm-card-body">
+        <div class="settings-email-row">
+          <input type="text" id="issued-token" class="crm-input" value="<%= @issued[:token] %>" readonly
+                 aria-label="New company token" onfocus="this.select()">
+          <button type="button" class="crm-btn crm-btn--primary" data-copy="#issued-token">Copy</button>
+        </div>
+        <p class="crm-field-note">
+          Expires <strong><%= when_fmt.call(@issued[:record].expires_at) %></strong>.
+          Only a fingerprint is stored, so copy it now: leaving or refreshing this page loses it for good.
+          If it is lost, generate a new one and revoke this one below.
+        </p>
+        <dl class="crm-kv">
+          <div class="crm-kv-row">
+            <dt class="crm-kv-key">Users log in with</dt>
+            <dd class="crm-kv-val">
+              <code>POST <%= base_url %>/api/auth/login</code>, header <code>Authorization: Bearer &lt;company token&gt;</code>,
+              body <code>email</code> + <code>password</code>
+            </dd>
+          </div>
+          <div class="crm-kv-row">
+            <dt class="crm-kv-key">Then</dt>
+            <dd class="crm-kv-val">Use the <code>token</code> that login returns for <code>/api/leads</code>; each user sees what their role allows.</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+  <% end %>
+
+  <%# ---- Generate ------------------------------------------------------- %>
+  <section class="crm-card settings-email-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Generate a company token</h2>
+      <span class="crm-muted">Valid <%= ttl_days %> days. Users of that company log in with it under their own role.</span>
+    </div>
+    <div class="crm-table-wrap">
+      <table class="crm-table">
+        <thead>
+          <tr>
+            <th scope="col">Company</th>
+            <th scope="col">Label</th>
+            <th scope="col"><span class="sr-only">Generate</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @api_companies.each do |company| %>
+            <tr>
+              <td class="crm-cell-strong">
+                <%= company %>
+                <%# The row's controls sit in other cells and join this form
+                    through their form= attribute: a <form> may not wrap a <tr>. %>
+                <%= form_with url: create_api_token_pos_settings_path, method: :post, local: true,
+                              id: "issue-#{company}", html: { autocomplete: 'off' } do %>
+                  <input type="hidden" name="company" value="<%= company %>">
+                <% end %>
+              </td>
+              <td>
+                <input type="text" name="name" form="issue-<%= company %>" class="crm-input"
+                       placeholder="e.g. Abdul-Rehman app" maxlength="100" aria-label="Label for the <%= company %> token">
+              </td>
+              <td>
+                <button type="submit" form="issue-<%= company %>" class="crm-btn crm-btn--primary crm-btn--sm">Generate</button>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <%# ---- Company tokens ------------------------------------------------- %>
+  <section class="crm-card settings-email-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Company tokens</h2>
+      <span class="crm-muted">Revoking one logs out every user who logged in with it.</span>
+    </div>
+    <% if @company_tokens.empty? %>
+      <div class="crm-empty-state">
+        <span class="crm-empty-icon" aria-hidden="true"><i class="fas fa-key"></i></span>
+        <h3 class="crm-empty-title">No company tokens yet</h3>
+        <p class="crm-empty-sub">Generate one above for a company, then give it to that company's app.</p>
+      </div>
+    <% else %>
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead>
+            <tr>
+              <th scope="col">Label</th>
+              <th scope="col">Company</th>
+              <th scope="col">Generated</th>
+              <th scope="col">Expires</th>
+              <th scope="col">Last login</th>
+              <th scope="col">Logged in</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @company_tokens.each do |token| %>
+              <% status, pill = status_of.call(token) %>
+              <tr>
+                <td class="crm-cell-strong"><%= token.name %></td>
+                <td><%= token.company %></td>
+                <td class="crm-cell-muted settings-email-nowrap"><%= when_fmt.call(token.created_at) %></td>
+                <td class="crm-cell-muted settings-email-nowrap"><%= when_fmt.call(token.expires_at) %></td>
+                <td class="crm-cell-muted settings-email-nowrap"><%= when_fmt.call(token.last_used_at) || '—' %></td>
+                <td><%= pluralize(@session_counts.fetch(token.id, 0), 'user') %></td>
+                <td>
+                  <span class="crm-pill <%= pill %>"><%= status %></span>
+                  <% if status == 'Active' %>
+                    <%= form_with url: revoke_api_token_pos_settings_path, method: :patch, local: true,
+                                  html: { style: 'display:inline-block; margin-left:0.4rem' } do %>
+                      <input type="hidden" name="id" value="<%= token.id %>">
+                      <button type="submit" class="crm-btn crm-btn--danger-ghost crm-btn--sm"
+                              onclick="return confirm('Revoke &quot;<%= j token.name %>&quot; for <%= j token.company %>? The app stops working and every user logged in with it is logged out.')">Revoke</button>
+                    <% end %>
+                  <% end %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </section>
+
+  <%# ---- App logins ----------------------------------------------------- %>
+  <% if @user_sessions.any? %>
+    <section class="crm-card settings-email-card">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">App logins</h2>
+        <span class="crm-muted">Each user who logged in through a company token. Newest first.</span>
+      </div>
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead>
+            <tr>
+              <th scope="col">User</th>
+              <th scope="col">Company</th>
+              <th scope="col">Via token</th>
+              <th scope="col">Device</th>
+              <th scope="col">Logged in</th>
+              <th scope="col">Last used</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @user_sessions.each do |token| %>
+              <% status, pill = status_of.call(token) %>
+              <tr>
+                <td class="crm-cell-strong"><%= token.user&.email || content_tag(:span, 'Deleted user', class: 'crm-muted') %></td>
+                <td><%= token.company %></td>
+                <td><%= token.parent&.name || '—' %></td>
+                <td><%= token.name %></td>
+                <td class="crm-cell-muted settings-email-nowrap"><%= when_fmt.call(token.created_at) %></td>
+                <td class="crm-cell-muted settings-email-nowrap"><%= when_fmt.call(token.last_used_at) || '—' %></td>
+                <td>
+                  <span class="crm-pill <%= pill %>"><%= status %></span>
+                  <% if status == 'Active' %>
+                    <%= form_with url: revoke_api_token_pos_settings_path, method: :patch, local: true,
+                                  html: { style: 'display:inline-block; margin-left:0.4rem' } do %>
+                      <input type="hidden" name="id" value="<%= token.id %>">
+                      <button type="submit" class="crm-btn crm-btn--danger-ghost crm-btn--sm"
+                              onclick="return confirm('Log out <%= j token.user&.email.to_s %> from this device?')">Log out</button>
+                    <% end %>
+                  <% end %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  <% end %>
+
+  <%# ---- Old non-expiring tokens ---------------------------------------- %>
+  <% if @legacy_token_users.any? %>
+    <section class="crm-card settings-email-card">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">Old non-expiring tokens</h2>
+        <span class="crm-muted">Issued by logins before company tokens existed. They still work until revoked.</span>
+      </div>
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead>
+            <tr>
+              <th scope="col">User</th>
+              <th scope="col">Company</th>
+              <th scope="col"><span class="sr-only">Revoke</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @legacy_token_users.each do |user| %>
+              <tr>
+                <td class="crm-cell-strong"><%= user.name.presence || user.email %> <span class="crm-muted">&lt;<%= user.email %>&gt;</span></td>
+                <td><%= user.company_type || '—' %></td>
+                <td>
+                  <%= form_with url: revoke_api_token_pos_settings_path, method: :patch, local: true do %>
+                    <input type="hidden" name="legacy_user_id" value="<%= user.id %>">
+                    <button type="submit" class="crm-btn crm-btn--danger-ghost crm-btn--sm"
+                            onclick="return confirm('Revoke the old token of <%= j user.email %>? An app still using it must log in again.')">Revoke</button>
+                  <% end %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  <% end %>
+</div>
+
+<script>
+  // Copy button for the just-generated token. Vanilla DOM: jQuery isn't
+  // loaded on this shell.
+  (function () {
+    var page = document.querySelector('.settings-email');
+    if (!page || page.dataset.bound) return;
+    page.dataset.bound = 'true';
+
+    page.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-copy]');
+      if (!button) return;
+      var field = page.querySelector(button.dataset.copy);
+      field.select();
+      var done = function () { button.textContent = 'Copied'; setTimeout(function () { button.textContent = 'Copy'; }, 2000); };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(field.value).then(done, function () { document.execCommand('copy'); done(); });
+      } else {
+        document.execCommand('copy');
+        done();
+      }
+    });
+  })();
+</script>

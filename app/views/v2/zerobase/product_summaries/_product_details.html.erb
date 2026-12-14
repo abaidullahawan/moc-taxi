@@ -1,0 +1,339 @@
+<%# Reports panel — the row-level view behind the Analytics charts.
+
+    Rebuilt on the ss-* summary system to match the Analytics panel and the
+    other summary screens. What it replaces and why:
+
+    * Four hand-rolled KPI cards duplicating the Analytics exec strip, in
+      Bootstrap .card markup that renders unstyled on the Tailwind shell. The
+      strip carries the same ids and the same figures, so restating them here
+      was duplication; this panel now opens on the rows instead.
+    * .badge-* pills cycling through six colours per row, which painted a
+      solid green/blue/amber block behind every value. The colour carried no
+      meaning — it was positional — and it made the figures harder to scan.
+      Values are now plain tabular numerals with a share bar for comparison.
+    * .table-bordered / .thead-light grids, replaced by the ss-table rules.
+
+    LOAD-BEARING: every id below is written by the script at the foot of this
+    file (fillNameValueList, initTopProductsTable, the overview table). The
+    list hosts keep their ul ids even though the JS now fills them with ss-bar
+    rows rather than list-group items. %>
+<div class="ss-grid-2">
+  <section class="ss-panel" aria-labelledby="v2pd-cat-title">
+    <header class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2pd-cat-title">Stock by Category</h2>
+        <p class="ss-panel-sub">Units currently held, by product category.</p>
+      </div>
+      <span class="ss-chip">As of today</span>
+    </header>
+    <div class="ss-panel-body">
+      <ul id="sales-report-categories" class="ss-bars"></ul>
+    </div>
+  </section>
+
+  <section class="ss-panel" aria-labelledby="v2pd-sub-title">
+    <header class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2pd-sub-title">Stock by Subcategory</h2>
+        <p class="ss-panel-sub">Units currently held, by subcategory.</p>
+      </div>
+      <span class="ss-chip">As of today</span>
+    </header>
+    <div class="ss-panel-body">
+      <ul id="sales-report-subcategories" class="ss-bars"></ul>
+    </div>
+  </section>
+</div>
+
+<%# Top Selling Products and the Overview are for the page's one date range
+    — one table each, in place of the Day / Month / Years switches the range
+    now covers. (Stock by category above is a snapshot: stock is a position,
+    not a dated flow.) %>
+<section class="ss-panel" aria-labelledby="v2pd-top-title">
+  <header class="ss-panel-head">
+    <div>
+      <h2 class="ss-panel-title" id="v2pd-top-title">Top Selling Products</h2>
+      <p class="ss-panel-sub">Products by sale value, with units sold, <%= @range.phrase %>.</p>
+    </div>
+    <span class="ss-chip"><%= @range.label %></span>
+  </header>
+
+  <div class="ss-panel-body ss-panel-body--flush">
+    <div class="ss-tablewrap">
+      <table class="ss-table">
+        <thead>
+          <tr>
+            <th scope="col">#</th>
+            <th scope="col">Product</th>
+            <th scope="col" class="ss-t-num">Qty</th>
+            <th scope="col" class="ss-t-num">Value</th>
+          </tr>
+        </thead>
+        <tbody id="sales-report-top-day"></tbody>
+      </table>
+    </div>
+    <div id="sales-report-top-day-pagination" class="ss-pager sales-top-products-pagination"></div>
+  </div>
+</section>
+
+<section class="ss-panel" aria-labelledby="v2pd-overview-title">
+  <header class="ss-panel-head">
+    <div>
+      <h2 class="ss-panel-title" id="v2pd-overview-title">Product Overview</h2>
+      <p class="ss-panel-sub">Stock received, units sold and sale value per <%= @range.bucket %>, <%= @range.phrase %>.</p>
+    </div>
+    <span class="ss-chip"><%= @range.label %></span>
+  </header>
+
+  <div class="ss-panel-body ss-panel-body--flush">
+    <div class="ss-tablewrap">
+      <table class="ss-table">
+        <thead>
+          <tr>
+            <th scope="col">#</th>
+            <th scope="col"><%= @range.bucket.to_s.capitalize %></th>
+            <th scope="col" class="ss-t-num">Stock received</th>
+            <th scope="col" class="ss-t-num">Sold</th>
+            <th scope="col" class="ss-t-num">Sale value</th>
+          </tr>
+        </thead>
+        <tbody id="sales-report-overview-by-day"></tbody>
+      </table>
+    </div>
+    <div id="sales-report-overview-by-day-pagination" class="ss-pager sales-overview-pagination"></div>
+  </div>
+</section>
+<script>
+  (function () {
+    var upSvg = '<svg width="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10 3L9.00001 4L11.2929 6.29289L8.50001 9.08579L5.50001 6.08579L0.292908 11.2929L1.70712 12.7071L5.50001 8.91421L8.50001 11.9142L12.7071 7.70711L15 10L16 9L16 3H10Z" fill="currentColor"></path></svg>';
+    var downSvg = '<svg width="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10 13L9.00001 12L11.2929 9.70712L8.50001 6.91423L5.50001 9.91423L0.292908 4.70712L1.70712 3.29291L5.50001 7.0858L8.50001 4.0858L12.7071 8.29291L15 6.00001L16 7.00001L16 13H10Z" fill="currentColor"></path></svg>';
+    function fmt(n) {
+      return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+    }
+    function fillNameValueList(ulId, rows, valueSuffix) {
+      var ul = document.getElementById(ulId);
+      if (!ul) return;
+      var suffix = valueSuffix != null ? String(valueSuffix) : "";
+      ul.innerHTML = "";
+      if (!rows || !rows.length) {
+        var li0 = document.createElement("li");
+        li0.className = "ss-empty";
+        li0.textContent = "No data";
+        ul.appendChild(li0);
+        return;
+      }
+      var vals = rows.map(function (r) { return Number(r.value) || 0; });
+      var total = vals.reduce(function (t, n) { return t + n; }, 0);
+      var max = Math.max.apply(null, vals);
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var value = Number(row.value) || 0;
+        var share = total ? (value / total * 100) : 0;
+        var width = max ? (value / max * 100) : 0;
+        var op = Math.max(0.35, 1 - i * 0.11);
+        var li = document.createElement("li");
+        // .ss-bar is a two-row grid (1fr auto); .ss-bar-track must stay last so
+        // it lands on the second row.
+        li.className = "ss-bar ss-bar--static";
+        li.innerHTML =
+          '<span class="ss-bar-name">' + escapeHtml(row.name != null ? String(row.name) : "") + '</span>' +
+          '<span class="ss-bar-figs">' +
+            '<b class="ss-bar-value ss-nums">' + fmt(value) + suffix + '</b>' +
+            '<span class="ss-bar-share ss-nums">' + share.toFixed(1) + '%</span>' +
+          '</span>' +
+          '<span class="ss-bar-track"><i class="ss-bar-fill" style="width:' + width.toFixed(1) + '%;opacity:' + op + '"></i></span>';
+        ul.appendChild(li);
+      }
+    }
+    var TABLE_PAGE_SIZE = 10;
+    function escapeHtml(s) {
+      var d = document.createElement("div");
+      d.textContent = s;
+      return d.innerHTML;
+    }
+    function renderTablePagination(paginationId, state, onPageChange) {
+      var el = document.getElementById(paginationId);
+      if (!el) return;
+      el.innerHTML = "";
+      var rows = state.rows || [];
+      var perPage = state.perPage || TABLE_PAGE_SIZE;
+      var page = state.page || 1;
+      var total = rows.length;
+      var totalPages = Math.max(1, Math.ceil(total / perPage));
+      if (page > totalPages) page = totalPages;
+      state.page = page;
+      var info = document.createElement("span");
+      info.className = "ss-period-note";
+      if (!total) {
+        info.textContent = "No entries";
+      } else {
+        var from = (page - 1) * perPage + 1;
+        var to = Math.min(page * perPage, total);
+        info.textContent = "Showing " + from + "–" + to + " of " + total;
+      }
+      el.appendChild(info);
+      if (totalPages <= 1) return;
+      // .ss-pager / .ss-pg is the summary system's pager; this used to build
+      // Bootstrap .pagination markup, which has no styling on this shell.
+      var nav = document.createElement("span");
+      nav.className = "ss-pager";
+      function addItem(label, targetPage, disabled, active) {
+        var a = document.createElement("a");
+        a.className = "ss-pg" + (disabled ? " is-disabled" : "") + (active ? " is-active" : "");
+        a.href = "#";
+        a.textContent = label;
+        if (!disabled) {
+          a.addEventListener("click", function (e) {
+            e.preventDefault();
+            onPageChange(targetPage);
+          });
+        }
+        nav.appendChild(a);
+      }
+      addItem("Prev", page - 1, page <= 1, false);
+      for (var p = 1; p <= totalPages; p++) {
+        if (totalPages > 7 && p > 2 && p < totalPages - 1 && Math.abs(p - page) > 1) {
+          if (p === 3 || p === totalPages - 2) {
+            var dots = document.createElement("span");
+            dots.className = "ss-pg is-disabled";
+            dots.textContent = "…";
+            nav.appendChild(dots);
+          }
+          continue;
+        }
+        addItem(String(p), p, false, p === page);
+      }
+      addItem("Next", page + 1, page >= totalPages, false);
+      el.appendChild(nav);
+    }
+    function fillTopProductsPage(tbodyId, state) {
+      var tb = document.getElementById(tbodyId);
+      if (!tb) return;
+      var rows = state.rows || [];
+      var page = state.page || 1;
+      var perPage = state.perPage || TABLE_PAGE_SIZE;
+      var total = rows.length;
+      var totalPages = Math.max(1, Math.ceil(total / perPage));
+      if (page > totalPages) page = totalPages;
+      if (page < 1) page = 1;
+      state.page = page;
+      tb.innerHTML = "";
+      if (!total) {
+        var tr0 = document.createElement("tr");
+        var td0 = document.createElement("td");
+        td0.colSpan = 4;
+        td0.className = "ss-t-muted";
+        td0.style.textAlign = "center";
+        td0.textContent = "No data";
+        tr0.appendChild(td0);
+        tb.appendChild(tr0);
+        return;
+      }
+      var start = (page - 1) * perPage;
+      var slice = rows.slice(start, start + perPage);
+      for (var i = 0; i < slice.length; i++) {
+        var r = slice[i];
+        var tr = document.createElement("tr");
+        tr.innerHTML =
+          '<td class="ss-t-rank">' + (start + i + 1) + '</td>' +
+          '<td class="ss-t-name">' + escapeHtml(r.name != null ? String(r.name) : "") + '</td>' +
+          '<td class="ss-t-num ss-t-muted">' + fmt(r.quantity) + '</td>' +
+          '<td class="ss-t-num ss-t-strong">' + fmt(r.value) + '</td>';
+        tb.appendChild(tr);
+      }
+    }
+    function initTopProductsTable(tbodyId, paginationId, rows) {
+      var state = { rows: rows || [], page: 1, perPage: TABLE_PAGE_SIZE };
+      function render() {
+        fillTopProductsPage(tbodyId, state);
+        renderTablePagination(paginationId, state, function (p) {
+          state.page = p;
+          render();
+        });
+      }
+      render();
+    }
+    function overviewMetric(r, key, fallbackKey) {
+      if (r[key] != null) return r[key];
+      if (fallbackKey && r[fallbackKey] != null) return r[fallbackKey];
+      return 0;
+    }
+    function fillOverviewPage(tbodyId, state, labelKey) {
+      var tb = document.getElementById(tbodyId);
+      if (!tb) return;
+      var rows = state.rows || [];
+      var page = state.page || 1;
+      var perPage = state.perPage || TABLE_PAGE_SIZE;
+      var total = rows.length;
+      var totalPages = Math.max(1, Math.ceil(total / perPage));
+      if (page > totalPages) page = totalPages;
+      if (page < 1) page = 1;
+      state.page = page;
+      tb.innerHTML = "";
+      if (!total) {
+        var tr0 = document.createElement("tr");
+        var td0 = document.createElement("td");
+        td0.colSpan = 5;
+        td0.className = "ss-t-muted";
+        td0.style.textAlign = "center";
+        td0.textContent = "No data";
+        tr0.appendChild(td0);
+        tb.appendChild(tr0);
+        return;
+      }
+      var start = (page - 1) * perPage;
+      var slice = rows.slice(start, start + perPage);
+      for (var i = 0; i < slice.length; i++) {
+        var r = slice[i];
+        var idx = r.index != null ? r.index : (start + i + 1);
+        var lab = r[labelKey] != null ? String(r[labelKey]) : "";
+        var totalStock = overviewMetric(r, "total_stock", "stock");
+        var soldStock = overviewMetric(r, "sold_stock", "qty");
+        var totalSalePrice = overviewMetric(r, "total_sale_price", "amount");
+        var tr = document.createElement("tr");
+        tr.innerHTML =
+          '<td class="ss-t-rank">' + idx + '</td>' +
+          '<td class="ss-t-name">' + escapeHtml(lab) + '</td>' +
+          '<td class="ss-t-num ss-t-muted">' + fmt(totalStock) + '</td>' +
+          '<td class="ss-t-num ss-t-muted">' + fmt(soldStock) + '</td>' +
+          '<td class="ss-t-num ss-t-strong">' + fmt(totalSalePrice) + '</td>';
+        tb.appendChild(tr);
+      }
+    }
+    function initOverviewTable(tbodyId, paginationId, rows, labelKey) {
+      var state = { rows: rows || [], page: 1, perPage: TABLE_PAGE_SIZE };
+      function render() {
+        fillOverviewPage(tbodyId, state, labelKey);
+        renderTablePagination(paginationId, state, function (p) {
+          state.page = p;
+          render();
+        });
+      }
+      render();
+    }
+    // Top products and the overview are for the page's one date range
+    // (p.range); stock by category is a snapshot. The headline figures are in
+    // the server-rendered strip above both tabs.
+    function activeRows(rows, keys) {
+      return (rows || []).filter(function (r) {
+        return keys.some(function (k) { return (Number(r[k]) || 0) > 0; });
+      }).slice().reverse().map(function (r, i) { return Object.assign({}, r, { index: i + 1 }); });
+    }
+
+    function applyV2SalesReport(p) {
+      if (!p) return;
+      fillNameValueList("sales-report-categories", p.stock_by_category, " stock");
+      fillNameValueList("sales-report-subcategories", p.stock_by_subcategory, " stock");
+      initTopProductsTable("sales-report-top-day", "sales-report-top-day-pagination",
+                           (p.top_products || {}).ranked || []);
+      initOverviewTable("sales-report-overview-by-day", "sales-report-overview-by-day-pagination",
+                        activeRows(p.sales_overview, ["total_stock", "sold_stock", "total_sale_price"]), "label");
+    }
+    window.applyV2SalesReport = applyV2SalesReport;
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.onReady) {
+      SalesPageV2.onReady(function (p) {
+        applyV2SalesReport(p);
+      });
+    }
+  })();
+</script>

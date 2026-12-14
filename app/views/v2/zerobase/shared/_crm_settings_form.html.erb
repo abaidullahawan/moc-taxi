@@ -1,0 +1,133 @@
+<%#
+  Form for the six simple CRM settings modules (deal_types, task_types,
+  lead_statuses, lead_sources, lead_projects, client_statuses), all of which
+  are title + code + comment.
+
+  Those six carried byte-identical copies; each partials/_form.html.erb now
+  renders this one. The fields, routes, required flags and submit
+  `disable_with` labels are unchanged — the only difference is that the fields
+  sit on the crm form grid instead of stacking full-width, and the footer uses
+  .crm-form-foot rather than Bootstrap's .modal-footer, which put a modal's
+  border and padding on a page that is not a modal.
+
+  cities and countries are the same three fields, so they render this too. They
+  differ in three small ways, which are the optional locals below: their code is
+  required and pre-filled with a sequence, and their uniqueness error is already
+  shown by the controller's flash, so repeating it in the summary listed the
+  same sentence twice.
+
+  locals:
+    model_object:       the record being created or edited
+    code_required:      require the code field (default false)
+    autofill_code:      pre-fill a new record's code with the next-id sequence
+    code_prefix:        prefix for that sequence (default "AGC"; keepr_accounts
+                        has always used "COA")
+    ignore_error_types: error types to keep out of the summary, e.g.
+                        [:city_already_exists]
+    toggles:            optional [{ attr:, label: }] boolean fields rendered as
+                        chips below the grid (departments has `active`)
+    show_code:          render the code field (default true; user_groups is
+                        title + comment and never had one)
+    extra_fields:       optional partial rendered inside the grid after the
+                        code field, given the form builder as `f` — for the
+                        fields a module has that the others do not
+                        (user_types has its two discount fields)
+    name_attr:          the record's display attribute (default :title) —
+                        contract_types names its `name`
+    title_label:        label/placeholder noun for that field (default "Title")
+    show_comment:       render the comment textarea (default true) —
+                        contract_types has no `comment` column
+    i18n_segment:       overrides the i18n key segment used in the error
+                        summary heading. Defaults to @model_name.downcase,
+                        which is what every module here resolves to anyway;
+                        contract_types sets @i18n_model_segment explicitly and
+                        passes it so the two stay in step if it ever diverges.
+%>
+<% code_required      = local_assigns.fetch(:code_required, false) %>
+<% name_attr          = local_assigns[:name_attr] || :title %>
+<% title_label        = local_assigns[:title_label] || "Title" %>
+<% show_comment       = local_assigns.fetch(:show_comment, true) %>
+<% i18n_segment       = local_assigns[:i18n_segment] || @model_name.downcase %>
+<% autofill_code      = local_assigns.fetch(:autofill_code, false) %>
+<% ignore_error_types = Array(local_assigns[:ignore_error_types]) %>
+<% form_errors = model_object.errors.reject { |e| ignore_error_types.include?(e.type) } %>
+<%# Unchanged from the per-module forms: next id, zero-padded to four digits. %>
+<% code_value = if autofill_code
+                  model_object.code.presence ||
+                    format("%s-%04d", local_assigns[:code_prefix] || "AGC",
+                           (@model_name.constantize.maximum(:id) || 0) + 1)
+                end %>
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      html: { class: "crm-form" }
+    ) do |f| %>
+
+  <% if form_errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(form_errors.count, "error") %> prohibited this
+        <%= t("system_type.#{@pos_setting_sys_type_downcase}.#{i18n_segment}.title") %> from being saved:
+      </h2>
+      <ul>
+        <% form_errors.each do |error| %>
+          <li><%= error.full_message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="crm-form-grid">
+    <%= f.text_field name_attr, required: true,
+          placeholder: "Enter the #{title_label.to_s.downcase}", class: "urdu-font" %>
+    <% if local_assigns.fetch(:show_code, true) %>
+      <%= f.text_field :code, placeholder: "Enter Code",
+            required: code_required,
+            **(code_value ? { value: code_value } : {}) %>
+    <% end %>
+    <% if local_assigns[:extra_fields].present? %>
+      <%= render local_assigns[:extra_fields], f: f %>
+    <% end %>
+    <% if show_comment %>
+      <%= crm_comment_history(f.object.class, class: "crm-form-full") do %>
+        <%= f.text_area :comment, placeholder: "Enter Comment", data: { crm_history_target: true } %>
+      <% end %>
+    <% end %>
+  </div>
+
+  <%# Booleans sit below the grid rather than in it: a checkbox in a column of
+      text inputs lines up with nothing. %>
+  <% toggles = Array(local_assigns[:toggles]) %>
+  <% if toggles.any? %>
+    <div class="crm-form-section">
+      <h3 class="crm-form-section-title">Options</h3>
+      <div class="crm-checkrow">
+        <% toggles.each do |toggle| %>
+          <% field_name = "#{@object_name}[#{toggle[:attr]}]" %>
+          <% field_id   = "#{@object_name}_#{toggle[:attr]}" %>
+          <label class="crm-toggle crm-toggle--chip" for="<%= field_id %>">
+            <%# The hidden "0" is the point of writing this out by hand. The
+                per-module forms used a bare check_box_tag, so clearing the box
+                sent no param at all and the flag could never be turned back
+                off. f.check_box emits the companion but wraps the input in a
+                .form-check div, which does not belong inside the chip. %>
+            <%= hidden_field_tag field_name, "0", id: nil %>
+            <%= check_box_tag field_name, "1", model_object.public_send(toggle[:attr]),
+                  id: field_id, "aria-label": toggle[:label] %>
+            <span><%= toggle[:label] %></span>
+          </label>
+        <% end %>
+      </div>
+    </div>
+  <% end %>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

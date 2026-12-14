@@ -1,0 +1,64 @@
+<%#
+  Every sale return line in the period, newest first: the Product Report's
+  Returns tab, in both its PDFs (reports/product_report and
+  reports/product_returns_report). Needs the .pr-table styles those define.
+
+  The footer sums the rows. They are ReportsController#product_return_lines,
+  the same lines and filter as @total_return, so it equals the page's Returns
+  footer and its Profit is "Profit on returns".
+
+  locals:
+    lines: the SaleReturnItem rows, each with bill_discount (its share of the
+           return's discount)
+    money: the PDFs' two-decimal formatter
+%>
+<% totals = lines.each_with_object(Hash.new(0.0)) do |line, sum|
+     amount = (line.total_sale_price.to_f - line.bill_discount.to_f).round(2)
+     sum[:qty]    += line.quantity.to_f
+     sum[:cost]   += line.total_cost_price.to_f
+     sum[:amount] += amount
+     sum[:profit] += amount - line.total_cost_price.to_f
+   end %>
+<table class="pr-table">
+  <thead>
+    <tr>
+      <th style="text-align:left">Date</th>
+      <th style="text-align:left">Return</th>
+      <th style="text-align:left">Customer</th>
+      <th style="text-align:left">Product</th>
+      <th>Quantity</th><th>Cost</th><th>Amount</th><th>Profit</th>
+    </tr>
+  </thead>
+  <tbody>
+    <% if lines.empty? %>
+      <tr><td colspan="8" style="text-align:center; color:#6b7280">No returns in this period.</td></tr>
+    <% end %>
+    <% lines.each do |line| %>
+      <% ret    = line.sale_return %>
+      <% title  = line.product&.title || line.item&.title %>
+      <% amount = (line.total_sale_price.to_f - line.bill_discount.to_f).round(2) %>
+      <% profit = (amount - line.total_cost_price.to_f).round(2) %>
+      <tr>
+        <td style="white-space:nowrap"><%= (ret&.created_at || line.created_at).strftime('%d %b %Y') %></td>
+        <td><%= ret&.bill_no.presence || ret&.code_or_number || (line.sale_return_id ? "##{line.sale_return_id}" : '—') %></td>
+        <td class="urdu-font"><%= ret&.sys_user&.name.presence || '—' %></td>
+        <td class="urdu-font"><%= title.presence || '—' %></td>
+        <td class="num"><%= money.(line.quantity) %></td>
+        <td class="num"><%= money.(line.total_cost_price) %></td>
+        <td class="num"><%= money.(amount) %></td>
+        <td class="num<%= ' neg' if profit.negative? %>"><%= money.(profit) %></td>
+      </tr>
+    <% end %>
+  </tbody>
+  <% if lines.any? %>
+    <tfoot>
+      <tr class="tot">
+        <td colspan="4">Total</td>
+        <td class="num"><%= money.(totals[:qty]) %></td>
+        <td class="num"><%= money.(totals[:cost]) %></td>
+        <td class="num"><%= money.(totals[:amount]) %></td>
+        <td class="num<%= ' neg' if totals[:profit].round(2).negative? %>"><%= money.(totals[:profit]) %></td>
+      </tr>
+    </tfoot>
+  <% end %>
+</table>

@@ -1,0 +1,187 @@
+<%#
+  Trial balance pane.
+
+  Groups the SAME filtered set the listing is showing into ledger heads, by
+  expense type or by account, with a debit and a credit column per head and a
+  proof line that the heads add up to the set.
+
+  Three things this does that the listing does not, all of them the reason it
+  exists:
+
+    * it counts the unlinked rows. The listing's scope inner-joins
+      expense_type and account, and 200 of the 693 live rows have neither —
+      3,228,662 of the 5,495,898 booked. They are bucketed under "Unassigned"
+      here and called out above the table, because a trial balance that omits
+      59% of the money is worse than no trial balance at all.
+    * it proves itself. The banner states whether the grouped heads reconcile
+      to the filtered set's own totals, and prints the difference when they do
+      not, so the figure is checkable rather than merely displayed.
+    * it shows each head's share, so the eye finds the large ones without
+      reading every figure.
+
+  The two groupings are a server-side filter (?tb_group=), not a client-side
+  toggle: the grouping is a different GROUP BY, so it has to be re-queried.
+  It travels with the current search params so switching grouping does not
+  silently widen the date range back to the default.
+
+  On `amount` vs `debit`: `amount` IS the debit side (see the model's
+  exactly_one_side_present). The `debit` column is a partly-populated
+  denormalised copy — 2,267,236 against amount's 5,495,898 — so using it here
+  would under-report by more than half. The listing's own Debit column keeps
+  showing `debit`; this pane is the reconciled view.
+%>
+<% tb      = @trial_balance %>
+<% rows    = tb[:rows] %>
+<% totals  = tb[:totals] %>
+<% max_deb = rows.map(&:debit).max.to_f %>
+
+<div class="crm-tb">
+  <%# --- Grouping switch + proof banner ---------------------------------- %>
+  <div class="crm-section-head">
+    <div>
+      <h3 class="crm-tb-title">Expense breakdown</h3>
+      <p class="crm-note-line">
+        <%= number_with_delimiter(totals[:count]) %>
+        <%= "entry".pluralize(totals[:count]) %> grouped by
+        <%= tb[:grouping_label].downcase %>, over the filters set above.
+      </p>
+    </div>
+
+    <nav class="crm-tb-switch" aria-label="Group the trial balance by">
+      <% V2::Analytics::ExpenseTrialBalance::GROUPINGS.each do |key, cfg| %>
+        <%# Carries the search through so the grouping switch does not reset the
+            date range the user picked. @search_params, not
+            request.query_parameters, which is unpermitted Parameters and
+            raises on to_hash inside url_for. %>
+        <%= link_to cfg[:label],
+              breakdown_expense_entries_path(q: @search_params, tb_group: key),
+              class: "crm-tab#{' is-active' if tb[:group_by] == key}",
+              aria: { current: (tb[:group_by] == key ? "true" : nil) } %>
+      <% end %>
+    </nav>
+  </div>
+
+  <% if rows.empty? %>
+    <%= render "v2/zerobase/shared/crm_empty",
+          icon: "fa-scale-balanced", title: "Nothing to balance",
+          subtitle: "No entries fall in this range — widen the filters above." %>
+  <% else %>
+    <%# The coverage line.
+        It says the heads account for every entry in the filter — NOT that
+        debits equal credits, which is not true of expense lines and would be a
+        false claim on this data (each line is one figure on one side). The
+        wording is deliberately "accounts for", not "in balance". %>
+    <% if tb[:balanced] %>
+      <div class="crm-tb-proof crm-tb-proof--ok" role="status">
+        <i class="fas fa-circle-check" aria-hidden="true"></i>
+        <span>
+          <strong>Fully accounted for.</strong>
+          These <%= number_with_delimiter(rows.size) %>
+          <%= "head".pluralize(rows.size) %> cover all
+          <%= number_with_delimiter(totals[:count]) %>
+          <%= "entry".pluralize(totals[:count]) %> in the current filter —
+          debit <%= crm_amount(totals[:debit]) %>,
+          credit <%= crm_amount(totals[:credit]) %>,
+          net <%= crm_amount(totals[:net]) %>.
+        </span>
+      </div>
+    <% else %>
+      <div class="crm-tb-proof crm-tb-proof--off" role="alert">
+        <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+        <span>
+          <strong>Entries missing from this breakdown.</strong>
+          The heads below do not add up to the filtered set:
+          debit is out by <%= crm_amount(tb[:difference][:debit]) %>,
+          credit by <%= crm_amount(tb[:difference][:credit]) %>.
+          Treat these figures as incomplete.
+        </span>
+      </div>
+    <% end %>
+
+    <%# Unassigned rows are the finding on this data, so they are stated in
+        words above the table rather than left for the reader to spot as one
+        row among many. %>
+    <% if tb[:unassigned_count].positive? %>
+      <div class="crm-callout">
+        <i class="fas fa-circle-info" aria-hidden="true"></i>
+        <span>
+          <strong><%= number_with_delimiter(tb[:unassigned_count]) %></strong>
+          of these <%= "entry".pluralize(totals[:count]) %> carry no
+          <%= tb[:grouping_label].downcase %> and are grouped under
+          <strong>Unassigned</strong>. They are excluded from the list on the
+          All entries tab, which can only show rows that have one.
+        </span>
+      </div>
+    <% end %>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--wide" data-crm-table>
+        <thead>
+          <tr>
+            <th scope="col"><%= tb[:heading] %></th>
+            <th class="crm-col-num" scope="col">Entries</th>
+            <th class="crm-col-num" scope="col">Debit</th>
+            <th class="crm-col-num" scope="col">Credit</th>
+            <%# Debit − credit, i.e. what this head actually cost. Titled
+                because "Net" on its own invites reading it as a running
+                balance, which it is not. %>
+            <th class="crm-col-num" scope="col"
+                title="Debit minus credit — the net cost booked to this head. A negative figure means the head was credited more than it was debited.">Net</th>
+            <th class="crm-tb-share-col" scope="col">Share of debit</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          <% rows.each do |head| %>
+            <tr>
+              <td class="crm-cell-strong <%= urdu_class(head.label) %>">
+                <% if head.unassigned? %>
+                  <span class="crm-tb-unassigned">
+                    <%= head.label %>
+                    <span class="crm-pill crm-pill--warn">No <%= tb[:grouping_label].downcase %></span>
+                  </span>
+                <% else %>
+                  <%# Drills into the listing filtered to this head, keeping the
+                      date range that is already applied. %>
+                  <%= link_to head.label,
+                        expense_entries_path(
+                          q: @search_params.merge("#{tb[:group_by]}_id_eq" => head.id)
+                        ),
+                        class: "crm-link" %>
+                <% end %>
+              </td>
+              <td class="crm-col-num"><%= number_with_delimiter(head.count) %></td>
+              <td class="crm-col-num<%= ' crm-fig-zero' if head.debit.zero? %>"><%= crm_amount(head.debit) %></td>
+              <td class="crm-col-num<%= ' crm-fig-zero' if head.credit.zero? %>"><%= crm_amount(head.credit) %></td>
+              <td class="crm-col-num<%= ' crm-fig-neg' if head.net.negative? %>"><%= crm_amount(head.net) %></td>
+              <td class="crm-tb-share-col">
+                <% pct = max_deb.positive? ? (head.debit / max_deb * 100).round(1) : 0 %>
+                <% of_total = totals[:debit].positive? ? (head.debit / totals[:debit] * 100).round(1) : 0 %>
+                <%# The bar is scaled to the LARGEST head, not to the total, so
+                    the smaller heads stay visible; the number beside it is the
+                    share of the total, which is the figure worth reading. %>
+                <span class="crm-meter" title="<%= of_total %>% of total debit">
+                  <span class="crm-meter-track">
+                    <span class="crm-meter-fill" style="width: <%= pct %>%"></span>
+                  </span>
+                  <span class="crm-meter-value"><%= of_total %>%</span>
+                </span>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+
+        <tfoot>
+          <tr>
+            <td>Total (all matching)</td>
+            <td class="crm-col-num"><%= number_with_delimiter(totals[:count]) %></td>
+            <td class="crm-col-num"><%= crm_amount(totals[:debit]) %></td>
+            <td class="crm-col-num"><%= crm_amount(totals[:credit]) %></td>
+            <td class="crm-col-num<%= ' crm-fig-neg' if totals[:net].negative? %>"><%= crm_amount(totals[:net]) %></td>
+            <td></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  <% end %>
+</div>

@@ -1,0 +1,84 @@
+<%#
+  One contract row.
+
+  The Alpine dropdown (which chose live vs archived actions by reading
+  `activeTab` from an x-data scope that no longer exists) is now the shared
+  crm_row_menu partial; the archived variant comes from the `archived` local
+  the table passes in.
+
+  Two changes to what the row says, both because the old columns made the
+  register hard to read:
+
+  * Title and reference were separate columns, so the identifying pair was
+    split across the table. They are one cell now, reference under title.
+  * "Expires" printed a bare date. What the reader actually needs is how long
+    is left, so the date carries a relative line under it and overdue rows say
+    so in the danger tone.
+%>
+<% contract = model_object %>
+<% archived = local_assigns[:archived] || false %>
+<% status = contract.status.to_s %>
+<% tone = case status
+          when 'active' then 'success'
+          when 'draft' then 'muted'
+          when 'expired' then 'danger'
+          when 'terminated' then 'warning'
+          else 'muted'
+          end %>
+<% today = Time.zone.today %>
+<% days_left = contract.expires_on.present? ? (contract.expires_on - today).to_i : nil %>
+
+<tr id="row_<%= contract.id %>">
+  <td class="crm-col-check">
+    <%= render "v2/zerobase/shared/crm_checkbox", record: contract %>
+  </td>
+
+  <td class="crm-col-id"><span class="crm-id"><%= contract.id %></span></td>
+
+  <td class="crm-cell-strong">
+    <% label = contract.title.presence || contract.reference_code.presence || "Contract ##{contract.id}" %>
+    <% if check_can_read(@module_permission) %>
+      <%= link_to label,
+            v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", contract),
+            class: "crm-link urdu-font" %>
+    <% else %>
+      <span class="urdu-font"><%= label %></span>
+    <% end %>
+    <% if contract.reference_code.present? && contract.title.present? %>
+      <span class="crm-date-time"><%= contract.reference_code %></span>
+    <% end %>
+  </td>
+
+  <td><%= contract.contract_type&.name.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+
+  <%# Both parties in one cell, labelled, rather than two columns that would
+      double the table width for two short strings. %>
+  <td>
+    <span class="crm-date-time"><%= contract.party_a_caption.presence || "—" %></span>
+    <span class="crm-date-time"><%= contract.party_b_caption.presence || "—" %></span>
+  </td>
+
+  <td>
+    <span class="crm-pill crm-pill--<%= tone %>"><%= status.titleize %></span>
+  </td>
+
+  <td class="crm-t-nowrap">
+    <% if contract.expires_on.present? %>
+      <span class="crm-date"><%= contract.expires_on.strftime("%d %b %Y") %></span>
+      <% if days_left.negative? %>
+        <span class="crm-date-time crm-date-time--alert"><%= pluralize(days_left.abs, 'day') %> overdue</span>
+      <% elsif days_left.zero? %>
+        <span class="crm-date-time crm-date-time--alert">expires today</span>
+      <% else %>
+        <span class="crm-date-time"><%= pluralize(days_left, 'day') %> left</span>
+      <% end %>
+    <% else %>
+      <span class="crm-muted">—</span>
+      <span class="crm-date-time">no expiry set</span>
+    <% end %>
+  </td>
+
+  <td class="crm-col-action">
+    <%= render "v2/zerobase/shared/crm_row_menu", record: contract, archived: archived %>
+  </td>
+</tr>

@@ -1,0 +1,176 @@
+<%# SECTION — Serials.
+
+      In & out          serials bought, sold, taken back from customers, sent
+                        back to suppliers, and damaged in the Sales period,
+                        against the period before. These are the warranty
+                        pages' card groups (SerialNumber::CARDS), dated by
+                        voucher.
+      Serials vs stock  products whose serials in stock are not their stock.
+                        This is the same list as the stock-take page
+                        (SerialStockTake.mismatched), and each row opens that
+                        product's stock-take. "More serials" usually means a
+                        sale went out with fewer serials than units.
+      Out of stock      products sold in the last SHOP_SELLING_DAYS days that
+                        are now at zero: the reorder list.
+
+    When any product has a warranty period, a fourth block counts the serials
+    sold that are still covered. EWS has none, so the block is not shown
+    there. %>
+<%
+  mv = shop[:serials]
+  mm = shop[:mismatch]
+  so = shop[:sold_out]
+  wr = shop[:warranty]
+  pct = ->(cur, prev) { prev.to_f.zero? ? nil : (((cur.to_f - prev.to_f) / prev.to_f) * 100).round(1) }
+  qty = ->(v) { number_with_delimiter(v.to_f % 1 == 0 ? v.to_i : v.to_f.round(1)) }
+  sold = mv[:sold][:now]
+  return_rate = sold.positive? ? (mv[:returned][:now] * 100.0 / sold).round(1) : nil
+  lines = [
+    [:bought,    'Bought',             'from suppliers',      false, 'in'],
+    [:sold,      'Sold',               'to customers',        false, 'out'],
+    [:returned,  'Customer returns',   'taken back',          true,  'in'],
+    [:sent_back, 'Back to supplier',   'purchase returns',    true,  'out'],
+    [:damaged,   'Damaged / settled',  'either side',         true,  nil]
+  ]
+%>
+
+<section class="dza-section" id="shop-serials">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Serials</h3>
+    <span class="dza-section-sub">moved in <%= shop[:label].downcase %> · stock checks now</span>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">In &amp; out</h4>
+          <span class="dza-panel-sub"><%= shop[:label].downcase %></span>
+          <span class="dza-panel-tools"><%= link_to 'Warranties', product_warranties_path, class: 'dza-btn-ghost' %></span>
+        </div>
+        <div class="dza-panel-body dza-panel-body--flush">
+          <table class="dza-table dzf-table">
+            <tbody>
+              <% lines.each do |key, label, hint, bad_up, movement| %>
+                <% f = mv[key] %>
+                <tr>
+                  <td>
+                    <span class="dza-strong"><%= movement ? link_to(label, product_warranties_path(movement: movement), class: 'dzm-link') : label %></span>
+                    <span class="dzm-hint"><%= hint %></span>
+                  </td>
+                  <td class="dza-num dza-strong <%= 'dzk-zero' if f[:now].zero? %>"><%= number_with_delimiter(f[:now]) %></td>
+                  <td class="dza-num"><%= dza_delta(pct.(f[:now], f[:prev]), invert: bad_up) %></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+          <p class="dzk-note dzm-pad">
+            <% if return_rate %>
+              <b><%= return_rate %>%</b> of serials sold came back.
+            <% else %>
+              No serials sold in this period.
+            <% end %>
+            The arrows compare with <%= { 'ytd' => 'the same days last year', 'today' => 'yesterday by this time' }[shop[:period]] || "the #{shop[:days]} days before" %>.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full <%= 'dzm-panel--warn' if mm && mm[:count].positive? %>">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Serials vs stock</h4>
+          <% if mm %>
+            <span class="dza-panel-tools"><%= link_to 'Stock-take', serial_adjustments_path, class: 'dza-btn-ghost' %></span>
+          <% end %>
+        </div>
+        <div class="dza-panel-body dza-panel-body--flush">
+          <% if mm.nil? %>
+            <p class="dza-empty">The serial stock-take is not set up on this database yet.</p>
+          <% elsif mm[:count].zero? %>
+            <p class="dza-empty">Every product tracked by serial has as many serials in stock as its stock.</p>
+          <% else %>
+            <p class="dzk-note dzm-pad dzm-lead">
+              <b><%= pluralize(mm[:count], 'product') %></b> don't match:
+              <%= mm[:more] %> with more serials than stock, <%= mm[:fewer] %> with fewer.
+            </p>
+            <div class="dza-table-wrap">
+              <table class="dza-table dzf-table">
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th class="dza-num">Stock</th>
+                    <th class="dza-num">Serials</th>
+                    <th class="dza-num"><span class="sr-only">Action</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% mm[:rows].each do |r| %>
+                    <tr>
+                      <td class="dza-strong"><%= r[:title] %></td>
+                      <td class="dza-num"><%= qty.(r[:stock]) %></td>
+                      <td class="dza-num dzm-thin"><%= r[:in_stock] %></td>
+                      <td class="dza-num"><%= link_to 'Count', new_serial_adjustment_path(product_id: r[:product_id]), class: 'dzm-link' %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Selling, but out of stock</h4>
+          <span class="dza-panel-sub">sold in <%= DashboardMobileShop::SHOP_SELLING_DAYS %> days</span>
+        </div>
+        <div class="dza-panel-body dza-panel-body--flush">
+          <% if so[:rows].any? %>
+            <div class="dza-table-wrap">
+              <table class="dza-table dzf-table">
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th class="dza-num">Sold</th>
+                    <th class="dza-num">Last sale</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% so[:rows].each do |r| %>
+                    <tr>
+                      <td class="dza-strong"><%= r[:title] %><% if r[:stock].negative? %> <span class="dzk-neg" title="Stock below zero">(<%= qty.(r[:stock]) %>)</span><% end %></td>
+                      <td class="dza-num"><%= qty.(r[:units]) %></td>
+                      <td class="dza-num dzk-muted"><%= r[:last_sold] ? "#{time_ago_in_words(r[:last_sold])} ago" : '—' %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+            <% if so[:count] > so[:rows].size %>
+              <p class="dzk-note dzm-pad"><%= so[:count] - so[:rows].size %> more products sold out.</p>
+            <% end %>
+          <% else %>
+            <p class="dza-empty">Nothing sold in the last <%= DashboardMobileShop::SHOP_SELLING_DAYS %> days has run out.</p>
+          <% end %>
+
+          <% if wr %>
+            <dl class="dzf-losses dzm-pad">
+              <div>
+                <dt>Under warranty</dt>
+                <dd><%= link_to number_with_delimiter(wr[:covered]), product_warranties_path(tab: 'records', warranty: 'active', q: { side_eq: 'sale' }) %></dd>
+              </div>
+              <div>
+                <dt>Ends in 30 days</dt>
+                <dd class="<%= 'dzk-zero' if wr[:expiring].zero? %>"><%= number_with_delimiter(wr[:expiring]) %></dd>
+              </div>
+            </dl>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,91 @@
+<%# Executive strip — one continuous instrument divided by hairlines.
+
+    Deliberately NOT the old four cards. Those led with "Today Contracts" and a
+    day-on-day percentage, which for a register that gains a contract or two a
+    week reads as ±100% noise. These five figures answer, left to right: how big
+    is the book, how much of it is live, what is coming at me, what am I signing,
+    and is the register telling the truth. %>
+<section class="ss-strip" aria-label="Contract register summary">
+  <div class="ss-strip-cell ss-strip-cell--lead">
+    <%= summary_kpi_icon(:file_pdf, :ink) %>
+    <span class="ss-f-label">Contracts on file</span>
+    <div class="ss-f-value ss-f-value--lead ss-nums"><%= number_with_delimiter(@total_contracts) %></div>
+    <div class="ss-f-meta">
+      <span class="ss-f-vs">
+        <% if @total_contracts.zero? %>
+          register is empty
+        <% else %>
+          across all statuses
+        <% end %>
+      </span>
+    </div>
+  </div>
+
+  <div class="ss-strip-cell">
+    <%= summary_kpi_icon(:check_circle, :success) %>
+    <span class="ss-f-label">Active</span>
+    <div class="ss-f-value ss-nums"><%= number_with_delimiter(@active_count) %></div>
+    <div class="ss-f-meta">
+      <span class="ss-f-vs">
+        <% if @total_contracts.zero? %>
+          —
+        <% else %>
+          <%= number_to_percentage(@active_count.to_f / @total_contracts * 100, precision: 0) %> of register
+        <% end %>
+      </span>
+    </div>
+  </div>
+
+  <%# The horizon number. This is the one figure on the page that implies an
+      action, so it earns its place ahead of intake. %>
+  <div class="ss-strip-cell">
+    <%= summary_kpi_icon(:clock, :warning) %>
+    <span class="ss-f-label">Expiring in <%= V2::Zerobase::ContractSummariesController::RENEWAL_HORIZON %> days</span>
+    <div class="ss-f-value ss-nums <%= 'ss-f-value--alert' if @renewals_total.positive? %>">
+      <%= number_with_delimiter(@renewals_total) %>
+    </div>
+    <div class="ss-f-meta">
+      <span class="ss-f-vs">
+        <% if @renewals_total.zero? %>
+          nothing in the window
+        <% else %>
+          active or draft, dated
+        <% end %>
+      </span>
+    </div>
+  </div>
+
+  <%# Intake over 30 days, not one. A single day is too small a sample for a
+      register this size to say anything with. %>
+  <div class="ss-strip-cell">
+    <%= summary_kpi_icon(:pen) %>
+    <span class="ss-f-label">Signed, last 30 days</span>
+    <div class="ss-f-value ss-nums"><%= number_with_delimiter(@signed_30) %></div>
+    <div class="ss-f-meta">
+      <% if @signed_30_pct.nil? %>
+        <span class="ss-f-vs">no prior 30-day baseline</span>
+      <% else %>
+        <span class="ss-delta ss-nums <%= @signed_30_pct.positive? ? 'ss-delta--up' : (@signed_30_pct.negative? ? 'ss-delta--down' : 'ss-delta--flat') %>">
+          <%= @signed_30_pct.positive? ? "+#{@signed_30_pct}" : @signed_30_pct %>%
+        </span>
+        <span class="ss-f-vs">vs prior 30</span>
+      <% end %>
+    </div>
+  </div>
+
+  <%# Data hygiene, not a KPI: contracts still marked active whose expiry date
+      has already passed. Nothing in the app surfaced this, and it is the gap
+      between what the register claims and what is actually in force. %>
+  <div class="ss-strip-cell">
+    <%= summary_kpi_icon(:alert, :danger) %>
+    <span class="ss-f-label">Lapsed but still active</span>
+    <div class="ss-f-value ss-nums <%= @stale_active.positive? ? 'ss-f-value--alert' : 'ss-f-value--muted' %>">
+      <%= number_with_delimiter(@stale_active) %>
+    </div>
+    <div class="ss-f-meta">
+      <span class="ss-f-vs">
+        <%= @stale_active.zero? ? 'register is consistent' : 'status needs updating' %>
+      </span>
+    </div>
+  </div>
+</section>

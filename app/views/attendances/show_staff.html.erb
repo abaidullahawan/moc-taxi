@@ -1,0 +1,165 @@
+<%#
+  Attendance by staff (AttendancesController#show_staff).
+
+  Two tabs: Attendance (daily check-in rows) and Salary (present-days
+  earned pay for the same date / staff filters). Salary is display-only.
+%>
+<%
+  raw_q   = params[:q] || {}
+  from    = crm_date_value(raw_q[:attendance_date_gteq]).presence || Date.current.strftime("%Y-%m-%d")
+  to      = crm_date_value(raw_q[:attendance_date_lteq]).presence || Date.current.strftime("%Y-%m-%d")
+  staff_q = raw_q[:staff_id_eq].presence
+  filtered = params[:q].present?
+  rows    = @attendances.to_a
+  active_tab = %w[attendance salary].include?(params[:tab].to_s) ? params[:tab].to_s : "attendance"
+%>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-clipboard-user",
+        title: "Attendance Sheet",
+        crumb: "Attendance",
+        actions: (capture {
+          concat(link_to(attendances_path, class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-calendar-days", aria: { hidden: true })
+            concat "By date"
+          end)
+          if check_can_create(@module_permission)
+            concat(link_to(new_attendance_path, class: "crm-btn crm-btn--primary") do
+              concat tag.i(nil, class: "fas fa-plus", aria: { hidden: true })
+              concat "Create"
+            end)
+          end
+        }) %>
+
+  <section class="crm-panel">
+    <%= search_form_for @q, url: show_staff_attendances_path, class: "crm-filters", method: :get do |f| %>
+      <input type="hidden" name="tab" value="<%= active_tab %>">
+      <div class="crm-filter-grid">
+        <div class="crm-field">
+          <label class="crm-label" for="q_staff_id_eq">Staff</label>
+          <%= f.select :staff_id_eq,
+                options_from_collection_for_select(@staffs, "id", "name", f.object.staff_id_eq),
+                { include_blank: "All staff" },
+                class: "crm-input crm-input--select", id: "q_staff_id_eq",
+                data: { crm_single: true, placeholder: "All staff" } %>
+        </div>
+
+        <div class="crm-hidden">
+          <%= f.search_field :attendance_date_gteq, id: "q_attendance_date_gteq",
+                value: (from.present? ? "#{from} 00:00:00" : nil) %>
+          <%= f.search_field :attendance_date_lteq, id: "q_attendance_date_lteq",
+                value: (to.present? ? "#{to} 23:59:59" : nil) %>
+        </div>
+        <%= render "v2/zerobase/shared/crm_date_range",
+              label: "Date",
+              gteq_id: "q_attendance_date_gteq", lteq_id: "q_attendance_date_lteq",
+              from_value: from, to_value: to,
+              id_prefix: "attendance-staff-range" %>
+
+        <div class="crm-field crm-field--action">
+          <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+          </button>
+          <% if check_can_download_pdf(@module_permission) %>
+            <button class="crm-btn crm-btn--ghost" type="submit" name="submit_pdf"
+                    value="Attendance PDF" formtarget="_blank" title="Download PDF">
+              <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+            </button>
+          <% end %>
+          <% if filtered || staff_q.present? %>
+            <%= link_to "Clear", show_staff_attendances_path(tab: active_tab), class: "crm-btn crm-btn--ghost" %>
+          <% end %>
+        </div>
+      </div>
+    <% end %>
+  </section>
+
+  <section class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          tabs: [
+            { key: "attendance", label: "Attendance" },
+            { key: "salary", label: "Salary" }
+          ] %>
+
+    <div data-crm-pane="attendance" role="tabpanel" <%= "hidden" unless active_tab == "attendance" %>>
+      <% if rows.any? %>
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--wide" data-crm-table>
+            <thead>
+              <tr>
+                <th class="crm-col-id" scope="col">SR#</th>
+                <th scope="col">Staff</th>
+                <th scope="col">Check-in</th>
+                <th scope="col">Check-out</th>
+                <th scope="col">Total time</th>
+                <th scope="col">Reason</th>
+                <th scope="col">Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% rows.each_with_index do |daily, index| %>
+                <tr class="<%= 'crm-row--warn' if daily.absent? %>">
+                  <td class="crm-col-id"><%= @starting_number + index %></td>
+                  <td class="crm-cell-strong"><%= daily.staff&.name.presence || tag.span("—", class: "crm-muted") %></td>
+                  <td class="crm-t-nowrap">
+                    <%= render "status_cell", daily: daily %>
+                  </td>
+                  <td class="crm-t-nowrap">
+                    <%= daily.check_out&.strftime("%I:%M %p").presence || tag.span("—", class: "crm-muted") %>
+                  </td>
+                  <td><%= daily.total_time.presence || tag.span("—", class: "crm-muted") %></td>
+                  <td class="crm-cell-comment <%= urdu_class(daily.comment) %>">
+                    <%= daily.comment.presence || tag.span("—", class: "crm-muted") %>
+                  </td>
+                  <td class="crm-cell-muted crm-t-nowrap">
+                    <%= daily.attendance&.date&.strftime("%A, %-d %B %Y") %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+
+        <%= render "v2/zerobase/shared/crm_pagination",
+              collection: @attendances, entry_name: "attendance" %>
+      <% elsif filtered %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-magnifying-glass",
+              title: "No attendances match",
+              subtitle: "Nothing matched those filters. Clear them, or widen the dates." %>
+      <% else %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-clipboard-user",
+              title: "No daily attendances found",
+              subtitle: "Mark attendance for today, or pick another date range.",
+              new_path: (check_can_create(@module_permission) ? new_attendance_path : nil),
+              new_label: "Create" %>
+      <% end %>
+    </div>
+
+    <div data-crm-pane="salary" role="tabpanel" <%= "hidden" unless active_tab == "salary" %>>
+      <%= render "salary_tab",
+            salary_rows: @salary_rows,
+            salary_totals: @salary_totals,
+            from: from,
+            to: to %>
+    </div>
+  </section>
+</div>
+
+<script>
+  (function () {
+    var form = document.querySelector(".crm-filters");
+    var tabInput = form && form.querySelector('input[name="tab"]');
+    if (!tabInput) return;
+    document.addEventListener("click", function (event) {
+      var btn = event.target.closest("button[data-crm-tab]");
+      if (!btn) return;
+      tabInput.value = btn.getAttribute("data-crm-tab") || "attendance";
+    });
+  })();
+</script>

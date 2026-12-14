@@ -1,0 +1,181 @@
+/* ---------------------------------------------------------------------------
+ * Sidebar collapsed / expanded — desktop (lg, 1024px+) only.
+ *
+ * Toggled by the navbar's sidebar button (#dash-sbmode-btn) and stored on
+ * <html data-sidebar>, which the head script in layouts/application.html.erb
+ * sets before first paint:
+ *
+ *   (absent)      collapsed — the DEFAULT: a 4rem icon rail that peeks
+ *                 open on hover (or on clicking a section icon)
+ *   "expanded"    the full 16rem menu
+ *
+ * "Peek" is #dash-sidebar.is-peek, toggled by dashboard_ui.js. It widens the
+ * rail back to 16rem as an OVERLAY: the negative margin-right cancels the
+ * extra 12rem, so <main> keeps its 4rem offset and the page does not reflow
+ * (or resize its charts) every time the pointer crosses the menu.
+ *
+ * Below lg the sidebar is the burger drawer and none of this applies.
+ *
+ * Imported by BOTH builds (application.tailwind.css and
+ * dashboard.tailwind.css) — the chrome renders on both shells.
+ * ------------------------------------------------------------------------- */
+
+.dash-sbmode { display: none; }
+
+@media (min-width: 1024px) {
+  .dash-sbmode { display: grid; }
+
+  /* ---- Smoothness ---------------------------------------------------------
+     Nothing inside the sidebar is allowed to MOVE between the rail and the
+     full menu, because any layout change mid-animation reads as a jump:
+
+       * the menu is laid out at full width at all times and the aside just
+         clips it, so expanding is a curtain being drawn back, not 40 rows
+         re-wrapping on every frame
+       * icons keep the same x and y in both states — the rail shows the
+         left 4rem of the real menu rather than a re-centred copy
+       * labels, chevrons and the search box FADE rather than appear
+       * category headings shrink to a hairline divider on the rail (leaving
+         their full height would open a ~29px hole between groups) and grow
+         back in step with the width, so the icons GLIDE to their new
+         y rather than jump there
+       * the open section's children grow from 0 height (interpolate-size)
+         instead of popping in and shoving everything below them down
+
+     The rail cannot show a highlight on a whole row (it would be clipped
+     flat against the sidebar's edge), so on the rail the active and hover
+     states move onto the icon box. */
+  #dash-sidebar {
+    overflow-x: hidden;
+    interpolate-size: allow-keywords;
+    transition: width 280ms cubic-bezier(0.4, 0, 0.2, 1),
+                margin-right 280ms cubic-bezier(0.4, 0, 0.2, 1),
+                box-shadow 280ms ease;
+  }
+  #dash-sidebar > nav { width: calc(16rem - 1px); }
+
+  /* Fading IN waits for the sidebar to open up a little; fading OUT (the
+     rail rules below) is quick, so labels are gone before the edge reaches
+     them. */
+  #dash-sidebar .dash-cat > summary > *,
+  #dash-sidebar .dash-cat > div > a > span.flex-1,
+  #dash-sidebar .dash-cat > div > .dash-sec > summary > span.flex-1,
+  #dash-sidebar .dash-cat > div > .dash-sec > summary > .dash-chevron {
+    transition: opacity 200ms ease 90ms;
+  }
+  #dash-sidebar .dash-cat > div > .dash-sec > div {
+    overflow: hidden;
+    transition: height 280ms cubic-bezier(0.4, 0, 0.2, 1), opacity 200ms ease 90ms;
+  }
+  #dash-sidebar .dash-cat > summary {
+    transition: height 280ms cubic-bezier(0.4, 0, 0.2, 1),
+                min-height 280ms cubic-bezier(0.4, 0, 0.2, 1),
+                padding 280ms cubic-bezier(0.4, 0, 0.2, 1),
+                margin 280ms cubic-bezier(0.4, 0, 0.2, 1),
+                color 150ms ease;
+  }
+  #dash-sidebar #dash-menu-search {
+    transition: border-color 200ms ease, background-color 200ms ease, color 200ms ease;
+  }
+  #dash-sidebar .dash-ico {
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  /* ---- Collapsed (rail and peek) ----------------------------------------- */
+
+  :root:not([data-sidebar="expanded"]) #dash-sidebar {
+    width: 4rem;
+  }
+
+  :root:not([data-sidebar="expanded"]) #dash-sidebar.is-peek {
+    width: 16rem;
+    margin-right: -12rem;
+    /* Above page content, below the navbar (z-40) and its popovers. */
+    z-index: 39;
+    box-shadow: var(--shadow-lift);
+  }
+
+  /* Every category is shown in this mode (see ::details-content below), so
+     a category heading is a plain label here, not a toggle. */
+  :root:not([data-sidebar="expanded"]) #dash-sidebar .dash-cat > summary { pointer-events: none; }
+  :root:not([data-sidebar="expanded"]) #dash-sidebar .dash-cat > summary .dash-cat-chev { visibility: hidden; }
+
+  /* ---- The icon rail (collapsed, not peeking) ---------------------------- */
+
+  /* A long menu (POS tenants) overflows the viewport, and the scrollbar ate
+     8px of a 64px rail — a stray bar beside the icons that also pushed them
+     off-centre. The rail still scrolls (wheel / touch); the bar returns on
+     peek. No reflow either way: the nav has a fixed width, so the bar only
+     changes how much of it the aside clips. */
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) {
+    scrollbar-width: none;
+  }
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek)::-webkit-scrollbar { display: none; }
+
+  /* Headings collapse to just their border-top hairline, with an equal gap
+     either side of it. */
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) .dash-cat > summary {
+    height: 0.375rem;
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    margin-top: 0.375rem;
+    overflow: hidden;
+  }
+
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) .dash-cat > summary > *,
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) .dash-cat > div > a > span.flex-1,
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) .dash-cat > div > .dash-sec > summary > span.flex-1,
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) .dash-cat > div > .dash-sec > summary > .dash-chevron {
+    opacity: 0;
+    transition: opacity 90ms ease;
+  }
+
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) .dash-cat > div > .dash-sec > div {
+    height: 0;
+    opacity: 0;
+    transition: height 280ms cubic-bezier(0.4, 0, 0.2, 1), opacity 90ms ease;
+  }
+
+  /* The search box becomes just its magnifier; clicking it focuses the box,
+     which peeks the menu open (dashboard_ui.js). */
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) #dash-menu-search {
+    border-color: transparent;
+    background-color: transparent;
+    color: transparent;
+    cursor: pointer;
+  }
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) #dash-menu-search::placeholder { color: transparent; }
+
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) .dash-cat > div > a,
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) .dash-cat > div > .dash-sec > summary {
+    background-color: transparent;
+  }
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) .dash-cat > div > a:hover .dash-ico,
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) .dash-cat > div > .dash-sec > summary:hover .dash-ico {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  /* The current page's row (or the section holding it, whose highlighted
+     child is hidden). Matched on the class TOKEN: inactive links carry
+     "hover:bg-accent-soft", which a substring match would also catch. */
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) .dash-cat > div > a[class~="bg-accent-soft"] .dash-ico,
+  :root:not([data-sidebar="expanded"]) #dash-sidebar:not(.is-peek) .dash-cat > div > .dash-sec:has(a[class~="bg-accent-soft"]) > summary .dash-ico {
+    background-color: var(--color-accent-soft);
+    color: var(--color-accent);
+  }
+}
+
+/* Every category's icons show while collapsed, closed ones included, without
+   touching each <details>' open state — so expanding restores the menu
+   exactly as it was. Applies to the peek as well, so peeking only fades the
+   labels in and never re-flows the list. Its own rule: a browser that does
+   not know ::details-content drops the whole rule, and dashboard_ui.js opens
+   the categories instead. */
+@media (min-width: 1024px) {
+  :root:not([data-sidebar="expanded"]) #dash-sidebar .dash-cat::details-content {
+    display: block;
+    content-visibility: visible;
+  }
+}

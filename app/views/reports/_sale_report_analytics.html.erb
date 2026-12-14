@@ -1,0 +1,45 @@
+<%#
+  The Sale Report analytics pane: a period toggle over one trend chart.
+
+  The period links were `remote: true` (rails-ujs), which is not loaded on the
+  Tailwind shell — they navigated the browser to a JS-only endpoint and hit
+  ActionController::UnknownFormat. They are [data-crm-remote] links now, which
+  crm_scaffold fetches and evaluates in place; that handler is built for
+  exactly this "press it again to re-query" case.
+
+  The data used to travel in two hidden fields that the chart JS read with
+  jQuery .val() and split on spaces. It is a JSON data-attribute now, so a
+  label containing a space cannot silently split one series into two.
+
+  Colours come from the palette rather than Chart.js's defaults, so the chart
+  matches the rest of the page in both themes.
+%>
+<% keys   = @keys_arr.is_a?(String) ? @keys_arr.split(' ') : Array(@keys_arr) %>
+<% values = (@values_arr.is_a?(String) ? @values_arr.split(' ') : Array(@values_arr)).map(&:to_f) %>
+<% active_type = params[:type].presence || 'daily' %>
+
+<div class="crm-section-head">
+  <div>
+    <h2 class="crm-tb-title">Sale trend</h2>
+    <p class="crm-note-line">Totals grouped by <%= active_type %>.</p>
+  </div>
+  <div class="crm-tb-head-actions" role="group" aria-label="Period">
+    <% %w[daily weekly monthly yearly].each do |type| %>
+      <%= link_to type.capitalize,
+            reports_sale_report_analytics_path(type: type),
+            class: "crm-btn crm-btn--ghost#{' is-active' if type == active_type}",
+            data: { crm_remote: true } %>
+    <% end %>
+  </div>
+</div>
+
+<% if values.blank? || values.sum.zero? %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-chart-line", title: "Nothing to chart",
+        subtitle: "No sales fall in this period." %>
+<% else %>
+  <div id="sale-report-chart"
+       data-labels="<%= keys.to_json %>"
+       data-values="<%= values.to_json %>"
+       style="min-height:360px"></div>
+<% end %>

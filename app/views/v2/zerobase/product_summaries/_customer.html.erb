@@ -1,0 +1,70 @@
+<div class="card h-100">
+  <h6 class="mb-0 pt-3 pl-3">Stock Status</h6>
+  <div id="stockStatusChart"></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  function initStockStatusChart(payload) {
+    var el = document.querySelector("#stockStatusChart");
+    if (!el) return;
+
+    if (el._v2StockStatusTimer) {
+      clearTimeout(el._v2StockStatusTimer);
+      el._v2StockStatusTimer = null;
+    }
+    if (el._v2StockStatusApex) {
+      try { el._v2StockStatusApex.destroy(); } catch (e) {}
+      el._v2StockStatusApex = null;
+    }
+    el.innerHTML = "";
+
+    var inStock = 120;
+    var outOfStock = 30;
+    var lowStock = 50;
+    var isV2 = typeof SalesPageV2 !== "undefined" && SalesPageV2.isV2 && SalesPageV2.isV2();
+    if (isV2) {
+      if (payload && payload.stock_status) {
+        inStock = Number(payload.stock_status.in_stock) || 0;
+        outOfStock = Number(payload.stock_status.out_of_stock) || 0;
+        lowStock = Number(payload.stock_status.low_stock) || 0;
+      } else {
+        inStock = 0;
+        outOfStock = 0;
+        lowStock = 0;
+      }
+    }
+
+    if (inStock + outOfStock + lowStock === 0) {
+      el.innerHTML = '<p class="text-muted small p-3 mb-0 text-center">No products to show stock status.</p>';
+      return;
+    }
+
+    el._v2StockStatusTimer = setTimeout(function () {
+      if (!document.body.contains(el)) return;
+      var options = {
+        chart: { type: "donut", height: 170 },
+        series: [inStock, outOfStock, lowStock],
+        labels: ["In Stock", "Out of Stock", "Low Stock"],
+        colors: ["#2c7da0", "#d00000", "#f4a261"],
+        legend: { show: false },
+        dataLabels: { enabled: true },
+        plotOptions: {
+          pie: {
+            donut: { size: "10%" }
+          }
+        }
+      };
+      var chart = new ApexCharts(el, options);
+      el._v2StockStatusApex = chart;
+      chart.render();
+    }, 100);
+  }
+  (function () {
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.onReady) {
+      SalesPageV2.onReady(function (payload) { initStockStatusChart(payload); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initStockStatusChart(null); });
+      document.addEventListener("turbolinks:load", function () { initStockStatusChart(null); });
+    }
+  })();
+</script>

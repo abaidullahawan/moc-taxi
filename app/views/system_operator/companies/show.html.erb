@@ -1,0 +1,172 @@
+<%# ---------------------------------------------------------------------------
+    New company build progress — Tailwind, no Bootstrap.
+
+    Reads the build's status file (TenantProvisioner::Status). While the build
+    is queued or running, the script at the bottom polls this action's JSON
+    and updates the badge and step list in place. It reloads the page only
+    once, when the build ends, to show the result box: reloading on every
+    step change flashed the whole page every few seconds, since a build takes
+    about half a minute.
+    --------------------------------------------------------------------------- %>
+<%
+  state = @status['state']
+  done  = Array(@status['done_steps'])
+  notes = @status['notes'] || {}
+  badges = {
+    'queued'  => ['Queued',   'bg-canvas text-muted'],
+    'running' => ['Building', 'bg-accent-soft text-accent'],
+    'done'    => ['Ready',    'bg-success-soft text-success'],
+    'failed'  => ['Failed',   'bg-danger-soft text-danger'],
+  }
+  badge = badges.fetch(state, [state.to_s.titleize, 'bg-canvas text-muted'])
+  step_icons = {
+    done:    ['bg-success-soft text-success', dz_icon(:check, size: 14)],
+    failed:  ['bg-danger-soft text-danger', dz_icon(:close, size: 14)],
+    running: ['bg-accent-soft text-accent', content_tag(:span, dz_icon(:sync, size: 14), class: 'animate-spin')],
+    pending: ['border border-line text-faint', dz_icon(:clock, size: 13)],
+  }
+  icon_base = 'mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full'
+%>
+
+<%= render 'layouts/shared/page_header',
+      title: @status['name'].presence || @tenant_key,
+      icon: :buildings,
+      crumbs: [['Dashboard', root_path],
+               ['Subscriptions', system_operator_subscriptions_path],
+               ['New company', nil]] %>
+
+<div class="mx-auto max-w-3xl space-y-4" id="company-build">
+  <section class="overflow-hidden rounded-[16px] border border-line bg-card shadow-card">
+    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+      <div class="min-w-0">
+        <h2 class="truncate text-[0.92rem] font-bold text-ink">
+          <code class="font-mono"><%= @status['database'] %></code>
+        </h2>
+        <p class="mt-0.5 text-[0.8rem] text-muted">
+          Key <code class="font-mono text-ink"><%= @tenant_key %></code>
+          · <%= @status['sys_type'] %>
+          · owner <%= @status['owner_email'] %>
+        </p>
+      </div>
+      <span data-build-badge class="rounded-full px-3 py-1 text-[0.75rem] font-bold <%= badge[1] %>"><%= badge[0] %></span>
+    </header>
+
+    <%# The build is a Sidekiq job on the `pdf` queue (TenantProvisionJob). %>
+    <p data-worker-hint class="flex items-start gap-2 border-b border-line bg-warning-soft px-5 py-3 text-[0.8rem] text-text" <%= 'hidden' unless @waiting_for_worker %>>
+      <span class="mt-px text-warning"><%= dz_icon(:alert, size: 14) %></span>
+      <span>Still waiting for Sidekiq to pick this up. The build runs on the <code class="font-mono">pdf</code> queue, so check a Sidekiq worker is running for it.</span>
+    </p>
+
+    <ol class="divide-y divide-line">
+      <% TenantProvisioner::STEPS.each do |key, label| %>
+        <%
+          step_state =
+            if done.include?(key) then :done
+            elsif @status['step'] == key && state == 'failed' then :failed
+            elsif @status['step'] == key && state == 'running' then :running
+            else :pending
+            end
+        %>
+        <li class="flex items-start gap-3 px-5 py-3" data-step="<%= key %>">
+          <span data-step-icon class="<%= icon_base %> <%= step_icons[step_state][0] %>"><%= step_icons[step_state][1] %></span>
+          <div class="min-w-0">
+            <p data-step-label class="text-[0.88rem] font-semibold <%= step_state == :pending ? 'text-muted' : 'text-ink' %>"><%= label %></p>
+            <p data-step-note class="mt-0.5 text-[0.8rem] text-muted" <%= 'hidden' if notes[key].blank? %>><%= notes[key] %></p>
+          </div>
+        </li>
+      <% end %>
+    </ol>
+
+    <% if state == 'done' %>
+      <footer class="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-success-soft/40 px-5 py-3.5">
+        <p class="text-[0.84rem] text-text">
+          Ready. <strong class="text-ink"><%= @status['owner_email'] %></strong> can sign in now<%= @status['add_to_switcher'] ? ', and it is in your company switcher' : '' %>.
+        </p>
+        <%= link_to 'Back to subscriptions', system_operator_subscriptions_path, class: dz_btn(:ghost) %>
+      </footer>
+    <% end %>
+  </section>
+
+  <% if state == 'failed' %>
+    <section class="overflow-hidden rounded-[16px] border border-red-200 bg-card shadow-card" role="alert">
+      <header class="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-danger-soft px-5 py-3.5">
+        <p class="flex min-w-0 items-center gap-2 text-[0.86rem] font-bold text-danger">
+          <%= dz_icon(:alert, size: 16) %>
+          <span class="break-words"><%= @status['error'] %></span>
+        </p>
+        <%= button_to retry_build_system_operator_company_path(@tenant_key), method: :post,
+              class: "#{dz_btn(:primary)} cursor-pointer", form: { class: 'shrink-0' },
+              data: { disable_with: 'Retrying...' } do %>
+          <%= dz_icon(:undo, size: 15) %> Retry
+        <% end %>
+      </header>
+      <% if @log.present? %>
+        <pre class="max-h-[420px] overflow-auto bg-canvas px-5 py-4 font-mono text-[0.75rem] leading-relaxed text-text"><%= @log %></pre>
+      <% end %>
+      <p class="border-t border-line px-5 py-3 text-[0.78rem] text-muted">
+        Full log: <code class="font-mono"><%= TenantProvisioner::Status.log_path(@tenant_key).relative_path_from(Rails.root) rescue TenantProvisioner::Status.log_path(@tenant_key) %></code>.
+        Steps already finished are skipped on retry.
+      </p>
+    </section>
+  <% end %>
+</div>
+
+<% if %w[queued running].include?(state) %>
+  <%# One copy of each step icon for the script to clone, so the markup stays
+      in ERB rather than being restated in JavaScript. %>
+  <% step_icons.each do |name, (classes, glyph)| %>
+    <template data-icon-template="<%= name %>"><span data-step-icon class="<%= icon_base %> <%= classes %>"><%= glyph %></span></template>
+  <% end %>
+
+  <script>
+    (function () {
+      var root   = document.getElementById('company-build');
+      var url    = <%= raw system_operator_company_path(@tenant_key, format: :json).to_json %>;
+      var badges = <%= raw badges.to_json %>;
+      var badgeBase = 'rounded-full px-3 py-1 text-[0.75rem] font-bold ';
+
+      function icon(name) {
+        var t = document.querySelector('[data-icon-template="' + name + '"]');
+        return t.content.firstElementChild.cloneNode(true);
+      }
+
+      function render(s) {
+        var badge = root.querySelector('[data-build-badge]');
+        var b = badges[s.state];
+        if (b) { badge.textContent = b[0]; badge.className = badgeBase + b[1]; }
+        root.querySelector('[data-worker-hint]').hidden = !s.waiting_for_worker;
+
+        var done = s.done_steps || [], notes = s.notes || {};
+        root.querySelectorAll('[data-step]').forEach(function (li) {
+          var key = li.getAttribute('data-step');
+          var st = done.indexOf(key) !== -1 ? 'done'
+                 : (s.step === key && s.state === 'running') ? 'running'
+                 : (s.step === key && s.state === 'failed') ? 'failed' : 'pending';
+          if (li.getAttribute('data-state') !== st) {
+            li.setAttribute('data-state', st);
+            li.querySelector('[data-step-icon]').replaceWith(icon(st));
+            var label = li.querySelector('[data-step-label]');
+            label.classList.toggle('text-muted', st === 'pending');
+            label.classList.toggle('text-ink', st !== 'pending');
+          }
+          var note = li.querySelector('[data-step-note]');
+          if (notes[key] && note.textContent !== notes[key]) { note.textContent = notes[key]; note.hidden = false; }
+        });
+      }
+
+      function poll() {
+        fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (s) {
+            if (!s) { setTimeout(poll, 5000); return; }
+            render(s);
+            // The finished/failed boxes are server-rendered: one reload, at the end.
+            if (s.state === 'done' || s.state === 'failed') { window.location.reload(); return; }
+            setTimeout(poll, 2500);
+          })
+          .catch(function () { setTimeout(poll, 5000); });
+      }
+      setTimeout(poll, 2500);
+    })();
+  </script>
+<% end %>

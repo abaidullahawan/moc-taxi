@@ -1,0 +1,189 @@
+<%#
+  New / edit form for payments, on the Tailwind shell.
+
+  Same fields, same names, same required flags, same endpoint. What changed and
+  what drives it now:
+
+    Alpine x-data/x-show tabs -> data-crm-tabs, variant "form" (crm_scaffold.js)
+    the Alpine file widget    -> shared/crm_gallery_field (initFileField)
+    Chosen                    -> data-crm-single
+    .row / .col-lg-*          -> crm-form-grid and crm-form-split
+    .modal-footer             -> crm-form-foot
+    set_account_balance,      -> data-crm-balance (initBalancePreview), which
+      newBalance and             calls the same /accounts/account_balance
+      price_in_words in          endpoint and applies the same formula,
+      common.js                  new = old + (credit - debit)
+
+  All three of those live in the Bootstrap bundle, so once this page moved
+  shells the Old / New balance panel sat at 0.0 and the "Payment in words" line
+  printed nothing.
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+<%# Unchanged: ?jama= opens the form on the debit side, anything else on credit,
+    and an edit shows both so either can be corrected. %>
+<% jama    = params[:jama].present? %>
+<% editing = !model_object.new_record? %>
+
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{sys}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{sys}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      # novalidate hands validation to initRequiredGuard: the browser cannot
+      # focus a required field sitting on a hidden pane, so native constraint
+      # validation blocks the submit and reports it only to the console.
+      html: { class: "crm-form", novalidate: true, data: { crm_validate: true } }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prohibited this
+        <%= t("system_type.#{sys}.#{@model_name.downcase}.title") %> from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="crm-form-split"
+       data-crm-balance
+       data-crm-balance-url="<%= account_balance_accounts_path %>"
+       data-crm-balance-old=".crm-balance-old"
+       data-crm-balance-new=".crm-balance-new"
+       data-crm-balance-words=".crm-total-words">
+
+    <div class="crm-form-main" data-crm-tabs data-active-tab="details">
+      <%= render "v2/zerobase/shared/crm_tabs",
+            active: "details",
+            variant: "form",
+            tabs: [
+              { key: 'details',    label: 'Payment details' },
+              { key: 'follow_ups', label: 'Follow ups' }
+            ] %>
+
+      <%# ---------------- Payment details ---------------- %>
+      <section data-crm-pane="details" role="tabpanel">
+        <div class="crm-form-grid">
+          <%= render "v2/zerobase/shared/crm_voucher_code_field", f: f, document: "payment",
+                default: format("AGC-%04d", (@model_name.constantize.maximum(:id) || 0) + 1),
+                options: { placeholder: "Enter the code", required: true } %>
+
+          <%= f.select :account_id,
+                options_from_collection_for_select(@accounts, 'id', 'title',
+                  params[:account_id].presence || f.object.account_id.presence || @account),
+                { prompt: "Select the account" },
+                { required: true, data: { crm_single: true, crm_balance_account: true } } %>
+
+          <%# Each amount field has its figure spelled out under it
+              (shared/_crm_amount_words). %>
+          <% if jama %>
+            <div class="crm-amount-field">
+              <%= f.number_field :debit, step: :any, required: true,
+                    autocomplete: "off", class: "debit", data: { crm_balance_debit: true } %>
+              <%= render "v2/zerobase/shared/crm_amount_words", f: f, attr: :debit, label: "Debit" %>
+            </div>
+          <% else %>
+            <div class="crm-amount-field">
+              <%= f.number_field :credit, step: :any, required: true,
+                    autocomplete: "off", class: "credit", data: { crm_balance_credit: true } %>
+              <%= render "v2/zerobase/shared/crm_amount_words", f: f, attr: :credit, label: "Credit" %>
+            </div>
+            <% if editing %>
+              <div class="crm-amount-field">
+                <%= f.number_field :debit, step: :any, required: true,
+                      autocomplete: "off", class: "debit", data: { crm_balance_debit: true } %>
+                <%= render "v2/zerobase/shared/crm_amount_words", f: f, attr: :debit, label: "Debit" %>
+              </div>
+            <% end %>
+          <% end %>
+
+          <%= f.datetime_select :transaction_at, { label: "Transaction date" }, {} %>
+
+          <%# Chips from payments entered here (and transfers), not the ones
+              vouchers, ledgers and expenses book. %>
+          <%= crm_comment_history(Payment.where(paymentable_type: nil), class: "crm-form-full") do %>
+            <%= f.text_area :comment, label: "Summary / narration", class: "urdu-font",
+                  data: { crm_history_target: true } %>
+          <% end %>
+        </div>
+
+        <div class="crm-form-section">
+          <div class="crm-form-section-head">
+            <h3 class="crm-form-section-title">Images</h3>
+            <p class="crm-form-section-note">Slips or receipts to file against this payment.</p>
+          </div>
+          <%= render "v2/zerobase/shared/crm_gallery_field",
+                f: f, attr: :images, attachments: model_object.images,
+                accept: "image/*", hint: "PNG, JPG or JPEG",
+                remove_url: ->(img) { delete_image_attachment_application_path(img.signed_id) } %>
+          <%= f.hidden_field :table_name, value: @model_name %>
+        </div>
+      </section>
+
+      <%# ---------------- Follow ups ---------------- %>
+      <section data-crm-pane="follow_ups" role="tabpanel" hidden>
+        <div class="crm-form-section" data-crm-nested>
+          <div class="crm-nested-head">
+            <div>
+              <h3 class="crm-form-section-title">Follow ups</h3>
+              <p class="crm-form-section-note">Reminders to raise against this payment.</p>
+            </div>
+            <%= link_to_add_association f, :follow_ups,
+                  partial: 'crms/crm_follow_up_fields',
+                  class: "crm-btn crm-btn--ghost crm-btn--sm",
+                  data: {
+                    association_insertion_node: '#payment-follow-ups',
+                    association_insertion_method: 'append'
+                  } do %>
+              <i class="fas fa-plus" aria-hidden="true"></i>Add follow up
+            <% end %>
+          </div>
+
+          <div id="payment-follow-ups" class="crm-nested-rows" data-crm-nested-rows>
+            <%= f.fields_for :follow_ups do |follow_form| %>
+              <%= render 'crms/crm_follow_up_fields', f: follow_form %>
+            <% end %>
+          </div>
+          <p class="crm-nested-empty">No follow ups yet.</p>
+        </div>
+      </section>
+    </div>
+
+    <aside class="crm-form-aside">
+      <div class="crm-total-card">
+        <span class="crm-total-label">Old balance</span>
+        <span class="crm-total-value crm-balance-old"><%=
+          params[:account_id].present? ? Account.find_by(id: params[:account_id])&.amount.to_f : 0.0
+        %></span>
+
+        <div class="crm-total-split">
+          <span class="crm-total-label">New balance</span>
+          <span class="crm-total-value crm-balance-new">0.00</span>
+        </div>
+
+        <div class="crm-total-split">
+          <span class="crm-total-label">Payment in words</span>
+          <span class="crm-total-words"></span>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="crm-form-foot">
+    <button type="button" class="crm-btn crm-btn--ghost" data-crm-step="prev" hidden>
+      <i class="fas fa-arrow-left" aria-hidden="true"></i>Previous
+    </button>
+    <button type="button" class="crm-btn crm-btn--ghost" data-crm-step="next" hidden>
+      Next<i class="fas fa-arrow-right" aria-hidden="true"></i>
+    </button>
+    <%= link_to "Cancel", v2_route("v2_#{sys}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

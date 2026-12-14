@@ -1,0 +1,274 @@
+<%#
+  Lead detail page, rebuilt on the crm record components so it matches the
+  leads index.
+
+  What changed is presentation only. The two inline status forms still POST to
+  update_deal_status / update_client_status over rails-ujs, the follow-up and
+  note composers are still the same `remote: true` links, the completion
+  checkbox still hits /is_completed, and the activity calendar partial is
+  untouched.
+
+  The detail body is now leads/partials/_show on .crm-kv, and the activity
+  calendar below is on .crm-card / .crm-cal, sharing the analytics calendar's
+  month-grid rules. This page stays on the BOOTSTRAP shell on purpose — see
+  ApplicationController::TAILWIND_CRM_EXCLUDED_ACTIONS — and the "Shell parity"
+  rules in crm_components.css are what make it read the same as the index.
+
+  Two things went away with the Bootstrap markup:
+    - `card-body collapse show` on all four panels. See the .collapse note in
+      application.tailwind.css: Tailwind's same-named utility set
+      `visibility: collapse` on them, so the panels reported normal geometry
+      and painted nothing — an outlined card with no content in it.
+    - the ~70-line inline copy of the activity timeline, now the shared
+      crm_activity_log partial.
+%>
+<% i18n_scope = "system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}" %>
+<% crumb      = t("#{i18n_scope}.breadcrumb", default: "Leads") %>
+<% index_path = send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>
+<% can_edit   = check_can_update(@module_permission) %>
+<% edit_path  = send("edit_v2_#{@pos_setting_sys_type_downcase}_#{@model_name.underscore}_path", @model_object) if can_edit %>
+<%# Came in more than once (LeadDuplicates, set in #show): the header is
+    flagged amber with the same N× pill as the list, and the banner under it
+    lists every arrival. The pill jumps to the banner and opens it. %>
+<% dup = @lead_duplicates&.[](@model_object.id) %>
+<% dup_pill = if dup
+     link_to "#lead-dup-banner", class: "crm-dup-chip crm-dup-chip--head",
+             title: dup.headline,
+             onclick: "var d=document.getElementById('lead-dup-details'); if (d) d.open = true;" do
+       safe_join([content_tag(:i, nil, class: "fas fa-clone", "aria-hidden": true), "#{dup.count}×"])
+     end
+   end %>
+
+<div class="crm-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-users",
+        title: @model_object.name,
+        badge: "##{@model_object.id}",
+        sub: @model_object.lead_project&.title,
+        title_extra: dup_pill,
+        head_class: ("crm-head--dup" if dup),
+        crumbs: [{ label: crumb, path: index_path }, { label: @model_object.name }],
+        actions: [
+          ({ label: "Edit", path: edit_path, icon: "fa-edit" } if can_edit),
+          { label: "Back to list", path: index_path, icon: "fa-arrow-left", style: "ghost" }
+        ].compact %>
+
+  <% if dup %>
+    <% latest = dup.entries.first %>
+    <section class="crm-dup-banner" id="lead-dup-banner" aria-label="<%= dup.headline %>">
+      <details id="lead-dup-details">
+        <summary class="crm-dup-banner-head">
+          <span class="crm-dup-banner-icon" aria-hidden="true"><i class="fas fa-clone"></i></span>
+          <span class="crm-dup-banner-text">
+            <strong><%= dup.headline %></strong>
+            <span>
+              Latest: <%= latest.at&.strftime("%d %b %Y, %I:%M %p") || "—" %>
+              <% if latest.current %>(this lead)<% elsif latest.kind == :lead && latest.name.present? %>(<%= latest.name %>)<% end %>
+            </span>
+          </span>
+          <span class="crm-dup-banner-toggle">
+            <span class="crm-dup-toggle-show"><%= dup.repeats.positive? ? "Show all arrivals" : "Show matches" %></span>
+            <span class="crm-dup-toggle-hide">Hide</span>
+            <i class="fas fa-chevron-down" aria-hidden="true"></i>
+          </span>
+        </summary>
+        <div class="crm-dup-banner-body">
+          <%= render "v2/zerobase/leads/partials/duplicates_body", lead: @model_object, dup: dup, banner: true %>
+        </div>
+      </details>
+    </section>
+  <% end %>
+
+  <div class="crm-cols crm-cols--even">
+    <%# --- Left: the record itself ---------------------------------------- %>
+    <div class="crm-col">
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title"><%= t("#{i18n_scope}.show.detail", default: "Details") %></h2>
+          <% if can_edit %>
+            <div class="crm-card-actions">
+              <%= link_to edit_path, class: "crm-iconbtn", title: "Edit", "aria-label": "Edit" do %>
+                <i class="fas fa-edit" aria-hidden="true"></i>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+        <div class="crm-card-body">
+          <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/show",
+                locals: { model_object: @model_object, model_name: @model_name.downcase } %>
+        </div>
+      </section>
+
+      <%# Both selects submit themselves; the responses are .js.erb. %>
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">Update status</h2>
+        </div>
+        <div class="crm-card-body">
+          <div class="crm-form-grid">
+            <div>
+              <label class="form-label" for="deal-status-select-<%= @model_object.id %>">Deal status</label>
+              <%= form_with url: send("update_deal_status_v2_#{@pos_setting_sys_type_downcase}_lead_path", @model_object),
+                    method: :patch, html: { data: { remote: true, type: :script } },
+                    class: "deal-status-form", id: "deal-status-form-#{@model_object.id}" do |f| %>
+                <%= f.select :lead_status_id,
+                      options_from_collection_for_select(@lead_statuses, 'id', 'title', @model_object&.lead_status_id),
+                      { include_blank: "Select Deal Status" },
+                      { class: "form-control deal-status-select",
+                        id: "deal-status-select-#{@model_object.id}",
+                        onchange: "$(this).closest('form').submit();" } %>
+              <% end %>
+            </div>
+
+            <div>
+              <label class="form-label" for="client-status-select-<%= @model_object.id %>">Client status</label>
+              <%= form_with url: send("update_client_status_v2_#{@pos_setting_sys_type_downcase}_lead_path", @model_object),
+                    method: :patch, html: { data: { remote: true, type: :script } },
+                    class: "client-status-form", id: "client-status-form-#{@model_object.id}" do |f| %>
+                <%= f.select :client_status_id,
+                      options_from_collection_for_select(@client_statuses, 'id', 'title', @model_object&.client_status_id),
+                      { include_blank: "Select Client Status" },
+                      { class: "form-control client-status-select",
+                        id: "client-status-select-#{@model_object.id}",
+                        onchange: "$(this).closest('form').submit();" } %>
+              <% end %>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <%# --- Right: what has happened to it --------------------------------- %>
+    <div class="crm-col">
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">
+            Follow ups <span class="crm-card-note">(<%= @model_object.follow_ups.size %>)</span>
+          </h2>
+          <% if can?(:add, :all) %>
+            <div class="crm-card-actions">
+              <%= link_to new_follow_up_path(lead_id: @model_object.id), remote: true,
+                    class: "crm-iconbtn", title: "Add follow up", "aria-label": "Add follow up" do %>
+                <i class="fas fa-plus" aria-hidden="true"></i>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+        <div class="crm-card-body crm-card-body--scroll">
+          <% follow_ups = @model_object.follow_ups.order("id desc") %>
+          <% if follow_ups.any? %>
+            <div class="crm-sublist">
+              <% total = follow_ups.size %>
+              <% follow_ups.each_with_index do |follow_up, index| %>
+                <article class="crm-subcard">
+                  <div class="crm-subcard-head">
+                    <span class="crm-seq"><%= (total - index).ordinalize %></span>
+                    <label class="crm-toggle">
+                      <%= check_box_tag 'object_id', follow_up.id, follow_up.is_complete, id: "follow-up-complete-#{follow_up.id}", class: 'testclass' %>
+                      <span>Completed</span>
+                    </label>
+                  </div>
+                  <div class="crm-subcard-grid">
+                    <div>
+                      <span class="crm-subcard-label">Task type</span>
+                      <span class="crm-subcard-value"><%= follow_up.task_type&.title.presence || "—" %></span>
+                    </div>
+                    <div>
+                      <span class="crm-subcard-label">Time</span>
+                      <span class="crm-subcard-value"><%= follow_up.date&.strftime("%d %b %Y, %I:%M %p") || "—" %></span>
+                    </div>
+                    <div>
+                      <span class="crm-subcard-label">Priority</span>
+                      <span class="crm-subcard-value"><%= follow_up.priority.to_s.titleize.presence || "—" %></span>
+                    </div>
+                    <div>
+                      <span class="crm-subcard-label">Assigned to</span>
+                      <span class="crm-subcard-value"><%= follow_up.assigned_user&.name.presence || "—" %></span>
+                    </div>
+                    <% if follow_up.comment.present? %>
+                      <div class="crm-subcard-full">
+                        <span class="crm-subcard-label">Comment</span>
+                        <span class="crm-subcard-value"><%= follow_up.comment %></span>
+                      </div>
+                    <% end %>
+                  </div>
+                  <p class="crm-subcard-by">by <%= follow_up.user&.name.presence || "—" %></p>
+                </article>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="crm-muted">No follow ups yet.</p>
+          <% end %>
+        </div>
+      </section>
+
+      <%# id: the leads index's notes chip links here (#lead-notes). %>
+      <section class="crm-card" id="lead-notes">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">
+            Notes <span class="crm-card-note">(<%= @model_object.notes.size %>)</span>
+          </h2>
+          <% if can?(:add, :all) %>
+            <div class="crm-card-actions">
+              <%= link_to new_note_path(lead_id: @model_object.id), remote: true,
+                    class: "crm-iconbtn", title: "Add note", "aria-label": "Add note" do %>
+                <i class="fas fa-plus" aria-hidden="true"></i>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+        <div class="crm-card-body crm-card-body--scroll">
+          <% notes = @model_object.notes.with_attached_audio.order("id desc") %>
+          <% if notes.any? %>
+            <div class="crm-sublist">
+              <% notes.each do |note| %>
+                <article class="crm-subcard">
+                  <div class="crm-subcard-head">
+                    <span class="crm-subcard-value"><strong>Note by <%= note.assigned_user&.name.presence || "—" %></strong></span>
+                    <span class="crm-days"><%= note.created_at&.strftime("%d %b %Y, %I:%M %p") %></span>
+                  </div>
+                  <% if note.message.present? %><p class="crm-subcard-value"><%= note.message %></p><% end %>
+                  <%= render "v2/zerobase/notes/partials/audio", note: note %>
+                  <p class="crm-subcard-by">by <%= note.user&.name.presence || "—" %></p>
+                </article>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="crm-muted">No notes yet.</p>
+          <% end %>
+        </div>
+      </section>
+
+      <%= render "v2/zerobase/shared/crm_activity_log",
+            versions: @versions,
+            user_list: @user_list,
+            view_all_path: send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+                                q: { item_id_eq: params[:id] }, tab: "logs") %>
+
+      <%= render "v2/zerobase/leads/partials/whatsapp_history", lead: @model_object %>
+    </div>
+  </div>
+
+  <%= render partial: "/v2/zerobase/leads/partials/activity_calendar" %>
+
+  <%# Target the follow-up and note composers render their responses into. %>
+  <div class="show-data"></div>
+</div>
+
+<script>
+  $(document).ready(function(){
+    $('.testclass').on('change', function(){
+      var id = $(this).val();
+      $.ajax({
+        type: "post",
+        url: `/is_completed`,
+        data: {'id': id },
+        success: function (result) {
+        },
+        error: function (error){
+          console.error(error)
+        }
+      });
+    })
+  })
+</script>

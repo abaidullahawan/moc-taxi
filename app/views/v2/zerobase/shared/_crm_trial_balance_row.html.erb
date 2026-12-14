@@ -1,0 +1,110 @@
+<%#
+  One flagged line in the Trial Balance pane on the Tailwind shell.
+  Locals: row, report, sys (the v2 route segment, e.g. "batha").
+
+  Paths are resolved from the record, so the same row serves both ledger
+  modules. Payments link through to the v2 payment page rather than opening a
+  remote modal: that modal was payments/show.js.erb on the legacy shell, and
+  nothing answers it here.
+
+  Create payment is a data-method="post" link with data-confirm, which
+  crm_scaffold.js (initDataLinks) turns into its confirm dialog followed by a
+  real form post; the controller redirects back to the index.
+%>
+<% object      = row.class.model_name.singular_route_key %>
+<% party       = row.public_send(report.party_association) %>
+<% payment_ids = report.payment_ids_for(row) %>
+<% has_payment = payment_ids.any? %>
+<% unposted    = row.posts_own_account_payment? && !has_payment %>
+<% can_read    = check_can_read(@module_permission) %>
+<% payment_amounts = [report.payment_credit_for(row), report.payment_debit_for(row)] %>
+<tr>
+  <td class="crm-col-id">
+    <%= link_to row.id, send("v2_#{sys}_#{object}_path", row), class: "crm-id-link" %>
+  </td>
+  <td class="crm-cell-strong urdu-font">
+    <% if party.present? %>
+      <%= party.name %>
+      <% if party.code.present? %>
+        <span class="crm-note-line"><%= party.code %></span>
+      <% end %>
+    <% else %>
+      <span class="crm-pill crm-pill--danger">Not selected</span>
+    <% end %>
+  </td>
+  <td>
+    <%= row.account&.title.presence || '—' %>
+    <% if unposted %>
+      <span class="crm-note-line"><span class="crm-pill crm-pill--danger">No payment</span></span>
+      <% if check_can_create(@module_permission) %>
+        <%= link_to send("create_payment_v2_#{sys}_#{object}_path", row),
+              method: :post,
+              class: "crm-btn crm-btn--sm crm-btn--danger-ghost",
+              title: "Post the missing account payment for this line",
+              data: {
+                title: "Create payment",
+                confirm: "Create the missing payment for entry ##{row.id}?",
+                commit: "Create payment",
+                turbo: false
+              } do %>
+          <i class="fas fa-plus" aria-hidden="true"></i>Create payment
+        <% end %>
+      <% end %>
+    <% end %>
+  </td>
+  <td class="crm-col-num"><%= number_with_delimiter(row.credit.to_f.round(2)) %></td>
+  <td class="crm-col-num"><%= number_with_delimiter(row.debit.to_f.round(2)) %></td>
+  <% payment_amounts.each do |amount| %>
+    <td class="crm-col-num">
+      <% if !has_payment %>
+        <span class="crm-muted">—</span>
+      <% elsif can_read %>
+        <%= link_to number_with_delimiter(amount.round(2)),
+              send("v2_#{sys}_payment_path", payment_ids.first),
+              class: "crm-link", title: "Open payment ##{payment_ids.first}" %>
+      <% else %>
+        <%= number_with_delimiter(amount.round(2)) %>
+      <% end %>
+    </td>
+  <% end %>
+  <td>
+    <% report.issues_for(row).each do |issue| %>
+      <span class="crm-pill crm-pill--danger"><%= issue %></span>
+    <% end %>
+  </td>
+  <td class="crm-cell-comment urdu-font"><%= row.comment.presence || '—' %></td>
+  <td class="crm-cell-muted">
+    <%= row.created_at&.strftime("%d %b %y, %H:%M") %>
+    <% if row.updated_at.present? && row.created_at.present? && row.updated_at.to_i != row.created_at.to_i %>
+      <span class="crm-note-line">Updated <%= row.updated_at.strftime("%d %b %y, %H:%M") %></span>
+    <% end %>
+  </td>
+  <td class="crm-col-action">
+    <details class="crm-row-menu dash-row-menu">
+      <summary class="crm-row-menu-btn" aria-label="Actions for entry <%= row.id %>">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path fill-rule="evenodd" clip-rule="evenodd"
+            d="M6 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S4.25 12.972 4.25 12v-.01c0-.967.783-1.745 1.75-1.745Zm12 0c.967 0 1.75.783 1.75 1.75v.01c0 .967-.783 1.75-1.75 1.75S16.25 12.972 16.25 12v-.01c0-.967.783-1.745 1.75-1.745ZM12 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S10.25 12.972 10.25 12v-.01c0-.967.783-1.745 1.75-1.745Z"
+            fill="currentColor"/>
+        </svg>
+      </summary>
+      <div class="crm-menu crm-menu--right">
+        <% if check_can_update(@module_permission) %>
+          <%= link_to send("edit_v2_#{sys}_#{object}_path", row), class: "crm-menu-item" do %>
+            <i class="fas fa-pen" aria-hidden="true"></i>Edit
+          <% end %>
+        <% end %>
+        <% if can_read %>
+          <%= link_to send("v2_#{sys}_#{object}_path", row), class: "crm-menu-item" do %>
+            <i class="fas fa-eye" aria-hidden="true"></i>View details
+          <% end %>
+          <% payment_ids.each do |payment_id| %>
+            <%= link_to send("v2_#{sys}_payment_path", payment_id), class: "crm-menu-item" do %>
+              <i class="fas fa-receipt" aria-hidden="true"></i><%= payment_ids.size > 1 ? "Linked payment ##{payment_id}" : "Linked payment" %>
+            <% end %>
+          <% end %>
+        <% end %>
+      </div>
+    </details>
+  </td>
+</tr>

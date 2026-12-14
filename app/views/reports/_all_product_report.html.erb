@@ -1,0 +1,337 @@
+<%#
+  Product Report, on the Tailwind shell.
+
+  What it replaced: a Bootstrap Search/Analytics .nav-tabs pair, a
+  bootstrap-table, a Chosen product multi-select, and THREE separate
+  `<script src="https://www.gstatic.com/charts/loader.js">` tags drawing Google
+  pie charts. The charts are ApexCharts now — one library, already loaded by
+  the layout on both shells, instead of three remote loader tags.
+
+  TWO COLUMNS WERE WRONG, and the totals row proves it. The pluck is
+  (title, quantity, cost, sale, DISCOUNT, gst), so `purchase.fifth` is the
+  discount sum — but the table printed it under a "Sale Return" heading and
+  hardcoded the Discount column to the literal 0.0, discarding the real figure.
+  Meanwhile the totals row computed discount properly from @purchase_discount,
+  so the column and its own total described different things. The heading now
+  matches the data: there is one Discount column carrying the discount.
+
+  Net Sale is sale less discount and Profit is net sale less cost — the same
+  arithmetic as before, just under headings that say what the numbers are.
+%>
+<% active_tab = params[:tab].presence || 'search' %>
+<% rows = (@purchase_item || []) %>
+<% total = @total_all&.first %>
+<% return_lines = (@return_lines || SaleReturnItem.none).to_a %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-boxes-stacked",
+        title: "Product Report",
+        crumb: "Product Report" %>
+
+  <%= search_form_for @q, url: reports_product_report_path, method: :get,
+        html: { class: "crm-filters" } do |f| %>
+    <input type="hidden" name="tab" value="<%= active_tab %>">
+    <div class="crm-filter-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="product_ids">Products</label>
+        <%# data-crm-multi replaces Chosen, which is not loaded on this shell —
+            the select rendered as a raw multi-line list box. %>
+        <%= select_tag 'product_id[]',
+              options_from_collection_for_select(
+                @products, 'id', ->(p) { [p.title, p.code].compact_blank.join(" → ") },
+                @products_list),
+              multiple: true, id: "product_ids", class: "crm-input",
+              data: { crm_multi: true, placeholder: "All products" } %>
+      </div>
+      <%# The CRUD lists' date range (From -> To, Quick... presets, clear),
+          which writes the two fields below. Cleared, the report falls back
+          to this month (ReportsController#product_report). %>
+      <%= render "v2/zerobase/shared/crm_date_range",
+            label: "Date", id_prefix: "product_report_range",
+            gteq_id: "q_created_at_gteq", lteq_id: "q_created_at_lteq",
+            from_value: crm_date_value(@created_at_gteq), to_value: crm_date_value(@created_at_lteq) %>
+      <div class="crm-hidden">
+        <%= f.search_field :created_at_gteq, value: crm_date_value(@created_at_gteq), id: "q_created_at_gteq" %>
+        <%= f.search_field :created_at_lteq, value: crm_date_value(@created_at_lteq), id: "q_created_at_lteq" %>
+      </div>
+      <div class="crm-field crm-field--action">
+        <button type="submit" class="crm-btn crm-btn--primary">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+        </button>
+        <%= link_to "Reset", reports_product_report_path, class: "crm-btn crm-btn--ghost" %>
+        <%# This report as a PDF, for the filters on screen. Made by Sidekiq:
+            the link opens the preparing page, which shows the PDF when ready. %>
+        <%= link_to reports_product_report_path(:pdf, request.query_parameters.except('tab', 'format').symbolize_keys),
+              class: "crm-btn crm-btn--ghost", target: "_blank", rel: "noopener",
+              title: "Download this report as a PDF" do %>
+          <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+        <% end %>
+        <%# Only the returns (the Returns tab), same filters. %>
+        <%= link_to reports_product_returns_report_path(:pdf, request.query_parameters.except('tab', 'format').symbolize_keys),
+              class: "crm-btn crm-btn--ghost", target: "_blank", rel: "noopener",
+              title: "Download only the returns as a PDF" do %>
+          <i class="fas fa-file-pdf" aria-hidden="true"></i>Returns PDF
+        <% end %>
+      </div>
+    </div>
+  <% end %>
+
+  <%# The period's result, before the per-product detail. Worked out in
+      ProductReportHelper#product_report_figures, which the PDF reads too, so
+      the page and the download always show the same numbers. %>
+  <% fig = product_report_figures %>
+  <% s_qty, s_cost, s_sale, s_disc, r_qty, r_cost, t_cost, t_returns, t_net, t_profit,
+     t_return_profit, t_sale_profit =
+       fig.values_at(:s_qty, :s_cost, :s_sale, :s_disc, :r_qty, :r_cost, :t_cost, :t_returns,
+                     :t_net, :t_profit, :t_return_profit, :t_sale_profit) %>
+  <% card_net = fig[:t_net_profit] %>
+  <div class="crm-stats crm-stats--4up">
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-cart-shopping"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Net sale</span>
+        <span class="crm-stat-hint">Sale less discount and returns</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(t_net) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-truck"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Cost</span>
+        <span class="crm-stat-hint">Of goods sold</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(t_cost) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static <%= t_profit.negative? ? 'crm-stat--rose' : 'crm-stat--accent' %>">
+      <span class="crm-stat-icon" aria-hidden="true">
+        <i class="fas <%= t_profit.negative? ? 'fa-arrow-trend-down' : 'fa-arrow-trend-up' %>"></i>
+      </span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Profit</span>
+        <span class="crm-stat-hint">Net sale less cost</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(t_profit) %></span>
+    </div>
+    <%# The bottom line of the By product table: profit less investment,
+        expense (with a previous month's loss added to it) and salary (and
+        raw material purchase, when there is any). %>
+    <div class="crm-stat crm-stat--static <%= card_net.negative? ? 'crm-stat--rose' : 'crm-stat--violet' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-sack-dollar"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Net profit</span>
+        <span class="crm-stat-hint">Profit less expense, salary, investment</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(card_net) %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          tabs: [
+            { key: 'search',    label: 'By product', count: rows.size },
+            { key: 'analytics', label: 'Analytics' },
+            { key: 'returns',   label: 'Returns', count: return_lines.size }
+          ] %>
+
+    <%# The old report's flow, in one table: the products sold, their Total,
+        then what comes off its profit (one Returns line for the period's sale
+        returns, the returned products themselves being on the Returns tab;
+        Investment, Expense and Salary), and the net profit with its splits
+        and "with GST" figure. Figures come from
+        ProductReportHelper#product_report_figures, which the PDF reads too.
+        Fixed from the old page: its "Sale Return" column held the discount
+        and its Discount column was a literal 0.0. %>
+    <% costs, t_net_profit = fig.values_at(:costs, :t_net_profit) %>
+    <% any_returns = return_lines.any? || fig[:r_qty].nonzero? || fig[:r_sale].nonzero? %>
+    <div class="crm-panel-section" data-crm-pane="search">
+      <div class="crm-table-wrap">
+        <%# Not .crm-table--wide: its 1040px floor is wider than this card with
+            the sidebar open at 1366px, so the columns scrolled sideways and
+            hid GST. The wrap still scrolls on a narrow screen. %>
+        <table class="crm-table crm-tb-table">
+          <thead>
+            <tr>
+              <th scope="col">Product</th>
+              <th class="crm-col-num" scope="col">Quantity</th>
+              <th class="crm-col-num" scope="col">Cost</th>
+              <th class="crm-col-num" scope="col">Sale</th>
+              <th class="crm-col-num" scope="col">Discount</th>
+              <th class="crm-col-num" scope="col">Net sale</th>
+              <th class="crm-col-num" scope="col">Profit</th>
+              <th class="crm-col-num" scope="col">GST</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% if rows.blank? %>
+              <tr><td colspan="8" class="crm-muted">No sales in this period.</td></tr>
+            <% end %>
+            <% rows.each do |title, qty, cost, sale, discount, gst| %>
+              <% net    = (sale.to_f - discount.to_f).round(2) %>
+              <% profit = (net - cost.to_f).round(2) %>
+              <tr>
+                <td class="crm-cell-strong <%= urdu_class(title) %>"><%= title %></td>
+                <td class="crm-col-num"><%= crm_amount(qty.to_f) %></td>
+                <td class="crm-col-num"><%= crm_amount(cost.to_f) %></td>
+                <td class="crm-col-num"><%= crm_amount(sale.to_f) %></td>
+                <td class="crm-col-num<%= ' crm-fig-zero' if discount.to_f.zero? %>"><%= crm_amount(discount.to_f) %></td>
+                <td class="crm-col-num"><%= crm_amount(net) %></td>
+                <td class="crm-col-num<%= ' crm-fig-neg' if profit.negative? %>"><%= crm_amount(profit) %></td>
+                <td class="crm-col-num<%= ' crm-fig-zero' if gst.to_f.zero? %>"><%= crm_amount(gst.to_f) %></td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <%# Total (the products above, before returns), then the Returns
+                line and the costs taken off its profit, then the net profit
+                (ProductReportHelper#product_report_figures). Which products
+                came back is on the Returns tab. %>
+            <%= render 'reports/product_report_result_rows',
+                  f: fig, returns: any_returns, returns_note: 'Products on the Returns tab',
+                  net_label: 'Total',
+                  net_notes: [product_report_net_note(costs, returns: any_returns)] %>
+
+            <%# On a one-month report: when that month ended in a loss, it
+                can be added to the next month's expense -- a report line,
+                not an Expense, so no account moves (CarriedLoss). Profits
+                are not carried. A loss added from the month before shows
+                among the costs above. %>
+            <% if @carry_month %>
+              <%= render 'reports/product_report_carried_loss', period_net: t_net_profit %>
+            <% end %>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="analytics" hidden>
+      <% if rows.blank? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-chart-pie", title: "Nothing to chart",
+              subtitle: "No sales fall in this period." %>
+      <% else %>
+        <div class="crm-charts">
+          <div class="crm-chart-card">
+            <h3 class="crm-card-title">Net sale by product</h3>
+            <div id="product-sale-chart" style="min-height:340px"></div>
+          </div>
+          <div class="crm-chart-card">
+            <h3 class="crm-card-title">Profit by product</h3>
+            <div id="product-profit-chart" style="min-height:340px"></div>
+          </div>
+        </div>
+      <% end %>
+    </div>
+
+    <%# Every sale return line in the period, newest first. Same date range
+        and product filter as the stat cards, so the footer equals the
+        returns they net off, and its totals equal the Returns line on the
+        By product tab. %>
+    <div class="crm-panel-section" data-crm-pane="returns" hidden>
+      <% if return_lines.empty? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-rotate-left", title: "No returns in this period",
+              subtitle: "Widen the date range, or clear the product filter, and search again." %>
+      <% else %>
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-tb-table" data-crm-table>
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                <th scope="col">Return</th>
+                <th scope="col">Customer</th>
+                <th scope="col">Product</th>
+                <th class="crm-col-num" scope="col">Quantity</th>
+                <th class="crm-col-num" scope="col">Cost</th>
+                <th class="crm-col-num" scope="col">Amount</th>
+                <th class="crm-col-num" scope="col">Profit</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% return_lines.each do |line| %>
+                <% ret    = line.sale_return %>
+                <% title  = line.product&.title || line.item&.title %>
+                <% amount = (line.total_sale_price.to_f - line.bill_discount.to_f).round(2) %>
+                <% profit = (amount - line.total_cost_price.to_f).round(2) %>
+                <tr>
+                  <%# The return's Voucher date, which puts the line in this period. %>
+                  <td><%= (ret&.created_at || line.created_at).strftime('%d %b %Y') %></td>
+                  <td><%= ret&.bill_no.presence || ret&.code_or_number || (line.sale_return_id ? "##{line.sale_return_id}" : '—') %></td>
+                  <td class="<%= urdu_class(ret&.sys_user&.name.to_s) %>"><%= ret&.sys_user&.name.presence || '—' %></td>
+                  <td class="crm-cell-strong <%= urdu_class(title.to_s) %>"><%= title.presence || '—' %></td>
+                  <td class="crm-col-num"><%= crm_amount(line.quantity.to_f) %></td>
+                  <td class="crm-col-num"><%= crm_amount(line.total_cost_price.to_f) %></td>
+                  <td class="crm-col-num"><%= crm_amount(amount) %></td>
+                  <td class="crm-col-num<%= ' crm-fig-neg' if profit.negative? %>"><%= crm_amount(profit) %></td>
+                </tr>
+              <% end %>
+            </tbody>
+            <tfoot>
+              <tr class="crm-tb-total-row">
+                <td colspan="4">Total</td>
+                <td class="crm-col-num"><%= crm_amount(r_qty) %></td>
+                <td class="crm-col-num"><%= crm_amount(r_cost) %></td>
+                <td class="crm-col-num"><%= crm_amount(t_returns) %></td>
+                <td class="crm-col-num<%= ' crm-fig-neg' if t_return_profit.negative? %>">
+                  <%= crm_amount(t_return_profit) %>
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      <% end %>
+    </div>
+  </div>
+</div>
+
+<% unless rows.blank? %>
+  <script>
+    (function () {
+      if (typeof ApexCharts === 'undefined') { return; }
+
+      // ApexCharts rather than three separate Google Charts loader tags. Only
+      // the products that actually carry a figure are plotted: a pie slice of
+      // zero is a legend entry with no wedge.
+      var labels  = <%== rows.map { |r| r[0].to_s }.to_json %>;
+      var netSale = <%== rows.map { |r| (r[3].to_f - r[4].to_f).round(2) }.to_json %>;
+      var profit  = <%== rows.map { |r| ((r[3].to_f - r[4].to_f) - r[2].to_f).round(2) }.to_json %>;
+
+      function pie(el, series, names) {
+        var keep = [];
+        series.forEach(function (v, i) { if (Number(v) > 0) { keep.push(i); } });
+        if (!keep.length) { return; }
+        new ApexCharts(document.getElementById(el), {
+          chart: { type: 'donut', height: 340, fontFamily: 'Inter, sans-serif',
+                   animations: { enabled: false } },
+          series: keep.map(function (i) { return Number(series[i]); }),
+          labels: keep.map(function (i) { return names[i]; }),
+          // The layout's global window.Apex fill is a 30%→4% gradient, meant
+          // for area charts; on a donut it washed every slice out to near
+          // white, leaving only the legend dots in colour.
+          fill: { type: 'solid', opacity: 1 },
+          stroke: { width: 2, colors: [getComputedStyle(document.documentElement).getPropertyValue('--color-card').trim() || '#fff'] },
+          legend: { position: 'bottom', fontSize: '12px' },
+          dataLabels: { enabled: false },
+          tooltip: { y: { formatter: function (v) {
+            return new Intl.NumberFormat().format(Math.round(v)); } } }
+        }).render();
+      }
+
+      // The charts live in a pane that starts hidden; a chart rendered into a
+      // zero-width container draws nothing, so they are built on first open.
+      var built = false;
+      function build() {
+        if (built) { return; }
+        built = true;
+        pie('product-sale-chart', netSale, labels);
+        pie('product-profit-chart', profit, labels);
+      }
+      var tab = document.querySelector('[data-crm-tab="analytics"]');
+      if (tab) { tab.addEventListener('click', function () { setTimeout(build, 50); }); }
+      if (<%= (active_tab == 'analytics').to_json %>) { setTimeout(build, 50); }
+    })();
+  </script>
+<% end %>

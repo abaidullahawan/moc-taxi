@@ -1,0 +1,93 @@
+<% today = Time.zone.today %>
+<% week_of_month = ((today.day - 1) / 7) + 1 %>
+<% week_start = today.beginning_of_week %>
+<% week_end = today.end_of_week %>
+<% days_in_month = today.end_of_month.day %>
+<% day_categories = (1..days_in_month).to_a %>
+<% qty_by_day = (@contracts_overview_by_day || []).reverse.map { |d| d[:total_qty] } %>
+<% chart_data = (1..days_in_month).map { |day| day <= qty_by_day.length ? qty_by_day[day - 1] : 0 } %>
+<div class="card p-3">
+  <h6>Current month (<%= today.strftime('%B %Y') %>)</h6>
+  <small class="text-muted d-block font-weight-normal">
+    Week <%= week_of_month %> of <%= today.strftime('%B') %> · <%= week_start.strftime('%d %b') %>–<%= week_end.strftime('%d %b') %>
+  </small>
+  <div id="contractDaysChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  function initContractDaysChart() {
+    var el = document.querySelector("#contractDaysChart");
+    if (!el) return;
+
+    if (el._v2ContractDaysApex) {
+      try { el._v2ContractDaysApex.destroy(); } catch (e) {}
+      el._v2ContractDaysApex = null;
+    }
+    el.innerHTML = "";
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 360,
+        toolbar: { show: false },
+        zoom: { enabled: false }
+      },
+      series: [
+        {
+          name: "Total Contracts",
+          data: <%= raw chart_data.to_json %>
+        }
+      ],
+      xaxis: {
+        categories: <%= raw day_categories.to_json %>,
+        title: { text: "Days" },
+        labels: { rotate: 0, hideOverlappingLabels: false }
+      },
+     
+      colors: ["#6366f1", "#06b6d4"],
+      stroke: { curve: "smooth", width: 2 },
+      fill: {
+        type: "gradient",
+        gradient: {
+          shadeIntensity: 1,
+          opacityFrom: 0.45,
+          opacityTo: 0.05,
+          stops: [50, 100]
+        }
+      },
+      dataLabels: { enabled: false },
+      legend: {
+        position: "top",
+        horizontalAlign: "left",
+        fontSize: "12px"
+      },
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val) { return Math.round(val) + " contracts"; }
+        }
+      },
+      noData: {
+        text: "No contract data for this month",
+        align: "center",
+        verticalAlign: "middle"
+      }
+    };
+
+    var chart = new ApexCharts(el, options);
+    el._v2ContractDaysApex = chart;
+    chart.render();
+  }
+
+  (function () {
+    var run = function () { initContractDaysChart(); };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", run);
+    } else {
+      run();
+    }
+    document.addEventListener("turbolinks:load", run);
+  })();
+</script>

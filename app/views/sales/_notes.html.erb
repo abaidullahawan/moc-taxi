@@ -1,0 +1,111 @@
+<%# Performance Notes — statements computed from what is already on the page.
+    Each note is emitted only when the data supports it, so an empty or partial
+    period produces fewer notes rather than confident nonsense. No advice, no
+    "AI insights": every line restates a figure the user can verify above. %>
+<%
+  h = @headline
+  notes = []
+
+  revenue_growth = sales_growth(h[:revenue_prev], h[:revenue])
+  if revenue_growth
+    notes << {
+      tone: revenue_growth >= 0 ? 'up' : 'down',
+      body: "Sales #{revenue_growth >= 0 ? 'increased' : 'fell'} " \
+            "#{number_with_precision(revenue_growth.abs, precision: 1)}% against the previous period, " \
+            "from #{sales_money(h[:revenue_prev])} to #{sales_money(h[:revenue])}."
+    }
+  end
+
+  # Volume vs value: the single most useful thing to say when revenue moves, and
+  # the one a headline percentage always hides.
+  invoice_growth = sales_growth(h[:invoices_prev], h[:invoices])
+  avg_growth     = sales_growth(h[:average_invoice_prev], h[:average_invoice])
+  if invoice_growth && avg_growth && invoice_growth.abs > 1
+    driver = invoice_growth.abs > avg_growth.abs ? 'invoice volume' : 'invoice value'
+    notes << {
+      tone: nil,
+      body: "Growth came mainly from #{driver}: invoices moved " \
+            "#{sales_number(h[:invoices_prev])} → #{sales_number(h[:invoices])} " \
+            "while the average invoice #{avg_growth >= 0 ? 'rose' : 'fell'} " \
+            "#{number_with_precision(avg_growth.abs, precision: 1)}%."
+    }
+  end
+
+  if (lead = @categories.first)
+    notes << {
+      tone: nil,
+      body: "#{lead[:name]} generated the largest share of revenue at " \
+            "#{number_with_precision(lead[:share], precision: 1)}% (#{sales_money(lead[:revenue])})."
+    }
+  end
+
+  if @products.size >= 3
+    top_three = @products.first(3).sum { |p| p[:share] }
+    notes << {
+      tone: nil,
+      body: "The top 3 products represent #{number_with_precision(top_three, precision: 1)}% " \
+            "of line-item revenue."
+    }
+  end
+
+  customer_total = @customers.sum { |c| c[:revenue] }
+  named = @customers.reject { |c| c[:id].nil? }.sum { |c| c[:revenue] }
+  if customer_total.positive? && @customers.any? { |c| c[:id].nil? }
+    notes << {
+      tone: nil,
+      body: "Named accounts contributed #{number_with_precision(named / customer_total * 100, precision: 1)}% " \
+            "of revenue; the rest is counter trade."
+    }
+  end
+
+  # Margin is worth calling out when the biggest earner is not the best earner.
+  if (weakest = @products.select { |p| p[:revenue].positive? }.min_by { |p| p[:margin] })
+    if @products.first && weakest[:name] == @products.first[:name]
+      notes << {
+        tone: 'down',
+        body: "#{weakest[:name]} leads on revenue but returns the lowest margin " \
+              "at #{number_with_precision(weakest[:margin], precision: 1)}%."
+      }
+    end
+  end
+
+  if (peak_key, peak_value = @activity[:peak]) && peak_key.first
+    days = %w[Monday Tuesday Wednesday Thursday Friday Saturday Sunday]
+    notes << {
+      tone: nil,
+      body: "Trade peaks #{days[peak_key.first]} at #{format('%02d', peak_key.last)}:00 " \
+            "(#{sales_money(peak_value)})."
+    }
+  end
+
+  if @weekdays.size > 1 && @weekdays.last[:revenue].positive?
+    notes << {
+      tone: nil,
+      body: "#{@weekdays.first[:name]} is the strongest weekday and " \
+            "#{@weekdays.last[:name]} the weakest, a " \
+            "#{number_with_precision(@weekdays.first[:revenue] / @weekdays.last[:revenue], precision: 1)}× spread."
+    }
+  end
+%>
+
+<% if notes.any? %>
+  <section class="ss-panel">
+    <div class="ss-panel-head">
+      <div>
+        <h3 class="ss-panel-title">Performance Notes</h3>
+        <p class="ss-panel-sub">Derived from the figures shown above</p>
+      </div>
+    </div>
+
+    <div class="ss-panel-body">
+      <div class="ss-notes">
+        <% notes.each do |note| %>
+          <div class="ss-note">
+            <i class="ss-note-mark <%= "ss-note-mark--#{note[:tone]}" if note[:tone] %>"></i>
+            <p><%= note[:body] %></p>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </section>
+<% end %>

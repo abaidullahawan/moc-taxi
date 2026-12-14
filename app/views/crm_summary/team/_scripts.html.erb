@@ -1,0 +1,153 @@
+<%# Team Performance tab behaviour. Vanilla JS — the Tailwind shell has no
+    jQuery.
+
+      * filter: any change submits the GET form (the server does the filtering);
+        picking "Custom range" reveals the date inputs instead of submitting.
+      * trend: ApexCharts line with the validated categorical palette, redrawn
+        on a theme flip; legend buttons toggle series; Chart/Table switch. %>
+<script>
+  (function () {
+    'use strict';
+
+    // --- filter -------------------------------------------------------------
+    var form = document.getElementById('ctp-filter');
+    if (form) {
+      var period = form.querySelector('[data-ctp-period]');
+      var dates  = form.querySelector('[data-ctp-dates]');
+      form.addEventListener('change', function (e) {
+        if (e.target === period && period.value === 'custom') {
+          if (dates) dates.hidden = false;
+          return;
+        }
+        if (period && period.value !== 'custom' && dates) {
+          // Dates only mean something for a custom range; don't carry stale ones.
+          dates.querySelectorAll('input').forEach(function (i) { i.disabled = true; });
+        }
+        form.submit();
+      });
+    }
+
+    // --- trend --------------------------------------------------------------
+    // Slots 1-4 of the validated categorical palette. Dark steps are chosen
+    // for the dark surface, not an automatic flip.
+    var PALETTE = {
+      light: ['#2a78d6', '#eb6834', '#1baf7a', '#eda100'],
+      dark:  ['#3987e5', '#d95926', '#199e70', '#c98500']
+    };
+
+    function isDark() {
+      var attr = document.documentElement.getAttribute('data-theme');
+      return attr === 'dark' ||
+        (attr !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    }
+
+    function parse(el, key) {
+      try { return JSON.parse(el.getAttribute('data-' + key) || '[]'); } catch (e) { return []; }
+    }
+
+    var hidden = {};
+    var view = 'chart';
+
+    function render() {
+      var el = document.getElementById('ctp-trend-chart');
+      if (!el || !window.ApexCharts) return;
+      if (el.__chart) { try { el.__chart.destroy(); } catch (e) {} el.__chart = null; }
+      // Apex appends to its host rather than replacing it.
+      el.innerHTML = '';
+
+      var dark = isDark();
+      var text = dark ? '#8e9dc0' : '#64748b';
+      var line = dark ? '#26314d' : '#e9edf5';
+      var labels = parse(el, 'labels');
+      var series = parse(el, 'series');
+
+      var chart = new ApexCharts(el, {
+        chart: {
+          type: 'line', height: 268, parentHeightOffset: 0, foreColor: text,
+          toolbar: { show: false }, zoom: { enabled: false }, animations: { enabled: false },
+          fontFamily: "'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif"
+        },
+        colors: dark ? PALETTE.dark : PALETTE.light,
+        series: series,
+        stroke: { curve: 'straight', width: 2 },
+        // The layout's window.Apex default is a 30%→4% gradient fill, and a
+        // line series paints its stroke with the fill — every line faded to
+        // near-invisible. Solid, fully opaque.
+        fill: { type: 'solid', opacity: 1 },
+        markers: { size: 0, hover: { size: 5 } },
+        dataLabels: { enabled: false },
+        legend: { show: false },
+        grid: { borderColor: line, strokeDashArray: 4, xaxis: { lines: { show: false } },
+                padding: { left: 4, right: 10, top: 0, bottom: 0 } },
+        xaxis: {
+          // Fit the count to the width: hideOverlappingLabels is ignored on a
+          // category axis, so 10 fixed ticks overprinted on a phone.
+          categories: labels, tickAmount: Math.max(2, Math.min(labels.length, 10, Math.floor(el.clientWidth / 64))),
+          axisBorder: { show: false }, axisTicks: { show: false },
+          labels: { style: { fontSize: '11px' }, rotate: 0, hideOverlappingLabels: true }
+        },
+        yaxis: {
+          min: 0, forceNiceScale: true,
+          labels: { style: { fontSize: '11px' }, formatter: function (v) { return Math.round(v).toLocaleString(); } }
+        },
+        tooltip: { shared: true, intersect: false, theme: dark ? 'dark' : 'light',
+                   y: { formatter: function (v) { return Math.round(v).toLocaleString(); } } }
+      });
+      chart.render().then(function () {
+        Object.keys(hidden).forEach(function (name) { if (hidden[name]) chart.hideSeries(name); });
+      });
+      el.__chart = chart;
+
+      // Chart is up: the table becomes the alternate view, not a duplicate.
+      var table = document.querySelector('[data-ctp-pane="table"]');
+      if (table) table.hidden = view !== 'table';
+      paintSwatches(dark);
+    }
+
+    function paintSwatches(dark) {
+      var colors = dark ? PALETTE.dark : PALETTE.light;
+      document.querySelectorAll('[data-ctp-series]').forEach(function (btn) {
+        var sw = btn.querySelector('.dza-legend-swatch');
+        if (sw) sw.style.background = colors[+btn.getAttribute('data-ctp-series')];
+      });
+    }
+
+    document.querySelectorAll('[data-ctp-series]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var el = document.getElementById('ctp-trend-chart');
+        var chart = el && el.__chart;
+        var name = btn.textContent.trim();
+        hidden[name] = !hidden[name];
+        btn.classList.toggle('is-off', hidden[name]);
+        btn.setAttribute('aria-pressed', hidden[name] ? 'false' : 'true');
+        if (chart) chart.toggleSeries(name);
+      });
+    });
+
+    document.querySelectorAll('[data-ctp-view]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        view = btn.getAttribute('data-ctp-view');
+        document.querySelectorAll('[data-ctp-view]').forEach(function (b) {
+          var on = b === btn;
+          b.classList.toggle('is-active', on);
+          b.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        document.querySelectorAll('[data-ctp-pane]').forEach(function (pane) {
+          pane.hidden = pane.getAttribute('data-ctp-pane') !== view;
+        });
+      });
+    });
+
+    paintSwatches(isDark());
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', render);
+    } else {
+      render();
+    }
+
+    if (window.MutationObserver) {
+      new MutationObserver(function () { setTimeout(render, 0); })
+        .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    }
+  })();
+</script>

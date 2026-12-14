@@ -1,0 +1,99 @@
+<%#
+  Accounts reconciliation.
+
+  Not the shared _crm_reconcile_table: that looks debits and credits up by
+  record id, and these two hashes are keyed by account TITLE.
+
+  Converted from bootstrap-table + chosen-select + .row floats, none of which
+  load on this shell. The "Update Balance" tooltip div — which printed its
+  label into every Title cell once Bootstrap's CSS was gone — is the button's
+  title/aria-label, and the trash icon that meant "does not reconcile" is a
+  warning triangle.
+%>
+<%= search_form_for @q, url: reports_trial_balance_accounts_path,
+      method: :get, remote: true, html: { class: "crm-filters" } do |f| %>
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label">Account</label>
+      <%= f.select :id_eq,
+            options_from_collection_for_select(Account.order(:title), 'id', 'title', f.object.id_eq),
+            { include_blank: "Any account" }, class: "crm-input" %>
+    </div>
+    <div class="crm-field crm-field--action">
+      <button type="submit" class="crm-btn crm-btn--primary">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+    </div>
+  </div>
+<% end %>
+
+<% if @accounts.blank? %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-building-columns", title: "No accounts",
+        subtitle: "No account is on the books." %>
+<% else %>
+  <div class="crm-table-wrap">
+    <table class="crm-table crm-table--wide crm-tb-table" data-crm-table>
+      <thead>
+        <tr>
+          <th scope="col">Title</th>
+          <th scope="col">Bank name</th>
+          <th class="crm-col-num" scope="col">Debit</th>
+          <th class="crm-col-num" scope="col">Credit</th>
+          <th class="crm-col-num" scope="col">Balance</th>
+          <th class="crm-col-num" scope="col">Check</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% @accounts.each do |account| %>
+          <% debit    = @account_debit[account.title].to_d %>
+          <% credit   = @account_credit[account.title].to_d %>
+          <% expected = credit - debit %>
+          <%# Account stores this as `amount`; there is no #balance. %>
+          <% balance  = account.amount.to_d %>
+          <% agrees   = (balance == expected) %>
+          <tr class="<%= 'crm-row--warn' unless agrees %>">
+            <td>
+              <span class="crm-cell-inline">
+                <%= link_to account.title, accounts_path, class: "crm-name-link" %>
+                <a href="#" class="model-object-balance crm-balance-btn"
+                   data-model-object-id="<%= account.id %>"
+                   data-url="<%= update_balance_account_path(account) %>"
+                   title="Recalculate this balance from the ledger"
+                   aria-label="Recalculate balance">
+                  <i class="fas fa-rotate" aria-hidden="true"></i>
+                </a>
+              </span>
+            </td>
+            <td><%= account.bank_name %></td>
+            <td class="crm-col-num"><%= crm_amount(debit) %></td>
+            <td class="crm-col-num"><%= crm_amount(credit) %></td>
+            <td class="crm-col-num" id="updated-model-object-balance-<%= account.id %>">
+              <%= crm_amount(balance) %>
+            </td>
+            <td class="crm-col-num">
+              <% if agrees %>
+                <i class="fas fa-check crm-fig-ok" aria-hidden="true"></i>
+                <span class="crm-sr">Reconciled</span>
+              <% else %>
+                <span class="crm-fig-neg">
+                  <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                  <%= crm_amount(balance - expected) %>
+                </span>
+              <% end %>
+            </td>
+          </tr>
+        <% end %>
+      </tbody>
+      <tfoot>
+        <tr class="crm-tb-total-row">
+          <td colspan="2">Total</td>
+          <td class="crm-col-num"><%= crm_amount(@account_debit_total.to_f) %></td>
+          <td class="crm-col-num"><%= crm_amount(@account_credit_total.to_f) %></td>
+          <td class="crm-col-num"><%= crm_amount(@accounts.sum { |a| a.amount.to_f }) %></td>
+          <td></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+<% end %>

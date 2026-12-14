@@ -1,0 +1,101 @@
+<div class="card h-100">
+  <h6 class="mb-0 pt-3 pl-3">All Records</h6>
+  <div class="px-3 pb-0 small text-muted">
+    <span>Credit: <strong id="accountsAllRecordsCreditAmt" class="text-success">—</strong></span>
+    <span class="ml-3">Debit: <strong id="accountsAllRecordsDebitAmt" class="text-info">—</strong></span>
+  </div>
+  <div id="accountsAllRecordsChart"></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  function defaultAccountsAllRecordsDemo() {
+    return { credit: 150, debit: 60 };
+  }
+  function accountsAllRecordsFromPayload(payload) {
+    if (!payload) return { credit: 0, debit: 0 };
+    return {
+      credit: Number(payload.today_credit_total) || 0,
+      debit: Number(payload.today_debit_total) || 0
+    };
+  }
+  function formatAccountsAmount(val) {
+    return Number(val).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  }
+  function setAccountsAllRecordsAmounts(credit, debit) {
+    var creditEl = document.getElementById("accountsAllRecordsCreditAmt");
+    var debitEl = document.getElementById("accountsAllRecordsDebitAmt");
+    if (creditEl) creditEl.textContent = formatAccountsAmount(credit);
+    if (debitEl) debitEl.textContent = formatAccountsAmount(debit);
+  }
+  window.initAccountsAllRecordsChart = function (payload) {
+    var el = document.getElementById("accountsAllRecordsChart");
+    if (!el || !document.getElementById("v2-accounts-summary-wrap")) return;
+
+    if (el._v2AccountsAllRecordsTimer) {
+      clearTimeout(el._v2AccountsAllRecordsTimer);
+      el._v2AccountsAllRecordsTimer = null;
+    }
+    if (el._v2AccountsAllRecordsApex) {
+      try { el._v2AccountsAllRecordsApex.destroy(); } catch (e) {}
+      el._v2AccountsAllRecordsApex = null;
+    }
+    el.innerHTML = "";
+
+    var amounts;
+    if (typeof AccountsPageV2 !== "undefined" && AccountsPageV2.isV2 && AccountsPageV2.isV2()) {
+      amounts = accountsAllRecordsFromPayload(payload);
+    } else {
+      amounts = defaultAccountsAllRecordsDemo();
+    }
+
+    var credit = amounts.credit;
+    var debit = amounts.debit;
+    setAccountsAllRecordsAmounts(credit, debit);
+
+    if (credit + debit === 0) {
+      el.innerHTML = '<p class="text-muted small p-3 mb-0 text-center">No credit or debit activity today.</p>';
+      return;
+    }
+
+    var renderGen = (el._v2AccountsAllRecordsGen = (el._v2AccountsAllRecordsGen || 0) + 1);
+
+    el._v2AccountsAllRecordsTimer = setTimeout(function () {
+      if (!document.getElementById("accountsAllRecordsChart") || el._v2AccountsAllRecordsGen !== renderGen) return;
+
+      var options = {
+        chart: { type: "donut", height: 170 },
+        series: [credit, debit],
+        labels: ["Credit", "Debit"],
+        colors: ["#2c7da0", "#90e0ef"],
+        legend: { show: false },
+        dataLabels: {
+          enabled: true,
+          formatter: function (_val, opts) {
+            return formatAccountsAmount(opts.w.globals.series[opts.seriesIndex]);
+          }
+        },
+        tooltip: {
+          y: {
+            formatter: function (val) {
+              return formatAccountsAmount(val);
+            }
+          }
+        },
+        plotOptions: { pie: { donut: { size: "10%" } } }
+      };
+      var chart = new ApexCharts(el, options);
+      el._v2AccountsAllRecordsApex = chart;
+      chart.render();
+    }, 0);
+  };
+
+  (function () {
+    if (typeof AccountsPageV2 !== "undefined" && AccountsPageV2.onReady) {
+      AccountsPageV2.onReady(function (payload) { window.initAccountsAllRecordsChart(payload); });
+    } else {
+      document.removeEventListener("turbolinks:load", window.initAccountsAllRecordsChart);
+      document.addEventListener("turbolinks:load", function () { window.initAccountsAllRecordsChart(null); });
+      window.initAccountsAllRecordsChart(null);
+    }
+  })();
+</script>

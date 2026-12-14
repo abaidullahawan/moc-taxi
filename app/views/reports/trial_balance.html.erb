@@ -1,0 +1,171 @@
+<%#
+  Trial Balance, on the Tailwind shell.
+
+  What it replaced: nine Bootstrap .nav-tabs over .collapse accordions, plus a
+  jQuery block that clicked ELEVEN hidden `remote: true` links on staggered
+  setTimeouts — 1s apart, so the Salary section arrived TEN SECONDS after load,
+  and every section was fetched whether or not you looked at it.
+
+  Those sections are now [data-crm-lazy] links inside their panes:
+  crm_scaffold fetches one the first time its tab is opened. Nothing is
+  fetched for a tab you never visit, and the tab you do open loads at once
+  rather than waiting its turn in the cascade.
+
+  The eleven .js.erb responses were one-line jQuery ($("#id").html(...)).
+  loadLazy eval's them, and jQuery is not loaded here, so each threw silently
+  inside its try/catch and left the section blank forever. They are plain DOM
+  now (see reports/trial_balance_*.js.erb) — unchanged behaviour on the
+  Bootstrap shell, working behaviour on this one.
+
+  The commissions tables kept `sort_link` headers bound to unrelated scopes and
+  bootstrap-table's data-search; both are gone, and the crm table's own toolbar
+  filter covers the search.
+%>
+<% active_tab = params[:tab].presence || 'users' %>
+<% lazy = ->(id, path) {
+     tag.a("Loading…", href: path, class: "crm-lazy-link", data: { crm_lazy: true }) +
+     tag.div(nil, id: id)
+   } %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-scale-balanced",
+        title: "Trial Balance",
+        crumb: "Trial Balance",
+        actions: capture {
+          concat(link_to(reports_chart_of_account_path, class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-sitemap", aria: { hidden: true })
+            concat "Chart of Account"
+          end)
+        } %>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          tabs: [
+            { key: 'users',      label: 'Users' },
+            { key: 'staffs',     label: 'Staffs' },
+            { key: 'accounts',   label: 'Accounts' },
+            { key: 'expense',    label: 'Expense receivable' },
+            { key: 'purchase',   label: 'Purchase receivable' },
+            { key: 'sale',       label: 'Sale payable' },
+            { key: 'salary',     label: 'Salary' },
+            { key: 'commission', label: 'Commissions' },
+            { key: 'cancelled',  label: 'Cancelled bookings', count: @cancelled_orders.size }
+          ] %>
+
+    <%# Each lazy link sits INSIDE its pane, so crm_scaffold fetches it on the
+        first open of that tab and never for tabs left unopened. %>
+    <div class="crm-panel-section" data-crm-pane="users">
+      <h2 class="crm-tb-title">Users payable</h2>
+      <%= lazy.call('trial_balance_users_payable', reports_trial_balance_users_payable_path) %>
+      <h2 class="crm-tb-title" style="margin-top:1.5rem">Users receivable</h2>
+      <div id="trial_balance_users_reciveable"></div>
+      <h2 class="crm-tb-title" style="margin-top:1.5rem">Users nil</h2>
+      <div id="trial_balance_users_nill"></div>
+      <%# Secondary sections of an already-open tab: fetched alongside the
+          first, since opening "Users" means wanting all three. %>
+      <a href="<%= reports_trial_balance_users_reciveable_path %>" class="crm-lazy-link" data-crm-lazy>Loading…</a>
+      <a href="<%= reports_trial_balance_users_nill_path %>" class="crm-lazy-link" data-crm-lazy>Loading…</a>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="staffs" hidden>
+      <h2 class="crm-tb-title">Staff payable</h2>
+      <%= lazy.call('trial_balance_staffs_payable', reports_trial_balance_staffs_payable_path) %>
+      <h2 class="crm-tb-title" style="margin-top:1.5rem">Staff receivable</h2>
+      <div id="trial_balance_staffs_reciveable"></div>
+      <h2 class="crm-tb-title" style="margin-top:1.5rem">Staff nil</h2>
+      <div id="trial_balance_staffs_nill"></div>
+      <a href="<%= reports_trial_balance_staffs_reciveable_path %>" class="crm-lazy-link" data-crm-lazy>Loading…</a>
+      <a href="<%= reports_trial_balance_staffs_nill_path %>" class="crm-lazy-link" data-crm-lazy>Loading…</a>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="accounts" hidden>
+      <h2 class="crm-tb-title">Accounts</h2>
+      <%= lazy.call('trial_balance_accounts', reports_trial_balance_accounts_path) %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="expense" hidden>
+      <h2 class="crm-tb-title">Expense receivable</h2>
+      <%= lazy.call('trial_balance_expense_reciveable', reports_trial_balance_expense_reciveable_path) %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="purchase" hidden>
+      <h2 class="crm-tb-title">Purchase receivable</h2>
+      <%= lazy.call('trial_balance_purchase_reciveable', reports_trial_balance_purchase_reciveable_path) %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="sale" hidden>
+      <h2 class="crm-tb-title">Sale payable</h2>
+      <%= lazy.call('trial_balance_sale_payable', reports_trial_balance_sale_payable_path) %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="salary" hidden>
+      <h2 class="crm-tb-title">Salary</h2>
+      <%= lazy.call('trial_balance_salary', reports_trial_balance_salary_path) %>
+    </div>
+
+    <%# Commissions and cancelled bookings are already in @-vars from the
+        controller, so they render inline — no fetch needed. %>
+    <div class="crm-panel-section" data-crm-pane="commission" hidden>
+      <div class="crm-section-head">
+        <div>
+          <h2 class="crm-tb-title">Carriage commission</h2>
+          <p class="crm-note-line">
+            Charged on sales (C) against what was paid out (D). Status is the
+            difference — a tick means they agree.
+          </p>
+        </div>
+      </div>
+      <%= render "crm_commission_table",
+            charged: @commissions_by_carriage, paid: @commissions_group_carriage,
+            charged_label: "Commission (C)", paid_label: "Commission (D)" %>
+
+      <div class="crm-section-head" style="margin-top:1.5rem">
+        <div><h2 class="crm-tb-title">Loading commission</h2></div>
+      </div>
+      <%= render "crm_commission_table",
+            charged: @commissions_by_loading, paid: @commissions_group_loading,
+            charged_label: "OWN (C)", paid_label: "OWN (D)" %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="cancelled" hidden>
+      <div class="crm-section-head">
+        <div>
+          <h2 class="crm-tb-title">Cancelled bookings</h2>
+          <p class="crm-note-line"><%= pluralize(@cancelled_orders.size, 'cancelled order') %>.</p>
+        </div>
+      </div>
+      <% if @cancelled_orders.blank? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-circle-xmark", title: "No cancelled bookings",
+              subtitle: "No order on the books carries the cancelled status." %>
+      <% else %>
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-tb-table" data-crm-table>
+            <thead>
+              <tr>
+                <th scope="col">Order</th>
+                <th scope="col">Customer</th>
+                <th scope="col">Date</th>
+                <th class="crm-col-num" scope="col">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @cancelled_orders.each do |order| %>
+                <tr>
+                  <td class="crm-cell-strong"><%= order.try(:code) || order.id %></td>
+                  <td><%= order.try(:sys_user)&.name || "—" %></td>
+                  <td><%= order.created_at&.strftime("%d %b %Y") %></td>
+                  <td class="crm-col-num"><%= crm_amount(order.try(:total_bill).to_f) %></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </div>
+  </div>
+</div>

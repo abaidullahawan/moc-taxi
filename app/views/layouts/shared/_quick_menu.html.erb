@@ -1,0 +1,430 @@
+<%# Cached: 97 entries, each gated by check_is_hidden_by_module, built on every
+    request for an overlay that starts hidden. The output depends only on the
+    tenant, the user and their permission set — there is no request.path in it,
+    so one entry serves every page. %>
+<% cache([
+     # Bump when the item list changes — the key carries no template digest,
+     # so an edit here is otherwise invisible for up to 12 hours.
+     "quick_menu/v2",
+     RequestStore.store[:company_type],
+     current_user&.id,
+     current_user&.user_permissions&.maximum(:updated_at)&.to_i
+   ], expires_in: 12.hours) do %>
+<%
+  visible_items = []
+  
+  visible_items << { name: "Dashboard", path: dashboard_path, icon: "fas fa-th-large" }
+
+  if current_user.system_operator?
+    visible_items << { name: "Subscriptions", path: system_operator_subscriptions_path, icon: "fas fa-id-card" }
+  end
+ 
+  if check_is_hidden_by_module('crms')
+    crm_subs = []
+    crm_subs << { name: "Summary", path: crm_summary_analytics_path, icon: "fas fa-chart-pie" }
+    crm_subs << { name: "Lead Killer", path: lead_killer_flattened_leads_path, icon: "fas fa-skull" }
+    crm_subs << { name: "Leads", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_leads_path"), icon: "fas fa-user-friends" }
+    crm_subs << { name: "Lead Board", path: v2_route("board_v2_#{@pos_setting_sys_type_downcase}_leads_path"), icon: "fas fa-table-columns" }
+    crm_subs << { name: "Team Members", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_team_members_path"), icon: "fas fa-users-cog" }
+    crm_subs << { name: "Follow Ups", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_follow_ups_path"), icon: "fas fa-clock" }
+    crm_subs << { name: "Unassigned", path:v2_route("unassigned_leads_v2_#{@pos_setting_sys_type_downcase}_leads_path"), icon: "fas fa-user-slash" }
+    
+    crm_set_subs = []
+    if check_is_hidden_by_module('deal_types')
+      crm_set_subs << { name: "Deal Types", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_deal_types_path"), icon: "fas fa-handshake" }
+    end
+    if check_is_hidden_by_module('task_types')
+      crm_set_subs << { name: "Task Types", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_task_types_path"), icon: "fas fa-tasks" }
+    end
+    if check_is_hidden_by_module('lead_statuses')
+      crm_set_subs << { name: "Lead Status", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_lead_statuses_path"), icon: "fas fa-info-circle" }
+    end
+    if check_is_hidden_by_module('lead_sources')
+      crm_set_subs << { name: "Lead Sources", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_lead_sources_path"), icon: "fas fa-list-ul" }
+    end
+    if check_is_hidden_by_module('lead_projects')
+      crm_set_subs << { name: "Lead Projects", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_lead_projects_path"), icon: "fas fa-project-diagram" }
+    end
+    if check_is_hidden_by_module('client_statuses')
+      crm_set_subs << { name: "Client Status", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_client_statuses_path"), icon: "fas fa-user-check" }
+    end
+    if (current_user.super_admin? || current_user.developer?) && check_is_hidden_by_module('pools')
+      crm_set_subs << { name: "Lead Pools", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_pools_path"), icon: "fas fa-layer-group" }
+    end
+
+    if crm_set_subs.present?
+      crm_subs << { name: "Settings", path: "#", icon: "fas fa-cog", sub_items: crm_set_subs }
+    end
+
+    visible_items << { name: "CRM", path: crms_path, icon: "fas fa-handshake", sub_items: crm_subs }
+  end
+  
+    sale_subs = []
+    sale_subs << { name: "Summary", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_sales_path"), icon: "fas fa-chart-line" }
+    if check_is_hidden_by_module('orders') && pos_setting_sys_type == "POS"
+      sale_subs << { name: "Orders", path: pos_sale_orders_path, icon: "fas fa-file-invoice" }
+    end
+    sale_subs << { name: "List", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_sales_invoices_path"), icon: "fas fa-list" }
+    sale_subs << { name: "Sales Return", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_sale_returns_path"), icon: "fas fa-undo" }
+    
+    sale_subs << { name: "Damage / Settlement", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_sale_settlements_path"), icon: "fas fa-house-damage" } if check_is_hidden_by_module('sale_settlements')
+    
+    sale_set_subs = []
+    sale_set_subs << { name: "Sale Settings", path: "#", icon: "fas fa-cog" }
+    sale_subs << { name: "Settings", path: "#", icon: "fas fa-cogs", sub_items: sale_set_subs }
+
+    visible_items << { name: "Sales", path: dashboard_calendar_quick_sale_url, icon: "fas fa-tags", sub_items: sale_subs }
+    
+    purchase_subs = []
+    purchase_subs << { name: "Summary", path: purchase_summaries_path, icon: "fas fa-chart-line" }
+    purchase_subs << { name: "Orders", path: pos_purchase_orders_path, icon: "fas fa-file-invoice" }
+    purchase_subs << { name: "List", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_purchases_path"), icon: "fas fa-list" }
+    purchase_subs << { name: "Purchase Return", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_purchase_returns_path"), icon: "fas fa-undo" }
+    purchase_subs << { name: "Damage / Settlement", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_purchase_settlements_path"), icon: "fas fa-house-damage" } if check_is_hidden_by_module('purchase_settlements')
+    
+    purchase_set_subs = []
+    purchase_set_subs << { name: "Purchase Settings", path: "#", icon: "fas fa-cog" }
+    purchase_subs << { name: "Settings", path: "#", icon: "fas fa-cogs", sub_items: purchase_set_subs }
+
+    visible_items << { name: "Purchase", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_purchases_path"), icon: "fas fa-shopping-basket", sub_items: purchase_subs }
+
+    exp_subs = []
+    exp_subs << { name: "Summary", path: crm_summary_analytics_path, icon: "fas fa-chart-line" }
+    
+    if check_is_hidden_by_module('expense_vouchers')
+      exp_subs << { name: "List", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_expense_vouchers_path"), icon: "fas fa-receipt" }
+    end
+    
+    if check_is_hidden_by_module('expenses')
+      exp_subs << { name: "Expense Bill", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_expenses_path"), icon: "fas fa-file-invoice" }
+    end
+    
+    exp_set_subs = []
+    if check_is_hidden_by_module('expense_types')
+      exp_set_subs << { name: "Expense Type", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_expense_types_path"), icon: "fas fa-list-alt" }
+    end
+    
+    if exp_set_subs.present?
+      exp_subs << { name: "Settings", path: "#", icon: "fas fa-cog", sub_items: exp_set_subs }
+    end
+    
+    visible_items << { name: "Expense", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_expenses_path"), icon: "fas fa-money-bill-wave", sub_items: exp_subs }
+    usr_subs = []
+    usr_subs << { name: "Summary", path: crm_summary_analytics_path, icon: "fas fa-chart-line" }
+    
+    if check_is_hidden_by_module('sys_users')
+      usr_subs << { name: "List", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_sys_users_path"), icon: "fas fa-list" }
+    end
+    
+    usr_subs << { name: "User Ledger", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_ledger_books_path"), icon: "fas fa-book" }
+
+    usr_set_subs = []
+    if check_is_hidden_by_module('user_types')
+      usr_set_subs << { name: "User Types", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_user_types_path"), icon: "fas fa-user-tag" }
+    end
+    if check_is_hidden_by_module('user_groups')
+      usr_set_subs << { name: "User Groups", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_user_groups_path"), icon: "fas fa-users-cog" }
+    end
+    if check_is_hidden_by_module('cities')
+      usr_set_subs << { name: "City", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_cities_path", menu: 'users_settings'), icon: "fas fa-city" }
+    end
+    if check_is_hidden_by_module('countries')
+      usr_set_subs << { name: "Country", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_countries_path", menu: 'users_settings'), icon: "fas fa-globe-asia" }
+    end
+    if check_is_hidden_by_module('departments')
+      usr_set_subs << { name: "Department", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_departments_path", menu: 'users_settings'), icon: "fas fa-building" }
+    end
+    
+    if usr_set_subs.present?
+      usr_subs << { name: "Settings", path: "#", icon: "fas fa-cog", sub_items: usr_set_subs }
+    end
+    
+    visible_items << { name: "Users", path: users_path, icon: "fas fa-users", sub_items: usr_subs }
+    staff_subs = []
+    staff_subs << { name: "Summary", path: crm_summary_analytics_path, icon: "fas fa-chart-line" }
+    
+    if check_is_hidden_by_module('staffs')
+      staff_subs << { name: "List", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_staffs_path"), icon: "fas fa-list" }
+    end
+    
+    staff_subs << { name: "Staff Ledger", path: staff_ledger_books_path, icon: "fas fa-book" }
+
+    staff_set_subs = []
+    if check_is_hidden_by_module('cities')
+      staff_set_subs << { name: "City", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_cities_path", menu: 'staff_settings'), icon: "fas fa-city" }
+    end
+    if check_is_hidden_by_module('countries')
+      staff_set_subs << { name: "Country", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_countries_path", menu: 'staff_settings'), icon: "fas fa-globe-asia" }
+    end
+    if check_is_hidden_by_module('departments')
+      staff_set_subs << { name: "Department", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_departments_path", menu: 'staff_settings'), icon: "fas fa-building" }
+    end
+    
+    if staff_set_subs.present?
+      staff_subs << { name: "Settings", path: "#", icon: "fas fa-cog", sub_items: staff_set_subs }
+    end
+    
+    visible_items << { name: "Staffs", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_staffs_path"), icon: "fas fa-user-tie", sub_items: staff_subs }
+  contract_subs = []
+  contract_subs << { name: "Summary", path: crm_summary_analytics_path, icon: "fas fa-chart-line" }
+  contract_subs << { name: "List", path: v2_dms_contracts_path, icon: "fas fa-list" }
+  
+  contract_set_subs = []
+  contract_set_subs << { name: "Contract Types", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_contract_types_path"), icon: "fas fa-file-contract" }
+  
+  contract_subs << { name: "Settings", path: "#", icon: "fas fa-cog", sub_items: contract_set_subs }
+  
+  visible_items << { name: "Contracts", path: v2_dms_contracts_path, icon: "fas fa-gavel", sub_items: contract_subs }
+    accounts_path = @pos_setting_sys_type_downcase.present? ? v2_route("v2_#{@pos_setting_sys_type_downcase}_accounts_path") : "#"
+    acc_subs = []
+    acc_subs << { name: "Details", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_accounts_path"), icon: "fas fa-info-circle" }
+    acc_subs << { name: "Types", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_account_types_path"), icon: "fas fa-tags" }
+    acc_subs << { name: "Transactions", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_payments_path"), icon: "fas fa-money-check" }
+    acc_subs << { name: "User Ledger", path: ledger_books_path, icon: "fas fa-book" }
+    acc_subs << { name: "Staff Ledger", path: staff_ledger_books_path, icon: "fas fa-user-book" }
+    acc_subs << { name: "Investment", path: investments_path, icon: "fas fa-coins" }
+    acc_subs << { name: "Loan", path: loans_path, icon: "fas fa-hand-holding-usd" }
+    acc_subs << { name: "Payments", path: payments_path, icon: "fas fa-money-bill-wave" }
+
+    visible_items << { name: "Accounts", path: accounts_path, icon: "fas fa-university", sub_items: acc_subs }
+    prod_subs = []
+    prod_subs << { name: "Detail", path: pos_products_path, icon: "fas fa-info" }
+    prod_subs << { name: "Category", path: product_categories_path, icon: "fas fa-layer-group" }
+    prod_subs << { name: "Sub Categories", path: product_sub_categories_path, icon: "fas fa-boxes" }
+    prod_subs << { name: "Line Items", path: item_types_path, icon: "fas fa-tags" }
+    prod_subs << { name: "Raw Material", path: raw_material_path, icon: "fas fa-layer-group" }
+    prod_subs << { name: "Production", path: productions_path, icon: "fas fa-boxes" }    
+    prod_subs << { name: "Warranties In & Out", path: product_warranties_path, icon: "fas fa-shield-halved" }
+    prod_subs << { name: "Warranties In", path: purchase_warranties_path, icon: "fas fa-truck-ramp-box" }
+    prod_subs << { name: "Warranties Out", path: sale_warranties_path, icon: "fas fa-receipt" }
+    prod_subs << { name: "Serial stock-take", path: serial_adjustments_path, icon: "fas fa-clipboard-check" }
+    prod_subs << { name: "Stock transfers", path: stock_transfers_path, icon: "fas fa-right-left" } if branches_enabled?
+    prod_subs << { name: "Stock", path: product_stocks_path, icon: "fas fa-cubes" }
+    prod_subs << { name: "Stock Logs", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_product_stock_logs_path"), icon: "fas fa-clipboard-list" }
+    prod_subs << { name: "Production Block", path: production_block_types_path, icon: "fas fa-tasks" }    
+    visible_items << { name: "Products", path: pos_products_path, icon: "fas fa-cube", sub_items: prod_subs }
+ 
+    accounting_subs = []
+    accounting_subs << { name: "Chart", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path"), icon: "fas fa-map" }
+    accounting_subs << { name: "Journal", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_keepr_journals_path"), icon: "fas fa-pen-square" }
+    accounting_subs << { name: "Trial", path: v2_route("trial_balance_keepr_v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path"), icon: "fas fa-balance-scale-left" }
+    accounting_subs << { name: "Profit and Loss", path: v2_route("profit_and_loss_keepr_v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path"), icon: "fas fa-chart-pie" }
+    accounting_subs << { name: "Balance Sheet", path: v2_route("balance_sheet_keepr_v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path"), icon: "fas fa-list" }
+    accounting_subs << { name: "Cash Flow", path: v2_route("cash_flow_keepr_v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path"), icon: "fas fa-wallet" }
+    visible_items << { name: "Accounting", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path"), icon: "fas fa-calculator", sub_items: accounting_subs }
+
+  
+  if can?(:view, :all)
+    usr_set_subs = []
+    # Staff pass :view, :all but not PosSettingsController's :edit check.
+    settings_allowed = @pos_setting.present? && can?(:edit, PosSetting)
+    usr_set_subs << { name: "System Settings", path: edit_pos_setting_path(@pos_setting), icon: "fas fa-cogs" } if settings_allowed
+    usr_set_subs << { name: "Reports Settings", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_reports_path"), icon: "fas fa-chart-pie" }
+    
+    temp_set_subs = []
+    temp_set_subs << { name: "CSV Templates", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_csv_templates_path"), icon: "fas fa-file-csv" }
+    temp_set_subs << { name: "PDF Templates", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_pdf_templates_path"), icon: "fas fa-file-pdf" }
+    temp_set_subs << { name: "PDF Template Elements", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_pdf_template_elements_path"), icon: "fas fa-th-large" }
+    
+    usr_set_subs << { name: "Template Settings", path: "#", icon: "fas fa-file-alt", sub_items: temp_set_subs }
+    visible_items << { name: "Settings", path: (settings_allowed ? edit_pos_setting_path(@pos_setting) : v2_route("v2_#{@pos_setting_sys_type_downcase}_reports_path")), icon: "fas fa-cogs", sub_items: usr_set_subs }
+  end
+
+  if check_is_hidden_by_module('helps')
+    visible_items << { name: "Help", path: helps_path, icon: "fas fa-question-circle" }
+  end
+
+  if check_is_hidden_by_module('complaints')
+    visible_items << { name: "Complaints", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_complaints_path"), icon: "fas fa-exclamation-circle" }
+  end
+
+  # Drop placeholder entries — items whose path is "#" and which therefore go
+  # nowhere when clicked. Four are declared above: "Settings" (with its one
+  # nested child) under both Sale and Purchase. No route exists for them, and
+  # the sidebar carries the same dead entries, which the Nokogiri pass in
+  # layouts/shared/_sidebar strips for the same reason. ("Damage / Settlement"
+  # was one of these until it got /sale_settlements and /purchase_settlements.)
+  #
+  # Filtering here rather than deleting the six lines: giving any of them a real
+  # path is then all that is needed to bring it back, and any placeholder added
+  # later is handled automatically.
+  #
+  # A parent that still has live children is KEPT and only its dead children are
+  # removed — losing a whole branch because its top row lacked a path would hide
+  # working links.
+  prune_dead = lambda do |items|
+    items.filter_map do |item|
+      kids = item[:sub_items].present? ? prune_dead.call(item[:sub_items]) : []
+      dead = item[:path].blank? || item[:path].to_s == "#"
+      next nil if dead && kids.empty?
+
+      item.merge(sub_items: kids.presence)
+    end
+  end
+  visible_items = prune_dead.call(visible_items)
+
+  total_items = visible_items.size
+%>
+
+<div class="quick-circular-menu-wrapper" id="quick-circular-menu">
+  <div class="circular-nav-container" id="circular-nav-container">
+    <div class="circular-bg"></div>
+    <div class="circular-items-wrapper" style="--total-items: <%= total_items %>;">
+      <% visible_items.each_with_index do |item, index| %>
+        <% 
+          is_top_half = index < (total_items / 4.0) || index > (3 * total_items / 4.0)
+        %>
+        <div class="circular-item <%= is_top_half ? 'is-top' : 'is-bottom' %>" style="--i:<%= index %>;" data-name="<%= item[:name] %>">
+          <% if item[:sub_items].present? %>
+            <div class="circular-item-link circular-item-toggle" role="button" tabindex="0" data-toggle="submenu">
+              <div class="icon-circle">
+                <i class="<%= item[:icon] %>"></i>
+              </div>
+              <span class="circular-label"><%= item[:name] %></span>
+            </div>
+          <% else %>
+            <%= link_to item[:path], class: "circular-item-link" do %>
+              <div class="icon-circle">
+                <i class="<%= item[:icon] %>"></i>
+              </div>
+              <span class="circular-label"><%= item[:name] %></span>
+            <% end %>
+          <% end %>
+
+          <% if item[:sub_items].present? %>
+            <div class="sub-menu-row">
+              <% item[:sub_items].each do |sub| %>
+                <div class="sub-item-container">
+                  <% if sub[:sub_items].present? %>
+                    <div class="sub-item sub-item-toggle" role="button" tabindex="0" data-toggle="nested">
+                      <div class="sub-icon">
+                        <i class="<%= sub[:icon] %>"></i>
+                      </div>
+                      <span class="sub-label"><%= sub[:name] %></span>
+                    </div>
+                  <% else %>
+                    <%= link_to sub[:path], class: "sub-item" do %>
+                      <div class="sub-icon">
+                        <i class="<%= sub[:icon] %>"></i>
+                      </div>
+                      <span class="sub-label"><%= sub[:name] %></span>
+                    <% end %>
+                  <% end %>
+
+                  <% if sub[:sub_items].present? %>
+                    <div class="nested-sub-menu">
+                      <div class="nested-header"><%= sub[:name] %></div>
+                      <% sub[:sub_items].each do |nested| %>
+                        <%= link_to nested[:path], class: "nested-item" do %>
+                          <div class="nested-icon"><i class="<%= nested[:icon] %>"></i></div>
+                          <span><%= nested[:name] %></span>
+                        <% end %>
+                      <% end %>
+                    </div>
+                  <% end %>
+                </div>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+      <% end %>
+    </div>
+    <div class="circular-center-dot" onclick="window.toggleQuickMenu(event)">
+      <i class="fas fa-times"></i>
+    </div>
+  </div>
+</div>
+<script>
+  (function() {
+    function resetOpenState(wrapper) {
+      if (!wrapper) return;
+      wrapper.querySelectorAll('.circular-item.is-open').forEach((el) => el.classList.remove('is-open'));
+      wrapper.querySelectorAll('.sub-item-container.is-open').forEach((el) => el.classList.remove('is-open'));
+    }
+
+    function handleQuickTrigger(e) {
+      const trigger = e.target.closest('.quick-menu-trigger');
+      if (trigger) {
+        window.toggleQuickMenu(e);
+        return;
+      }
+
+      const wrapper = document.getElementById('quick-circular-menu');
+      if (!wrapper) return;
+
+      const itemToggle = e.target.closest('.circular-item-toggle');
+      if (itemToggle && wrapper.contains(itemToggle)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const item = itemToggle.closest('.circular-item');
+        if (!item) return;
+        const isOpen = item.classList.contains('is-open');
+        wrapper.querySelectorAll('.circular-item.is-open').forEach((el) => {
+          if (el !== item) el.classList.remove('is-open');
+        });
+        wrapper.querySelectorAll('.sub-item-container.is-open').forEach((el) => el.classList.remove('is-open'));
+        item.classList.toggle('is-open', !isOpen);
+        return;
+      }
+
+      const subToggle = e.target.closest('.sub-item-toggle');
+      if (subToggle && wrapper.contains(subToggle)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const subContainer = subToggle.closest('.sub-item-container');
+        if (!subContainer) return;
+        const isOpen = subContainer.classList.contains('is-open');
+        const parentRow = subContainer.closest('.sub-menu-row');
+        if (parentRow) {
+          parentRow.querySelectorAll('.sub-item-container.is-open').forEach((el) => {
+            if (el !== subContainer) el.classList.remove('is-open');
+          });
+        }
+        subContainer.classList.toggle('is-open', !isOpen);
+        return;
+      }
+
+      if (wrapper.classList.contains('active') && !wrapper.contains(e.target) && !e.target.closest('.circular-center-dot')) {
+        wrapper.classList.remove('active');
+        resetOpenState(wrapper);
+      }
+    }
+
+    function handleQuickEscape(e) {
+      if (e.key === 'Escape') {
+        const wrapper = document.getElementById('quick-circular-menu');
+        if (wrapper) {
+          wrapper.classList.remove('active');
+          resetOpenState(wrapper);
+        }
+      }
+    }
+
+    function initializeQuickMenu() {
+      window.toggleQuickMenu = function(e) {
+        if (e) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        const wrapper = document.getElementById('quick-circular-menu');
+        if (wrapper) {
+          const willClose = wrapper.classList.contains('active');
+          wrapper.classList.toggle('active');
+          if (willClose) resetOpenState(wrapper);
+        }
+      };
+
+      document.removeEventListener('click', window.__quickMenuClickHandler);
+      document.removeEventListener('keydown', window.__quickMenuKeyHandler);
+      window.__quickMenuClickHandler = handleQuickTrigger;
+      window.__quickMenuKeyHandler = handleQuickEscape;
+      document.addEventListener('click', window.__quickMenuClickHandler);
+      document.addEventListener('keydown', window.__quickMenuKeyHandler);
+    }
+
+    initializeQuickMenu();
+    document.addEventListener('turbo:load', initializeQuickMenu);
+    document.addEventListener('turbolinks:load', initializeQuickMenu);
+  })();
+</script>
+<% end %>

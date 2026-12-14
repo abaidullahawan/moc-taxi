@@ -1,0 +1,159 @@
+<%#
+  Sale deals table — one partial for both lists.
+
+  Replaces _resale_deal_data and _fresh_sale_deal_data, which were the same
+  table twice over: identical markup, identical row loop, differing in exactly
+  two columns (Re-Sale shows Stamp; Fresh Sale shows Form # and flags rows
+  missing an MS/allotment number). Those two differences are the `deal_type`
+  branches below, so a column added to "the sale deals table" now lands on both
+  lists instead of one.
+
+  Replaces the bootstrap-table (data-toggle="table" data-search="true"), whose
+  own search box filtered only the rows already rendered, with the crm table
+  plus one labelled row filter — the bar above re-queries the server, this one
+  narrows what is on screen.
+
+  The PDF/CSV buttons move here from a .row positioned with
+  `style="position: absolute"` over the table's top-left corner, which overlaid
+  the first header cell at narrow widths. Same names (pdf / csv), same submit
+  behaviour on the same shared form, so both still honour the current search.
+
+  Row tinting: the old table put a stamp colour on the whole <tr>
+  (seller_stamp_color / buyer_stamp_color / no_stamp_color), which coloured
+  eleven cells to encode one field. The stamp has its own pill in its own
+  column now, and Fresh Sale's "incomplete" blinker became a labelled pill
+  rather than an unexplained dot before the row number.
+
+  locals:
+    f:         the shared search_form_for builder (see index.html.erb)
+    deal_type: '8' (Re-Sale) or '9' (Fresh Sale)
+%>
+<% collection = @sale_deals %>
+<% resale = deal_type == '8' %>
+
+<%# The old code mapped three project names to initials inline, per row, in both
+    partials. Same mapping, defined once. %>
+<% project_abbr = {
+     'Lahore Smart City'        => 'LSC',
+     'Capital Smart City'       => 'CSC',
+     'One Capital Residences'   => 'OCR'
+   } %>
+
+<div class="crm-toolbar">
+  <div class="crm-toolbar-actions">
+    <% if check_can_download_pdf(@module_permission) %>
+      <button class="crm-btn crm-btn--ghost crm-btn--sm" name="pdf" type="submit"
+              value="pdf" formtarget="_blank" title="Download these deals as PDF">
+        <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+      </button>
+    <% end %>
+    <% if check_can_download_csv(@module_permission) %>
+      <button class="crm-btn crm-btn--ghost crm-btn--sm" name="csv" type="submit"
+              value="csv" title="Download these deals as CSV">
+        <i class="fas fa-file-csv" aria-hidden="true"></i>CSV
+      </button>
+    <% end %>
+  </div>
+
+  <div class="crm-toolbar-filter">
+    <label class="crm-filter">
+      <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+      <input type="search" data-crm-filter placeholder="Filter these results"
+             aria-label="Filter the rows shown below">
+    </label>
+  </div>
+</div>
+
+<% if collection.any? %>
+  <div class="crm-table-wrap">
+    <table class="crm-table crm-table--wide" data-crm-table>
+      <thead>
+        <tr>
+          <th class="crm-col-id" scope="col">Sr#</th>
+          <th scope="col">Date <%= crm_sort_link(@q, :created_at) %></th>
+          <th scope="col">Customer</th>
+          <th scope="col">PH #</th>
+          <th scope="col">Project</th>
+          <th scope="col">Size <%= crm_sort_link(@q, :bill_no) %></th>
+          <th scope="col">Type</th>
+          <th scope="col">Category</th>
+          <% unless resale %>
+            <th scope="col">Form #</th>
+          <% end %>
+          <th scope="col">MS # <%= crm_sort_link(@q, :job_no) %></th>
+          <% if resale %>
+            <th scope="col">Stamp</th>
+          <% end %>
+          <th scope="col">Agent</th>
+          <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+        </tr>
+      </thead>
+
+      <tbody>
+        <% collection.each_with_index do |sale_deal, index| %>
+          <%# row_<id> is how destroy.js (shared/_crm_row_action) finds the row
+              to remove after a Delete from the row menu. %>
+          <tr id="row_<%= sale_deal.id %>">
+            <td class="crm-col-id">
+              <%= @starting_number + index %>
+              <%# Fresh Sale only, as before: a deal with no MS # or allotment
+                  letter is not yet complete. The old page marked this with a
+                  bare blinking dot and no label. %>
+              <% if !resale && (sale_deal.job_no.blank? || sale_deal.reference_no.blank?) %>
+                <span class="crm-pill crm-pill--warn" title="Missing MS # or allotment letter">Incomplete</span>
+              <% end %>
+            </td>
+            <td class="crm-cell-muted"><%= sale_deal.created_at&.strftime('%d %b %y') %></td>
+            <td>
+              <span class="crm-t-strong">
+                <%= sale_deal.sys_user&.name.presence || content_tag(:span, "—", class: "crm-muted") %>
+              </span>
+            </td>
+            <td><%= sale_deal.sys_user&.occupation.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+            <td>
+              <% label = sale_deal.l_c&.titleize %>
+              <%= project_abbr.fetch(label, label).presence || content_tag(:span, "—", class: "crm-muted") %>
+            </td>
+            <td><%= sale_deal.bill_no.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+            <td><%= sale_deal.g_d_type.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+            <td><%= sale_deal.g_d.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+            <% unless resale %>
+              <td><%= sale_deal.dispatched_to.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+            <% end %>
+            <td><%= sale_deal.job_no.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+            <% if resale %>
+              <td>
+                <% stamp = @stamps[sale_deal.payment_method.to_s] %>
+                <% if stamp.present? %>
+                  <span class="crm-pill"><%= stamp %></span>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+            <% end %>
+            <td><%= sale_deal.staff&.name.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+            <td class="crm-col-action">
+              <%= render "sale_deals/row_menu", sale_deal: sale_deal, deal_type: deal_type %>
+            </td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+
+    <div class="crm-nofilter" data-crm-empty hidden>
+      <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+      No rows match that filter.
+    </div>
+  </div>
+
+  <%= render "v2/zerobase/shared/crm_pagination",
+        collection: collection, entry_name: "deal" %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-tag",
+        title: resale ? "No re-sale deals" : "No fresh sale deals",
+        subtitle: "Nothing falls in this date range — widen the filters above, or book a new deal.",
+        new_path: (check_can_create(@module_permission) ?
+                   new_sale_deal_path(type: resale ? 'ReSaleDeal' : 'NewSaleDeal') : nil),
+        new_label: resale ? "Re-Sale Deal" : "Create" %>
+<% end %>

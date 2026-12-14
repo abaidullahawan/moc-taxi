@@ -1,0 +1,197 @@
+<%#
+  Khakar (carrying) book form. One partial for the four pages that were four
+  copies of the same Bootstrap table with small differences:
+
+    mode :book   collecting a Pathair book's output
+                 new_khakar (was _form_step_two) / edit_khakar
+    mode :stock  carrying from the yard (drying stock) to the kiln or chapa
+                 stock_new_khakar / stock_edit_khakar
+
+  The arithmetic is kiln_forms.js#khakar — the port of
+  common.js#daily_book_khakar_update and #daily_book_khakar_stock_update,
+  which were the same formula twice. Every computed field is a hidden input
+  the server saves (khakar_remaning, khakar_debit, khakar_credit and, in book
+  mode, pather_remaning_quanity), rendered as 0 and filled in on load.
+
+  Fixed in the move:
+    * stock_edit_khakar never recalculated on load, so saving it without
+      retyping a quantity overwrote its rows' saved set-down figure and wages
+      with the 0.00 its hidden fields render with.
+    * Picked is capped at what the Pathair book still has on the ground (the
+      old `within:` option was not a real attribute and did nothing).
+    * The yard form shows how much yard stock each item has left after the
+      book, not just the balance before it.
+
+  Rows without a carrier are not saved: DailyBook's nested attributes reject
+  a salary detail with no staff_id. That is how a moulder's line is left
+  uncollected, so it is said on the page rather than left to be discovered.
+
+  locals:
+    daily_book
+    mode:       :book or :stock
+    show_debit: unused since the per-row debit column moved (kept so the
+                four wrappers need not change)
+%>
+<%
+  book     = mode == :book
+  khakar_d = @departments.second
+  per_k    = !(book && pos_setting_sys_type == 'Factory')
+  # Old defaults, kept: the stored kharkar_kat, else 0 on the book forms and 2
+  # on the yard form — but a settings hash WITHOUT the key meant nil, which the
+  # formula reads as 0, so show that 0 rather than an empty box.
+  kat      = @pos_setting&.extra_settings.present? ? @pos_setting.extra_settings['kharkar_kat'].presence || 0 : (book ? 0 : 2)
+  # The Pathair book's own date when the link did not carry ?book_date=
+  # (only the list's Booking button does).
+  bdate    = daily_book.book_date || @pathera_daily_book&.book_date
+  # Per-row debit rate only on the yard rows (their partial is also cocoon's
+  # template and cannot take locals). Book rows post it from a hidden field;
+  # "Debit rate for everyone" sets it — the column pushed Rate and Wages off
+  # the card.
+  pickup   = (daily_book.created_at || Time.current).to_date
+  locs     = SalaryDetail.transaction_locations.keys
+  loc_label = { 'bhari' => 'Kiln (Bharai)', 'stock' => 'Yard (Stock)', 'chapa' => 'Chapa' }
+%>
+<%= form_for(daily_book, html: { class: "crm-form",
+      data: { kiln_form: (book ? "khakar" : "khakar-stock"), kiln_per_thousand: per_k.to_s } }) do |f| %>
+  <%= render "daily_books/form_errors", daily_book: daily_book %>
+  <%= f.hidden_field :department_id, value: khakar_d&.id %>
+
+  <section class="crm-form-section crm-form-section--first">
+    <h2 class="crm-form-section-title">Book</h2>
+    <div class="crm-form-grid">
+      <% if book %>
+        <div class="crm-field">
+          <span class="crm-label">Moulded on</span>
+          <%= f.hidden_field :book_date, value: bdate&.to_date %>
+          <output class="crm-input crm-input--derived"><%= bdate&.strftime('%-d %b %Y') || '—' %></output>
+        </div>
+      <% else %>
+        <%# The yard form has no Pathair book to take a date from; the book
+            date follows the pick-up date (the old hidden date_select always
+            posted today whatever pick-up date was chosen). %>
+        <%= f.hidden_field :book_date, value: (daily_book.book_date || pickup).to_date, id: "kiln_book_date" %>
+      <% end %>
+      <div class="crm-field">
+        <%= f.label :created_at, "Pick-up date", class: "crm-label" %>
+        <%= f.date_field :created_at, value: pickup, required: true, class: "crm-input",
+              data: (book ? {} : { kiln_sync: "#kiln_book_date" }) %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="kiln_kat">Kat %</label>
+        <input class="crm-input crm-input--num" type="number" step="any" min="0" id="kiln_kat"
+               value="<%= kat %>" data-kiln-kat <%= 'readonly' unless book %>>
+        <span class="crm-field-note">Share of each load lost to carrying</span>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="kiln_carrier_all">Carrier for everyone</label>
+        <select class="crm-input crm-input--select" id="kiln_carrier_all" data-kiln-apply="staff">
+          <option value="">Choose per row…</option>
+          <% @khakar_staffs.each do |s| %>
+            <option value="<%= s.id %>"><%= s.name %></option>
+          <% end %>
+        </select>
+      </div>
+      <div class="crm-field">
+          <label class="crm-label" for="kiln_debit_all">Debit rate for everyone</label>
+          <input class="crm-input crm-input--num" type="number" step="any" min="0" id="kiln_debit_all"
+                 placeholder="<%= per_k ? 'Per 1,000' : 'Per piece' %>" data-kiln-apply="raw-rate">
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="kiln_rate_all">Rate for everyone</label>
+        <input class="crm-input crm-input--num" type="number" step="any" min="0" id="kiln_rate_all"
+               placeholder="<%= per_k ? 'Per 1,000' : 'Per piece' %>" data-kiln-apply="rate">
+      </div>
+      <%= crm_comment_history(DailyBook, class: "crm-field crm-form-full") do %>
+        <%= f.label :comment, class: "crm-label" %>
+        <%= f.text_area :comment, rows: 2, class: "crm-input urdu-font", placeholder: "Optional note for this book",
+              data: { crm_history_target: true } %>
+      <% end %>
+    </div>
+
+    <% unless book %>
+      <%# Yard stock after this book, per item (kiln_forms.js#stockLeft). %>
+      <div class="dbk-stockline">
+        <span class="crm-label">Yard stock after this book</span>
+        <% @raw_products.each do |rp| %>
+          <span class="dbk-stockline-item">
+            <%= rp.title %>
+            <b data-kiln-stock data-rp="<%= rp.id %>" data-stock="<%= rp.second_stock.to_i %>"><%= number_with_delimiter(rp.second_stock.to_i) %></b>
+          </span>
+        <% end %>
+      </div>
+    <% end %>
+  </section>
+
+  <section class="crm-form-section" <%= 'data-crm-nested' unless book %>>
+    <div class="crm-form-section-head">
+      <h2 class="crm-form-section-title"><%= book ? "Loads from the Pathair book" : "Loads from the yard" %></h2>
+      <span class="crm-form-section-note">Rows without a carrier are not booked</span>
+      <% unless book %>
+        <div class="crm-form-section-actions">
+          <%= link_to_add_association f, :salary_details, partial: 'daily_books/salary_detail_from_stock_fields',
+                class: "crm-btn crm-btn--ghost crm-btn--sm" do %>
+            <i class="fas fa-plus" aria-hidden="true"></i>Add load
+          <% end %>
+        </div>
+      <% end %>
+    </div>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table dbk-entry">
+        <thead>
+          <tr>
+            <% if book %>
+              <th scope="col">Moulder</th>
+              <th class="crm-col-num" scope="col" title="On the ground before this book">On ground</th>
+            <% else %>
+              <th scope="col">Item</th>
+            <% end %>
+            <th scope="col">Carrier</th>
+            <th scope="col">Set down at</th>
+            <th class="crm-col-num" scope="col">Picked</th>
+            <th class="crm-col-num" scope="col" title="Kat % of what was picked">Kat</th>
+            <th class="crm-col-num" scope="col">Broken</th>
+            <th class="crm-col-num" scope="col" title="Picked − kat − broken">Set down</th>
+            <% if book %><th class="crm-col-num" scope="col" title="Still on the ground after this book">Left</th><% end %>
+            <% unless book %><th class="crm-col-num" scope="col">Debit rate</th><% end %>
+            <th class="crm-col-num" scope="col"><%= per_k ? 'Rate / 1,000' : 'Rate' %></th>
+            <th class="crm-col-num" scope="col">Wages</th>
+            <% unless book %><th class="crm-col-action" scope="col"><span class="crm-sr">Remove</span></th><% end %>
+          </tr>
+        </thead>
+        <tbody <%= 'data-crm-nested-rows' unless book %>>
+          <% if book %>
+            <%= f.fields_for :salary_details do |d| %>
+              <%= render "daily_books/khakar_book_row", d: d, locs: locs, loc_label: loc_label %>
+            <% end %>
+          <% else %>
+            <%= f.fields_for :salary_details do |d| %>
+              <%= render "daily_books/salary_detail_from_stock_fields", f: d %>
+            <% end %>
+          <% end %>
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="<%= book ? 4 : 3 %>">Total</td>
+            <td class="crm-col-num" data-kiln-total="qty">0</td>
+            <td class="crm-col-num" data-kiln-total="kat">0</td>
+            <td class="crm-col-num" data-kiln-total="wast">0</td>
+            <td class="crm-col-num" data-kiln-total="setdown">0</td>
+            <% if book %><td class="crm-col-num" data-kiln-total="left">0</td><% end %>
+            <% unless book %><td></td><% end %>
+            <td></td>
+            <td class="crm-col-num" data-kiln-total="credit">0</td>
+            <% unless book %><td></td><% end %>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </section>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", khakar_daily_books_path, class: "crm-btn crm-btn--ghost" %>
+    <%= f.button type: :submit, class: "crm-btn crm-btn--primary" do %>
+      <i class="fas fa-check" aria-hidden="true"></i><%= daily_book.persisted? ? "Save changes" : "Save book" %>
+    <% end %>
+  </div>
+<% end %>

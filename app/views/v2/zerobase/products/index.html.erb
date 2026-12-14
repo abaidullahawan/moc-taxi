@@ -1,0 +1,105 @@
+<%#
+  products index, on the Tailwind shell.
+
+  new and edit stay on the Bootstrap shell (see
+  ApplicationController::TAILWIND_CRM_EXCLUDED_ACTIONS): that form is a
+  five-step Alpine wizard with a jQuery validation pass, and Alpine and jQuery
+  are both absent here. show has neither and moves with the index.
+
+  What that costs on this page, and what replaces it:
+    - Alpine x-data/x-show      -> data-crm-tabs (crm_scaffold.js)
+    - Chosen                    -> data-crm-multi
+    - bootstrap-table           -> the crm table plus the toolbar filter
+    - the inline sort-icon JS   -> .crm-sort, styled in crm_components.css
+  Every endpoint is unchanged.
+
+  All records / Stock OK / Mismatch / Zero stock are server-side scopes of one
+  list (ProductsController::STOCK_TABS), so they are links that all render the
+  `search` pane and highlight on params[:tab], as on follow-ups.
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+<% current_tab = (params[:tab].presence || 'search') %>
+<% listing_on  = current_tab == 'search' || @stock_tab.present? %>
+<% active_tab  = listing_on ? 'search' : current_tab %>
+<% listing_tab = ->(key, label, count) {
+     { key: 'search', label: label, count: count,
+       url: product_listing_tab_url(key), active_when: key }
+   } %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-box",
+        title: t("system_type.#{sys}.#{@model_name.downcase}.title"),
+        crumb: t("system_type.#{sys}.#{@model_name.downcase}.breadcrumb"),
+        new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{sys}_#{@object_name}_path") : nil),
+        new_label: "Create" %>
+
+  <%= render "v2/zerobase/products/partials/index_stats_cards" %>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          active_scope: (@stock_tab || 'search'),
+          help: @help,
+          help_path: helps_path(topic: 'products', subtopic: 'st-0'),
+          tabs: [
+            listing_tab.call('search',     'All records', @model_listing_total),
+            listing_tab.call('stock_ok',   'Stock OK',    @stock_tab_counts[:stock_ok]),
+            listing_tab.call('mismatch',   'Mismatch',    @stock_tab_counts[:mismatch]),
+            listing_tab.call('zero_stock', 'Zero stock',  @stock_tab_counts[:zero_stock]),
+            { key: 'archived',  label: 'Archived',    count: @deleted_total },
+            { key: 'reports',   label: 'Reports' },
+            { key: 'analytics', label: 'Analytics' },
+            ( check_can_import_export(@module_permission) ? { key: 'import', label: 'Import / Export' } : nil ),
+            { key: 'logs',      label: 'Logs' },
+            { key: 'templates', label: 'Templates' },
+            { key: 'links',     label: 'Related links' }
+          ].compact %>
+
+    <section data-crm-pane="search" role="tabpanel"<%= ' hidden'.html_safe unless listing_on %>>
+      <%= render partial: "/v2/zerobase/products/partials/index_search" %>
+    </section>
+
+    <section data-crm-pane="archived" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/products/partials/index_archived" %>
+    </section>
+
+    <section data-crm-pane="reports" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/products/partials/index_reports" %>
+    </section>
+
+    <section data-crm-pane="analytics" role="tabpanel" hidden>
+      <%= link_to 'Load analytics', v2_route("v2_#{sys}_analytics_path", model: @model_name),
+            remote: true, id: "analytics-content", class: "crm-lazy-link",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-analytics"></div>
+    </section>
+
+    <% if check_can_import_export(@module_permission) %>
+      <section data-crm-pane="import" role="tabpanel" hidden>
+        <%= render partial: "/v2/zerobase/products/partials/index_import_export" %>
+      </section>
+    <% end %>
+
+    <section data-crm-pane="logs" role="tabpanel" hidden>
+      <%= link_to 'Load history',
+            v2_route("v2_#{sys}_logs_path",
+                 q: { item_type_in: ["", @model_name], item_id_eq: params.dig(:q, :item_id_eq) }.compact),
+            remote: true, id: "item-type-logs", class: "crm-lazy-link",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-logs"></div>
+    </section>
+
+    <section data-crm-pane="templates" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/products/partials/index_templates" %>
+    </section>
+
+    <section data-crm-pane="links" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/products/partials/related_links" %>
+    </section>
+  </div>
+
+  <%= render partial: "/v2/zerobase/shared/download_files" %>
+</div>

@@ -1,0 +1,324 @@
+<%#
+  Product production formulas, on the Tailwind shell.
+
+  Replaces a Bootstrap page built on nav-tabs + bootstrap-table + a per-row
+  hover-tooltip icon stack + a Bootstrap modal for the CSV import. None of
+  those load on this shell: no jQuery, no bootstrap-table, no Bootstrap JS. The
+  old page opened `hidden` and un-hid itself from $(document).ready, so on this
+  shell it would have stayed hidden entirely.
+
+  There is no v2 controller for productions — this v1 template is the one the
+  route reaches, so it is the one converted.
+
+  ONE THING THAT WAS BROKEN AND IS FIXED HERE: the search box posted
+  `q[title_cont]`, but Production has no `title` column (the title belongs to
+  the associated Product). Ransack silently drops an unknown attribute, so the
+  generated SQL carried no WHERE clause at all and the box had never filtered
+  anything — typing a product name returned the full list. It searches
+  `product_title_or_comment_cont` now, which is what it was reaching for.
+  The controller's unused `@title = params[:q][:title_eq]` is left alone; it
+  is read by nothing.
+
+  Import/Export keeps the same endpoints (bulk_import_data_path with
+  table_name=Production, and the export_data / pdf / csv submits) — only the
+  modal becomes an inline panel, since the Bootstrap modal plugin is absent.
+%>
+<% can_create = check_can_create(@module_permission) %>
+<% open_tab   = params[:tab] == "import" ? "import" : "search" %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-calculator",
+        title: "Production Formulas",
+        crumb: "Production Formulas",
+        new_path: (can_create ? new_production_path : nil),
+        new_label: "Create formula" %>
+
+  <div class="crm-panel">
+    <div class="crm-tabbar">
+      <div class="crm-tabs">
+        <%# Tabs are links, not JS panes: each is a real URL, so a filtered
+            list can be linked to and the back button works. %>
+        <%= link_to productions_path,
+              class: "crm-tab #{'is-active' if open_tab == 'search'}" do %>
+          Formulas
+          <span class="crm-tab-count"><%= @productions.respond_to?(:total_count) ? @productions.total_count : @productions.size %></span>
+        <% end %>
+        <% if check_can_import_export(@module_permission) %>
+          <%= link_to productions_path(tab: "import"),
+                class: "crm-tab #{'is-active' if open_tab == 'import'}" do %>
+            Import / Export
+          <% end %>
+        <% end %>
+      </div>
+    </div>
+
+    <% if open_tab == "search" %>
+      <%= search_form_for @q, url: productions_path, method: :get,
+            class: "crm-filters", id: "search-form" do |f| %>
+        <div class="crm-filter-grid">
+          <div class="crm-field">
+            <label class="crm-label" for="q_product_title_or_comment_cont">Search</label>
+            <%# Was q[title_cont] — an attribute Production does not have, which
+                Ransack ignored, so this box filtered nothing. %>
+            <%= f.search_field :product_title_or_comment_cont,
+                  class: "crm-input", placeholder: "Product or comment" %>
+          </div>
+          <div class="crm-field">
+            <label class="crm-label" for="q_status_cont">Status</label>
+            <%= f.search_field :status_cont, class: "crm-input", placeholder: "Any status" %>
+          </div>
+          <%# The PDF/CSV buttons submit THIS form so they inherit the current
+              filters, exactly as the old page did via its hidden proxy button.
+              They are plain submits with their own name/value now — the old
+              markup cloned the name onto a hidden button with jQuery. %>
+          <div class="crm-field crm-field--action">
+            <button type="submit" name="search_submit" value="Search" class="crm-btn crm-btn--primary">
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+            </button>
+            <% if params[:q].present? %>
+              <%= link_to "Clear", productions_path, class: "crm-btn crm-btn--ghost" %>
+            <% end %>
+            <% if check_can_download_pdf(@module_permission) %>
+              <button type="submit" name="pdf" value="pdf" formtarget="_blank"
+                      class="crm-btn crm-btn--ghost">
+                <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+              </button>
+            <% end %>
+            <% if check_can_download_csv(@module_permission) %>
+              <button type="submit" name="production" value="csv"
+                      class="crm-btn crm-btn--ghost">
+                <i class="fas fa-file-csv" aria-hidden="true"></i>CSV
+              </button>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+
+      <%# map_column_partials is shared by 83 views, 82 of which are still on the
+          Bootstrap shell where its .form-control / .btn markup is correct. This
+          is the only Tailwind-shell caller, so the partial is left alone and the
+          CRM control styles are applied here instead — .crm-legacy-form maps the
+          Bootstrap form classes onto the shell's own inputs and buttons. %>
+      <div class="crm-scope crm-legacy-form">
+        <%= render "map_columns/map_column_partials" %>
+      </div>
+
+      <% if @productions.any? %>
+        <div data-crm-bulk>
+          <div class="crm-toolbar">
+            <div class="crm-toolbar-actions">
+              <% if check_can_delete(@module_permission) %>
+                <%# value="Production" is what the bulk-delete handler posts as
+                    the model name; unchanged from the old markup. %>
+                <button type="button" value="Production"
+                        class="crm-btn crm-btn--danger-ghost crm-btn--sm delete-selected"
+                        data-crm-needs-selection>
+                  <i class="fas fa-trash" aria-hidden="true"></i>Delete selected
+                </button>
+              <% end %>
+            </div>
+            <div class="crm-toolbar-filter">
+              <label class="crm-filter">
+                <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+                <input type="search" data-crm-filter placeholder="Filter these results"
+                       aria-label="Filter the rows shown below">
+              </label>
+            </div>
+          </div>
+
+          <div class="crm-table-wrap">
+            <table class="crm-table crm-table--wide" data-crm-table>
+              <thead>
+                <tr>
+                  <th class="crm-col-check" scope="col">
+                    <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+                  </th>
+                  <th class="crm-col-id" scope="col">ID</th>
+                  <th class="crm-col-name" scope="col">Product</th>
+                  <th class="crm-col-num" scope="col">Operation cost</th>
+                  <%# Materials from the formula's rows, and the cost to make one
+                      unit: materials + operation (as the formula page shows
+                      them). The saved cost_price is rounded to a whole number
+                      and, on older formulas, leaves the operation cost out. %>
+                  <th class="crm-col-num" scope="col">Materials cost</th>
+                  <th class="crm-col-num" scope="col">Total cost</th>
+                  <th class="crm-col-num" scope="col">Sale price</th>
+                  <%# Margin is sale − total cost. It is the reason this screen
+                      exists — a formula whose cost exceeds its sale price is
+                      the thing you are looking for — and reading it off two
+                      adjacent columns is arithmetic the page can do itself. %>
+                  <th class="crm-col-num" scope="col">Margin</th>
+                  <th scope="col">Comment</th>
+                  <th scope="col">Status</th>
+                  <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <% money = ->(value) { number_with_precision(value.to_f, precision: 2, delimiter: ",") } %>
+                <% op_total = materials_total = cost_total = sale_total = 0.0 %>
+                <% @productions.each do |production| %>
+                  <% operation = production.operation_cost.to_f %>
+                  <% materials = @materials_cost[production.id].to_f %>
+                  <% cost   = materials + operation %>
+                  <% sale   = production.sale_price.to_f %>
+                  <% margin = sale - cost %>
+                  <% op_total        += operation %>
+                  <% materials_total += materials %>
+                  <% cost_total      += cost %>
+                  <% sale_total      += sale %>
+                  <tr id="row_<%= production.id %>">
+                    <td class="crm-col-check">
+                      <%= render "v2/zerobase/shared/crm_checkbox", record: production %>
+                    </td>
+                    <td class="crm-col-id"><%= production.id %></td>
+                    <td class="crm-col-name">
+                      <%# The old cell printed "Product - Category" with a bare
+                          dash left dangling when either side was missing. %>
+                      <% title = production.product&.title %>
+                      <% cat   = production.product&.product_category&.title %>
+                      <% if title.present? || cat.present? %>
+                        <%= link_to production_path(production), class: "crm-name-link" do %>
+                          <span class="crm-cell-strong"><%= title.presence || "Untitled product" %></span>
+                          <% if cat.present? %>
+                            <span class="crm-cell-sub"><%= cat %></span>
+                          <% end %>
+                        <% end %>
+                      <% else %>
+                        <span class="crm-muted">—</span>
+                      <% end %>
+                    </td>
+                    <td class="crm-col-num"><%= money.call(operation) %></td>
+                    <td class="crm-col-num"><%= money.call(materials) %></td>
+                    <td class="crm-col-num crm-cell-strong"><%= money.call(cost) %></td>
+                    <td class="crm-col-num"><%= money.call(sale) %></td>
+                    <td class="crm-col-num <%= 'crm-neg' if margin < 0 %>">
+                      <%= money.call(margin) %>
+                    </td>
+                    <td><%= production.comment.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+                    <td>
+                      <% if production.status.present? %>
+                        <span class="crm-pill crm-pill--info"><%= production.status_label || production.status %></span>
+                      <% else %>
+                        <span class="crm-muted">—</span>
+                      <% end %>
+                    </td>
+                    <%# NOT shared/crm_row_menu: that partial builds its links
+                        as v2_<sys>_<@object_name>_path, and productions is a
+                        v1 route with no v2 controller — those helpers do not
+                        exist here and calling it would raise. Same <details>
+                        component, same classes, v1 paths. %>
+                    <td class="crm-col-action">
+                      <details class="crm-row-menu dash-row-menu">
+                        <summary class="crm-row-menu-btn"
+                                 aria-label="Actions for <%= production.product&.title || production.id %>">
+                          <i class="fas fa-ellipsis-vertical" aria-hidden="true"></i>
+                        </summary>
+                        <div class="crm-menu crm-menu--right">
+                          <% if check_can_read(@module_permission) %>
+                            <%= link_to production_path(production), class: "crm-menu-item" do %>
+                              <i class="fas fa-eye" aria-hidden="true"></i>View
+                            <% end %>
+                          <% end %>
+                          <% if check_can_update(@module_permission) %>
+                            <%= link_to edit_production_path(production), class: "crm-menu-item" do %>
+                              <i class="fas fa-pen" aria-hidden="true"></i>Edit
+                            <% end %>
+                          <% end %>
+                          <% if can_create %>
+                            <%= link_to new_production_path(duplicate_of: production.id), class: "crm-menu-item" do %>
+                              <i class="fas fa-copy" aria-hidden="true"></i>Duplicate
+                            <% end %>
+                          <% end %>
+                          <% if check_can_delete(@module_permission) %>
+                            <%= link_to production_path(production), method: :delete, remote: true,
+                                  data: { confirm: "Delete this formula? This cannot be undone.",
+                                          turbo: false },
+                                  class: "crm-menu-item crm-menu-item--danger delete" do %>
+                              <i class="fas fa-trash" aria-hidden="true"></i>Delete
+                            <% end %>
+                          <% end %>
+                        </div>
+                      </details>
+                    </td>
+                  </tr>
+                <% end %>
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="3">Total (this page)</td>
+                  <td class="crm-col-num"><%= money.call(op_total) %></td>
+                  <td class="crm-col-num"><%= money.call(materials_total) %></td>
+                  <td class="crm-col-num"><%= money.call(cost_total) %></td>
+                  <td class="crm-col-num"><%= money.call(sale_total) %></td>
+                  <td class="crm-col-num <%= 'crm-neg' if (sale_total - cost_total) < 0 %>">
+                    <%= money.call(sale_total - cost_total) %>
+                  </td>
+                  <td colspan="3"></td>
+                </tr>
+              </tfoot>
+            </table>
+
+            <div class="crm-nofilter" data-crm-empty hidden>
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+              No rows match that filter.
+            </div>
+          </div>
+
+          <%= render "v2/zerobase/shared/crm_pagination",
+                collection: @productions, entry_name: "formula" %>
+        </div>
+      <% elsif params[:q].present? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-magnifying-glass", title: "No formulas match",
+              subtitle: "Nothing matched those filters. Clear them to see every formula." %>
+      <% else %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-calculator", title: "No production formulas yet",
+              subtitle: "A formula records what a product costs to make and what it sells for.",
+              new_path: (can_create ? new_production_path : nil),
+              new_label: "Create formula" %>
+      <% end %>
+
+    <% else %>
+      <%# Import / Export. The old page had Export behind a search_form_for
+          submit and Import behind a Bootstrap modal; the modal plugin is not
+          loaded on this shell, so the file field is inline here. Both hit the
+          same endpoints as before. %>
+      <div class="crm-panel-body">
+        <div class="crm-form-grid">
+          <div class="crm-card">
+            <div class="crm-card-head"><h2 class="crm-card-title">Export</h2></div>
+            <div class="crm-card-body">
+              <p class="crm-note-line">Downloads every formula as a CSV file.</p>
+              <%= search_form_for @q, url: productions_path, method: :get, class: "crm-inline-form" do |f| %>
+                <button type="submit" name="export_data" value="export_data" class="crm-btn crm-btn--ghost">
+                  <i class="fas fa-file-export" aria-hidden="true"></i> Export data
+                </button>
+              <% end %>
+            </div>
+          </div>
+
+          <div class="crm-card">
+            <div class="crm-card-head"><h2 class="crm-card-title">Import</h2></div>
+            <div class="crm-card-body">
+              <%= form_for :bulk_import, url: bulk_import_data_path, method: :post,
+                    html: { class: "bulk-import-form" } do |f| %>
+                <div class="crm-field">
+                  <label class="crm-label" for="bulk_import_file">CSV file</label>
+                  <%= f.file_field :file, required: true, accept: ".csv",
+                        class: "crm-input crm-input--file" %>
+                  <span class="crm-field-note">Column headings must match the exported file.</span>
+                </div>
+                <%= f.hidden_field :table_name, value: "Production" %>
+                <%= f.submit "Import", class: "crm-btn crm-btn--primary" %>
+              <% end %>
+            </div>
+          </div>
+        </div>
+      </div>
+    <% end %>
+  </div>
+</div>

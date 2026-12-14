@@ -1,0 +1,89 @@
+<%# locals: f (Ransack form builder), pagination_limit_id (optional),
+    date_field_id_prefix (optional, e.g. "archived_" for unique field ids)
+
+    The date fields were text inputs driven by the jQuery datetimepicker
+    (format YYYY-MM-DD), which is not loaded on this shell. <input type="date">
+    submits exactly that format and brings its own calendar, so the server side
+    is unchanged and the tab-specific min/max limits below are enforced by the
+    browser rather than by moment.js. %>
+<% pagination_limit_id ||= "pagination-limit" %>
+<% date_field_id_prefix ||= "" %>
+<% follow_up_date_from_val = @follow_up_date_from_field.presence || params[:follow_up_date_from] %>
+<% follow_up_date_to_val = @follow_up_date_to_field.presence || params[:follow_up_date_to] %>
+<%
+  # Same windows the old applyTabLimits() set on the pickers.
+  tab = params[:tab].to_s
+  date_bounds =
+    case tab
+    when 'overdue' then { max: Date.current - 1 }
+    when 'today'   then { min: Date.current, max: Date.current }
+    when 'future'  then { min: Date.current + 1 }
+    else {}
+    end
+%>
+
+<div class="crm-field">
+  <label class="crm-label">CRM user</label>
+  <%= f.select :followable_id_eq,
+    options_for_select(@options_for_select.map { |p| [p.name, p.id] }, f.object.followable_id_eq),
+    { include_blank: "Anyone" },
+    { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+</div>
+
+<div class="crm-field">
+  <label class="crm-label">Assignee</label>
+  <%= f.select :assigned_to_id_eq,
+    options_for_select(@users.map { |u| [u.name, u.id] }, f.object.assigned_to_id_eq),
+    { include_blank: "Anyone" },
+    { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+</div>
+
+<div class="crm-field">
+  <label class="crm-label">Task type</label>
+  <%= f.select :task_type_id_eq,
+    options_from_collection_for_select(TaskType.all, 'id', 'title', f.object.task_type_id_eq),
+    { include_blank: "Any type" },
+    { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+</div>
+
+<div class="crm-field">
+  <label class="crm-label">Search</label>
+  <%= f.search_field :task_type_or_priority_or_comment_cont,
+    placeholder: "Type, priority or comment",
+    title: "Enter your search",
+    class: "crm-input" %>
+</div>
+
+<div class="crm-field">
+  <label class="crm-label" for="<%= date_field_id_prefix %>follow_up_date_from">From date</label>
+  <%= date_field_tag :follow_up_date_from,
+    follow_up_date_from_val,
+    id: "#{date_field_id_prefix}follow_up_date_from",
+    class: 'crm-input follow-up-date-from',
+    min: date_bounds[:min], max: date_bounds[:max],
+    autocomplete: 'off' %>
+</div>
+
+<div class="crm-field">
+  <label class="crm-label" for="<%= date_field_id_prefix %>follow_up_date_to">To date</label>
+  <%= date_field_tag :follow_up_date_to,
+    follow_up_date_to_val,
+    id: "#{date_field_id_prefix}follow_up_date_to",
+    class: 'crm-input follow-up-date-to',
+    min: date_bounds[:min], max: date_bounds[:max],
+    autocomplete: 'off' %>
+</div>
+
+<div class="crm-field crm-field--narrow">
+  <label class="crm-label" for="<%= pagination_limit_id %>">Per page</label>
+  <%= select_tag :limit, options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+    class: "crm-input crm-input--select",
+    id: pagination_limit_id %>
+</div>
+
+<div class="crm-field crm-field--action">
+  <button class="crm-btn crm-btn--primary" title="Search follow ups" name="search_submit" type="submit" value="Search">
+    <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+  </button>
+  <button type='submit' class='dynamic-submit-btn crm-hidden' formtarget='_blank'></button>
+</div>

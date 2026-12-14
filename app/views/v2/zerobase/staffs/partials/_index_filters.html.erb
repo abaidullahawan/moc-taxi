@@ -1,0 +1,93 @@
+<%#
+  Server-side (Ransack) filter bar for staffs.
+
+  One bar for all four listing tabs — All records, Payables, Receivables and
+  Archived — so the fields, order, labels and predicates are identical on each.
+  Only three things vary, and none of them are visible:
+
+    url     the tab's own action (index, or payable / receiveable)
+    remote  the ledger tabs answer with a .js.erb that re-renders the pane in
+            place, so their form goes out remote and crm_scaffold.js handles it
+    options the collection behind the "Staff" select, which is scoped to the
+            records that tab actually lists
+
+  Chosen is a jQuery plugin and is not loaded on this shell, so the selects
+  carry data-crm-multi / data-crm-single instead — the real <select> stays in
+  the DOM, so the params submitted are unchanged.
+
+  locals:
+    tab:      'search' | 'archived' | 'payable' | 'receiveable'
+    search:   the Ransack object for that tab
+    as:       nil, or :d on archived
+    options:  collection for the id_in select
+%>
+<% as     = local_assigns[:as] %>
+<% ledger = %w[payable receiveable].include?(tab) %>
+<% url    = if ledger
+              send("#{tab}_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path")
+            else
+              v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path")
+            end %>
+
+<%= search_form_for search,
+      **( as ? { as: as } : {} ),
+      url: url,
+      class: "crm-filters",
+      id: "search-form-#{tab}",
+      remote: ledger,
+      method: "get" do |f| %>
+
+  <% if tab == 'archived' %><%= hidden_field_tag :tab, 'archived' %><% end %>
+
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label">Staff</label>
+      <%= f.select :id_in,
+            options_for_select(options.map { |p| [arrow_label(p.name, p.father, p.code), p.id] }, f.object.id_in),
+            {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "All staff" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Department</label>
+      <%= f.select :department_id_in,
+            options_from_collection_for_select(@departments, 'id', 'title', f.object.department_id_in),
+            {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "All departments" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Status</label>
+      <%= f.select :staff_type_eq,
+            Staff.staff_types.map { |key, value| [key.humanize, value] },
+            { include_blank: "Any status" },
+            { class: "crm-input crm-input--select", data: { crm_single: true } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Phone</label>
+      <%= f.search_field :phone_eq, class: "crm-input", placeholder: "Search by phone" %>
+    </div>
+
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit-<%= tab %>">Per page</label>
+      <%= select_tag :limit,
+            options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+            class: "crm-input crm-input--select", id: "pagination-limit-#{tab}" %>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+      <%# The export proxy that initDownloadButtons clicks. It is found with a
+          single querySelector, so exactly one may exist on the page — it stays
+          on the live-records tab. Hidden, so it costs the tabs no consistency. %>
+      <% if tab == 'search' %>
+        <button type="submit" class="dynamic-submit-btn crm-hidden" formtarget="_blank"></button>
+      <% end %>
+    </div>
+  </div>
+<% end %>

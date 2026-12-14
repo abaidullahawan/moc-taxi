@@ -1,0 +1,105 @@
+<%#
+  "Logs" tab.
+
+  Converted from Bootstrap + Chosen + bootstrap-table to the crm-* components.
+  None of those three are loaded on this shell, so the filter row rendered as
+  stacked unstyled fields, the multi-select fell back to a raw <select multiple>
+  and the old inline script threw on the first call to $.fn.bootstrapTable.
+
+  The multi-select is now data-crm-multi (crm_scaffold.js), which is what the
+  other index filters use in place of Chosen. Same Ransack params throughout.
+%>
+<% label_text = t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.title", default: "Logs") %>
+
+<%# .crm-page scopes every crm-* rule; this pane is injected into the older
+    Bootstrap-shell index pages too, which do not provide one. %>
+<div class="crm-page crm-index-page">
+<div class="crm-panel-section">
+  <h2 class="crm-section-title">Logs &mdash; versions</h2>
+
+  <%= search_form_for @q,
+        url: v2_route("v2_#{@pos_setting_sys_type_downcase}_logs_path"),
+        html: { class: "crm-filters", id: "logs-search-form", data: { remote: true } },
+        method: "get" do |f| %>
+
+    <div class="crm-filter-grid !px-0 !pt-0">
+      <div class="crm-field">
+        <%= f.label :item_type_in, "Select #{label_text}", class: "crm-label" %>
+        <%= f.select :item_type_in,
+              options_for_select(@item_types, f.object.item_type_in),
+              {},
+              { multiple: true, class: "crm-select",
+                data: { crm_multi: true, placeholder: "All #{label_text.to_s.downcase}" } } %>
+      </div>
+
+      <div class="crm-field">
+        <%= f.label :item_id_eq, "Search by id", class: "crm-label" %>
+        <%= f.search_field :item_id_eq, value: @item_id,
+              placeholder: "Record id", class: "crm-input" %>
+      </div>
+
+      <div class="crm-field">
+        <%= f.label :created_at_gteq, "Date from", class: "crm-label" %>
+        <%= f.date_field :created_at_gteq, value: @start_date, class: "crm-input" %>
+      </div>
+
+      <div class="crm-field">
+        <%= f.label :created_at_lteq, "Date to", class: "crm-label" %>
+        <%= f.date_field :created_at_lteq, value: @end_date, class: "crm-input" %>
+      </div>
+
+      <div class="crm-field">
+        <%= f.label :event_eq, "Event", class: "crm-label" %>
+        <%= f.select :event_eq,
+              options_for_select(@event, f.object.event_eq),
+              { include_blank: "All events" },
+              { class: "crm-input crm-input--select" } %>
+      </div>
+
+      <div class="crm-field crm-field--narrow">
+        <%= label_tag :limit, "Per page", class: "crm-label" %>
+        <%= select_tag :limit,
+              options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+              class: "crm-input crm-input--select", id: "pagination-limit" %>
+      </div>
+
+      <div class="crm-field crm-field--action">
+        <button type="submit" name="search_submit" value="Search" class="crm-btn crm-btn--primary">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+        </button>
+        <button type="submit" name="submit_pdf" value="Logs PDF A4" formtarget="_blank"
+                class="crm-btn crm-btn--ghost">
+          <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+        </button>
+      </div>
+    </div>
+  <% end %>
+
+  <div id="log-listing">
+    <%= render partial: "/v2/zerobase/logs/logs" %>
+  </div>
+</div>
+</div>
+
+<script>
+  // Changing the page size re-runs the search. The old handler lived in a block
+  // that also called $.fn.bootstrapTable and $.fn.chosen, neither of which
+  // exists here, so it threw before reaching this.
+  (function () {
+    // This pane is injected after crm_scaffold.js has already run, so its
+    // multi-select, date range and table helpers have to be pointed at the new
+    // nodes - otherwise the Ransack multi-select stays a raw <select multiple>.
+    if (typeof window.crmScaffoldInit === 'function') {
+      var pane = document.getElementById('logs-search-form');
+      window.crmScaffoldInit(pane ? pane.closest('.crm-panel-section') || document : document);
+    }
+
+    var limit = document.getElementById('pagination-limit');
+    if (!limit || limit.dataset.crmBound === '1') return;
+    limit.dataset.crmBound = '1';
+    limit.addEventListener('change', function () {
+      var form = limit.closest('form');
+      if (form) form.requestSubmit ? form.requestSubmit() : form.submit();
+    });
+  })();
+</script>

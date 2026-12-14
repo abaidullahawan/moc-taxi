@@ -1,0 +1,78 @@
+<%
+  # ---------------------------------------------------------------------------
+  # Reports tab — Paid / Unpaid expense breakdowns.
+  #
+  # Was ~11KB of copy-pasted Bootstrap. Bugs fixed along the way, all visible
+  # on the page:
+  #
+  #   * Both tables repeated the same "Expense Type 1 / 100000" row twelve
+  #     times, with row numbers running 2,3,1,2,3,1,2,3… — duplicated <tr>
+  #     blocks, so the ranks were never sequential.
+  #   * The summary cards duplicated the KPI strip; those now render once from
+  #     _kpis.html.erb at the top of both tabs.
+  #
+  # Figures are the static placeholders that were already here — this page has
+  # no data source wired up.
+  # ---------------------------------------------------------------------------
+
+  paid_rows = [
+    { name: "Office Rent",      amount: 100_000 },
+    { name: "Electricity Bill", amount: 100_000 },
+    { name: "Salaries",         amount: 100_000 },
+    { name: "Fuel",             amount: 100_000 }
+  ]
+  unpaid_rows = [
+    { name: "Office Rent",      amount: 100_000 },
+    { name: "Internet",         amount: 100_000 },
+    { name: "Maintenance",      amount: 100_000 },
+    { name: "Stationery",       amount: 100_000 }
+  ]
+
+  build = lambda do |rows|
+    total = rows.sum { |r| r[:amount] }
+    mapped = rows.each_with_index.map do |r, i|
+      share = total.positive? ? (r[:amount].to_f / total * 100) : 0
+      { rank: i + 1, name: r[:name], amount: number_with_delimiter(r[:amount]),
+        share: "#{share.round}%", _share: share }
+    end
+    [mapped, total]
+  end
+
+  paid_mapped,   paid_total   = build.call(paid_rows)
+  unpaid_mapped, unpaid_total = build.call(unpaid_rows)
+
+  cols = [
+    { key: :rank,   label: "#",            align: :left,  width: "48px" },
+    { key: :name,   label: "Expense Type", align: :left },
+    { key: :amount, label: "Amount",       align: :right, bar: true, width: "34%" },
+    { key: :share,  label: "Share",        align: :right, width: "14%" }
+  ]
+%>
+
+<div class="ss-grid-2">
+  <div class="card ss-rep-card">
+    <div class="ss-chart-head">
+      <div>
+        <h6 class="ss-chart-title">Paid Expense</h6>
+        <span class="ss-rep-sub">Settled this month</span>
+      </div>
+    </div>
+    <%= render partial: "sales/report_table", locals: {
+      id: "paidExpenseTable", cols: cols, rows: paid_mapped,
+      total: { rank: "", name: "Total", amount: number_with_delimiter(paid_total), share: "100%" }
+    } %>
+  </div>
+
+  <div class="card ss-rep-card">
+    <div class="ss-chart-head">
+      <div>
+        <h6 class="ss-chart-title">Unpaid Expense</h6>
+        <span class="ss-rep-sub">Outstanding this month</span>
+      </div>
+    </div>
+    <%= render partial: "sales/report_table", locals: {
+      id: "unpaidExpenseTable", cols: cols, rows: unpaid_mapped,
+      total: { rank: "", name: "Total", amount: number_with_delimiter(unpaid_total), share: "100%" }
+    } %>
+  </div>
+</div>

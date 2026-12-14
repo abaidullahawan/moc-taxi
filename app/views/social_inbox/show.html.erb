@@ -1,0 +1,564 @@
+<%# Inbox → Messenger / Inbox → Instagram (SocialInboxController#show): the
+    company's Facebook Page chats or Instagram direct messages, laid out like
+    Inbox → WhatsApp (the .wa-dock--page styles in whatsapp_chat.css, re-coloured
+    per channel in social_inbox.css).
+
+    Everything comes from the JSON endpoints; new messages, ticks and names
+    arrive over ActionCable (SocialInboxChannel, fed by Meta's webhook through
+    SocialInbox). ?c=<conversation id> opens that chat, and the address bar
+    follows the open chat so a refresh keeps it.
+
+    Meta's reply window is shown above the composer: inside 24 hours of the
+    person's last message a normal reply, up to 7 days with the Human Agent
+    tag, after that no reply at all until they write again. %>
+<% instagram = @channel == 'instagram' %>
+<% label = instagram ? 'Instagram' : 'Messenger' %>
+<% brand_icon = instagram ? 'fab fa-instagram' : 'fab fa-facebook-messenger' %>
+
+<div class="crm-page si-inbox si-inbox--<%= @channel %>">
+  <%= render 'layouts/shared/page_header',
+        title: label,
+        subtitle: instagram ? 'Direct messages on the company’s Instagram accounts' : 'Chats on the company’s Facebook Pages',
+        icon: :chat,
+        crumbs: [['Dashboard', root_path], ['Inbox', nil], [label, nil]],
+        actions: link_to(social_pages_path, class: 'crm-btn crm-btn--ghost', data: { turbo: false }) {
+                   tag.i(class: 'fas fa-cog', 'aria-hidden': 'true') + ' Pages'
+                 } %>
+
+  <div id="si-dock" class="wa-dock wa-dock--page" role="region" aria-label="<%= label %> chats" data-layout="page"
+       data-channel="<%= @channel %>" data-label="<%= label %>" data-icon="<%= brand_icon %>"
+       data-open-id="<%= @open_id %>"
+       data-list-url="<%= social_conversations_path(channel: @channel) %>"
+       data-messages-url="<%= social_conversation_messages_path('ID') %>"
+       data-read-url="<%= social_conversation_read_path('ID') %>"
+       data-settings-url="<%= social_pages_path %>">
+    <div class="wa-dock-body">
+      <section class="wa-dock-view" data-si-view="list" data-wa-view="list" aria-label="Chats">
+        <header class="wa-pane-head">
+          <span class="wa-pane-head-icon" aria-hidden="true"><i class="<%= brand_icon %>"></i></span>
+          <span class="wa-dock-head-text">
+            <span class="wa-dock-title">Chats<span class="wa-live" data-si-live hidden></span></span>
+            <span class="wa-dock-sub" data-si-list-sub>Loading…</span>
+          </span>
+          <button type="button" class="wa-pane-btn" data-si-refresh aria-label="Refresh chats" title="Refresh chats">
+            <i class="fas fa-sync-alt" aria-hidden="true"></i>
+          </button>
+        </header>
+        <%# Which connected Page the list shows, when more than one carries this channel. %>
+        <div class="wa-dock-numbers" data-si-pages hidden>
+          <select class="crm-input" data-si-page-select aria-label="Page"></select>
+        </div>
+        <div class="wa-dock-search">
+          <i class="fas fa-search" aria-hidden="true"></i>
+          <input type="search" data-si-search autocomplete="off" placeholder="Search chats" aria-label="Search chats">
+        </div>
+        <ul class="wa-dock-list" data-si-list aria-live="polite"></ul>
+      </section>
+
+      <div class="wa-pane-empty" data-si-empty>
+        <i class="<%= brand_icon %>" aria-hidden="true"></i>
+        <strong>Pick a chat</strong>
+        <span>Choose a conversation on the left. New messages appear here as they arrive.</span>
+      </div>
+
+      <section class="wa-dock-view" data-si-view="thread" data-wa-view="thread" hidden aria-label="Conversation">
+        <header class="wa-dock-head">
+          <button type="button" class="wa-dock-icon-btn" data-si-back data-wa-back hidden aria-label="Back to chats">
+            <i class="fas fa-arrow-left" aria-hidden="true"></i>
+          </button>
+          <span class="wa-avatar" data-si-head-avatar aria-hidden="true"><i class="<%= brand_icon %>"></i></span>
+          <span class="wa-dock-head-text">
+            <span class="wa-dock-title" data-si-title><%= label %></span>
+            <span class="wa-dock-sub" data-si-sub></span>
+          </span>
+        </header>
+        <ol class="wa-thread" data-si-thread aria-live="polite"></ol>
+        <p class="wa-dock-error" data-si-error role="alert" hidden></p>
+        <p class="si-window" data-si-window hidden></p>
+        <form class="wa-composer" data-si-composer>
+          <textarea rows="1" data-si-input placeholder="Type a message" aria-label="Message" maxlength="2000"></textarea>
+          <button type="submit" class="wa-send" data-si-send aria-label="Send" disabled>
+            <i class="fas fa-paper-plane" aria-hidden="true"></i>
+          </button>
+        </form>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var dock = document.getElementById('si-dock');
+    if (!dock || dock.dataset.bound) return;
+    dock.dataset.bound = '1';
+
+    var token = (document.querySelector('meta[name="csrf-token"]') || {}).content;
+    var urls = dock.dataset;
+    var label = dock.dataset.label;
+    var brandIcon = dock.dataset.icon;
+    var pageTitle = document.title;
+    function q(sel) { return dock.querySelector(sel); }
+    var el = {
+      listView: q('[data-si-view="list"]'), threadView: q('[data-si-view="thread"]'), empty: q('[data-si-empty]'),
+      list: q('[data-si-list]'), listSub: q('[data-si-list-sub]'), live: q('[data-si-live]'),
+      refresh: q('[data-si-refresh]'), search: q('[data-si-search]'),
+      pages: q('[data-si-pages]'), pageSelect: q('[data-si-page-select]'),
+      back: q('[data-si-back]'), avatar: q('[data-si-head-avatar]'), title: q('[data-si-title]'), sub: q('[data-si-sub]'),
+      thread: q('[data-si-thread]'), error: q('[data-si-error]'), windowNote: q('[data-si-window]'),
+      composer: q('[data-si-composer]'), input: q('[data-si-input]'), send: q('[data-si-send]')
+    };
+
+    // pageId: the Page picked in the switcher (null = all).
+    var state = { chats: null, pages: [], live: null, current: null, messages: [], pageId: null, busy: false };
+
+    // ── helpers ──────────────────────────────────────────────────────────
+    // Builds an element; text is always set with textContent, never as HTML.
+    function h(tag, attrs, children) {
+      var node = document.createElement(tag);
+      Object.keys(attrs || {}).forEach(function (k) {
+        if (k === 'text') node.textContent = attrs[k];
+        else if (k === 'class') node.className = attrs[k];
+        else node.setAttribute(k, attrs[k]);
+      });
+      (children || []).forEach(function (c) { if (c) node.appendChild(c); });
+      return node;
+    }
+    function icon(cls) { return h('i', { class: cls, 'aria-hidden': 'true' }); }
+    function idUrl(url, id) { return url.replace(/ID/, encodeURIComponent(id)); }
+
+    function api(url, options) {
+      options = options || {};
+      var headers = { Accept: 'application/json' };
+      if (options.method === 'POST') { headers['X-CSRF-Token'] = token; headers['Content-Type'] = 'application/json'; }
+      return fetch(url, { method: options.method || 'GET', credentials: 'same-origin', headers: headers,
+                          body: options.body ? JSON.stringify(options.body) : undefined })
+        .then(function (r) {
+          if (r.status === 204) return {};
+          return r.json().catch(function () { return {}; }).then(function (data) {
+            if (!r.ok || data.error) throw new Error(data.error || label + ' did not answer (' + r.status + ').');
+            return data;
+          });
+        });
+    }
+
+    function initials(name) {
+      var parts = String(name || '').replace(/^@/, '').trim().split(/\s+/).filter(Boolean);
+      return ((parts[0] || '?')[0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+    }
+    function avatar(chat, target) {
+      var node = target || h('span', { class: 'wa-avatar', 'aria-hidden': 'true' });
+      node.replaceChildren(document.createTextNode(initials(chat.name)));
+      if (chat.picture) {
+        var img = h('img', { src: chat.picture, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+        img.addEventListener('error', function () { img.remove(); });
+        node.appendChild(img);
+      }
+      return node;
+    }
+    function sameDay(a, b) { return a.toDateString() === b.toDateString(); }
+    function clock(d) { return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+    function listTime(iso) {
+      if (!iso) return '';
+      var d = new Date(iso), now = new Date();
+      if (sameDay(d, now)) return clock(d);
+      var y = new Date(now); y.setDate(now.getDate() - 1);
+      if (sameDay(d, y)) return 'Yesterday';
+      return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+    }
+    function dayLabel(d) {
+      var now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
+      if (sameDay(d, now)) return 'Today';
+      if (sameDay(d, y)) return 'Yesterday';
+      return d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+    }
+    function until(iso) {
+      var d = new Date(iso), ms = d - Date.now();
+      if (ms <= 0) return 'now';
+      var hours = Math.floor(ms / 3600000);
+      if (hours >= 24) return d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + clock(d);
+      return hours > 0 ? hours + ' h ' + Math.floor((ms % 3600000) / 60000) + ' min' : Math.max(1, Math.floor(ms / 60000)) + ' min';
+    }
+    function tick(status) {
+      if (status === 'read') return h('i', { class: 'fas fa-check-double is-read', 'aria-label': 'Seen' });
+      if (status === 'delivered') return h('i', { class: 'fas fa-check-double', 'aria-label': 'Delivered' });
+      if (status === 'pending') return h('i', { class: 'far fa-clock', 'aria-label': 'Sending' });
+      return h('i', { class: 'fas fa-check', 'aria-label': 'Sent' });
+    }
+    function note(title, body, action) {
+      el.list.replaceChildren(h('li', { class: 'wa-dock-note' }, [icon(brandIcon), h('strong', { text: title }),
+                                                                   document.createTextNode(body), action || null]));
+    }
+    function showError(text, info) {
+      el.error.hidden = !text;
+      el.error.textContent = text || '';
+      el.error.classList.toggle('is-info', !!info);
+    }
+
+    // ── live updates (ActionCable, like the WhatsApp dock) ───────────────
+    var cable = { ws: null, lastPing: 0, retry: 0, timer: null, watchdog: null, ever: false };
+    function setLive(mode) {
+      el.live.hidden = !mode;
+      el.live.className = 'wa-live' + (mode ? ' is-' + mode : '');
+      var text = { on: 'Live: new messages appear as they arrive', connecting: 'Reconnecting…' }[mode] || '';
+      el.live.title = text;
+      el.live.setAttribute('aria-label', text);
+      el.live.setAttribute('role', 'img');
+    }
+    function liveConnect() {
+      if (!state.live || cable.ws) return;
+      var url = new URL(state.live.url, window.location.href);
+      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+      var ws;
+      try { ws = new WebSocket(url.href, ['actioncable-v1-json', 'actioncable-unsupported']); } catch (e) { return liveRetry(); }
+      cable.ws = ws;
+      cable.lastPing = Date.now();
+      setLive('connecting');
+      var identifier = JSON.stringify({ channel: 'SocialInboxChannel', ticket: state.live.ticket });
+      ws.onmessage = function (e) {
+        if (!document.body.contains(dock)) { ws.close(); return; }
+        var msg;
+        try { msg = JSON.parse(e.data); } catch (err) { return; }
+        if (msg.type === 'ping') { cable.lastPing = Date.now(); return; }
+        if (msg.type === 'welcome') { ws.send(JSON.stringify({ command: 'subscribe', identifier: identifier })); return; }
+        if (msg.type === 'confirm_subscription') {
+          cable.retry = 0;
+          setLive('on');
+          if (cable.ever) { loadChats(); if (state.current) loadThread(); } // catch up after a drop
+          cable.ever = true;
+          return;
+        }
+        if (msg.type === 'reject_subscription') {
+          state.live = null; ws.onclose = null; ws.close(); cable.ws = null; loadChats();
+          return;
+        }
+        if (msg.message) onLiveEvent(msg.message);
+      };
+      ws.onclose = function () {
+        if (cable.ws === ws) cable.ws = null;
+        if (!document.body.contains(dock)) return;
+        setLive(state.live ? 'connecting' : null);
+        liveRetry();
+      };
+      clearInterval(cable.watchdog);
+      cable.watchdog = setInterval(function () {
+        if (!document.body.contains(dock)) { clearInterval(cable.watchdog); if (cable.ws) cable.ws.close(); return; }
+        if (cable.ws && Date.now() - cable.lastPing > 12000) cable.ws.close();
+      }, 4000);
+    }
+    function liveRetry() {
+      if (!state.live || cable.timer) return;
+      var wait = Math.min(30000, 1000 * Math.pow(2, cable.retry++));
+      cable.timer = setTimeout(function () { cable.timer = null; liveConnect(); }, wait);
+    }
+
+    function onLiveEvent(ev) {
+      if (ev.type === 'synced') { loadChats(); return; }
+      if (ev.type === 'status') {
+        if (state.current && state.current.id === ev.conversation_id) loadThread();
+        return;
+      }
+      var chat = ev.conversation;
+      if (!chat || chat.channel !== dock.dataset.channel || !state.chats) return;
+      var open = state.current && state.current.id === chat.id;
+      if (open && ev.type === 'message' && ev.message && !ev.message.from_me) {
+        chat.unread = 0;
+        markRead(chat);
+      }
+      upsertChat(chat);
+      if (open) {
+        state.current = chat;
+        renderHead();
+        if (ev.message) {
+          upsertMessage(ev.message);
+          drawThread(true);
+        }
+      }
+    }
+
+    function upsertChat(chat) {
+      var rest = state.chats.filter(function (c) { return c.id !== chat.id; });
+      var old = state.chats.find(function (c) { return c.id === chat.id; });
+      // A profile update keeps the list order; a message moves the chat to the top.
+      state.chats = old && old.at === chat.at ? state.chats.map(function (c) { return c.id === chat.id ? chat : c; })
+                                               : [chat].concat(rest);
+      renderChats();
+    }
+    function upsertMessage(m) {
+      var i = state.messages.findIndex(function (x) { return x.id === m.id; });
+      if (i === -1) {
+        // Our own send's echo replaces its pending bubble.
+        var pending = m.from_me ? state.messages.findIndex(function (x) { return x.status === 'pending' && x.text === m.text; }) : -1;
+        if (pending !== -1) state.messages[pending] = m; else state.messages.push(m);
+      } else {
+        state.messages[i] = m;
+      }
+    }
+
+    // ── chat list ────────────────────────────────────────────────────────
+    function loadChats() {
+      el.refresh.classList.add('is-spinning');
+      return api(urls.listUrl).then(function (data) {
+        state.pages = data.pages || [];
+        state.chats = data.conversations || [];
+        if (data.live && !state.live) { state.live = data.live; liveConnect(); }
+        renderPages();
+        renderChats();
+        if (state.current) {
+          var fresh = state.chats.find(function (c) { return c.id === state.current.id; });
+          if (fresh) { state.current = fresh; renderHead(); }
+        } else if (urls.openId) {
+          var wanted = state.chats.find(function (c) { return String(c.id) === urls.openId; });
+          urls.openId = '';
+          if (wanted) openChat(wanted);
+        }
+      }).catch(function (err) {
+        el.listSub.textContent = 'Could not load chats';
+        var retry = h('button', { type: 'button', class: 'crm-btn crm-btn--ghost crm-btn--sm', text: 'Try again' });
+        retry.addEventListener('click', loadChats);
+        note('Could not load chats', err.message, retry);
+      }).finally(function () { el.refresh.classList.remove('is-spinning'); });
+    }
+
+    function carrying() { return state.pages.filter(function (p) { return p.carries && p.enabled; }); }
+
+    function renderPages() {
+      var pages = carrying();
+      el.pages.hidden = pages.length < 2;
+      if (pages.length < 2) { state.pageId = null; return; }
+      var options = [h('option', { value: '', text: 'All Pages' })].concat(pages.map(function (p) {
+        return h('option', { value: String(p.id), text: dock.dataset.channel === 'instagram' && p.ig_username ? '@' + p.ig_username : p.name });
+      }));
+      el.pageSelect.replaceChildren.apply(el.pageSelect, options);
+      el.pageSelect.value = state.pageId ? String(state.pageId) : '';
+    }
+    el.pageSelect.addEventListener('change', function () {
+      state.pageId = el.pageSelect.value ? Number(el.pageSelect.value) : null;
+      renderChats();
+    });
+
+    function renderChats() {
+      if (!state.chats) return;
+      var pages = carrying();
+      if (pages.length === 0) {
+        el.listSub.textContent = 'Not connected';
+        var link = h('a', { class: 'crm-btn crm-btn--primary crm-btn--sm', href: urls.settingsUrl, text: 'Connect a Page' });
+        var why = dock.dataset.channel === 'instagram'
+          ? 'Connect a Facebook Page that has an Instagram professional account linked to it, in Settings → Social inbox.'
+          : 'Connect a Facebook Page in Settings → Social inbox to receive its Messenger chats here.';
+        return note('No ' + label + ' account connected', why, link);
+      }
+      var term = el.search.value.trim().toLowerCase();
+      var shown = state.chats.filter(function (c) {
+        if (state.pageId && c.page_id !== state.pageId) return false;
+        return !term || (c.name || '').toLowerCase().indexOf(term) !== -1 || (c.username || '').toLowerCase().indexOf(term) !== -1;
+      });
+      var unread = state.chats.filter(function (c) { return c.unread > 0; }).length;
+      el.listSub.textContent = state.chats.length + ' chat' + (state.chats.length === 1 ? '' : 's') +
+        (unread ? ' · ' + unread + ' unread' : '');
+      document.title = (unread ? '(' + unread + ') ' : '') + pageTitle;
+      if (shown.length === 0) {
+        return note(term ? 'No match' : 'No chats yet',
+                    term ? 'No chat matches “' + el.search.value.trim() + '”.'
+                         : 'When someone messages your ' + (dock.dataset.channel === 'instagram' ? 'Instagram account' : 'Page') + ', the chat appears here.');
+      }
+      var several = pages.length > 1 && !state.pageId;
+      el.list.replaceChildren.apply(el.list, shown.map(function (c) { return h('li', {}, [chatRow(c, several)]); }));
+    }
+
+    function chatRow(chat, several) {
+      var active = state.current && state.current.id === chat.id;
+      var preview = h('span', { class: 'wa-chat-preview' });
+      if (chat.from_me) preview.appendChild(document.createTextNode('You: '));
+      preview.appendChild(document.createTextNode(chat.text || ''));
+      var btn = h('button', { type: 'button', class: 'wa-chat' + (active ? ' is-active' : '') }, [
+        avatar(chat),
+        h('span', { class: 'wa-chat-main' }, [
+          h('span', { class: 'wa-chat-row' }, [
+            h('span', { class: 'wa-chat-name', text: chat.name }),
+            chat.at ? h('span', { class: 'wa-chat-time' + (chat.unread ? ' is-unread' : ''), text: listTime(chat.at) }) : null
+          ]),
+          h('span', { class: 'wa-chat-row' }, [
+            preview,
+            several ? h('span', { class: 'si-chat-page', text: dock.dataset.channel === 'instagram' && chat.ig_username ? '@' + chat.ig_username : (chat.page_name || '') }) : null,
+            chat.unread ? h('span', { class: 'wa-chat-unread', text: String(chat.unread), 'aria-label': chat.unread + ' unread' }) : null
+          ])
+        ])
+      ]);
+      if (active) btn.setAttribute('aria-current', 'true');
+      btn.addEventListener('click', function () { openChat(chat); });
+      return btn;
+    }
+    el.search.addEventListener('input', renderChats);
+    el.refresh.addEventListener('click', function () { loadChats(); if (state.current) loadThread(); });
+
+    // ── one conversation ─────────────────────────────────────────────────
+    function openChat(chat) {
+      var same = state.current && state.current.id === chat.id;
+      state.current = chat;
+      if (!same) { state.messages = []; el.thread.replaceChildren(); el.input.value = ''; }
+      showError('');
+      el.empty.hidden = true;
+      el.threadView.hidden = false;
+      dock.classList.add('is-thread');
+      el.back.hidden = false;
+      renderHead();
+      if (chat.unread) { chat.unread = 0; markRead(chat); }
+      renderChats();
+      var url = new URL(window.location.href);
+      url.searchParams.set('c', chat.id);
+      history.replaceState(null, '', url);
+      loadThread(true);
+      if (window.matchMedia('(min-width: 769px)').matches) el.input.focus();
+    }
+    function closeChat() {
+      state.current = null;
+      el.threadView.hidden = true;
+      el.empty.hidden = false;
+      dock.classList.remove('is-thread');
+      var url = new URL(window.location.href);
+      url.searchParams.delete('c');
+      history.replaceState(null, '', url);
+      renderChats();
+    }
+    el.back.addEventListener('click', closeChat);
+
+    function markRead(chat) {
+      api(idUrl(urls.readUrl, chat.id), { method: 'POST' }).catch(function () {});
+    }
+
+    function renderHead() {
+      var c = state.current;
+      if (!c) return;
+      el.title.textContent = c.name;
+      var where = dock.dataset.channel === 'instagram' ? (c.ig_username ? 'on @' + c.ig_username : 'on Instagram') : 'on ' + (c.page_name || 'your Page');
+      el.sub.textContent = (c.username && dock.dataset.channel === 'instagram' ? '@' + c.username + ' · ' : '') + where;
+      avatar(c, el.avatar);
+      renderWindow();
+    }
+
+    // Meta's reply window (SocialConversation#reply_window).
+    function renderWindow() {
+      var c = state.current;
+      var w = el.windowNote;
+      w.className = 'si-window';
+      if (c.window === 'open') {
+        w.hidden = true;
+      } else if (c.window === 'human_agent') {
+        w.hidden = false;
+        w.classList.add('is-tagged');
+        w.replaceChildren(icon('fas fa-user-clock'), document.createTextNode(
+          'More than 24 hours since their last message. Replies go with Meta’s Human Agent tag, for ' + until(c.window_ends_at) + ' more.'));
+      } else {
+        w.hidden = false;
+        w.classList.add('is-closed');
+        w.replaceChildren(icon('fas fa-lock'), document.createTextNode(
+          'Meta allows replies only within 7 days of the person’s last message. You can reply once they write again.'));
+      }
+      var closed = c.window !== 'open' && c.window !== 'human_agent';
+      el.input.disabled = closed;
+      el.input.placeholder = closed ? 'Replies are closed for this chat' : 'Type a message';
+      updateSend();
+    }
+
+    function loadThread(first) {
+      var chat = state.current;
+      if (!chat) return Promise.resolve();
+      if (first && !state.messages.length) el.thread.replaceChildren(h('li', { class: 'wa-day', text: 'Loading…' }));
+      return api(idUrl(urls.messagesUrl, chat.id)).then(function (data) {
+        if (!state.current || state.current.id !== chat.id) return;
+        var pending = state.messages.filter(function (m) { return m.status === 'pending'; });
+        state.messages = (data.messages || []).concat(pending);
+        if (data.conversation) { state.current = data.conversation; renderHead(); }
+        drawThread(first);
+      }).catch(function (err) {
+        if (state.current && state.current.id === chat.id) { el.thread.replaceChildren(); showError(err.message); }
+      });
+    }
+
+    function drawThread(forceBottom) {
+      var t = el.thread;
+      var atBottom = forceBottom || t.scrollHeight - t.scrollTop - t.clientHeight < 80;
+      var rows = [], prevDay = null;
+      if (!state.messages.length) {
+        rows.push(h('li', { class: 'wa-day', text: 'No messages saved yet' }));
+      }
+      state.messages.slice().sort(function (a, b) { return (a.ts || 0) - (b.ts || 0); }).forEach(function (m) {
+        var d = m.at ? new Date(m.at) : null;
+        if (d && (!prevDay || !sameDay(prevDay, d))) { rows.push(h('li', { class: 'wa-day', text: dayLabel(d) })); prevDay = d; }
+        rows.push(bubble(m));
+      });
+      t.replaceChildren.apply(t, rows);
+      if (atBottom) t.scrollTop = t.scrollHeight;
+    }
+
+    var KIND_LABELS = { image: '📷 Photo', video: '🎥 Video', audio: '🎤 Voice message', file: '📄 File',
+                        location: '📍 Location', share: '🔗 Shared post', story_mention: '📣 Story mention',
+                        ig_reel: '🎬 Reel', reel: '🎬 Reel', fallback: '🔗 Link' };
+
+    function bubble(m) {
+      var meta = h('span', { class: 'wa-msg-meta' }, [document.createTextNode(m.at ? clock(new Date(m.at)) + ' ' : '')]);
+      if (m.from_me) meta.appendChild(tick(m.status));
+      var parts = [];
+      if (m.from_me && m.sent_by) parts.push(h('span', { class: 'si-msg-by', text: m.sent_by }));
+      var photo = false;
+      (m.attachments || []).forEach(function (a) {
+        if (a.type === 'image' && a.url) {
+          photo = true;
+          var img = h('img', { class: 'wa-msg-img', alt: a.name || 'Photo', loading: 'lazy', src: a.url, referrerpolicy: 'no-referrer' });
+          img.addEventListener('error', function () {
+            img.replaceWith(h('span', { class: 'wa-msg-text wa-msg-missing', text: '📷 Photo (no longer available from Meta)' }));
+          });
+          parts.push(h('a', { class: 'wa-msg-photo', href: a.url, target: '_blank', rel: 'noopener', 'aria-label': 'Open photo' }, [img]));
+        } else {
+          var text = a.name || KIND_LABELS[a.type] || '📎 Attachment';
+          parts.push(a.url ? h('a', { class: 'wa-msg-text wa-msg-file si-msg-attachment', href: a.url, target: '_blank', rel: 'noopener', text: text })
+                           : h('span', { class: 'wa-msg-text wa-msg-missing', text: text }));
+        }
+      });
+      if (m.text) parts.push(h('span', { class: 'wa-msg-text', text: m.text }));
+      parts.push(meta);
+      return h('li', { class: 'wa-msg ' + (m.from_me ? 'wa-msg--out' : 'wa-msg--in') + (photo ? ' wa-msg--photo' : '') +
+                       (m.status === 'pending' ? ' wa-msg--pending' : '') + (m.failed ? ' wa-msg--failed' : '') }, parts);
+    }
+
+    // ── composer ─────────────────────────────────────────────────────────
+    function updateSend() { el.send.disabled = state.busy || el.input.disabled || !el.input.value.trim(); }
+    function grow() { el.input.style.height = 'auto'; el.input.style.height = Math.min(el.input.scrollHeight, 120) + 'px'; }
+    el.input.addEventListener('input', function () { grow(); updateSend(); });
+    el.input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); el.composer.requestSubmit(); }
+    });
+    el.composer.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var chat = state.current;
+      var text = el.input.value.trim();
+      if (!chat || !text || state.busy) return;
+      state.busy = true;
+      showError('');
+      var local = { id: 'local-' + Date.now(), from_me: true, text: text, status: 'pending', at: new Date().toISOString(),
+                    ts: Math.floor(Date.now() / 1000), attachments: [] };
+      state.messages.push(local);
+      drawThread(true);
+      el.input.value = '';
+      grow();
+      updateSend();
+      api(idUrl(urls.messagesUrl, chat.id), { method: 'POST', body: { text: text } }).then(function (data) {
+        var i = state.messages.indexOf(local);
+        var known = state.messages.findIndex(function (m) { return m.id === data.message.id; });
+        if (known !== -1) { if (i !== -1) state.messages.splice(i, 1); } // the live echo got here first
+        else if (i !== -1) state.messages[i] = data.message;
+        if (data.conversation) upsertChat(data.conversation);
+        drawThread(true);
+      }).catch(function (err) {
+        local.status = 'sent';
+        local.failed = true;
+        drawThread(true);
+        showError(err.message);
+        if (!el.input.value) { el.input.value = text; grow(); }
+        state.messages = state.messages.filter(function (m) { return m !== local; });
+      }).finally(function () { state.busy = false; updateSend(); });
+    });
+
+    loadChats();
+  })();
+</script>

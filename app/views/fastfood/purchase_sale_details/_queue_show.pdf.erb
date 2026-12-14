@@ -1,0 +1,273 @@
+<% @time = Time.zone.now %>
+<% order_ref = @purchase_sale_detail.voucher_id.present? ? "#{@purchase_sale_detail.voucher_id}/#{@purchase_sale_detail.id}" : "#{@id}/#{@purchase_sale_detail.id}" %>
+<% order_title = @purchase_sale_detail.transaction_type == "Purchase" ? "Purchase Order" : "Delivery Order" %>
+<% remaining = (@purchase_sale_detail.total_bill.to_f - @purchase_sale_detail.amount.to_f - @purchase_sale_detail.discount_price.to_f) %>
+<% user_id = @purchase_sale_detail.versions.last&.whodunnit rescue nil %>
+<% order_by_name = user_id.present? ? (User.find_by(id: user_id)&.name || current_user.name) : current_user.name %>
+
+<style>
+  .do-slip {
+    font-family: Helvetica, Arial, sans-serif;
+    color: #111;
+    max-width: 100%;
+    margin: 0 auto;
+    padding: 4px 2px 10px;
+  }
+  .do-slip * { box-sizing: border-box; }
+  .do-slip .do-rule {
+    border: 0;
+    border-top: 2px solid #111;
+    margin: 8px 0;
+  }
+  .do-slip .do-rule-light {
+    border: 0;
+    border-top: 1px dashed #666;
+    margin: 8px 0;
+  }
+  .do-slip .do-title {
+    text-align: center;
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+  }
+  .do-slip .do-header-row {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 6px 0 2px;
+  }
+  .do-slip .do-header-row td {
+    border: 0;
+    padding: 2px 4px;
+    vertical-align: middle;
+    font-size: 11px;
+    color: #333;
+  }
+  .do-slip .do-header-row .do-left { width: 33%; text-align: left; }
+  .do-slip .do-header-row .do-center {
+    width: 34%;
+    text-align: center;
+    font-weight: 700;
+    color: #111;
+  }
+  .do-slip .do-header-row .do-right { width: 33%; text-align: right; }
+  .do-slip .do-meta {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+    margin: 2px 0;
+  }
+  .do-slip .do-meta td {
+    border: 0;
+    padding: 3px 0;
+    vertical-align: top;
+  }
+  .do-slip .do-meta .do-label {
+    font-weight: 700;
+    color: #111;
+  }
+  .do-slip .do-items {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 2px;
+  }
+  .do-slip .do-items th {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    padding: 5px 3px;
+    border-bottom: 2px solid #111;
+    text-align: left;
+  }
+  .do-slip .do-items th.do-num,
+  .do-slip .do-items td.do-num {
+    text-align: right;
+    width: 14%;
+  }
+  .do-slip .do-items th.do-qty,
+  .do-slip .do-items td.do-qty {
+    text-align: center;
+    width: 12%;
+  }
+  .do-slip .do-items td {
+    border-bottom: 1px solid #ccc;
+    padding: 7px 3px;
+    vertical-align: top;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .do-slip .do-items td.do-item { text-align: left; }
+  .do-slip .do-items td.do-serial {
+    font-size: 10px;
+    font-weight: 400;
+    color: #444;
+  }
+  .do-slip .do-totals td {
+    border-bottom: 0;
+    padding: 3px;
+    font-size: 12px;
+  }
+  .do-slip .do-totals .do-total-label {
+    text-align: right;
+    font-weight: 700;
+    color: #333;
+  }
+  .do-slip .do-totals .do-total-value {
+    text-align: right;
+    font-weight: 700;
+    width: 18%;
+  }
+  .do-slip .do-totals .do-grand td {
+    border-top: 2px solid #111;
+    padding-top: 6px;
+    font-size: 13px;
+  }
+  .do-slip .do-comment {
+    margin-top: 8px;
+    font-size: 12px;
+    text-align: center;
+  }
+  .do-slip .do-note {
+    margin-top: 8px;
+    font-size: 11px;
+    text-align: center;
+  }
+  .do-slip .do-footer {
+    text-align: center;
+    margin-top: 10px;
+    font-size: 11px;
+    line-height: 1.45;
+  }
+  .do-slip .do-footer p { margin: 2px 0; }
+</style>
+
+<div class="do-slip" style="margin-top: <%= @pos_setting.pdf_margin_top %>px;">
+  <hr class="do-rule">
+  <p class="do-title"><%= order_title %> # <%= order_ref %></p>
+  <hr class="do-rule">
+
+  <table class="do-header-row">
+    <tr>
+      <td class="do-left">Order by: <%= order_by_name %></td>
+      <td class="do-center">P.O# <%= @purchase_sale_detail.bill_no %></td>
+      <td class="do-right">Cashier: <%= current_user.name %></td>
+    </tr>
+  </table>
+
+  <table class="do-meta">
+    <tr>
+      <td>
+        <span class="do-label">Customer:</span> <%= @purchase_sale_detail.sys_user.name %>
+      </td>
+      <td style="text-align: right;">
+        <span class="do-label">Created:</span>
+        <%= @purchase_sale_detail.created_at.strftime("%d/%b/%y") %>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <span class="do-label">Print:</span>
+        <%= @time.strftime("%d/%b/%y") %>
+        &nbsp;<span class="do-label">Time:</span>
+        <%= @time.strftime("%I:%M%p") %>
+      </td>
+      <td style="text-align: right;"></td>
+    </tr>
+    <tr>
+      <td><span class="do-label">Mobile:</span> <%= @purchase_sale_detail&.sys_user&.contact&.mobile %></td>
+      <td style="text-align: right;"><span class="do-label">Address:</span> <%= @purchase_sale_detail&.sys_user&.contact&.address %></td>
+    </tr>
+  </table>
+
+  <hr class="do-rule-light">
+
+  <table class="do-items">
+    <thead>
+      <tr>
+        <th>Items</th>
+        <th class="do-qty">Qty</th>
+        <th class="do-num">Price</th>
+        <th class="do-num">Total</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @purchase_sale_detail.purchase_sale_items.each do |item| %>
+        <tr>
+          <td class="do-item">
+            <%= item.purchase_sale_type == "Sale_type" ? "S-" : "R-" %>
+            <%= item.product.present? ? item.product.title : "" %>
+          </td>
+          <td class="do-qty"><%= item.quantity %></td>
+          <td class="do-num"><%= item.sale_price %></td>
+          <td class="do-num">
+            <%= item.purchase_sale_type == "Sale_type" ? "" : "-" %><%= item.total_sale_price %>
+          </td>
+        </tr>
+        <% if (@purchase_sale_detail.product_warranties.pluck(:product_id).include? item.product_id) %>
+          <tr>
+            <td class="do-serial" colspan="4">
+              <%= @purchase_sale_detail.product_warranties.where(product_id: item.product_id).pluck(:serial).first.to_s.split("\r\n").join(", ") %>
+            </td>
+          </tr>
+        <% end %>
+      <% end %>
+    </tbody>
+  </table>
+
+  <table class="do-items do-totals">
+    <% if PosSetting.first.sys_type != "MobileShop" %>
+      <tr>
+        <td colspan="2"></td>
+        <td class="do-total-label">Service Charges:</td>
+        <td class="do-total-value"><%= @purchase_sale_detail.carriage %></td>
+      </tr>
+    <% end %>
+    <tr>
+      <td colspan="2"></td>
+      <td class="do-total-label">Sub Total:</td>
+      <td class="do-total-value"><%= @purchase_sale_detail.total_bill %></td>
+    </tr>
+    <% if @purchase_sale_detail.discount_price.present? %>
+      <tr>
+        <td colspan="2"></td>
+        <td class="do-total-label">Discount:</td>
+        <td class="do-total-value"><%= @purchase_sale_detail.discount_price.to_f %></td>
+      </tr>
+    <% end %>
+    <% if @purchase_sale_detail.amount.to_f > 0 %>
+      <tr>
+        <td colspan="2"></td>
+        <td class="do-total-label">Received:</td>
+        <td class="do-total-value"><%= @purchase_sale_detail.amount.to_f %></td>
+      </tr>
+    <% end %>
+    <% if remaining > 0 %>
+      <tr class="do-grand">
+        <td colspan="2"></td>
+        <td class="do-total-label">Remaining:</td>
+        <td class="do-total-value"><%= remaining %></td>
+      </tr>
+    <% end %>
+  </table>
+
+  <% if @purchase_sale_detail.comment.present? %>
+    <hr class="do-rule-light">
+    <p class="do-comment">
+      <b>Comment:</b> <%= @purchase_sale_detail.comment.titleize %>
+    </p>
+  <% end %>
+
+  <% if @pos_setting.present? %>
+    <% if @pos_setting.invoice_note.present? %>
+      <div class="do-note"><b><%= simple_format(@pos_setting.invoice_note) %></b></div>
+    <% end %>
+    <% if @pos_setting.footer.present? %>
+      <div class="do-footer <%= @pos_setting&.footer_address_placement %>" style="<%= @pos_setting.footer_style %>">
+        <hr class="do-rule">
+        <p><%= @pos_setting.address if @pos_setting.present? %></p>
+        <p><%= @pos_setting.phone if @pos_setting.present? %></p>
+      </div>
+    <% end %>
+  <% end %>
+</div>

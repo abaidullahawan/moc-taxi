@@ -1,0 +1,40 @@
+<%# The Product Report PDF's rows for one period, as the page draws them
+    (_product_report_result_rows.html): the Total (the sales, before returns),
+    then the Returns line, Investment, Expense and Salary taken off its profit,
+    then the net profit row.
+
+    Locals: f, returns, returns_note, net_label, net_notes, shares (show the
+    profit shares), money (the PDF's number format). %>
+<% returns_note = local_assigns[:returns_note] %>
+<% net_notes = local_assigns[:net_notes] || [] %>
+<% show_shares = local_assigns.fetch(:shares, true) && f[:shares].any? %>
+<tr class="tot">
+  <td>Total</td>
+  <% product_report_sales_cells(f).each do |v| %>
+    <td class="num<%= ' neg' if v.negative? %>"><%= money.(v) %></td>
+  <% end %>
+</tr>
+<% if returns %>
+  <tr>
+    <td>Returns<% if returns_note %><span class="note"><%= returns_note %></span><% end %></td>
+    <% product_report_return_cells(f).each do |v| %>
+      <td class="num<%= ' neg' if v.negative? %>"><%= money.(v) %></td>
+    <% end %>
+  </tr>
+<% end %>
+<% f[:costs].each do |label, value| %>
+  <tr><td colspan="6"><%= label %></td><td class="num<%= ' neg' if value.nonzero? %>"><%= money.(0 - value) %></td><td></td></tr>
+<% end %>
+<tr class="tot">
+  <td colspan="6"><%= net_label %><% net_notes.each do |line| %><span class="note"><%= line %></span><% end %></td>
+  <td class="num<%= ' neg' if f[:t_net_profit].negative? %>"><%= money.(f[:t_net_profit]) %></td>
+  <td class="num" title="Net profit with GST"><%= money.(f[:t_net_profit_with_gst]) %></td>
+</tr>
+<%# A company can split its net profit by set fractions (pos_settings
+    extra_settings 'profit_percentages'); the old report printed these. %>
+<% if show_shares %>
+  <tr class="sub">
+    <td colspan="6">Profit shares</td>
+    <td class="num" colspan="2"><%= f[:shares].map { |p, amount| "#{(p.to_f * 100).round(2).to_s.delete_suffix('.0')}%: #{money.(amount)}" }.join(' | ') %></td>
+  </tr>
+<% end %>

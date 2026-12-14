@@ -1,0 +1,64 @@
+<%# Single printable subscription invoice. The sheet itself lives in _document so
+    the bulk PDF renders exactly the same layout.
+
+    The screen chrome around it is Tailwind (Bootstrap-free shell, see
+    ApplicationController::TAILWIND_PAGES); the sheet keeps its own
+    self-contained CSS so it renders identically on screen, in print and through
+    wicked_pdf, which loads no app CSS at all. %>
+<% pdf = params[:format].to_s == 'pdf' %>
+
+<%= render 'system_operator/invoices/styles' %>
+
+<% unless pdf %>
+  <%# button_to, NOT link_to with method: :patch — that form needs Rails UJS
+      (jquery_ujs), which ships in application.js and is not loaded on this
+      shell, so the link fell back to GET. The confirm is native for the same
+      reason: data-confirm-modal is a jQuery plugin. %>
+  <% header_actions = capture do %>
+    <button type="button" onclick="window.print()" class="<%= dz_btn(:primary) %>">
+      <%= dz_icon(:printer, size: 15) %> Print
+    </button>
+
+    <%= link_to system_operator_invoice_path(@invoice, format: :pdf), target: "_blank", class: dz_btn(:ghost) do %>
+      <%= dz_icon(:file_pdf, size: 15) %> PDF
+    <% end %>
+
+    <% if @invoice.balance.positive? %>
+      <%= button_to mark_paid_system_operator_invoice_path(@invoice), method: :patch,
+            form: { onsubmit: "return confirm('Mark invoice #{j @invoice.invoice_no} as fully PAID?')" },
+            class: dz_btn(:primary) do %>
+        <%= dz_icon(:check_circle, size: 15) %> Mark as Paid
+      <% end %>
+    <% else %>
+      <%= button_to mark_unpaid_system_operator_invoice_path(@invoice), method: :patch,
+            form: { onsubmit: "return confirm('Mark invoice #{j @invoice.invoice_no} as UNPAID? All recorded payments on it will be cleared.')" },
+            class: "#{dz_btn(:ghost)} text-danger" do %>
+        <%= dz_icon(:undo, size: 15) %> Mark as Unpaid
+      <% end %>
+    <% end %>
+
+    <%= link_to system_operator_subscription_payments_path(@subscription), class: dz_btn(:ghost) do %>
+      <%= dz_icon(:receipt, size: 15) %> Ledger
+    <% end %>
+
+    <%= link_to system_operator_invoices_path, class: dz_btn(:ghost) do %>
+      <%= dz_icon(:arrow_left, size: 15) %> Back
+    <% end %>
+  <% end %>
+
+  <div class="no-print">
+    <%= render 'layouts/shared/page_header',
+          title: "Invoice #{@invoice.invoice_no}",
+          icon: :file_pdf,
+          crumbs: [['Dashboard', root_path],
+                   ['Subscriptions', system_operator_subscriptions_path],
+                   ['Invoices', system_operator_invoices_path],
+                   [@invoice.invoice_no, nil]],
+          actions: header_actions %>
+  </div>
+<% end %>
+
+<div class="inv-wrap <%= 'overflow-hidden rounded-[16px] border border-line shadow-card' unless pdf %>">
+  <%= render 'system_operator/invoices/document',
+             invoice: @invoice, subscription: @subscription, owner: @owner %>
+</div>

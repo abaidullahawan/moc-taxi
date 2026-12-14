@@ -1,0 +1,79 @@
+<div class="card h-100 p-2">
+  <h6 class="mb-0">Month Comparison</h6>
+  <div id="monthCompareChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initMonthCompareChart(payload) {
+    var el = document.querySelector("#monthCompareChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+
+    var categories = Array.from({ length: 31 }, function (_, i) {
+      return (i + 1).toString();
+    });
+    var periodData = {
+      previous: [
+        120, 150, 100, 170, 200, 90, 130, 160, 140, 120, 180, 110, 90, 150, 200, 170, 160, 120, 100, 130,
+        140, 160, 180, 190, 120, 110, 100, 150, 170, 160, 140
+      ],
+      current: [
+        150, 180, 120, 200, 220, 100, 160, 180, 160, 150, 200, 130, 120, 170, 220, 200, 180, 140, 120, 150,
+        170, 190, 210, 220, 150, 140, 120, 170, 200, 190, 160
+      ]
+    };
+    periodData.sales = { previous: periodData.previous.slice(), current: periodData.current.slice() };
+    periodData.stock = { previous: periodData.previous.map(function (v) { return Math.round(v * 0.7); }), current: periodData.current.map(function (v) { return Math.round(v * 0.7); }) };
+    periodData.cost = { previous: periodData.previous.map(function (v) { return Math.round(v * 0.5); }), current: periodData.current.map(function (v) { return Math.round(v * 0.5); }) };
+
+    if (payload && payload.comparison && payload.comparison.month) {
+      var mo = payload.comparison.month;
+      if (mo.categories) categories = mo.categories;
+      periodData = mo;
+    } else if (typeof SalesPageV2 !== "undefined" && SalesPageV2.isV2 && SalesPageV2.isV2()) {
+      var zeros = Array(31).fill(0);
+      periodData = {
+        previous: zeros,
+        current: zeros,
+        sales: { previous: zeros.slice(), current: zeros.slice() },
+        stock: { previous: zeros.slice(), current: zeros.slice() },
+        cost: { previous: zeros.slice(), current: zeros.slice() }
+      };
+    }
+
+    var periodKey = "month";
+    window.ProductComparison.storePeriodData(periodKey, categories, periodData);
+
+    var metric = window.ComparisonMetric || "sales";
+    var series = window.ProductComparison.periodSeries(periodData, metric);
+    var metricLabel = window.ProductComparison.metricLabel(metric);
+    var options = window.ProductComparison.baseChartOptions(
+      categories,
+      "Previous Month " + metricLabel,
+      "Current Month " + metricLabel,
+      series.previous,
+      series.current,
+      periodKey,
+      function (index) {
+        window.SalesSummary.set("comparison-summary", {
+          label: "Day " + categories[index],
+          metrics: window.ProductComparison.pointMetrics(periodData, index)
+        });
+      }
+    );
+
+    var chart = new ApexCharts(el, options);
+    chart.render();
+    window.ProductComparison.registerChart(periodKey, chart);
+  }
+  (function () {
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.onReady) {
+      SalesPageV2.onReady(function (p) { initMonthCompareChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initMonthCompareChart(null); });
+      document.addEventListener("turbolinks:load", function () { initMonthCompareChart(null); });
+    }
+  })();
+</script>

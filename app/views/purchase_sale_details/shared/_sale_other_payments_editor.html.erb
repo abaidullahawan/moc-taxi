@@ -1,0 +1,73 @@
+<%# Sale “Add Deposit” rows: ledger_books.sale_other_payment = this voucher id. Product sale edit only. %>
+<%= hidden_field_tag(:product, params[:product]) if params[:product].present? %>
+
+<div id="sale_other_payments_shell" class="col-xl-12 col-md-12 mb-12" data-sale-other-sum-initial="<%= @sale_other_payment_credits_sum.to_f.round(2) %>">
+  <div class="card border-left-info shadow h-100 py-2">
+    <div class="card-body">
+      <h5 class="font-weight-bold mb-3">Sale other payments (Deposit)</h5>
+
+      <% if @sale_other_payment_ledgers.blank? %>
+        <p class="mb-0 text-muted">No add-deposit payments yet. Use <strong>Add Deposit</strong> on the sales list to create one.</p>
+      <% else %>
+        <% customer_label = ->(st) { arrow_label(st.code, st.name) } %>
+        <% ledger_book_edit_path = ->(lb) { v2_route("edit_v2_#{@pos_setting_sys_type_downcase}_ledger_book_path", lb) } %>
+        <div class="table-responsive">
+          <table class="table table-sm table-bordered align-middle mb-0">
+            <thead class="thead-light">
+              <tr>
+                <th>Company</th>
+                <th>Account</th>
+                <th>Paid amount (credit)</th>
+                <th class="text-nowrap">Ledger #</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @sale_other_payment_ledgers.each_with_index do |lb, i| %>
+                <tr>
+                  <td class="font-weight-normal" style="min-width: 14rem;">
+                    <%= hidden_field_tag "sale_other_ledgers[#{i}][id]", lb.id %>
+                    <%= select_tag "sale_other_ledgers[#{i}][sys_user_id]",
+                          options_from_collection_for_select(@customers, 'id', customer_label, lb.sys_user_id),
+                          class: 'form-control form-control-sm chosen-select',
+                          include_blank: false %>
+                  </td>
+                  <td style="min-width: 12rem;">
+                    <%= select_tag "sale_other_ledgers[#{i}][account_id]",
+                          options_from_collection_for_select(@accounts, 'id', 'title', lb.account_id),
+                          class: 'form-control form-control-sm chosen-select',
+                          include_blank: 'Select account' %>
+                  </td>
+                  <td style="min-width: 8rem;">
+                    <%= number_field_tag "sale_other_ledgers[#{i}][credit]",
+                          lb.credit.to_f,
+                          step: :any,
+                          min: 0,
+                          class: 'form-control form-control-sm sale-other-ledger-credit' %>
+                  </td>
+                  <td class="small text-muted">
+                    <%= link_to lb.id, ledger_book_edit_path.call(lb), target: '_blank', rel: 'noopener' %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  function refreshDepositHeaderTotals() {
+    if (typeof remaingUpdateAmount !== 'function') return;
+    remaingUpdateAmount();
+  }
+  $(document).on('change.saleOtherPay input.saleOtherPay', '#sale_other_payments_shell input[type="number"][name*="[credit]"]', refreshDepositHeaderTotals);
+  $(document).on('turbolinks:load', function () {
+    if ($('#sale_other_payments_shell').length) refreshDepositHeaderTotals();
+  });
+  if ($('#sale_other_payments_shell').length && document.readyState !== 'loading') {
+    setTimeout(refreshDepositHeaderTotals, 0);
+  }
+})();
+</script>

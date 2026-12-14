@@ -1,0 +1,843 @@
+<%
+  line_items_assoc      = "#{@param_key}_items".to_sym # purchase_return_items / purchase_items / sale_items
+  line_item_class       = @model_name == 'PurchaseReturn' ? PurchaseReturnItem : (@model_name == 'Purchase' ? PurchaseItem : SaleItem)
+  voucher_kinds         = @options_for_kind_select || @model_name.constantize.kinds
+  labels                = voucher_index_labels
+  # Sales invoices render this form too. What differs on the sale side is the
+  # party (customers), the line-item row (its own partial, driven by set_sale)
+  # and the expense / warranty sections, which the legacy sale screen kept
+  # hidden — they are still rendered, so any nested rows still post.
+  sale_side             = voucher_sale_side_index?
+  # Damage / Settlement (Sales and Purchase) renders this form too: it adds a
+  # visible Type and the invoice it settles against.
+  settlement_form       = @model_name == 'Settlement'
+  # A Settlement-type voucher: an amount, no goods (see the Type field).
+  amount_only           = settlement_form && model_object.kind.to_s == 'Settlement'
+  # Which way what this voucher leaves unsettled moves the party's balance, for
+  # the New balance / credit tiles (billing_totals.js): 'Purchase' adds it,
+  # anything else takes it off. A settlement credits the party, so a customer
+  # settlement moves the balance the way a purchase does, and a supplier one
+  # the way a sale does. So does a sale return: its ledger row puts the bill on
+  # the customer's credit side (VoucherHeader#update_account_balance), and it
+  # draws nothing on their credit limit. The legacy return form sent 'Sale',
+  # which showed the New balance moving the wrong way.
+  balance_direction     = if settlement_form
+                            sale_side ? 'Purchase' : 'Sale'
+                          else
+                            %w[Purchase SaleReturn].include?(@model_name) ? 'Purchase' : 'Sale'
+                          end
+%>
+<%#
+  Shared by purchase_returns, purchases, sales_invoices and sale_returns: their
+  _form partials render this one. The line-item, expense-entry
+  and warranty rows still come from "/v2/zerobase/#{voucher_partials_dir}/partials/…",
+  because cocoon's Add links render that path.
+%>
+
+<%# A #custom-alert box used to sit here. Only chechbox-index.js writes to it —
+    the bulk-delete control on INDEX pages — so on a form it was markup nothing
+    could ever fill, and it was built out of Bootstrap classes (.d-none,
+    .close, data-dismiss) that do not exist on this shell, so its dismiss
+    button was dead and only .flash's own rule kept it from showing. The page
+    renders #crm-flash for anything a form needs to say. %>
+<%= bootstrap_form_for(model_object,
+      as: @param_key.to_sym,
+      url: model_object.new_record? ?
+            v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", via: :post) :
+            v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      multipart: true,
+      # autocomplete off: without it Firefox refills every field on a refresh —
+      # the product selects, quantities, the hidden cost/stock/total fields —
+      # but not the lines, stock figures and totals the billing JS built around
+      # them, so a reload showed half of the old invoice instead of a clean one
+      # (and an edit showed unsaved values instead of the saved record).
+      html: { id: "#{@object_name}-form", autocomplete: 'off' }) do |f| %>
+  <%= hidden_field_tag :pos_setting_sys_type, pos_setting_sys_type, id: 'pos_setting_sys_type' %>
+  <%= hidden_field_tag :purchase_sale_detail_id, (model_object.id || ''), id: 'purchase_sale_detail_id' %>
+  <%# Which table purchase_sale_detail_id is in, for the line price lookup. %>
+  <%= hidden_field_tag :voucher_type, model_object.class.name, id: 'voucher_type' %>
+  <%= hidden_field_tag :purchase_sale_detail_transaction_type, balance_direction, id: 'purchase_sale_detail_transaction_type' %>
+
+  <%# The invoice's identity line.
+
+      This was a "sticky" bar of dark neumorphic cards carrying the record
+      number, the supplier balance and four totals — the same four the page
+      header already renders as labelled .crm-stat tiles (see new.html.erb),
+      so the figures appeared twice with different styling and no labels.
+
+      The four total nodes still have to EXIST, because remaingUpdateAmount()
+      writes to every element carrying their class names, so the duplicates are
+      kept here inside a hidden block rather than deleted. What is visible is
+      the part the tiles do not show: which record this is, and the supplier's
+      balance before it.
+
+      A summary card of four cells, label over value. The three figures are
+      written by set_sys_user_balance / updateLedgerCreditLimitRemaining as raw
+      numbers; the script at the foot of this partial groups their digits and
+      tags the balance (data-meta-number). Those functions strip commas before
+      parsing these nodes, so the grouped text reads back correctly. The GST
+      switch is a page-header action (new.html.erb), as on the legacy voucher. %>
+  <%# Which voucher: its code once its document has a prefix (VoucherCode) --
+      on a new one the code it will be given, unless another till takes that
+      number first -- else its number. A duplicate starts with its source's
+      code in memory, so a new record never shows its own. %>
+  <% next_id   = (@model_name.constantize.maximum(:id) || 0).next %>
+  <% next_code = model_object.new_record? && (document = model_object.try(:voucher_code_document)) &&
+                 PosSetting.first&.next_voucher_code(document) %>
+  <div class="crm-record-meta">
+    <div class="crm-meta-cell">
+      <span class="crm-meta-label">Voucher</span>
+      <span class="crm-meta-value crm-record-no">
+        <% if model_object.new_record? %>
+          <%= next_code ? "New #{next_code}" : "New ##{next_id}" %>
+        <% else %>
+          <%= model_object.try(:code).presence || "##{model_object.id}" %>
+        <% end %>
+      </span>
+    </div>
+    <div class="crm-meta-cell">
+      <span class="crm-meta-label"><%= labels[:party] %> balance</span>
+      <span class="crm-meta-line">
+        <%# On an edit the party's balance already holds this voucher: its own
+            ledger row and the payments made towards it later (@deposits). The
+            New balance tile adds the voucher as it now stands, so it takes off
+            what it held as saved (data-saved-effect, credit - debit) -- else an
+            unchanged edit showed the bill twice (16,374.93 + 12,634.93). Only
+            while the party is still the saved one; another party's balance
+            never held it. billing_totals.js, newBalancePurchaseSaleDetails. %>
+        <% saved_party = model_object.persisted? ? model_object.sys_user_id_in_database : nil %>
+        <% saved_rows = saved_party ? ([model_object.try(:ledger_book)].compact + Array(@deposits)).select { |r| r.sys_user_id == saved_party } : [] %>
+        <span class="crm-meta-value oldBalance" id="sys_user_balance" data-meta-number
+              <% if saved_party %>
+                data-saved-party="<%= saved_party %>"
+                data-saved-effect="<%= saved_rows.sum { |r| r.credit.to_f - r.debit.to_f }.round(2) %>"
+                data-party-field="<%= @param_key %>_sys_user_id"
+              <% end %>>0.0</span>
+        <span class="crm-pill" data-balance-tag hidden></span>
+      </span>
+    </div>
+    <div class="crm-meta-cell ledger-user-credit-limit-row">
+      <span class="crm-meta-label">Credit limit</span>
+      <span class="crm-meta-value" id="ledger_user_credit_limit_cap" data-meta-number>—</span>
+    </div>
+    <div class="crm-meta-cell">
+      <span class="crm-meta-label">Remaining credit</span>
+      <span class="crm-meta-value" id="ledger_user_credit_limit_remaining" data-meta-number>—</span>
+    </div>
+  </div>
+
+  <%# Duplicates of the four live totals. The class names ARE the JS binding —
+      remaingUpdateAmount() writes to all matches — and new.html.erb renders the
+      visible, labelled copies. Kept hidden so the JS has its targets whichever
+      wrapper renders this partial. %>
+  <div hidden>
+    <span class="newBalance1">0.00</span>
+    <span class="purchase_sale_detail_total_bill totalBill">0.00</span>
+    <span class="purchase_sale_discount_amount">0.00</span>
+    <span class="purchase_sale_detail_amount">0.00</span>
+  </div>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation" class="crm-form-errors">
+      <h2><%= pluralize(model_object.errors.count, "error") %> prohibited this voucher from being saved:</h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <%# keep kind/status for model, but match legacy UI (no visible kind/status for purchases) %>
+  <div hidden>
+    <% unless settlement_form %>
+      <%= f.hidden_field :kind, value: (f.object.kind.presence || @model_name) %>
+    <% end %>
+    <%= f.hidden_field :status, value: (f.object.status.presence || 'Clear') %>
+    <%= f.number_field :vat, step: 'any', id: 'purchase_sale_detail_vat' %>
+    <%= f.number_field :vat_prct, step: 'any', id: 'purchase_sale_detail_vat_prct' %>
+    <% if voucher_gst_mode? %>
+      <%= f.hidden_field :with_gst, value: 'true' %>
+    <% end %>
+  </div>
+
+  <%# The order this voucher bills, when it came from one (?order_id=). Read-only
+      context, as on the legacy voucher. %>
+  <% if model_object.order %>
+    <% order = model_object.order %>
+    <details class="crm-form-section">
+      <summary class="crm-form-section-title">
+        Order #<%= order.id %> ·
+        Bill <%= number_with_delimiter(order.total_bill.to_f.round(2)) %> ·
+        Paid <%= number_with_delimiter(order.amount.to_f.round(2)) %>
+      </summary>
+      <% order_lines = order.order_items_names_and_quantity %>
+      <table class="crm-table crm-table--nested">
+        <thead>
+          <tr>
+            <th scope="col">Product</th>
+            <th class="crm-t-right" scope="col">Qty</th>
+            <th class="crm-t-right" scope="col">Rate</th>
+            <th class="crm-t-right" scope="col">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% if order_lines.present? && order_lines != 0 %>
+            <% order_lines.each do |line| %>
+              <tr>
+                <td><%= line.first %></td>
+                <td class="crm-t-num crm-t-right"><%= line.second %></td>
+                <td class="crm-t-num crm-t-right"><%= number_with_delimiter line.third %></td>
+                <td class="crm-t-num crm-t-right"><%= number_with_delimiter line.fourth %></td>
+              </tr>
+            <% end %>
+          <% else %>
+            <tr><td colspan="4" class="crm-muted">This order has no line items.</td></tr>
+          <% end %>
+        </tbody>
+      </table>
+    </details>
+  <% end %>
+
+  <%# ------------------------------------------------------------------ %>
+  <%# EXACT legacy purchase UI (order-card + product-card)               %>
+  <%# ------------------------------------------------------------------ %>
+  <%# Order details.
+
+      Was a .card with a data-toggle="collapse" header — Bootstrap's collapse
+      plugin is not loaded on this shell, so that control did nothing (and, per
+      the bootstrap-collapse note in the project memory, a pane left collapsed
+      would have measured 0px and been unreachable). A plain section now.
+
+      The fields were laid out as .row > right-aligned .col-form-label + .col,
+      which is why every label sat in its own column away from its field. One
+      .crm-form-grid, labels above their fields, as everywhere else in the app. %>
+  <section class="crm-form-section">
+    <h2 class="crm-form-section-title">Order details</h2>
+    <div class="crm-form-grid">
+      <%# The branch whose stock the lines move (two or more branches only). %>
+      <% if branches_enabled? && f.object.has_attribute?(:branch_id) %>
+        <%= render "v2/zerobase/shared/branch_field", f: f, id: "voucher_branch_id" %>
+      <% end %>
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_sys_user_id"><%= labels[:party] %></label>
+                  <%= f.select :sys_user_id,
+                        options_from_collection_for_select((sale_side ? @customers : @suppliers), 'id', 'name', f.object.sys_user_id),
+                        { prompt: "Select the #{labels[:party]}", hide_label: true },
+                        required: true,
+                        class: "chosen-select", data: { crm_single: true },
+                        onchange: "set_sys_user_balance(this.value,'sys_user_balance',function(){ if (typeof newBalancePurchaseSaleDetails === 'function') newBalancePurchaseSaleDetails(); })",
+                        onkeyup: "set_sys_user_balance(this.value,'sys_user_balance',function(){ if (typeof newBalancePurchaseSaleDetails === 'function') newBalancePurchaseSaleDetails(); })" %>
+      </div>
+
+      <% if settlement_form %>
+        <%# Damage: damaged goods on the lines, which make up the value.
+            Settlement: an amount settled against an invoice, typed in — the
+            lines are hidden and "Settled value" is the total (the script at the
+            foot of this partial swaps which of the two posts total_bill).
+            Fixed once saved: turning a Damage into a Settlement would leave its
+            lines, and their stock, behind. %>
+        <div class="crm-field">
+          <label class="crm-label" for="settlement_kind">Type</label>
+          <%# Not Production: that voucher comes from Daily Production only. %>
+          <%= f.select :kind, Settlement::MANUAL_KINDS.map { |k| [k, k] },
+                { hide_label: true },
+                class: "chosen-select", data: { crm_single: true }, id: 'settlement_kind',
+                disabled: model_object.persisted? %>
+        </div>
+
+        <div class="crm-field" data-settlement-value-field<%= ' hidden'.html_safe unless amount_only %>>
+          <label class="crm-label" for="settlement_settled_value">Settled value</label>
+          <%= number_field_tag 'settlement[total_bill]', (f.object.total_bill if amount_only),
+                step: :any, min: 0, required: true, class: 'form-control',
+                id: 'settlement_settled_value', disabled: !amount_only %>
+        </div>
+
+        <% invoice_key = sale_side ? :sale_id : :purchase_id %>
+        <div class="crm-field">
+          <label class="crm-label" for="settlement_<%= invoice_key %>">Against invoice</label>
+          <%= f.select invoice_key,
+                options_for_select(@source_invoices.map { |inv| settlement_invoice_option(inv) },
+                                   f.object.public_send(invoice_key)),
+                { include_blank: 'None', hide_label: true },
+                class: "chosen-select", data: { crm_single: true }, id: "settlement_#{invoice_key}" %>
+        </div>
+      <% end %>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_order_id">Order</label>
+                  <%= f.select :order_id,
+                        options_from_collection_for_select(@orders, 'id', ->(st) { arrow_label(st.id, st.total_bill) }, f.object.order_id),
+                        { prompt: "Select the Order", hide_label: true },
+                        class: "chosen-select", data: { crm_single: true },
+                        id: 'purchase_sale_detail_order_id' %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_account_id">Account</label>
+                  <%= f.select :account_id,
+                        options_from_collection_for_select(@accounts, 'id', 'title', f.object.account_id),
+                        { hide_label: true },
+                        class: "chosen-select", data: { crm_single: true } %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_amount"><%= labels[:paid_field] %></label>
+                  <%# Disabled (not posted) for an amount-only settlement, whose total
+                      is the typed "Settled value". %>
+                  <%= f.hidden_field :total_bill, id: 'purchase_sale_detail_total_bill', disabled: amount_only %>
+                  <%= f.number_field :amount,
+                        step: :any,
+                        hide_label: true,
+                        required: true,
+                        id: 'purchase_sale_detail_amount',
+                        onchange: "remaingUpdateAmount()",
+                        onkeyup: "remaingUpdateAmount()" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_discount_price">Discount</label>
+                  <%= f.number_field :discount_price,
+                        step: :any,
+                        hide_label: true,
+                        id: 'purchase_sale_detail_discount_price',
+                        onchange: "remaingUpdateAmount()",
+                        onkeyup: "remaingUpdateAmount()" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_bill_no">Bill no</label>
+                <%= f.text_field :bill_no, hide_label: true %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_carriage">Carriage</label>
+                <%= f.text_field :carriage,
+                      hide_label: true,
+                      required: true,
+                      id: 'purchase_sale_detail_carriage',
+                      onchange: "costUpdateReturn()",
+                      onkeyup: "costUpdateReturn()" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_loading">Loading</label>
+                <%= f.number_field :loading,
+                      hide_label: true,
+                      required: true,
+                      id: 'purchase_sale_detail_loading',
+                      onchange: "costUpdateReturn()",
+                      onkeyup: "costUpdateReturn()" %>
+      </div>
+
+      <%# The legacy voucher's date could be set, so a paper invoice from an
+          earlier day is entered on that day (it drives the ledger comment and
+          every date filter). Blank means now. %>
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_created_at">Voucher date</label>
+        <%= f.datetime_field :created_at,
+              hide_label: true,
+              id: 'purchase_sale_detail_created_at',
+              value: f.object.created_at&.strftime('%Y-%m-%dT%H:%M') %>
+      </div>
+    </div>
+  </section>
+
+  <%# Line items.
+
+      The header strip that used to sit above these rows (seven .col-lg-*
+      divs for six fields) is gone — each row carries its own labels now, so
+      there is nothing to keep in sync and the rows stay readable when they
+      wrap on a narrow screen. %>
+  <section class="crm-form-section"<%= ' data-settlement-lines'.html_safe if settlement_form %><%= ' hidden'.html_safe if amount_only %>>
+    <div class="crm-form-section-head">
+      <h2 class="crm-form-section-title"><%= settlement_form ? 'Damaged goods' : (voucher_product_mode? ? 'Products' : 'Items') %></h2>
+      <%# What the line pickers are narrowed to (settlement_related.js). %>
+      <% if settlement_form %>
+        <p class="crm-muted" data-settlement-related-note hidden></p>
+      <% end %>
+      <%# Barcode entry (legacy POS scanned a product code into the line). A
+          scanner types the code and Enter; the product is put on the last
+          empty line, which fetches its price and stock as a pick would. %>
+    </div>
+
+    <%# A return or Damage made from an invoice of several lines
+        (ReturnLimitLookup#pick_return_lines): each line gets a Return tick,
+        none ticked, and only the ticked lines are saved. The finder ticks the
+        line of a product code, name or serial scanned or typed into it.
+        billing_totals.js, "Lines picked from the invoice". The finder and the
+        buttons have no name and never submit. %>
+    <% if @pick_return_lines %>
+      <% pick_side = ReturnLimit.side_of(model_object) %>
+      <div class="crm-line-pick-bar" data-line-pick
+           data-invoice="<%= pick_side.invoice.downcase %> <%= model_object.public_send(pick_side.invoice.underscore)&.code_or_number || "##{model_object.public_send(pick_side.source_key)}" %>"
+           data-action="<%= settlement_form ? 'damaged' : 'coming back' %>"
+           data-tick="<%= settlement_form ? 'Damaged' : 'Return' %>">
+        <span data-line-pick-note aria-live="polite"></span>
+        <%# Clicked or focused, the finder lists the invoice's lines (what is
+            left to take back, ticked or not), narrowed as it is typed in;
+            picking one ticks or unticks that line. billing_totals.js,
+            "The finder's list". %>
+        <div class="crm-line-pick-find-wrap">
+          <input type="search" class="crm-input crm-line-pick-find" data-line-pick-find
+                 placeholder="Find or scan a product or serial" aria-label="Find or scan a product or serial to tick its line"
+                 role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="line_pick_menu"
+                 autocomplete="off" spellcheck="false">
+          <div class="crm-cs-panel crm-line-pick-menu" data-line-pick-menu hidden>
+            <ul class="crm-cs-list" id="line_pick_menu" role="listbox" data-line-pick-list></ul>
+          </div>
+        </div>
+        <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-line-pick-all>Tick all</button>
+        <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-line-pick-none>Untick all</button>
+      </div>
+    <% end %>
+
+    <div class="crm-line-rows" data-crm-nested<%= ' id="new_links"'.html_safe if sale_side %>>
+      <div data-crm-nested-rows>
+        <%= f.fields_for line_items_assoc do |li| %>
+          <%= render "/v2/zerobase/#{voucher_partials_dir}/partials/line_item_fields", f: li %>
+        <% end %>
+      </div>
+
+      <div class="crm-line-add">
+        <%= link_to_add_association f, line_items_assoc,
+              partial: "/v2/zerobase/#{voucher_partials_dir}/partials/line_item_fields",
+              class: "new_product add_fields crm-btn crm-btn--ghost crm-btn--sm" do %>
+          <i class="fa fa-plus" aria-hidden="true"></i>Add line
+          <%# The legacy markup put a running count in here; nothing ever wrote
+              to it, so it rendered as an empty "( )" after the label. Kept as
+              an empty node for any caller that still looks for the id. %>
+          <span id="total_product_quantity" hidden></span>
+        <% end %>
+      </div>
+      <div id="return_links"></div>
+    </div>
+  </section>
+
+  <%# Same arrangement as Expense entries below. Warranties are also recorded on
+      a sale; on MobileShop the serials sold are what
+      reconcile_mobile_shop_warranties takes off the product's in-stock list, as
+      on the legacy sale screen.
+
+      Directly under the lines because a serial belongs to one: picking a
+      product marked "with serial" adds its row here (set_sale / set_cost click
+      a.add_fields.new_warranty — the class is that hook, the legacy link had
+      it and this one had lost it, so no serial row was ever added). Shown on
+      every tenant, with rows added by hand too; hidden only with the lines
+      themselves (an amount-only settlement). addSerialRow still un-hides
+      [data-warranty-section] in case a screen renders it hidden.
+
+      data-open-serial-rows: a duplicated purchase or sale
+      (VoucherPersistence#duplicate_voucher) opens on lines nobody picked, so
+      billing_totals.js opens the rows a pick would have, empty. %>
+  <% open_serial_rows = @voucher_copy && %w[purchases sales_invoices].include?(@table_name.to_s) %>
+  <section class="crm-form-section" data-crm-nested data-warranty-section<%= ' data-open-serial-rows'.html_safe if open_serial_rows %><%= ' hidden'.html_safe if amount_only %>>
+    <div class="crm-form-section-head">
+      <h2 class="crm-form-section-title">Product warranties</h2>
+      <%= link_to_add_association f, :product_warranties,
+            partial: "/v2/zerobase/#{voucher_partials_dir}/partials/product_warranty_fields",
+            class: 'new_warranty crm-btn crm-btn--ghost crm-btn--sm' do %>
+        <i class="fa fa-plus" aria-hidden="true"></i>Add product warranty
+      <% end %>
+    </div>
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--nested" id="<%= @object_name %>-product-warranties-table">
+        <thead>
+          <tr>
+            <th scope="col">Product</th>
+            <%# A return takes its serials by ticks (_product_warranty_fields). %>
+            <th scope="col"><%= %w[purchase_returns sale_returns].include?(@table_name.to_s) ? 'Serials / IMEIs to return' : 'Serials or IMEIs (one per line)' %></th>
+            <th scope="col"><span class="crm-sr">Remove</span></th>
+          </tr>
+        </thead>
+        <tbody class="product-warranties-body" data-crm-nested-rows>
+          <tr class="crm-empty-row">
+            <td colspan="3">No warranties recorded for this <%= labels[:entry] %>.</td>
+          </tr>
+          <%= f.fields_for :product_warranties do |pw| %>
+            <%= render "/v2/zerobase/#{voucher_partials_dir}/partials/product_warranty_fields", f: pw %>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <%# extra v2-only fields kept but hidden to match legacy purchase flow.
+      `hidden`, not .d-none — that is a Bootstrap class and does not exist on
+      this shell, so these were rendering as a column of stray inputs. %>
+  <div hidden>
+    <%= f.text_field :user_name %>
+    <%= f.text_field :deposit_type %>
+    <%= f.text_field :reference_no, id: 'purchase_sale_detail_reference_no' %>
+    <%= f.text_field :destination %>
+    <% if !sale_side && f.object.has_attribute?(:makkah_hotel) %>
+      <%= f.text_field :makkah_hotel %>
+      <%= f.text_field :madinah_hotel %>
+      <%= f.datetime_field :start_date %>
+      <%= f.datetime_field :end_date %>
+    <% end %>
+    <%# Blank by default: with no blank option the browser posted the first
+        staff, and a sale then booked its carriage and loading to that person. %>
+    <%= f.select :staff_id, options_for_select(@staffs.map { |s| [s.full_name, s.id] }, f.object.staff_id),
+          { include_blank: true } %>
+    <%# The purchase / sale this return reverses (new?return_id= sets it). %>
+    <% if @model_name == 'PurchaseReturn' %>
+      <%= f.hidden_field :purchase_id %>
+    <% elsif @model_name == 'SaleReturn' %>
+      <%= f.hidden_field :sale_id %>
+    <% end %>
+    <%# Where return_limits.js asks what each line may still take back
+        (ReturnLimitLookup), and the fields that decide it: the party, the
+        invoice above, and the return being edited, which does not count
+        against itself. %>
+    <%# A Damage / Settlement is held the same way, by its direction. %>
+    <% if model_object.respond_to?(:return_limit_refusals) %>
+      <% limit_side = ReturnLimit.side_of(model_object) %>
+      <span data-return-limit
+            data-url="<%= v2_route("returnable_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>"
+            data-voucher-id="<%= model_object.id %>"
+            data-party-field="<%= @param_key %>[sys_user_id]"
+            data-source-field="<%= @param_key %>[<%= limit_side.source_key %>]"
+            data-verb="<%= limit_side.verb %>"
+            data-action="<%= limit_side.action %>"></span>
+    <% end %>
+    <%# A Damage / Settlement narrows its pickers to the party chosen: its
+        invoices under "Against invoice", and on the lines the goods on that
+        invoice, else those sold to / bought from the party. %>
+    <% if settlement_form %>
+      <% related_side = ReturnLimit.side_of(model_object) %>
+      <span data-settlement-related
+            data-url="<%= v2_route("related_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>"
+            data-party-field="<%= @param_key %>[sys_user_id]"
+            data-source-field="<%= @param_key %>[<%= related_side.source_key %>]"
+            data-verb="<%= related_side.verb %>"
+            data-preposition="<%= related_side.preposition %>"
+            data-invoice="<%= related_side.invoice.downcase %>"></span>
+    <% end %>
+  </div>
+
+  <%# Notes and attachments, as on the legacy voucher: both comments were in
+      the hidden block above (so neither could be written) and there was no
+      way to attach an image at all. %>
+  <section class="crm-form-section">
+    <h2 class="crm-form-section-title">Notes and attachments</h2>
+    <div class="crm-form-grid">
+      <%# Each with the comments last written on this kind of voucher under it. %>
+      <%= crm_comment_history(f.object.class, class: "crm-field") do %>
+        <label class="crm-label" for="purchase_sale_detail_comment">Internal comment</label>
+        <%= f.text_area :comment, hide_label: true, rows: 3, id: 'purchase_sale_detail_comment',
+              placeholder: 'For your own records', data: { crm_history_target: true } %>
+      <% end %>
+      <%= crm_comment_history(f.object.class, column: :external_comments, class: "crm-field") do %>
+        <label class="crm-label" for="purchase_sale_detail_external_comments">External comment</label>
+        <%= f.text_area :external_comments, hide_label: true, rows: 3, id: 'purchase_sale_detail_external_comments',
+              placeholder: 'Printed on the voucher', data: { crm_history_target: true } %>
+      <% end %>
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_purchase_sale_images">Images</label>
+        <%# Uploads are added to the voucher's images; see attach_voucher_images. %>
+        <%= f.file_field :purchase_sale_images, multiple: true, accept: 'image/*',
+              hide_label: true, id: 'purchase_sale_detail_purchase_sale_images' %>
+        <% if model_object.persisted? && model_object.purchase_sale_images.attached? %>
+          <div class="crm-attachments">
+            <% model_object.purchase_sale_images.each do |image| %>
+              <%= link_to image_tag(image, width: 96, alt: image.filename.to_s), image, target: '_blank' %>
+            <% end %>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </section>
+
+  <%# data-crm-nested / data-crm-nested-rows: crm_scaffold.js's cocoon
+      replacement appends a new row into [data-crm-nested-rows] when it can find
+      one, and otherwise falls back to cocoon's own behaviour of inserting
+      BESIDE the Add link. That fallback is wrong for a table — the row was
+      created correctly (its three inputs were in the form and would have
+      submitted) but landed outside the <table>, so it rendered as loose
+      unstyled fields under it. Naming the <tbody> puts it in the table. %>
+  <%# Both of these sections are OPTIONAL — a return usually has neither — so on
+      a new record they start with zero rows. Previously that rendered as a
+      column header strip sitting over nothing at all, with the Add button
+      stranded underneath it: five headings describing columns that did not
+      exist. The header now only appears once there is a row to head, and an
+      empty state says what the section is for instead.
+
+      .crm-empty-row is a <tr> inside the SAME tbody the nested-row JS appends
+      to. It carries no inputs and is hidden by CSS as soon as a sibling row
+      exists, so it needs no JS of its own and cannot desync from the rows. %>
+  <%# The legacy sale screen did not show expenses, so on the sale side the
+      section stays in the form but hidden. %>
+  <div<%= ' hidden'.html_safe if sale_side %>>
+  <%# data-crm-history: the comments last written on expense entries, listed
+      under each row's Comment for its expense type (comment_history.js). %>
+  <section class="crm-form-section" data-crm-nested
+           data-crm-history="<%= recent_comments(ExpenseEntry, key: :expense_type_id).to_json %>">
+    <div class="crm-form-section-head">
+      <h2 class="crm-form-section-title">Expense entries</h2>
+      <%= link_to_add_association f, :expense_entries,
+            partial: "/v2/zerobase/#{voucher_partials_dir}/partials/expense_entry_fields",
+            class: 'crm-btn crm-btn--ghost crm-btn--sm' do %>
+        <i class="fa fa-plus" aria-hidden="true"></i>Add expense entry
+      <% end %>
+    </div>
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--nested" id="<%= @object_name %>-expense-entries-table">
+        <thead>
+          <tr>
+            <th scope="col">Expense type</th>
+            <th scope="col">Amount</th>
+            <th scope="col">Account</th>
+            <th scope="col">Comment</th>
+            <th scope="col"><span class="crm-sr">Remove</span></th>
+          </tr>
+        </thead>
+        <tbody class="expense-entries-body" data-crm-nested-rows>
+          <tr class="crm-empty-row">
+            <td colspan="5">No expense entries. Add one if this <%= labels[:entry] %> carried
+              freight, handling or any other cost.</td>
+          </tr>
+          <%= f.fields_for :expense_entries do |ee| %>
+            <%= render "/v2/zerobase/#{voucher_partials_dir}/partials/expense_entry_fields", f: ee %>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  </section>
+  </div>
+
+  <%# Follow-up tasks on the voucher, as on the legacy screen. %>
+  <section class="crm-form-section" data-crm-nested>
+    <div class="crm-form-section-head">
+      <h2 class="crm-form-section-title">Follow up</h2>
+      <%= link_to_add_association f, :follow_ups,
+            partial: "/v2/zerobase/purchase_returns/partials/follow_up_fields",
+            class: 'crm-btn crm-btn--ghost crm-btn--sm' do %>
+        <i class="fa fa-plus" aria-hidden="true"></i>Add follow up
+      <% end %>
+    </div>
+    <div data-crm-nested-rows>
+      <%= f.fields_for :follow_ups do |fu| %>
+        <%= render "/v2/zerobase/purchase_returns/partials/follow_up_fields", f: fu %>
+      <% end %>
+    </div>
+  </section>
+
+  <%# Sales invoice / purchase / return edit: the payments made towards it
+      after it was saved ("Add Deposit" / "Add payment", DepositsForVoucher). Each row's
+      party, account and amount can be
+      corrected here; the update applies them to the ledger rows. The id is the
+      hook billing_totals.js reads, so the Total and Remaining tiles above count
+      these amounts as paid while they are edited. %>
+  <% if @deposits_enabled && model_object.persisted? && model_object.takes_deposits? %>
+    <section class="crm-form-section" id="sale_other_payments_shell">
+      <div class="crm-form-section-head">
+        <h2 class="crm-form-section-title"><%= labels[:deposits_title] %></h2>
+        <span class="crm-muted">Total <span class="sale_other_payments_total_display"><%= number_with_precision(@deposits_total.to_f, precision: 2) %></span></span>
+      </div>
+      <% if @deposits.any? %>
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--nested">
+            <thead>
+              <tr>
+                <th scope="col"><%= labels[:party] %></th>
+                <th scope="col">Account</th>
+                <th scope="col">Amount</th>
+                <th scope="col">Ledger #</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @deposits.each_with_index do |lb, i| %>
+                <tr>
+                  <td>
+                    <%= hidden_field_tag "deposit_ledgers[#{i}][id]", lb.id, id: nil %>
+                    <%= select_tag "deposit_ledgers[#{i}][sys_user_id]",
+                          options_from_collection_for_select(((sale_side ? @customers : @suppliers).to_a | [lb.sys_user].compact), 'id', 'name', lb.sys_user_id),
+                          id: "deposit_ledgers_#{i}_sys_user_id", class: "chosen-select",
+                          aria: { label: "#{labels[:party]} for deposit #{lb.id}" } %>
+                  </td>
+                  <td>
+                    <%= select_tag "deposit_ledgers[#{i}][account_id]",
+                          options_from_collection_for_select(@accounts, 'id', 'title', lb.account_id),
+                          id: "deposit_ledgers_#{i}_account_id", class: "chosen-select",
+                          include_blank: 'Select account', aria: { label: "Account for deposit #{lb.id}" } %>
+                  </td>
+                  <td>
+                    <%= number_field_tag "deposit_ledgers[#{i}][amount]", lb.deposit_amount,
+                          id: "deposit_ledgers_#{i}_amount", step: :any, min: 0, class: "crm-input",
+                          aria: { label: "Amount of deposit #{lb.id}" } %>
+                  </td>
+                  <td>
+                    <%= link_to "##{lb.id}", v2_route("v2_#{@pos_setting_sys_type_downcase}_ledger_book_path", lb),
+                          target: "_blank", rel: "noopener", class: "crm-id-link" %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% else %>
+        <p class="crm-muted">None yet. Use <strong>Add <%= labels[:deposit] %></strong> on the <%= labels[:entry] %> or the list to record a payment made after <%= labels[:deposits_after] %>.</p>
+      <% end %>
+    </section>
+  <% end %>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"),
+          class: "crm-btn crm-btn--ghost" %>
+    <%# save_sale drops the blank row set_cost / set_sale add after each pick.
+        Without it that row's required fields stopped the browser submitting,
+        so a product voucher could not be saved.
+        "Save with Print" is the legacy button: the controllers open the printed
+        invoice after saving when it is the commit.
+        Create / Update comes first in the markup because Enter in a field
+        submits through the form's FIRST submit button — when that was Save with
+        Print, every Enter saved and printed. order: 1 still shows it last. %>
+    <%= f.object.id.nil? ?
+          f.submit("Create", class: "crm-btn crm-btn--primary", style: "order: 1", data: { disable_with: "Creating..." }, onclick: "return save_sale();") :
+          f.submit("Update", class: "crm-btn crm-btn--primary", style: "order: 1", data: { disable_with: "Updating..." }, onclick: "return save_sale();") %>
+    <%= f.submit("Save with Print", class: "crm-btn crm-btn--ghost",
+          data: { disable_with: "Saving..." }, onclick: "return save_sale();") %>
+  </div>
+<% end %>
+
+<%# The Chosen initialiser that used to sit here is gone. Chosen is not loaded
+    on the Tailwind shell — crm_scaffold.js styles the native <select> instead
+    (data-crm-single), and the call was silently doing nothing: the page
+    renders zero .chosen-container elements. The .chosen-select class stays on
+    the fields because the Bootstrap shell still renders this partial for
+    #edit, where Chosen IS loaded and does bind to it. %>
+<script>
+  // Ported from the legacy voucher form. Bound to this form, not document, so
+  // a Turbolinks revisit does not stack a second set of handlers.
+  (function () {
+    var form = document.getElementById('<%= @object_name %>-form');
+    if (!form) return;
+
+    function addLine() {
+      var add = form.querySelector('a.add_fields.new_product');
+      if (add) add.click();
+    }
+
+    form.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') return;
+
+      // Enter on a line's last figure opens the next line instead of submitting.
+      if (e.target.classList.contains('enter_to_add')) {
+        e.preventDefault();
+        addLine();
+        return;
+      }
+    });
+
+    // A party already chosen (a walk-in default, or an edit) shows its balance
+    // and credit limit straight away, as the legacy form did.
+    // The balance / credit figures and the live-total tiles arrive as raw
+    // numbers ("-3388880.01"). Shown with grouped digits; a value that is not a
+    // number ("Not set", "—") is muted; the balance says which way it runs
+    // (credit - debit, so below zero the party owes us). Watching the nodes
+    // covers every writer. The billing JS strips commas when it reads them.
+    var tag = form.querySelector('[data-balance-tag]');
+    function formatFigure(el) {
+      var raw = el.textContent.trim();
+      var numeric = /^-?[\d,]*\.?\d+$/.test(raw);
+      el.classList.toggle('is-empty', !numeric && el.hasAttribute('data-meta-number'));
+      if (!numeric) return;
+      var n = parseFloat(raw.replace(/,/g, ''));
+      var pretty = n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      if (pretty !== raw) el.textContent = pretty; // re-fires the observer once, then settles
+      if (el.id === 'sys_user_balance' && tag) {
+        var rounded = Math.round(n * 100);
+        tag.hidden = rounded === 0;
+        tag.textContent = rounded < 0 ? 'Receivable' : 'Payable';
+        tag.className = 'crm-pill ' + (rounded < 0 ? 'crm-pill--warn' : 'crm-pill--info');
+      }
+    }
+    var figures = Array.prototype.slice.call(form.querySelectorAll('[data-meta-number]'))
+      .concat(Array.prototype.slice.call(document.querySelectorAll('.crm-live-totals .crm-stat-count')));
+    figures.forEach(function (el) {
+      formatFigure(el);
+      new MutationObserver(function () { formatFigure(el); })
+        .observe(el, { childList: true, characterData: true, subtree: true });
+    });
+
+    // Damage / Settlement: Type "Settlement" is an amount with no goods. Its
+    // lines are hidden and disabled (neither posted nor validated) and the
+    // typed "Settled value" becomes the total; the line-driven total is
+    // disabled so exactly one field posts total_bill. The billing script
+    // recomputes the total from the lines on load and on carriage / loading
+    // changes, so the typed value is put back after each.
+    var kindSel = form.querySelector('#settlement_kind');
+    if (kindSel) {
+      var lines      = form.querySelector('[data-settlement-lines]');
+      var valueField = form.querySelector('[data-settlement-value-field]');
+      var valueInput = document.getElementById('settlement_settled_value');
+      var lineTotal  = document.getElementById('purchase_sale_detail_total_bill');
+      var amountOnly = function () { return kindSel.value === 'Settlement'; };
+      var syncValue = function () {
+        if (!amountOnly()) return;
+        lineTotal.value = (parseFloat(valueInput.value) || 0).toFixed(2);
+        document.querySelectorAll('.purchase_sale_detail_total_bill').forEach(function (el) { el.textContent = lineTotal.value; });
+        if (typeof remaingUpdateAmount === 'function') remaingUpdateAmount();
+      };
+      var applyKind = function () {
+        var on = amountOnly();
+        lines.hidden = on;
+        lines.querySelectorAll('input, select, textarea').forEach(function (el) { el.disabled = on; });
+        valueField.hidden = !on;
+        valueInput.disabled = !on;
+        lineTotal.disabled = on;
+        if (on) syncValue();
+        else if (typeof costUpdateReturn === 'function') costUpdateReturn();
+      };
+      kindSel.addEventListener('change', applyKind);
+      valueInput.addEventListener('input', syncValue);
+      ['#purchase_sale_detail_carriage', '#purchase_sale_detail_loading'].forEach(function (sel) {
+        var el = form.querySelector(sel);
+        if (el) { el.addEventListener('keyup', syncValue); el.addEventListener('change', syncValue); }
+      });
+      // After the billing script's own first pass (prime / turbolinks:load).
+      var afterLoad = function () { setTimeout(applyKind, 0); };
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', afterLoad, { once: true });
+      } else {
+        afterLoad();
+      }
+      document.addEventListener('turbolinks:load', afterLoad, { once: true });
+    }
+
+    // Deposits (sales invoice edit): an amount typed into a deposit row moves
+    // the Total and Remaining tiles, as it did on the legacy sale screen.
+    var deposits = form.querySelector('#sale_other_payments_shell');
+    if (deposits) {
+      deposits.addEventListener('input', function () {
+        if (typeof remaingUpdateAmount === 'function') remaingUpdateAmount();
+      });
+    }
+
+    // billing_totals.js is deferred, so on a first load it is not defined yet.
+    function showPartyBalance() {
+      var party = form.querySelector('select[name$="[sys_user_id]"]');
+      if (party && party.value && typeof set_sys_user_balance === 'function') {
+        set_sys_user_balance(party.value, 'sys_user_balance', function () {
+          if (typeof newBalancePurchaseSaleDetails === 'function') newBalancePurchaseSaleDetails();
+        });
+      }
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', showPartyBalance, { once: true });
+    } else {
+      showPartyBalance();
+    }
+  })();
+
+  document.addEventListener("turbolinks:load", function() {
+    try { costUpdateReturn(); } catch(e) {}
+    try { remaingUpdateAmount(); } catch(e) {}
+    $('#return_links, #new_links, #data_list').on("cocoon:after-remove", function() {
+      try { costUpdateReturn(); } catch(e) {}
+      try { remaingUpdateAmount(); } catch(e) {}
+    });
+  });
+</script>

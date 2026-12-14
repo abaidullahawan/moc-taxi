@@ -1,0 +1,63 @@
+<%#
+  payment detail page, on the Tailwind shell.
+
+  Was two Bootstrap cards whose bodies were `collapse` panels and a hand-rolled
+  PaperTrail timeline drawn with absolutely positioned connector divs and
+  pasted SVGs. Plain cards now, with the shared activity log — matching every
+  other converted record screen.
+%>
+<% sys        = @pos_setting_sys_type_downcase %>
+<% i18n_scope = "system_type.#{sys}.#{@model_name.downcase}" %>
+<% label_text = t("#{i18n_scope}.title") %>
+<% index_path = v2_route("v2_#{sys}_#{@table_name}_path") %>
+<% record_name = @model_object.code.presence || "##{@model_object.id}" %>
+<% can_edit   = check_can_update(@module_permission) %>
+<% edit_path  = v2_route("edit_v2_#{sys}_#{@model_name.underscore}_path", @model_object) if can_edit %>
+
+<div class="crm-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-money-bill-transfer",
+        title: record_name,
+        badge: "##{@model_object.id}",
+        sub: @model_object.comment.presence,
+        crumbs: [{ label: t("#{i18n_scope}.breadcrumb", default: label_text), path: index_path },
+                 { label: record_name }],
+        actions: [
+          ({ label: "Edit", path: edit_path, icon: "fa-edit" } if can_edit),
+          whatsapp_share_action(@model_object),
+          ({ label: "Duplicate transfer", icon: "fa-copy", style: "ghost",
+             path: duplicate_transfer_path(@model_object) } if duplicate_transfer_path(@model_object)),
+          ({ label: "Account", icon: "fa-building-columns", style: "ghost",
+             path: v2_route("v2_#{sys}_account_path", @model_object.account) } if @model_object.account.present?),
+          { label: "Back to list", path: index_path, icon: "fa-arrow-left", style: "ghost" }
+        ].compact %>
+
+  <div class="crm-cols">
+    <div class="crm-col">
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title"><%= t("#{i18n_scope}.show.detail", default: "Details") %></h2>
+          <% if can_edit %>
+            <div class="crm-card-actions">
+              <%= link_to edit_path, class: "crm-iconbtn", title: "Edit", "aria-label": "Edit" do %>
+                <i class="fas fa-edit" aria-hidden="true"></i>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+        <div class="crm-card-body">
+          <%= render partial: "/v2/zerobase/payments/partials/show",
+                locals: { model_object: @model_object } %>
+        </div>
+      </section>
+    </div>
+
+    <div class="crm-col">
+      <%= render "v2/zerobase/shared/crm_activity_log",
+            versions: @versions,
+            user_list: @user_list,
+            view_all_path: v2_route("v2_#{sys}_#{@table_name}_path",
+                                q: { item_id_eq: params[:id] }, tab: "logs") %>
+    </div>
+  </div>
+</div>

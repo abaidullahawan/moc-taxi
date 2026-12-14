@@ -1,0 +1,262 @@
+<%#
+  The voucher lists' Download report, Detailed PDF (?detailed=1). Read and
+  rendered as _index_export is (VoucherListExport), with the same locals:
+  data, extras ('deposits', 'period', 'ticked'), current_user, and the sale /
+  lines_key / title / noun / source_key it puts in front.
+
+  On the invoice lists (sales invoices, purchases) the PDF is the products
+  alone, no voucher headings: each product's quantity, amount (and GST) sold
+  or purchased, and under it, when any came back, Returned products: the
+  invoices' own return lines and the lines of the live returns made from them
+  (extras 'returned', VoucherListExport#voucher_returned_lines). The totals
+  give the amount sold, the amount returned and what is left, then the
+  invoices' own total bill, discount, paid and remaining, as the list.
+
+  On the returns lists, each voucher under its own heading (number, party and phone, the invoice a
+  return was made from, date, bill no., comment), then its lines: product,
+  quantity, rate, amount (before GST), GST %, GST and the total with GST, as a
+  GST voucher adds them up. Rate and amount are the sale price on the sale
+  side and the cost price on the purchase side, as the list's items panel
+  shows them. A return line on an invoice comes off its bill, so it shows
+  negative and the sums net it out; on a return every line is a return line
+  and makes up its bill, so they stay positive. Under the lines, the
+  voucher's own figures: carriage, loading and VAT when it has them, total
+  bill, discount, paid (with the payments made after the voucher) and
+  remaining.
+
+  The GST columns are for a GST voucher, or one with GST on a line: any other
+  voucher shows product, quantity, rate and amount alone. The totals and the
+  products leave GST out when nothing exported has any, as the summary
+  export does.
+
+  At the end, the totals over every voucher exported, and each product's
+  quantity, amount, GST and total (returns lists). Drawn on the invoice styles
+  (partials/_invoice_styles, _report_head), as the Summary.
+
+  With a Product / Item search on the list (extras 'line_query'), each
+  voucher shows only the searched lines (LineSearch), and the line totals and
+  products add up only those; the voucher's own figures stay whole.
+%>
+<% money = ->(v) { number_with_precision(v.to_f, precision: 2, delimiter: ',') } %>
+<% qty   = ->(v) { number_with_precision(v.to_f, precision: 2, delimiter: ',', strip_insignificant_zeros: true) } %>
+<% rate_key   = sale ? 'sale_price' : 'cost_price' %>
+<% amount_key = sale ? 'total_sale_price' : 'total_cost_price' %>
+<% line_name  = ->(line) { line.dig('product', 'title').presence || line.dig('item', 'title').presence || '—' } %>
+<% extras     = extras || {} %>
+<% deposits   = extras['deposits'] || {} %>
+<% line_search = LineSearch.new(extras['line_query'], lines_key) %>
+<% vouchers = data.map do |it|
+     lines = line_search.lines(Array(it[lines_key])).map do |line|
+       sign   = !source_key && line['purchase_sale_type'].to_s == 'Return_type' ? -1 : 1
+       amount = line[amount_key].to_f
+       gst    = line['gst_amount'].to_f
+       { name: line_name.call(line), returned: sign.negative?, quantity: line['quantity'].to_f * sign,
+         rate: line[rate_key].to_f, amount: amount * sign, gst_percent: line['gst'].to_f, gst: gst * sign,
+         total: (amount + gst) * sign }
+     end
+     bill     = it['total_bill'].to_f
+     discount = it['discount_price'].to_f
+     paid     = it['amount'].to_f + deposits[it['id'].to_s].to_f
+     gst_cols = it['with_gst'].to_s == 'true' ||
+                lines.any? { |l| l[:gst].round(2) != 0 || l[:gst_percent].round(2) != 0 }
+     { it: it, lines: lines, bill: bill, discount: discount, paid: paid, remaining: bill - discount - paid,
+       gst_cols: gst_cols }
+   end %>
+<% all_lines = vouchers.flat_map { |v| v[:lines] } %>
+<%# Invoice lists: products only. Sold lines, and the returned ones apart and
+    positive: the invoices' own return lines and the returns made from them. %>
+<% products_only = !source_key %>
+<% sold_lines     = all_lines.reject { |l| l[:returned] } %>
+<% returned_lines = all_lines.select { |l| l[:returned] }
+                             .map { |l| l.merge(quantity: -l[:quantity], amount: -l[:amount], gst: -l[:gst], total: -l[:total]) } +
+                    Array(extras['returned']).map do |l|
+                      { name: l['name'].presence || '—', returned: true, quantity: l['quantity'].to_f, rate: 0.0,
+                        amount: l['amount'].to_f, gst_percent: l['gst_percent'].to_f, gst: l['gst'].to_f,
+                        total: l['amount'].to_f + l['gst'].to_f }
+                    end %>
+<% returned_lines = [] unless products_only %>
+<% any_gst   = vouchers.any? { |v| v[:gst_cols] } ||
+               returned_lines.any? { |l| l[:gst].round(2) != 0 || l[:gst_percent].round(2) != 0 } %>
+<% line_sum  = ->(lines, key) { lines.sum { |l| l[key] } } %>
+<% sum       = ->(key) { vouchers.sum { |v| v[key] } } %>
+<%= render partial: "v2/zerobase/purchases/partials/invoice_styles", formats: [:pdf] %>
+
+<div class="inv">
+  <%= render partial: "v2/zerobase/purchases/partials/report_head", formats: [:pdf],
+             locals: { title: "#{title} — Detailed", label: extras['ticked'] ? 'Ticked rows' : 'Period',
+                       main: pluralize(vouchers.size, noun), sub: report_period(*Array(extras['period'])),
+                       facts: [(products_only ? ['Products', (sold_lines + returned_lines).map { |l| l[:name] }.uniq.size] : ['Lines', all_lines.size]),
+                               (['Search', extras['line_search']] if extras['line_search'].present?)].compact } %>
+
+  <% if vouchers.empty? %>
+    <div class="inv-empty">No <%= noun.pluralize %> match this export.</div>
+  <% end %>
+
+  <%# One block per voucher, each with its own column headings: wkhtmltopdf
+      keeps a block whole across a page break, not a table's row group, and
+      does not repeat a table's headings on the next page. The fixed widths
+      keep the columns in line from one voucher to the next. %>
+  <% (products_only ? [] : vouchers).each do |v| %>
+    <% it = v[:it] %>
+    <% posted = it['created_at'].present? ? (Time.zone.parse(it['created_at'].to_s) rescue nil) : nil %>
+    <% phone = it.dig('sys_user', 'contact', 'phone_with_comma') %>
+    <% extra = [['Carriage', it['carriage']], ['Loading', it['loading']], ['VAT', it['vat']]]
+                 .select { |_, value| value.to_f.round(2) != 0 } %>
+    <% gst_cols = v[:gst_cols] %>
+    <div class="inv-group">
+      <div class="inv-group-head">
+        <b><%= it['code'].presence || "#{it['voucher_id']}##{it['id']}" %></b>
+        <% if it['with_gst'].to_s == 'true' %><span class="inv-tag" style="color: #0f1d59; background: #e0e7ff;">GST</span><% end %>
+        &nbsp;·&nbsp; <b><%= it.dig('sys_user', 'name').presence || '—' %></b>
+        <% if phone.present? %> (<%= phone %>)<% end %>
+        <% if source_key && it['list_invoice_no'].present? %>&nbsp;·&nbsp; From invoice <%= it['list_invoice_no'] %><% end %>
+        <% if posted %>&nbsp;·&nbsp; <%= posted.strftime('%d %b %Y, %I:%M %p') %><% end %>
+        <% if it['bill_no'].present? %>&nbsp;·&nbsp; Bill <%= it['bill_no'] %><% end %>
+        <% if it['comment'].present? %><div class="inv-note"><%= it['comment'] %></div><% end %>
+      </div>
+      <table class="inv-items inv-list">
+        <tr>
+          <th class="idx">#</th>
+          <th>Product</th>
+          <% if gst_cols %>
+            <th class="num" style="width: 9%;">Qty</th>
+            <th class="num" style="width: 11%;"><%= sale ? 'Rate' : 'Cost' %></th>
+            <th class="num" style="width: 13%;"><%= sale ? 'Amount' : 'Total cost' %></th>
+            <th class="num" style="width: 8%;">GST %</th>
+            <th class="num" style="width: 11%;">GST</th>
+            <th class="num" style="width: 14%;">Total incl. GST</th>
+          <% else %>
+            <th class="num" style="width: 13%;">Qty</th>
+            <th class="num" style="width: 16%;"><%= sale ? 'Rate' : 'Cost' %></th>
+            <th class="num" style="width: 19%;"><%= sale ? 'Amount' : 'Total cost' %></th>
+          <% end %>
+        </tr>
+        <% if v[:lines].empty? %>
+          <tr><td colspan="<%= gst_cols ? 8 : 5 %>" class="inv-empty">No lines</td></tr>
+        <% end %>
+        <% v[:lines].each_with_index do |line, index| %>
+          <tr>
+            <td class="idx"><%= index + 1 %></td>
+            <td>
+              <span class="inv-item"><%= line[:name] %></span>
+              <% if line[:returned] %><span class="inv-tag">Return</span><% end %>
+            </td>
+            <td class="num"><%= qty.(line[:quantity]) %></td>
+            <td class="num"><%= money.(line[:rate]) %></td>
+            <% if gst_cols %>
+              <td class="num"><%= money.(line[:amount]) %></td>
+              <td class="num"><%= line[:gst_percent].round(2).zero? ? '—' : "#{qty.(line[:gst_percent])}%" %></td>
+              <td class="num"><%= money.(line[:gst]) %></td>
+              <td class="num"><b><%= money.(line[:total]) %></b></td>
+            <% else %>
+              <td class="num"><b><%= money.(line[:amount]) %></b></td>
+            <% end %>
+          </tr>
+        <% end %>
+        <tr class="sum">
+          <td></td>
+          <td><%= pluralize(v[:lines].size, 'item') %></td>
+          <td class="num"><%= qty.(line_sum.call(v[:lines], :quantity)) %></td>
+          <td></td>
+          <td class="num"><%= money.(line_sum.call(v[:lines], :amount)) %></td>
+          <% if gst_cols %>
+            <td></td>
+            <td class="num"><%= money.(line_sum.call(v[:lines], :gst)) %></td>
+            <td class="num"><%= money.(line_sum.call(v[:lines], :total)) %></td>
+          <% end %>
+        </tr>
+      </table>
+      <div class="inv-group-figures">
+        <% extra.each do |label, value| %>
+          <%= label %> <b><%= money.(value) %></b> &nbsp;·&nbsp;
+        <% end %>
+        Total bill <b><%= money.(v[:bill]) %></b>
+        &nbsp;·&nbsp; Discount <b><%= money.(v[:discount]) %></b>
+        &nbsp;·&nbsp; Paid <b><%= money.(v[:paid]) %></b>
+        &nbsp;·&nbsp; Remaining <b><%= money.(v[:remaining]) %></b>
+      </div>
+    </div>
+  <% end %>
+
+  <% if vouchers.any? %>
+    <%# Each product over the exported vouchers: on the returns lists one
+        table, returns netted out; on the invoice lists the sold (purchased)
+        products, then the returned ones when any came back. %>
+    <% product_keys = any_gst ? %i[quantity amount gst total] : %i[quantity amount] %>
+    <% sections = if products_only
+                    [[sale ? 'Sold products' : 'Purchased products', sold_lines],
+                     (['Returned products', returned_lines] if returned_lines.any?)].compact
+                  else
+                    [['Products', all_lines]]
+                  end %>
+    <% sections.each do |section_title, section_lines| %>
+    <% products = section_lines.group_by { |l| l[:name] }
+                               .map { |name, lines| [name, *product_keys.map { |key| line_sum.call(lines, key) }] }
+                               .sort_by(&:first) %>
+    <% if products.any? %>
+      <div class="inv-block-gap">
+        <div class="inv-section-title"><%= section_title %></div>
+        <table class="inv-items inv-list" style="margin-top: 6px;">
+          <tr>
+            <th class="idx">#</th>
+            <th>Product</th>
+            <th class="num" style="width: 13%;">Qty</th>
+            <th class="num" style="width: 17%;"><%= sale ? 'Amount' : 'Total cost' %></th>
+            <% if any_gst %>
+              <th class="num" style="width: 14%;">GST</th>
+              <th class="num" style="width: 17%;">Total incl. GST</th>
+            <% end %>
+          </tr>
+          <% products.each_with_index do |(name, *figures), i| %>
+            <tr>
+              <td class="idx"><%= i + 1 %></td>
+              <td><span class="inv-item"><%= name %></span></td>
+              <td class="num"><%= qty.(figures[0]) %></td>
+              <% figures.drop(1).each do |figure| %>
+                <td class="num"><%= money.(figure) %></td>
+              <% end %>
+            </tr>
+          <% end %>
+          <tr class="sum">
+            <td></td>
+            <td><%= pluralize(products.size, 'product') %></td>
+            <td class="num"><%= qty.(products.sum { |p| p[1] }) %></td>
+            <% (2..product_keys.size).each do |col| %>
+              <td class="num"><b><%= money.(products.sum { |p| p[col] }) %></b></td>
+            <% end %>
+          </tr>
+        </table>
+      </div>
+    <% end %>
+    <% end %>
+
+    <%# The totals over every voucher exported. %>
+    <% total_lines = products_only ? sold_lines : all_lines %>
+    <table class="inv-foot inv-block-gap">
+      <tr>
+        <td class="inv-side" style="width: 54%;"></td>
+        <td style="width: 46%;">
+          <table class="inv-totals">
+            <tr><td class="k"><%= noun.pluralize.capitalize %></td><td class="v"><%= vouchers.size %></td></tr>
+            <tr><td class="k">Quantity</td><td class="v"><%= qty.(line_sum.call(total_lines, :quantity)) %></td></tr>
+            <tr><td class="k"><%= sale ? 'Amount' : 'Total cost' %></td><td class="v"><%= money.(line_sum.call(total_lines, :amount)) %></td></tr>
+            <% if any_gst %>
+              <tr><td class="k">GST</td><td class="v"><%= money.(line_sum.call(total_lines, :gst)) %></td></tr>
+              <tr><td class="k">Total incl. GST</td><td class="v"><%= money.(line_sum.call(total_lines, :total)) %></td></tr>
+            <% end %>
+            <% if returned_lines.any? %>
+              <% returned_value = any_gst ? :total : :amount %>
+              <tr><td class="k">Returned quantity</td><td class="v"><%= qty.(line_sum.call(returned_lines, :quantity)) %></td></tr>
+              <tr><td class="k">Returned <%= any_gst ? 'incl. GST' : (sale ? 'amount' : 'cost') %></td><td class="v">−<%= money.(line_sum.call(returned_lines, returned_value)) %></td></tr>
+              <tr class="sep"><td class="k">Net after returns</td><td class="v"><%= money.(line_sum.call(total_lines, returned_value) - line_sum.call(returned_lines, returned_value)) %></td></tr>
+            <% end %>
+            <tr class="sep"><td class="k">Total bill</td><td class="v"><%= money.(sum.call(:bill)) %></td></tr>
+            <tr><td class="k">Discount</td><td class="v"><%= '−' if sum.call(:discount).round(2).nonzero? %><%= money.(sum.call(:discount)) %></td></tr>
+            <tr><td class="k">Paid</td><td class="v"><%= money.(sum.call(:paid)) %></td></tr>
+          </table>
+          <div class="inv-due"><span class="v"><%= money.(sum.call(:remaining)) %></span><span class="k">Remaining</span></div>
+        </td>
+      </tr>
+    </table>
+  <% end %>
+</div>

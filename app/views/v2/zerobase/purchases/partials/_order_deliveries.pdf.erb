@@ -1,0 +1,39 @@
+<%# A delivered order's deliveries (OrderHeader#deliveries: the invoices and
+    returns made from it), under the totals of the order's printed invoice
+    (_invoice_document), in the deposits table's style. One row each: the
+    legacy order PDF printed every delivery's lines, which their own invoices
+    print. The last row is what is left, as the legacy Remaining was.
+    locals:
+      order: a SaleOrder / PurchaseOrder %>
+<% money = ->(v) { number_with_precision(v.to_f, precision: 2, delimiter: ',') } %>
+<div class="inv inv-section">
+  <div class="inv-section-title">Deliveries</div>
+  <table class="inv-items">
+    <tr>
+      <th style="width: 18%;">Date</th>
+      <th>Delivery</th>
+      <th class="num" style="width: 12%;">Qty</th>
+      <th class="num" style="width: 18%;">Bill</th>
+      <th class="num" style="width: 18%;">Paid</th>
+    </tr>
+    <% order.deliveries.each_with_index do |delivery, index| %>
+      <tr class="<%= 'alt' if index.odd? %>">
+        <td><%= delivery.created_at&.strftime('%d %b %Y') %></td>
+        <td><%= delivery.class.name.titleize %> <%= delivery.code.presence || "#{delivery.voucher_id}/#{delivery.id}" %></td>
+        <td class="num"><%= number_with_precision(delivery.purchase_sale_items.sum { |line| line.quantity.to_f }, precision: 2, delimiter: ',', strip_insignificant_zeros: true) %></td>
+        <td class="num"><b><%= money.(delivery.total_bill) %></b></td>
+        <td class="num"><%= money.(delivery.amount) %></td>
+      </tr>
+    <% end %>
+    <tr class="total">
+      <td colspan="3">Total delivered</td>
+      <td class="num"><%= money.(order.delivered_bill) %></td>
+      <td class="num"><%= money.(order.delivered_amount) %></td>
+    </tr>
+    <tr class="total">
+      <td colspan="3">Remaining</td>
+      <td class="num"><%= money.(order.total_bill.to_f - order.delivered_bill) %></td>
+      <td></td>
+    </tr>
+  </table>
+</div>

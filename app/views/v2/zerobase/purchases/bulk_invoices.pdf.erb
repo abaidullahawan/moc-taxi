@@ -1,0 +1,49 @@
+<%#
+  The list's "All invoices" / Export PDF of ticked rows (?list_report=bulk,
+  VoucherListReports#render_voucher_bulk_invoices): every voucher's invoice,
+  one per page, on the same partials/_invoice_document as the single printed
+  invoice (invoice.pdf.erb).
+
+  It used to be layouts/invoice_bulk, the legacy "Delivery Order" print with
+  the company logo on top, which also never printed GST: a GST invoice came
+  out as a plain one. Each document here takes its own GST mode
+  (_invoice_document reads doc.with_gst) and its own deposits.
+
+  The sale and purchase order lists' Export PDF renders it too
+  (Pos::OrdersController#index ?invoices_pdf=), with orders as the documents
+  and no deposits or QR, so ticked orders print exactly as ticked sales do.
+  An order prints GST only when one of its lines has GST (gst_from_lines):
+  a GST-form order of untaxed products comes out as a plain one.
+
+  No layout: pdf.html would add the PosSetting logo header.
+%>
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title><%= @pdf_document_title.presence || check_display_name(@pos_setting) %></title>
+  <%= render partial: "v2/zerobase/purchases/partials/invoice_styles" %>
+  <style type="text/css">
+    /* The single invoice's sides (pdf.html: the body's 8px, pdf.css's 2px on
+       the left), so a ticked invoice lines up with its own Print invoice. */
+    body { margin: 0 8px 0 10px; }
+    .inv-page-break { page-break-after: always; height: 0; }
+  </style>
+</head>
+<body>
+<% docs = @purchase_sale_details_pdf.to_a %>
+<% docs.each_with_index do |doc, index| %>
+  <%= render partial: "v2/zerobase/purchases/partials/invoice_document",
+             locals: { doc: doc, deposits: @bulk_deposits_enabled ? doc.deposits : [], show_title: true,
+                       gst_from_lines: doc.is_a?(OrderHeader) } %>
+  <% if @qr_svg_base64.present? %>
+    <div class="inv-qr">
+      <img class="figure" src="data:image/svg+xml;base64,<%= @qr_svg_base64 %>">
+    </div>
+  <% end %>
+  <% if index < docs.size - 1 %>
+    <div class="inv-page-break"></div>
+  <% end %>
+<% end %>
+</body>
+</html>

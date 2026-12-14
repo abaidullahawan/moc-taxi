@@ -1,0 +1,207 @@
+<% id_prefix = "purchase_sale_detail_purchase_sale_items_attributes_#{f.index}" %>
+<% product_line = voucher_line_product?(f.object) %>
+<%#
+  One line item of the sales invoice.
+
+  Rebuilt on the .crm-* layer, the same way as the purchase-returns row
+  (v2/zerobase/purchase_returns/partials/_line_item_fields). It was a Bootstrap
+  .row of floated .col-lg-* columns under a separate header strip, which does
+  not lay out on the Tailwind shell.
+
+  Product or item, as on the legacy sale screen: ?product=true (the POS
+  default) sells stocked products through set_sale, which also echoes stock
+  and refuses a product with none; otherwise raw items through set_raw_cost.
+  A saved line keeps the kind it was entered with.
+
+  Everything the billing JS binds to is UNCHANGED. The sale side reuses the
+  purchase-side class names for different fields, so these must stay exactly as
+  they are:
+
+    * .cost-price is on sale_price and .total-cost-price on total_sale_price —
+      costUpdateReturn() multiplies .quantity-price by .cost-price row by row
+    * the real cost fields carry .sale-price / .total-sale-price and are hidden
+    * .stock, .product-stock and .span-cost-price are filled by set_sale /
+      set_raw_cost, which find them inside this row (saleSpans in
+      app/assets/dashboard/billing_totals.js)
+    * select.product is what save_sale reads to tell a picked row from the
+      blank one set_sale adds after it
+    * the element ids, and the onchange/onkeyup attributes that drive the totals
+    * .nested-fields, which cocoon hides on remove
+%>
+<div class="nested-fields crm-line-row<%= ' crm-line-row--plain' unless voucher_gst_mode? %>" data-line-row>
+  <div class="crm-line-field crm-line-field--item">
+    <% if product_line %>
+      <label class="crm-line-label" for="<%= id_prefix %>_product_id">Product</label>
+      <%# Each option carries its stock and sale price as data-hint, which the
+          dropdown draws beside the name, so they are seen before picking.
+          A sale lists only products in stock (voucher_line_products), as
+          set_sale refuses the rest on stocked tenants; out of stock reads red
+          where one is still listed (a return, a stockless tenant, or the
+          line's own product on an edit). data-serial marks a product
+          tracked by serial number, as voucher_product_options does: a sale
+          return needs one serial per unit (trackedSerialsComplete). %>
+      <%# With two or more branches the stock is the voucher's branch's, and
+          each option carries every branch's (data-branch-stock) for when the
+          branch is changed (billing_totals.js paintBranchStock). %>
+      <% branch_stocks = (voucher_branch_stocks unless voucher_lines_stockless?) %>
+      <% form_branch = voucher_form_branch_id if branch_stocks %>
+      <% line_products = voucher_line_products(f.object)
+         stock_figure  = ->(s) { number_with_delimiter(s.to_f % 1 == 0 ? s.to_i : s.to_f.round(2)) }
+         branch_stock  = ->(p) { branch_stocks ? branch_stocks.dig(p.id, form_branch).to_f : p.stock.to_f }
+         line_product  = f.object.product_id && line_products.find { |p| p.id == f.object.product_id }
+         product_options = line_products.map do |p|
+           stock = branch_stock.(p)
+           price = number_with_delimiter(number_with_precision(p.sale.to_f, precision: 2))
+           hint  = "Stock #{stock_figure.(stock)} · #{price}"
+           [voucher_product_label(p), p.id, { 'data-hint' => hint, 'data-hint-tone' => (stock <= 0 ? 'danger' : nil),
+                                              'data-serial' => (true if p.with_serial),
+                                              'data-hint-price' => (price if branch_stocks),
+                                              'data-branch-stock' => (branch_stocks[p.id].to_json if branch_stocks) }.compact]
+         end %>
+      <%= f.select :product_id, options_for_select(product_options, f.object.product_id),
+            { include_blank: 'Select the Product', hide_label: true },
+            { class: "chosen-select product product-select crm-input crm-input--select",
+              data: { crm_single: true },
+              id: "#{id_prefix}_product_id",
+              onchange: "set_sale(this.value,this.id); return false;",
+              required: true } %>
+    <% else %>
+      <label class="crm-line-label" for="<%= id_prefix %>_item_id">Item</label>
+      <%= f.collection_select :item_id, @items, :id, :title,
+            { include_blank: 'Select the Items', hide_label: true },
+            { class: "chosen-select product crm-input crm-input--select",
+              data: { crm_single: true },
+              id: "#{id_prefix}_item_id",
+              onchange: "set_raw_cost(this.value,this.id); return false;",
+              required: true } %>
+    <% end %>
+  </div>
+
+  <%# Stock, echoed by set_sale / set_raw_cost for the chosen line, as a column
+      of the row. The cost price (.span-cost-price, also written by set_sale)
+      appears only on hover: the screen often faces the customer, which is why
+      the legacy form greyed it out (.set-cost-colors) until hovered.
+      On an edit the column is the stock saved with the line, as it was when
+      sold; the hover also gives the product's stock now (.line-current-stock,
+      rewritten by set_sale when the line's product is picked again).
+      The quantity is capped at data-stock-limit, not at that saved figure:
+      the stock now plus what the saved line already took (held), which the
+      edit puts back before taking the new quantity
+      (VoucherLineItem#restock_for_edit). The hover's Max qty says so where
+      the two differ. held-product / held-qty let set_sale work the cap out
+      again when the line's product is picked again.
+      With branches, the stock now is the voucher's branch's, and what the
+      line holds goes back to the branch it was saved in, so it counts only
+      while the voucher stays in that branch (held-branch).
+      Not focusable on purpose: Tab must still go Product -> Qty. %>
+  <% held_qty     = f.object.persisted? && f.object.purchase_sale_type_in_database != 'Return_type' ? f.object.quantity_in_database.to_f : 0
+     held_product = f.object.product_id_in_database if held_qty.positive?
+     held_branch  = if held_product && branch_stocks
+                      Branch.public_id(f.object.has_attribute?(:branch_id) ? f.object.branch_id_in_database : f.object.voucher.try(:branch_id_in_database))
+                    end
+     line_stock   = branch_stock.(line_product) if line_product
+     stock_limit  = line_stock + (line_product.id == held_product && (held_branch.nil? || held_branch == form_branch) ? held_qty : 0) if line_product %>
+  <div class="crm-line-field crm-line-field--stock">
+    <span class="crm-line-label">Stock</span>
+    <div class="crm-line-stock">
+      <%= content_tag :span, f.object.comment, class: 'product-stock',
+            data: { stock_limit: stock_limit, held_product: held_product, held_qty: (held_qty if held_product),
+                    held_branch: held_branch } %>
+      <span class="crm-line-stock-cost" role="tooltip">
+        <span class="crm-line-stock-tip">Current stock <strong class="line-current-stock"><%= stock_figure.(line_stock) if line_product %></strong></span>
+        <span class="crm-line-stock-tip">Max qty <strong class="line-stock-limit"><%= stock_figure.(stock_limit) if stock_limit && stock_limit != line_stock %></strong></span>
+        <span class="crm-line-stock-tip">Cost <strong class="span-cost-price"></strong></span>
+      </span>
+    </div>
+  </div>
+
+  <div class="crm-line-field crm-line-field--qty">
+    <label class="crm-line-label" for="<%= id_prefix %>_quantity">Qty</label>
+    <%= f.number_field :quantity, step: :any,
+          class: 'quantity-price crm-input crm-input--num',
+          placeholder: "0",
+          hide_label: true,
+          id: "#{id_prefix}_quantity",
+          onchange: "costUpdateReturn()",
+          onkeyup: "costUpdateReturn()",
+          required: true %>
+  </div>
+
+  <div class="crm-line-field">
+    <label class="crm-line-label" for="<%= id_prefix %>_sale_price">Sale price</label>
+    <%= f.number_field :sale_price, step: :any,
+          class: 'cost-price crm-input crm-input--num',
+          placeholder: "0.00",
+          hide_label: true,
+          id: "#{id_prefix}_sale_price",
+          onchange: "costUpdateReturn()",
+          onkeyup: "costUpdateReturn()",
+          required: true,
+          min: 0 %>
+  </div>
+
+  <% if voucher_gst_mode? %>
+    <%# GST invoice: GST % in (set_sale fills the product's rate), GST amount
+        written by costUpdateReturn() and added to the bill. %>
+    <div class="crm-line-field">
+      <label class="crm-line-label" for="<%= id_prefix %>_gst">GST %</label>
+      <%= f.number_field :gst, step: :any, min: 0,
+            class: 'gst-per crm-input crm-input--num',
+            placeholder: "0",
+            hide_label: true,
+            id: "#{id_prefix}_gst",
+            onchange: "costUpdateReturn()",
+            onkeyup: "costUpdateReturn()" %>
+    </div>
+    <div class="crm-line-field">
+      <label class="crm-line-label" for="<%= id_prefix %>_gst_amount">GST</label>
+      <%= f.number_field :gst_amount, step: :any,
+            class: 'gst-total crm-input crm-input--num crm-input--derived',
+            placeholder: "0.00",
+            hide_label: true,
+            readonly: true,
+            id: "#{id_prefix}_gst_amount" %>
+    </div>
+  <% end %>
+
+  <div class="crm-line-field">
+    <label class="crm-line-label" for="<%= id_prefix %>_total_sale_price">Line total</label>
+    <%= f.number_field :total_sale_price, step: :any,
+          class: 'total-cost-price enter_to_add crm-input crm-input--num',
+          placeholder: "0.00",
+          hide_label: true,
+          id: "#{id_prefix}_total_sale_price",
+          onchange: "costUpdateReturn()",
+          onkeyup: "costUpdateReturn()",
+          required: true %>
+  </div>
+
+  <div class="crm-line-remove">
+    <%= link_to_remove_association f,
+          class: "return crm-iconbtn crm-iconbtn--danger",
+          onclick: "costUpdateReturn()",
+          title: "Remove this line" do %>
+      <i class="fa fa-minus-circle" aria-hidden="true"></i>
+      <span class="crm-sr">Remove this line</span>
+    <% end %>
+  </div>
+
+  <%# Fields the billing JS reads or writes but the user never sets. `hidden`
+      rather than the .hidden / .d-none classes, which are Bootstrap's and do
+      not exist on this shell. %>
+  <div hidden>
+    <%= f.number_field :comment, step: :any, class: 'stock', hide_label: true, placeholder: :Stock, readonly: true, id: "#{id_prefix}_comment" %>
+    <% unless voucher_gst_mode? %>
+      <%= f.hidden_field :gst, id: "#{id_prefix}_gst", class: 'gst-per' %>
+      <%= f.hidden_field :gst_amount, id: "#{id_prefix}_gst_amount", class: 'gst-total' %>
+    <% end %>
+    <%= f.number_field :discount_price, step: :any, class: 'discount-price', hide_label: true, id: "#{id_prefix}_discount_price", value: (f.object.discount_price || 0), onchange: "costUpdateReturn()", onkeyup: "costUpdateReturn()" %>
+    <%= f.number_field :extra_quantity, value: 0, step: :any, class: 'extra-quantity', hide_label: true, id: "#{id_prefix}_extra_quantity" %>
+    <%= f.number_field :cost_price, step: :any, class: 'sale-price', hide_label: true, id: "#{id_prefix}_cost_price" %>
+    <%= f.number_field :total_cost_price, step: :any, class: 'total-sale-price', hide_label: true, id: "#{id_prefix}_total_cost_price" %>
+    <%= f.select :purchase_sale_type,
+          options_for_select([['Sale Type', 'Sale_type'], ['Return Type', 'Return_type']], f.object.purchase_sale_type),
+          {},
+          id: "#{id_prefix}_purchase_sale_type" %>
+  </div>
+</div>

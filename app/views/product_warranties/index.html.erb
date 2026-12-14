@@ -1,0 +1,347 @@
+<%#
+  Warranties In & Out: both sides of the warranty serials on one page, as
+  product_warranties#index was before the split into Warranties In
+  (/purchase_warranties) and Warranties Out (/sale_warranties), laid out as
+  those two are now (warranty_serials/index):
+
+    * the filters, plus an In / Out filter (the way a serial moved,
+      SerialNumber.movement_sql), applying to both tabs;
+    * Serial reconciliation: In (Purchase, Sale Return, Sale Damage /
+      Settlement) and Out (Sale, Purchase Return, Purchase Damage /
+      Settlement), each a collapsible group of collapsible cards with their
+      counts, products and serials, then Remaining -- the purchased serials
+      still in stock (warranty_serials/_cards);
+    * Records: one row per serial (serial_numbers), In and Out together.
+
+  A status belongs to a side (SerialNumber::STATUSES), so the Status filter
+  groups them and its values carry the side ("purchase:in_stock").
+%>
+<% hits         = @serial_tokens.map(&:upcase).to_set %>
+<% main_kinds   = SerialNumber::BOUGHT_KINDS + SerialNumber::SOLD_KINDS %>
+<% movements    = @movement ? [@movement] : SerialNumber::MOVEMENTS %>
+<% side_names   = { "purchase" => "In", "sale" => "Out" } %>
+<% movement_names = { "in" => "In", "out" => "Out" } %>
+<% filtered     = request.query_parameters.except('page', 'tab').any? %>
+<% tab_query    = request.query_parameters.except('tab', 'page') %>
+<% tab_url      = ->(t, extra = {}) {
+     product_warranties_path(**tab_query.deep_merge(extra).merge(t == 'records' ? { 'tab' => 'records' } : {}).symbolize_keys)
+   } %>
+<%# The Records rows behind one reconciliation card -- its side and kinds, or
+    for Remaining the purchased serials in stock -- or behind one product's
+    row in it; format "txt" lists just their serials (the copy button). %>
+<% card_kinds   = SerialNumber::CARDS.values.flatten.index_by { |card| card[:key] } %>
+<% records_url  = ->(key, product_id = nil, format: nil) {
+     product = product_id ? { "q" => { "product_id_eq" => product_id } } : {}
+     if key == "remaining"
+       tab_url.call("records", { "status" => "purchase:in_stock", "format" => format }.deep_merge(product))
+     elsif (card = card_kinds[key])
+       tab_url.call("records", { "q" => { "side_eq" => card[:side], "serial_type_in" => card[:kinds] }, "format" => format }.deep_merge(product))
+     end
+   } %>
+<% serial_cell  = ->(s) {
+     content_tag(:span, s, class: ("crm-serial-hit" if hits.include?(s.to_s.upcase)))
+   } %>
+<% movement_pill = ->(movement) {
+     out = movement == "out"
+     content_tag(:span, class: "crm-pill crm-pill--#{out ? 'ok' : 'info'} crm-side-pill") do
+       safe_join([tag.i(class: "fas #{out ? 'fa-arrow-up' : 'fa-arrow-down'}", "aria-hidden": true), movement_names[movement]])
+     end
+   } %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <% if can?(:create, :all) %>
+    <% head_actions = capture do %>
+      <%= link_to new_purchase_warranty_path, class: "crm-btn crm-btn--primary" do %>
+        <i class="fas fa-arrow-down" aria-hidden="true"></i>Add serials in
+      <% end %>
+      <%= link_to new_sale_warranty_path, class: "crm-btn crm-btn--ghost" do %>
+        <i class="fas fa-arrow-up" aria-hidden="true"></i>Add serials out
+      <% end %>
+    <% end %>
+  <% end %>
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-shield-halved",
+        title: "Warranties In & Out",
+        crumb: "Warranties In & Out",
+        actions: head_actions %>
+
+  <%# Filters apply to BOTH tabs, so they sit above the tab strip. %>
+  <%= form_tag product_warranties_path, method: :get, class: "crm-filters", id: "search-form" do %>
+    <%= hidden_field_tag :tab, "records" if @tab == "records" %>
+    <div class="crm-filter-grid">
+      <%# As on the side pages: a multi-select searching the serials of both
+          sides as they are typed (serials action); a pasted or scanned batch
+          takes every serial it names. One tag matches anywhere in a serial,
+          several match exactly. %>
+      <div class="crm-field">
+        <label class="crm-label" for="serial">Serial</label>
+        <%= select_tag "serial[]",
+              options_for_select(@serial_tokens.map { |t| [t, t] }, @serial_tokens),
+              multiple: true, id: "serial", class: "crm-input",
+              data: { crm_multi: true, scan_batch: true, placeholder: "Scan, type or paste serials", min_chars: 1,
+                      search_url: serials_product_warranties_path } %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="movement">In / Out</label>
+        <%= select_tag :movement,
+              options_for_select([["In — purchases, sale returns, customer damage", "in"],
+                                  ["Out — sales, purchase returns, supplier damage", "out"]], @movement),
+              include_blank: "In and out", class: "crm-input crm-input--select" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="q_product_item_type_id_eq">Item type</label>
+        <%= select_tag "q[product_item_type_id_eq]",
+              options_from_collection_for_select(@item_types, "id", ->(t) { arrow_label(t.title, t.code) }, params.dig(:q, :product_item_type_id_eq)),
+              include_blank: "Any item type", id: "q_product_item_type_id_eq",
+              class: "crm-input crm-input--select", data: { crm_single: true } %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="q_product_id_eq">Product</label>
+        <%= select_tag "q[product_id_eq]",
+              options_from_collection_for_select(@products, "id", ->(p) { arrow_label(p.title, p.code) }, params.dig(:q, :product_id_eq)),
+              include_blank: "Any product", id: "q_product_id_eq",
+              class: "crm-input crm-input--select", data: { crm_single: true } %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="q_sys_user_id_eq">Party</label>
+        <%= select_tag "q[sys_user_id_eq]",
+              options_from_collection_for_select(@parties, "id", :name, params.dig(:q, :sys_user_id_eq)),
+              include_blank: "Any supplier or customer", id: "q_sys_user_id_eq",
+              class: "crm-input crm-input--select", data: { crm_single: true } %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="voucher">Voucher no.</label>
+        <%= number_field_tag :voucher, @voucher_no, class: "crm-input", min: 1, placeholder: "Any voucher kind" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="status">Status</label>
+        <%= select_tag :status,
+              grouped_options_for_select(
+                SerialNumber::STATUSES.map { |side, statuses|
+                  [side == 'sale' ? 'Sold serials' : 'Purchased serials',
+                   statuses.map { |key, label| [label, "#{side}:#{key}"] }]
+                },
+                (@status && "#{@status_side}:#{@status}")),
+              include_blank: "Any status", class: "crm-input crm-input--select" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="q_serial_type_eq">Type</label>
+        <%= select_tag "q[serial_type_eq]",
+              options_for_select(@kinds.map { |k| [warranty_kind_label(k), k] }, params.dig(:q, :serial_type_eq)),
+              include_blank: "Any type", id: "q_serial_type_eq", class: "crm-input crm-input--select" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="warranty">Warranty</label>
+        <%= select_tag :warranty,
+              options_for_select([["Under warranty", "active"], ["Expired", "expired"], ["No period set", "none"]], @warranty),
+              include_blank: "Any", class: "crm-input crm-input--select" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="from">From</label>
+        <%= date_field_tag :from, crm_date_value(@from), class: "crm-input" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="to">To</label>
+        <%= date_field_tag :to, crm_date_value(@to), class: "crm-input" %>
+      </div>
+
+      <div class="crm-field crm-field--action crm-field--full">
+        <button class="crm-btn crm-btn--primary" type="submit">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+        </button>
+        <% if filtered %>
+          <%= link_to "Clear", product_warranties_path(**(@tab == 'records' ? { tab: 'records' } : {})),
+                class: "crm-btn crm-btn--ghost" %>
+        <% end %>
+        <% if check_can_download_pdf(@module_permission) %>
+          <% pdf_query = request.query_parameters.except('page', 'tab', 'report').merge('format' => 'pdf') %>
+          <%# One PDF button, a menu of the three: the Records list as is, then
+              the old page's two printouts of the same rows
+              (warranty_serials/report). %>
+          <details class="crm-export dash-row-menu">
+            <summary class="crm-btn crm-btn--ghost">
+              <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF<i class="fas fa-caret-down" aria-hidden="true"></i>
+            </summary>
+            <div class="crm-menu">
+              <%= link_to product_warranties_path(**pdf_query.symbolize_keys),
+                    class: "crm-menu-item", target: "_blank", rel: "noopener" do %>
+                <i class="fas fa-list" aria-hidden="true"></i>
+                <span>List PDF<span class="crm-cell-sub">The Records list, every column</span></span>
+              <% end %>
+              <%= link_to product_warranties_path(**pdf_query.merge('report' => 'general').symbolize_keys),
+                    class: "crm-menu-item", target: "_blank", rel: "noopener" do %>
+                <i class="fas fa-file-lines" aria-hidden="true"></i>
+                <span>General PDF<span class="crm-cell-sub">Purchase and sale detail</span></span>
+              <% end %>
+              <%= link_to product_warranties_path(**pdf_query.merge('report' => 'customer').symbolize_keys),
+                    class: "crm-menu-item", target: "_blank", rel: "noopener" do %>
+                <i class="fas fa-user" aria-hidden="true"></i>
+                <span>Customer PDF<span class="crm-cell-sub">Sale detail, for the customer</span></span>
+              <% end %>
+            </div>
+          </details>
+        <% end %>
+        <%# The side pages, carrying the serial being looked for. %>
+        <% SerialNumber::SIDES.each do |side| %>
+          <%= link_to warranty_list_path(side, **request.query_parameters.slice('serial', 'tab').symbolize_keys),
+                class: "crm-btn crm-btn--ghost" do %>
+            <i class="fas <%= side == 'sale' ? 'fa-receipt' : 'fa-truck-ramp-box' %>" aria-hidden="true"></i>Warranties <%= side_names[side] %>
+          <% end %>
+        <% end %>
+        <span class="crm-field-note">
+          <% if @from.nil? && @to.nil? %>
+            Every date.
+          <% else %>
+            <%= [@from&.strftime('%d %b %Y'), @to&.strftime('%d %b %Y') || 'today'].compact.join(' – ') %>.
+          <% end %>
+          Serials matching the filter are highlighted. Several (spaces, commas or lines between them) are matched exactly.
+        </span>
+      </div>
+    </div>
+  <% end %>
+
+  <div class="crm-panel">
+    <div class="crm-tabbar">
+      <div class="crm-tabs">
+        <%= link_to tab_url.call("summary"), class: "crm-tab #{'is-active' if @tab == 'summary'}" do %>
+          Serial reconciliation
+        <% end %>
+        <%= link_to tab_url.call("records"), class: "crm-tab #{'is-active' if @tab == 'records'}" do %>
+          Records
+          <span class="crm-tab-count"><%= number_with_delimiter(@serials.total_count) %></span>
+        <% end %>
+      </div>
+    </div>
+
+    <% if @tab == "summary" %>
+      <div class="crm-panel-body crm-recon">
+        <% if @reconciliation.except("remaining").values.all? { |cell| cell[:count].zero? } %>
+          <%= render "v2/zerobase/shared/crm_empty",
+                icon: "fa-barcode", title: "No serials #{filtered ? 'match' : 'in this range'}",
+                subtitle: "No serial went in or out #{filtered ? 'matching those filters' : 'over the selected dates'}." %>
+        <% else %>
+          <%= render "warranty_serials/cards",
+                recon: @reconciliation, movements: movements, records_url: records_url,
+                serial_cell: serial_cell, remaining: movements.include?("in") %>
+        <% end %>
+      </div>
+
+    <% else %>
+      <% if @serials.any? %>
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--wide" data-crm-table>
+            <thead>
+              <tr>
+                <th scope="col">Serial <%= sort_link(@q, :title, "") %></th>
+                <th class="crm-col-name" scope="col">Product</th>
+                <th scope="col">In / Out</th>
+                <th scope="col">Type</th>
+                <th class="crm-col-id" scope="col">Voucher</th>
+                <th scope="col">Party</th>
+                <th scope="col">Date <%= sort_link(@q, :voucher_date, "") %></th>
+                <th class="crm-col-num" scope="col">Price <%= sort_link(@q, :price, "") %></th>
+                <th scope="col">Status</th>
+                <th scope="col">Warranty</th>
+                <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @serials.each do |row| %>
+                <% voucher = row.voucher %>
+                <tr id="serial_<%= row.id %>">
+                  <td class="crm-serials">
+                    <%= link_to row.title, product_warranties_path(serial: row.title, from: '', to: '', tab: 'records'),
+                          class: (hits.include?(row.title.to_s.upcase) ? "crm-serial-hit" : nil),
+                          title: "Every row of this serial, in and out" %>
+                    <%# A phone's other numbers (Imei::UNIT_FIELDS: IMEI 2, serial,
+                        EID), each of which finds it too. %>
+                    <% Imei::UNIT_FIELDS.each do |field, label| %>
+                      <% next unless row.has_attribute?(field) && row[field].present? %>
+                      <span class="crm-cell-sub"><%= label %> <%= content_tag(:span, row[field], class: ("crm-serial-hit" if hits.include?(row[field].upcase))) %></span>
+                    <% end %>
+                  </td>
+                  <td class="crm-col-name crm-cell-strong">
+                    <%= row.product&.title.presence || content_tag(:span, "—", class: "crm-muted") %>
+                    <% if row.product&.code.present? %><span class="crm-cell-sub"><%= row.product.code %></span><% end %>
+                  </td>
+                  <td><%= movement_pill.call(row.movement) %></td>
+                  <td><%= warranty_type_pill(row, voucher, main_kinds) %></td>
+                  <td class="crm-col-id">
+                    <% if voucher %>
+                      <%= link_to warranty_voucher_number(voucher), warranty_voucher_path(voucher) %>
+                      <% if voucher.respond_to?(:bill_no) && voucher.bill_no.present? %><span class="crm-cell-sub">Bill <%= voucher.bill_no %></span><% end %>
+                    <% else %>
+                      <span class="crm-muted">—</span>
+                    <% end %>
+                  </td>
+                  <td>
+                    <%= row.sys_user&.name.presence || content_tag(:span, "—", class: "crm-muted") %>
+                    <span class="crm-cell-sub"><%= row.side == "sale" ? "Customer" : "Supplier" %></span>
+                  </td>
+                  <td class="crm-cell-muted"><%= row.voucher_date&.strftime("%d %b %y") %></td>
+                  <td class="crm-col-num"><%= row.price.nil? ? content_tag(:span, "—", class: "crm-muted") : crm_money_figure(row.price) %></td>
+                  <td><%= warranty_status_pill(row, row.side) %></td>
+                  <td><%= warranty_expiry(row) %></td>
+                  <td class="crm-col-action">
+                    <%# Inline rather than shared/crm_row_menu: that partial
+                        builds v2_<sys>_<object>_path helpers, which do not
+                        exist for these v1 routes. %>
+                    <details class="crm-row-menu dash-row-menu">
+                      <summary class="crm-row-menu-btn" aria-label="Actions for serial <%= row.title %>">
+                        <i class="fas fa-ellipsis-vertical" aria-hidden="true"></i>
+                      </summary>
+                      <div class="crm-menu crm-menu--right">
+                        <% if voucher %>
+                          <%= link_to warranty_voucher_path(voucher), class: "crm-menu-item" do %>
+                            <i class="fas fa-file-invoice" aria-hidden="true"></i>Open voucher
+                          <% end %>
+                        <% end %>
+                        <% page = warranty_page_of(row) %>
+                        <%= link_to warranty_list_path(page, serial: row.title, from: '', to: '', tab: 'records'), class: "crm-menu-item" do %>
+                          <i class="fas <%= page == 'sale' ? 'fa-receipt' : 'fa-truck-ramp-box' %>" aria-hidden="true"></i>Open in Warranties <%= side_names[page] %>
+                        <% end %>
+                        <% if can?(:update, :all) %>
+                          <%= link_to edit_warranty_path(page, row.product_warranty_id), class: "crm-menu-item" do %>
+                            <i class="fas fa-pen" aria-hidden="true"></i>Edit this voucher's serials
+                          <% end %>
+                        <% end %>
+                        <%# A return of the voucher for this serial alone: its
+                            line, one unit, the serial ticked. %>
+                        <%= warranty_return_menu_item(row, row.side, voucher, can_create_return?(row.side)) %>
+                        <%# ...and of the whole sale / purchase it was on. %>
+                        <%= warranty_voucher_return_menu_item(voucher) %>
+                      </div>
+                    </details>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+
+        <%= render "v2/zerobase/shared/crm_pagination",
+              collection: @serials, entry_name: "serial", page_params: { tab: "records" } %>
+      <% elsif filtered %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-magnifying-glass", title: "No serials match",
+              subtitle: "Nothing in or out matched those filters. Clear them, or widen the dates." %>
+      <% else %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-barcode", title: "No serials yet",
+              subtitle: "Serials entered on a purchase, sale, their returns or a damage appear here, one row each." %>
+      <% end %>
+    <% end %>
+  </div>
+</div>

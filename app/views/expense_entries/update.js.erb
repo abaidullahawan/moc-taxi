@@ -1,0 +1,58 @@
+<%#
+  Response to the dialog form's remote submit.
+
+  On success it closes the dialog and repaints just the row that changed, so
+  the list keeps its scroll position, its filters and its page. On failure it
+  puts the form back with the errors on it — the dialog stays open, which is
+  the whole reason the form posts remotely rather than navigating.
+
+  The summary strip and the table footer are NOT recalculated here: both are
+  server-side sums, and an edit can move a row out of the current filter (or
+  change its account, which the AccountPaymentJob reconciles asynchronously
+  anyway). Saying so in the flash is honest; leaving stale totals on screen
+  without a word would not be.
+%>
+<% if @saved %>
+(function () {
+  var dlg = document.getElementById('entryDialog');
+  if (dlg && dlg.open) dlg.close();
+
+  var row = document.getElementById('row_<%= j @expense_entry.id.to_s %>');
+  if (row) {
+    // The Credit column is only rendered when the filtered set has credit on it
+    // (see _entries_table), so the replacement row must emit the same cells as
+    // the header already on screen. #update does not know the filtered set, so
+    // both shapes are rendered and the row picks the one matching its table —
+    // asked of the header, which is the thing it has to line up with.
+    var head = row.closest('table').tHead;
+    var withCredit = !!(head && /Credit/.test(head.textContent));
+    row.outerHTML = withCredit
+      ? "<%= j(render partial: 'row', locals: { entry: @expense_entry, show_credit: true }) %>"
+      : "<%= j(render partial: 'row', locals: { entry: @expense_entry, show_credit: false }) %>";
+    if (typeof window.crmScaffoldInit === 'function') {
+      window.crmScaffoldInit(document.getElementById('row_<%= j @expense_entry.id.to_s %>'));
+    }
+  }
+
+  // Same toast as every other CRM message (see crm_scaffold.js); the banner
+  // remains only as a fallback if that file has not loaded.
+  var msg = "<%= j "Entry ##{@expense_entry.id} saved. Totals refresh on the next search." %>";
+  if (typeof window.crmToast === 'function') {
+    window.crmToast(msg, 'ok');
+  } else {
+    var box = document.getElementById('crm-flash');
+    if (box) {
+      box.textContent = msg;
+      box.className = 'crm-flash crm-flash--ok';
+      box.hidden = false;
+    }
+  }
+})();
+<% else %>
+(function () {
+  var body = document.getElementById('entryDialogBody');
+  if (!body) return;
+  body.innerHTML = "<%= j(render partial: 'form', locals: { expense_entry: @expense_entry }) %>";
+  if (typeof window.crmScaffoldInit === 'function') window.crmScaffoldInit(body);
+})();
+<% end %>

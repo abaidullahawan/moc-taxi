@@ -1,0 +1,59 @@
+<%#
+  "Recent entries" card for the expense detail pages.
+
+  The three modules each carried their own copy, drawn with absolutely
+  positioned connector divs and hard-coded #dc3545 / #00ab55 circles. This uses
+  the crm timeline components — the same ones shared/_crm_activity_log draws
+  with, so the two cards that sit one above the other now match.
+
+  locals:
+    entries:       the records to list (newest first)
+    view_all_path: link for the card header
+    debit_attr:    attribute holding the debit amount (expense_entries write
+                   :amount, expense_entry_vouchers write :debit)
+    credit_attr:   attribute holding the credit amount (default :credit)
+    noun:          what an entry is called, for the fallback title
+%>
+<% entries     = local_assigns[:entries] || [] %>
+<% debit_attr  = local_assigns[:debit_attr]  || :amount %>
+<% credit_attr = local_assigns[:credit_attr] || :credit %>
+<% noun        = local_assigns[:noun] || "Entry" %>
+
+<section class="crm-card">
+  <div class="crm-card-head">
+    <h2 class="crm-card-title">
+      Recent entries <span class="crm-card-note">(last <%= entries.size %>)</span>
+    </h2>
+    <% if local_assigns[:view_all_path].present? %>
+      <%= link_to "View all", view_all_path, class: "crm-link" %>
+    <% end %>
+  </div>
+
+  <div class="crm-card-body crm-card-body--scroll">
+    <% if entries.blank? %>
+      <p class="crm-muted">No entries yet.</p>
+    <% else %>
+      <div class="crm-timeline">
+        <% entries.each do |entry| %>
+          <% debit  = entry.public_send(debit_attr).to_f %>
+          <% credit = entry.public_send(credit_attr).to_f %>
+          <% is_debit = debit.positive? %>
+          <article class="crm-tl-item">
+            <span class="crm-tl-icon crm-tl-icon--<%= is_debit ? 'destroy' : 'create' %>" aria-hidden="true">
+              <i class="fas <%= is_debit ? 'fa-minus' : 'fa-plus' %>"></i>
+            </span>
+            <div class="crm-tl-body">
+              <h3 class="crm-tl-title"><%= entry.comment.presence || "#{noun} ##{entry.id}" %></h3>
+              <ul class="crm-tl-changes">
+                <li><span class="crm-tl-key">Debit:</span> <%= number_with_delimiter(debit.round(2)) %></li>
+                <li><span class="crm-tl-key">Credit:</span> <%= number_with_delimiter(credit.round(2)) %></li>
+                <li><span class="crm-tl-key">Net:</span> <%= number_with_delimiter((credit - debit).round(2)) %></li>
+              </ul>
+              <p class="crm-tl-time"><%= entry.created_at&.strftime("%d %b %y at %I:%M %p") %></p>
+            </div>
+          </article>
+        <% end %>
+      </div>
+    <% end %>
+  </div>
+</section>

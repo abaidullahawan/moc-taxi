@@ -1,0 +1,76 @@
+<%# SECTION 03 — Agent workload.
+
+    A table rather than bars: leads held, open follow-ups and overdue are three
+    different scales, and bars would force one of them to set the axis.
+
+    Sorted by overdue, not by lead count. The question is "who is drowning",
+    and the biggest book is not automatically the most neglected one — an agent
+    with 300 leads and 290 overdue needs attention before one with 800 leads
+    and 40 overdue. The overdue column carries a share so the two read
+    together. %>
+<%
+  rows = crm[:agents][:rows]
+
+  # Follow-up columns are dropped when none are visible to this user: lead
+  # visibility and follow-up visibility are separate rules, so an admin can see
+  # every agent's leads while seeing none of their follow-ups. Three columns of
+  # zeros read as "nobody has any work", which is not what the data says.
+  show_fu = crm[:agents][:follow_ups_visible]
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title"><%= local_assigns[:title] || 'Agent workload' %></h3>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-panel">
+    <div class="dza-panel-head">
+      <h4 class="dza-panel-title"><%= show_fu ? 'By follow-up backlog' : 'By leads held' %></h4>
+      <span class="dza-panel-sub">Top <%= rows.size %></span>
+    </div>
+    <div class="dza-panel-body dza-panel-body--flush">
+      <% if rows.any? %>
+        <div class="dza-table-wrap">
+          <table class="dza-table">
+            <thead>
+              <tr>
+                <th>Agent</th>
+                <th class="dza-num">Leads</th>
+                <% if show_fu %>
+                  <th class="dza-num">Open</th>
+                  <th class="dza-num">Overdue</th>
+                  <th class="dza-num">Overdue rate</th>
+                <% end %>
+              </tr>
+            </thead>
+            <tbody>
+              <% rows.each do |r| %>
+                <% rate = r[:open].positive? ? ((r[:overdue].to_f / r[:open]) * 100).round : nil %>
+                <tr>
+                  <td><%= r[:name] %></td>
+                  <td class="dza-num"><%= number_with_delimiter(r[:leads]) %></td>
+                  <% if show_fu %>
+                    <td class="dza-num"><%= number_with_delimiter(r[:open]) %></td>
+                    <td class="dza-num"><%= number_with_delimiter(r[:overdue]) %></td>
+                    <td class="dza-num">
+                      <% if rate %>
+                        <span style="color: <%= rate >= 75 ? 'var(--dz-danger)' : 'inherit' %>">
+                          <%= rate %>%
+                        </span>
+                      <% else %>
+                        —
+                      <% end %>
+                    </td>
+                  <% end %>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% else %>
+        <p class="dza-empty" style="padding: 1rem;">No leads are assigned yet.</p>
+      <% end %>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,227 @@
+<%#
+  Complaint detail, rebuilt on the crm record components so it matches the
+  complaints list and the rest of the v2 CRM.
+
+  Same data, same actions (Edit, Resolve), same attachment handling. The
+  complaint-show__* BEM markup is gone with the Bootstrap shell — those styles
+  live in crms-status-cards.scss, which ships in application.css and is not
+  loaded here. The activity timeline is now .crm-timeline, matching the activity
+  log on the other record pages.
+%>
+<% sys        = @pos_setting_sys_type_downcase %>
+<% index_path = send("v2_#{sys}_complaints_path") %>
+<% is_dev     = complaint_developer? %>
+<% responses  = @complaint_responses.presence || @complaint.complaint_responses.includes(:user) %>
+
+<div class="crm-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-exclamation-circle",
+        title: @complaint.title,
+        badge: "##{@complaint.id}",
+        crumbs: [{ label: "Complaints", path: index_path }, { label: "##{@complaint.id}" }],
+        actions: [
+          ({ label: "Edit", path: send("edit_v2_#{sys}_complaint_path", @complaint), icon: "fa-pen" } if is_dev),
+          { label: "Back to list", path: index_path, icon: "fa-arrow-left", style: "ghost" }
+        ].compact %>
+
+  <div class="crm-cols">
+    <div class="crm-col">
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">Ticket</h2>
+          <div class="crm-card-actions">
+            <%= complaint_priority_badge(@complaint.priority) %>
+            <%= complaint_status_badge(@complaint.status) %>
+          </div>
+        </div>
+        <div class="crm-card-body">
+          <div class="crm-kv">
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Category</span>
+              <span class="crm-kv-val"><span class="crm-code"><%= @complaint.category.humanize %></span></span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Submitted by</span>
+              <span class="crm-kv-val"><%= @complaint.user&.name || @complaint.user&.email || '—' %></span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Company</span>
+              <span class="crm-kv-val"><%= complaint_company_name(@complaint.company_type) %></span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Submitted at</span>
+              <span class="crm-kv-val"><%= @complaint.created_at.strftime("%d %b %Y, %I:%M %p") %></span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Description</span>
+              <span class="crm-kv-val"><%= simple_format(@complaint.description) %></span>
+            </div>
+          </div>
+
+          <% if is_dev && %w[resolved closed].exclude?(@complaint.status) %>
+            <div class="crm-form-foot">
+              <%= button_to "Resolve complaint",
+                    send("v2_#{sys}_complaint_path", @complaint),
+                    method: :patch,
+                    params: { complaint: { status: 'resolved' } },
+                    class: "create-btn" %>
+            </div>
+          <% end %>
+        </div>
+      </section>
+
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">
+            Developer responses
+            <span class="crm-card-note">(<%= responses.size %>)</span>
+          </h2>
+          <% if is_dev %>
+            <div class="crm-card-actions">
+              <%= link_to send("edit_v2_#{sys}_complaint_path", @complaint),
+                    class: "crm-iconbtn", title: "Add response", "aria-label": "Add response" do %>
+                <i class="fas fa-plus" aria-hidden="true"></i>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+        <div class="crm-card-body">
+          <% if responses.any? %>
+            <div class="crm-sublist">
+              <% responses.each do |response| %>
+                <article class="crm-subcard">
+                  <div class="crm-subcard-head">
+                    <span class="crm-subcard-value">
+                      <strong><%= response.user&.name || response.user&.email || 'Developer' %></strong>
+                    </span>
+                    <span class="crm-days"><%= response.created_at.strftime("%d %b %Y, %I:%M %p") %></span>
+                  </div>
+                  <div class="crm-subcard-value"><%= simple_format(response.body) %></div>
+                </article>
+              <% end %>
+            </div>
+          <%# The legacy single-response column, for tickets answered before
+              complaint_responses existed. %>
+          <% elsif @complaint.developer_response.present? %>
+            <article class="crm-subcard">
+              <div class="crm-subcard-head">
+                <span class="crm-subcard-value">
+                  <strong><%= @complaint.responded_by&.name || @complaint.responded_by&.email || 'Developer' %></strong>
+                </span>
+                <% if @complaint.responded_at.present? %>
+                  <span class="crm-days"><%= @complaint.responded_at.strftime("%d %b %Y, %I:%M %p") %></span>
+                <% end %>
+              </div>
+              <div class="crm-subcard-value"><%= simple_format(@complaint.developer_response) %></div>
+            </article>
+          <% else %>
+            <p class="crm-muted">No responses yet.</p>
+          <% end %>
+        </div>
+      </section>
+
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">Attachment</h2>
+          <% if is_dev %>
+            <div class="crm-card-actions">
+              <%= link_to send("edit_v2_#{sys}_complaint_path", @complaint),
+                    class: "crm-iconbtn", title: "Add attachment", "aria-label": "Add attachment" do %>
+                <i class="fas fa-plus" aria-hidden="true"></i>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+        <div class="crm-card-body">
+          <% if @complaint.attachment.attached? %>
+            <% is_image = @complaint.attachment.content_type.to_s.start_with?('image/') %>
+            <%= link_to rails_blob_path(@complaint.attachment, disposition: is_image ? "inline" : "attachment"),
+                  target: "_blank", class: "crm-file-link" do %>
+              <% if is_image %>
+                <%= image_tag url_for(@complaint.attachment),
+                      alt: @complaint.attachment.filename.to_s, class: "crm-file-preview" %>
+              <% else %>
+                <span class="crm-file-icon"><i class="fas fa-file" aria-hidden="true"></i></span>
+              <% end %>
+              <span class="crm-file-label"><%= @complaint.attachment.filename %></span>
+            <% end %>
+          <% else %>
+            <p class="crm-muted">No attachments yet.</p>
+          <% end %>
+        </div>
+      </section>
+    </div>
+
+    <div class="crm-col">
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">Activity history</h2>
+        </div>
+        <div class="crm-card-body crm-card-body--scroll">
+          <ol class="crm-timeline">
+            <li class="crm-tl-item">
+              <span class="crm-tl-icon crm-tl-icon--create" aria-hidden="true">
+                <i class="fas fa-plus"></i>
+              </span>
+              <div class="crm-tl-body">
+                <p class="crm-tl-title">
+                  <strong><%= @complaint.user&.name || @complaint.user&.email || 'User' %></strong>
+                  created the complaint.
+                </p>
+                <p class="crm-tl-time"><%= @complaint.created_at.strftime("%d %b %Y, %I:%M %p") %></p>
+              </div>
+            </li>
+
+            <% if responses.any? %>
+              <% responses.each do |response| %>
+                <li class="crm-tl-item">
+                  <span class="crm-tl-icon crm-tl-icon--update" aria-hidden="true">
+                    <i class="fas fa-comment"></i>
+                  </span>
+                  <div class="crm-tl-body">
+                    <p class="crm-tl-title">
+                      <strong><%= response.user&.name || response.user&.email || 'Developer' %></strong>
+                      added a response.
+                    </p>
+                    <p class="crm-tl-note"><%= truncate(response.body, length: 120) %></p>
+                    <p class="crm-tl-time"><%= response.created_at.strftime("%d %b %Y, %I:%M %p") %></p>
+                  </div>
+                </li>
+              <% end %>
+            <% elsif @complaint.developer_response.present? %>
+              <li class="crm-tl-item">
+                <span class="crm-tl-icon crm-tl-icon--update" aria-hidden="true">
+                  <i class="fas fa-comment"></i>
+                </span>
+                <div class="crm-tl-body">
+                  <p class="crm-tl-title">
+                    <strong><%= @complaint.responded_by&.name || @complaint.responded_by&.email || 'Developer' %></strong>
+                    added a response.
+                  </p>
+                  <p class="crm-tl-note"><%= truncate(@complaint.developer_response, length: 120) %></p>
+                  <p class="crm-tl-time">
+                    <%= (@complaint.responded_at || @complaint.updated_at).strftime("%d %b %Y, %I:%M %p") %>
+                  </p>
+                </div>
+              </li>
+            <% end %>
+
+            <% if %w[resolved closed in_progress].include?(@complaint.status) %>
+              <li class="crm-tl-item">
+                <span class="crm-tl-icon crm-tl-icon--create" aria-hidden="true">
+                  <i class="fas fa-check"></i>
+                </span>
+                <div class="crm-tl-body">
+                  <p class="crm-tl-title">
+                    Status updated to <strong><%= @complaint.status.humanize %></strong>.
+                  </p>
+                  <p class="crm-tl-time"><%= @complaint.updated_at.strftime("%d %b %Y, %I:%M %p") %></p>
+                </div>
+              </li>
+            <% end %>
+          </ol>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>

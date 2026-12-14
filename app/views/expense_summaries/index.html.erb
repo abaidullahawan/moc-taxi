@@ -1,0 +1,86 @@
+<%# Expense Summary — Analytics ("where is the overhead going?") and Reports
+    ("which entries, exactly?") over the same window. Both tabs read the same
+    instance variables set in ExpenseSummariesController#index.
+
+    Reuses the shared ss-* system and the standard summary tiles (doc/design.md
+    §5), so this screen, Sales, Purchase and CRM Summary are one product.
+
+    The tabs are links rather than the old JS show/hide pair: a tab that only
+    toggles a class cannot be linked to, bookmarked, or opened in a new window,
+    and it rendered both panes into every response. %>
+<% active_tab = params[:tab] == 'reports' ? 'reports' : 'analytics' %>
+<% filters = { period: params[:period], from: params[:from], to: params[:to] } %>
+
+<div class="sales-summary-page crm-summary-page expense-summary-page">
+  <div class="ss-head">
+    <div class="ss-head-left">
+      <span class="ss-head-mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/><path d="M6 15h4"/></svg>
+      </span>
+      <div class="ss-head-text">
+        <h1 class="ss-title">Expense Summary</h1>
+        <ol class="ss-crumb">
+          <li><a href="<%= root_path %>">Dashboard</a></li>
+          <li aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 17 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M6.0765 12.667L10.2432 8.50033L6.0765 4.33366" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </li>
+          <li class="active"><a href="<%= expense_summaries_path %>">Expense</a></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="ss-head-right">
+      <%= form_with url: expense_summaries_path, method: :get, local: true, class: 'ss-periodform' do %>
+        <%= hidden_field_tag :tab, active_tab %>
+        <%= hidden_field_tag :view, @report_view %>
+        <%= select_tag :period,
+                       options_for_select(sales_period_options, params[:period] || 'month'),
+                       class: 'ss-select', onchange: 'this.form.submit()' %>
+      <% end %>
+
+      <div class="ss-viewtabs" role="tablist" aria-label="Summary view">
+        <%= link_to expense_summaries_path(filters.merge(tab: 'analytics')),
+                    class: "ss-viewtab #{'active' if active_tab == 'analytics'}",
+                    role: 'tab', 'aria-selected': (active_tab == 'analytics').to_s do %>
+          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6,9,3,12,0,9v6H16V5L9,12ZM9,8,6,5,3,8,0,5V7l3,3L6,7l3,3,7-7V1Z"></path></svg>
+          Analytics
+        <% end %>
+        <%= link_to expense_summaries_path(filters.merge(tab: 'reports', view: @report_view)),
+                    class: "ss-viewtab #{'active' if active_tab == 'reports'}",
+                    role: 'tab', 'aria-selected': (active_tab == 'reports').to_s do %>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M4 5V19C4 20.6569 5.34315 22 7 22H17C18.6569 22 20 20.6569 20 19V9C20 7.34315 18.6569 6 17 6H5C4.44772 6 4 5.55228 4 5ZM7.25 12C7.25 11.5858 7.58579 11.25 8 11.25H16C16.4142 11.25 16.75 11.5858 16.75 12C16.75 12.4142 16.4142 12.75 16 12.75H8C7.58579 12.75 7.25 12.4142 7.25 12ZM7.25 15.5C7.25 15.0858 7.58579 14.75 8 14.75H13.5C13.9142 14.75 14.25 15.0858 14.25 15.5C14.25 15.9142 13.9142 16.25 13.5 16.25H8C7.58579 16.25 7.25 15.9142 7.25 15.5Z" fill="currentColor"></path><path d="M4.40879 4.0871C4.75727 4.24338 5 4.59334 5 5H17C17.3453 5 17.6804 5.04375 18 5.12602V4.30604C18 3.08894 16.922 2.15402 15.7172 2.32614L4.91959 3.86865C4.72712 3.89615 4.55271 3.97374 4.40879 4.0871Z" fill="currentColor"></path></svg>
+          Reports
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <p class="ss-period-note">
+    <%= @period_label %> · <%= pluralize(@headline[:entries], 'entry') %>
+    <% if @partial_period %>
+      <span class="ss-period-flag">
+        Period in progress — compared against the same days of the previous period
+      </span>
+    <% end %>
+  </p>
+
+  <% if @headline[:entries].zero? %>
+    <div class="ss-panel">
+      <div class="ss-panel-body">
+        <p class="ss-empty">
+          No expenses recorded in this period. Choose a different period to see figures here.
+        </p>
+      </div>
+    </div>
+  <% elsif active_tab == 'reports' %>
+    <%= render 'expense_summaries/reports' %>
+  <% else %>
+    <%= render 'expense_summaries/tiles' %>
+    <%= render 'expense_summaries/trend' %>
+    <%= render 'expense_summaries/categories' %>
+    <%= render 'expense_summaries/largest' %>
+    <%= render 'expense_summaries/notes' %>
+  <% end %>
+</div>

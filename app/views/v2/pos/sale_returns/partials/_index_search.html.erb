@@ -1,0 +1,192 @@
+<%
+  # Taxi trip-oriented filters (parity with app/views/taxi/purchase_sale_details/index.html.erb).
+  items_assoc        = "#{@param_key}_items"          # sale_items
+  product_id_key     = "#{items_assoc}_product_id_eq"
+  trip_date_gteq_key = "#{items_assoc}_expiry_date_gteq"
+  trip_date_lteq_key = "#{items_assoc}_expiry_date_lteq"
+%>
+<%= search_form_for @q, url: v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"), class: "admin-controls crm-filters", id: "search-form", method: "get" do |f| %>
+  <div class="p-3 crm-scope">
+    <div class="crm-filter-grid">
+      <%# Product (trip) %>
+      <div class="crm-field">
+        <label class="crm-label">Product</label>
+        <%= f.select product_id_key,
+              options_from_collection_for_select(@products, 'id', ->(p) { arrow_label(p.title, p.code) }, f.object.public_send(product_id_key)),
+              { include_blank: "Select Product" },
+              { class: "crm-input crm-input--select", data: { placeholder: "Select Product" } } %>
+      </div>
+      <%# Company (sys_user) %>
+      <div class="crm-field">
+        <label class="crm-label">Company</label>
+        <%= f.select :sys_user_id_eq,
+              options_from_collection_for_select(@customers, 'id', 'name', f.object.sys_user_id_eq),
+              { include_blank: "Select Company" },
+              { class: "crm-input crm-input--select", data: { placeholder: "Select Company" } } %>
+      </div>
+      <%# Account %>
+      <div class="crm-field">
+        <label class="crm-label">Account</label>
+        <%= f.select :account_id_eq,
+              options_from_collection_for_select(@accounts, 'id', 'title', f.object.account_id_eq),
+              { include_blank: "Select Account" },
+              { class: "crm-input crm-input--select", data: { placeholder: "Select Account" } } %>
+      </div>
+      <%# Customer Name %>
+      <div class="crm-field">
+        <label class="crm-label">Customer Name</label>
+        <%= f.search_field :l_c_cont, class: "crm-input", placeholder: "Customer Name" %>
+      </div>
+      <%# Customer Phone %>
+      <div class="crm-field">
+        <label class="crm-label">Customer Phone Number</label>
+        <%= f.search_field :job_no_cont, class: "crm-input", placeholder: "Customer Phone Number" %>
+      </div>
+      <%# Voucher # %>
+      <div class="crm-field">
+        <label class="crm-label">Voucher Number</label>
+        <%= f.search_field :id_eq, class: "crm-input", placeholder: "Voucher Number" %>
+      </div>
+      <%# Created date range %>
+      <div class="crm-field">
+        <label class="crm-label">Date From</label>
+        <%= f.search_field :created_at_gteq, value: params.dig(:q, :created_at_gteq), class: 'crm-input', id: 'q_created_at_gteq', placeholder: "Date From (YYYY-MM-DD)" %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label">Date To</label>
+        <%= f.search_field :created_at_lteq, value: params.dig(:q, :created_at_lteq), class: 'crm-input', id: 'q_created_at_lteq', placeholder: "Date To (YYYY-MM-DD)" %>
+      </div>
+      <%# Tour / Trip date range (line-item expiry_date) %>
+      <div class="crm-field">
+        <label class="crm-label">Tour Date From</label>
+        <%= f.search_field trip_date_gteq_key, value: params.dig(:q, trip_date_gteq_key), class: 'crm-input', placeholder: "Tour Date From" %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label">Tour Date To</label>
+        <%= f.search_field trip_date_lteq_key, value: params.dig(:q, trip_date_lteq_key), class: 'crm-input', placeholder: "Tour Date To" %>
+      </div>
+      <%# Kind %>
+      <div class="crm-field">
+        <label class="crm-label">Kind</label>
+        <%= f.select :kind_eq,
+              options_for_select(@options_for_kind_select.keys.map { |k| [k.titleize, k] }, f.object.kind_eq),
+              { include_blank: "Select Kind" },
+              { class: "crm-input crm-input--select", data: { placeholder: "Select Kind" } } %>
+      </div>
+      <%# The old "Show [25] entries" ran label, control and unit across three
+          inline spans, which is why it sat off the grid's baseline. %>
+      <div class="crm-field crm-field--narrow">
+        <label class="crm-label" for="pagination-limit">Per page</label>
+        <%= select_tag :limit,
+              options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+              class: "crm-input crm-input--select", id: "pagination-limit" %>
+      </div>
+      <div class="crm-field crm-field--action">
+        <button class="crm-btn crm-btn--primary" title="Search <%= @table_name %>" name="search_submit" type="submit" value="Search">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+        </button>
+        <%# Reset clears the `q` filters only -- keeping `limit` and `tab` means
+            the user stays on the records tab at their chosen page size instead
+            of being bounced back to the default view. %>
+        <%= link_to "Reset",
+              v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+                   params.permit(:limit, :tab).to_h.compact_blank),
+              class: "crm-btn crm-btn--ghost" %>
+        <button type='submit' class='dynamic-submit-btn crm-hidden' formtarget='_blank'></button>
+      </div>
+    </div>
+  </div>
+<% end %>
+
+<div class="relative border-t p-3">
+  <div class="mb-3 flex flex-wrap items-center gap-2 border-b pb-3">
+    <div>
+      <% if check_can_delete(@module_permission) %>
+        <button class="delete-selected crm-btn crm-btn--ghost crm-btn--sm" type='button' value="<%= @model_name %>" data-delete-type="soft">
+          Bulk Delete
+        </button>
+      <% end %>
+    </div>
+    <div x-data="{ open: false }" class="custom-dropdown-wrapper ml-3">
+      <span @click="open = !open" @click.away="open = false" type="button" class="crm-btn crm-btn--ghost crm-btn--sm"
+            id="reportDropdown" aria-haspopup="true" :aria-expanded="open.toString()">
+        Download Report
+      </span>
+      <div x-show="open" x-transition class="custom-dropdown-menu" aria-labelledby="reportDropdown">
+        <% @reports.each do |report| %>
+          <div class="custom-dropdown-item flex items-center justify-between">
+            <span><%= report.title %></span>
+            <div class="ms-2 flex items-center gap-1">
+              <% if check_can_download_pdf(@module_permission) %>
+                <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", params.to_unsafe_h.merge(pdf: 'index', report: report.id)),
+                      title: 'Download PDF',
+                      class: "crm-badge crm-badge--danger" do %>
+                  PDF
+                <% end %>
+              <% end %>
+              <% if check_can_download_pdf(@module_permission) %>
+                <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", params.to_unsafe_h.merge(csv: 'index', report: report.id)),
+                      title: 'Download CSV',
+                      class: "crm-badge crm-badge--success" do %>
+                  CSV
+                <% end %>
+              <% end %>
+            </div>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <table data-toggle="table" data-search="true" id="<%= @object_name %>_table" class="content-table">
+      <thead>
+        <tr>
+          <th>
+            <label for="master" class="custom-checkbox">
+              <input type="checkbox" id="master" class="hidden-checkbox select-all-checkbox">
+              <div class="checkbox-box checkbox-checked"></div>
+              <div class="checkbox-box checkbox-unchecked"></div>
+            </label>
+          </th>
+          <th></th>
+          <th>#<div class="float-right"><%= sort_link(@q, :id, "", {}, class: 'sorting-button') %></div></th>
+          <th>Customer<div class="float-right"><%= sort_link(@q, :sys_user_name, "", {}, class: 'sorting-button') %></div></th>
+          <th>Items</th>
+          <th class="text-right">Total Bill<div class="float-right"><%= sort_link(@q, :total_bill, "", {}, class: 'sorting-button') %></div></th>
+          <th class="text-right">Discount<div class="float-right"><%= sort_link(@q, :discount_price, "", {}, class: 'sorting-button') %></div></th>
+          <th class="text-right">WHT<div class="float-right"><%= sort_link(@q, :vat, "", {}, class: 'sorting-button') %></div></th>
+          <th class="text-right">Paid<div class="float-right"><%= sort_link(@q, :amount, "", {}, class: 'sorting-button') %></div></th>
+          <th class="text-right">Remaining</th>
+          <th>Time<div class="float-right"><%= sort_link(@q, :created_at, "", {}, class: 'sorting-button') %></div></th>
+          <th class="border_none">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        <%= render partial: "/v2/pos/#{@table_name}/partials/model_object", collection: @model_listing %>
+        <% if @model_listing.any? %>
+          <tr class="fw-bold border-t">
+            <td colspan="5" class="text-right">Total</td>
+            <td class="text-right"><%= number_with_delimiter(@total_bil.to_f.round(2)) %></td>
+            <td class="text-right"><%= number_with_delimiter(@total_dis.to_f.round(2)) %></td>
+            <td class="text-right"><%= number_with_delimiter(@total_vat.to_f.round(2)) %></td>
+            <td class="text-right"><%= number_with_delimiter(@total_am.to_f.round(2)) %></td>
+            <td class="text-right"><%= number_with_delimiter((@total_bil.to_f - @total_dis.to_f - @total_vat.to_f - @total_am.to_f).round(2)) %></td>
+            <td colspan="2"></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="border-t pt-4">
+    <div class="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+      <p class="crm-note-line m-0 text-center xl:text-start">
+        <%= page_entries_info @model_listing, entry_name: @model_name.titleize %>
+      </p>
+      <div class="flex items-center justify-center xl:justify-end">
+        <%= paginate @model_listing, outer_window: 0, window: 1 %>
+      </div>
+    </div>
+  </div>
+</div>

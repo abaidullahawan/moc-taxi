@@ -1,0 +1,350 @@
+<%#
+  Form chrome shared by the four cold-storage documents.
+
+  locals:
+    title        heading text
+    items_assoc  nested association symbol, e.g. :cold_storage_inward_items
+    item_partial partial path for one line-item row
+    columns      array of column headings above the line items
+    racked       true for the "with racking" documents (staff, carriage/loading)
+%>
+<% title        = local_assigns.fetch(:title) %>
+<% items_assoc  = local_assigns.fetch(:items_assoc) %>
+<% item_partial = local_assigns.fetch(:item_partial) %>
+<% columns      = local_assigns.fetch(:columns) %>
+<% racked       = local_assigns.fetch(:racked, false) %>
+<% index_title  = title.to_s.sub(/\A(New|Edit)\s+/i, '').sub(/\s+#\d+\z/, '') %>
+<% index_icon   = racked ? 'fas fa-warehouse' : 'fas fa-truck-loading' %>
+<% index_path   = send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>
+
+<div id="custom-alert" class="flash success d-none">
+  <span class="custom-alert-text flash-message"></span>
+  <button type="button" class="close" data-bs-dismiss="alert" aria-label="Close">
+    <span aria-hidden="true">&times;</span>
+  </button>
+</div>
+
+<div class="cs-form m-4">
+  <div class="d-flex align-items-center justify-content-between flex-wrap mb-4">
+    <div class="d-flex align-items-center">
+      <h2 class="logo-back m-0 mr-2"><i class="<%= index_icon %>"></i></h2>
+      <div class="d-flex flex-column">
+        <h2 class="logo-back mb-1"><%= title %></h2>
+        <ol class="custom-breadcrumb mb-0">
+          <li class="custom-breadcrumb-item">
+            <a href="<%= root_path %>">Dashboard
+              <svg width="17" height="16" viewBox="0 0 17 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M6.0765 12.667L10.2432 8.50033L6.0765 4.33366" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </a>
+          </li>
+          <li class="custom-breadcrumb-item">
+            <a href="<%= index_path %>"><%= index_title %>
+              <svg width="17" height="16" viewBox="0 0 17 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M6.0765 12.667L10.2432 8.50033L6.0765 4.33366" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </a>
+          </li>
+          <li class="custom-breadcrumb-item active">
+            <a href="#"><%= @model_object.new_record? ? 'New' : "Edit ##{@model_object.id}" %></a>
+          </li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <%= bootstrap_form_for(@model_object,
+        url: @model_object.new_record? ?
+          send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") :
+          send("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", @model_object),
+        method: @model_object.new_record? ? :post : :patch,
+        html: { multipart: true }) do |f| %>
+
+    <% if @model_object.errors.any? %>
+      <div id="error_explanation" class="alert alert-danger mb-4">
+        <h6><%= pluralize(@model_object.errors.count, "error") %> prohibited this document from being saved:</h6>
+        <ul class="mb-0">
+          <% @model_object.errors.full_messages.each do |message| %><li><%= message %></li><% end %>
+        </ul>
+      </div>
+    <% end %>
+
+    <div class="card cs-form__card mb-4">
+      <div class="card-header d-flex align-items-center justify-content-between">
+        <h6 class="mb-0">Document</h6>
+      </div>
+      <div class="card-body">
+        <div class="cs-form__grid">
+          <p class="cs-form__section-title">Details</p>
+
+          <div class="cs-form__field">
+            <%= f.select :status,
+                  @model_object.class.statuses.keys.map { |key| [key.humanize, key] },
+                  { label: 'Status' }, class: "form-control", required: true %>
+          </div>
+          <div class="cs-form__field">
+            <%= f.select :sys_user_id,
+                  options_from_collection_for_select(@suppliers, 'id', 'name', f.object.sys_user_id),
+                  { label: 'Party', include_blank: 'Select the party' },
+                  class: "form-control chosen-select party-select", required: true %>
+          </div>
+
+          <%# Racked documents hang off a gate entry / gate pass. Reaching this form
+              through "Rack These Goods" pre-selects it; this select is the way to
+              link one after the fact, as the legacy Order picker does. %>
+          <% if racked && @source_documents.present? %>
+            <% source_key = @model_object.class.reflect_on_association(:order_inward) ? :order_inward_id : :order_outward_id %>
+            <div class="cs-form__field">
+              <%= f.select source_key,
+                    options_from_collection_for_select(@source_documents, 'id',
+                      ->(doc) { "##{arrow_label(doc.id, doc.sys_user&.name, number_with_delimiter(doc.amount.to_f.round))}" },
+                      f.object.public_send(source_key)),
+                    { label: source_key == :order_inward_id ? 'Gate Entry' : 'Gate Pass',
+                      include_blank: 'Not linked' },
+                    class: "form-control chosen-select" %>
+            </div>
+          <% end %>
+
+          <div class="cs-form__field">
+            <%= f.select :account_id,
+                  options_from_collection_for_select(@accounts, 'id', 'title', f.object.account_id),
+                  { label: 'Account', include_blank: 'Select the account' },
+                  class: "form-control chosen-select" %>
+          </div>
+          <div class="cs-form__field">
+            <%= f.datetime_field :created_at,
+                  label: 'Document Date',
+                  value: (f.object.created_at || Time.zone.now).strftime("%Y-%m-%dT%H:%M"),
+                  class: "form-control" %>
+          </div>
+
+          <p class="cs-form__section-title">Billing</p>
+
+          <div class="cs-form__field">
+            <%= f.number_field :amount, step: :any, label: 'Received Amount', class: 'doc-amount' %>
+          </div>
+          <div class="cs-form__field">
+            <%= f.number_field :total_bill, step: :any, label: 'Total Bill', class: 'doc-total-bill' %>
+          </div>
+          <div class="cs-form__field">
+            <%# Bill minus discount minus what was received -- legacy's
+                remaingUpdateAmount readout. Display only. %>
+            <label class="cs-form__label">Remaining</label>
+            <div class="cs-form__readout">
+              <span class="cs-form__readout-value" id="doc-remaining">0.00</span>
+            </div>
+          </div>
+          <div class="cs-form__field">
+            <label class="cs-form__label">Party Balance</label>
+            <div class="cs-form__readout">
+              <span class="cs-form__readout-value" id="doc-party-balance">—</span>
+            </div>
+          </div>
+
+          <% if racked %>
+            <p class="cs-form__section-title">Handling</p>
+
+            <div class="cs-form__field">
+              <%= f.select :staff_id,
+                    options_from_collection_for_select(@staffs, 'id', 'full_name', f.object.staff_id),
+                    { label: 'Loading Staff', include_blank: 'Select the staff' },
+                    class: "form-control chosen-select" %>
+            </div>
+            <%# Legacy pairs each wage with a per-unit rate: type the rate and it
+                multiplies by total stock, type the total and it divides back. %>
+            <div class="cs-form__field">
+              <label class="cs-form__label">Carriage</label>
+              <div class="cs-form__wage">
+                <input type="number" step="any" class="form-control wage-rate"
+                       data-total="#doc-carriage-total" placeholder="Per unit">
+                <%= f.number_field :carriage, step: :any, hide_label: true,
+                      id: 'doc-carriage-total', class: 'wage-total', placeholder: 'Total' %>
+              </div>
+            </div>
+            <div class="cs-form__field">
+              <label class="cs-form__label">Loading</label>
+              <div class="cs-form__wage">
+                <input type="number" step="any" class="form-control wage-rate"
+                       data-total="#doc-loading-total" placeholder="Per unit">
+                <%= f.number_field :loading, step: :any, hide_label: true,
+                      id: 'doc-loading-total', class: 'wage-total', placeholder: 'Total' %>
+              </div>
+            </div>
+            <div class="cs-form__field">
+              <%= f.text_field :bill_no, label: 'Bill No' %>
+            </div>
+            <%# Legacy names this differently per document: the inward records what
+                the party is charged for rent, the outward what the labour cost. %>
+            <% if @object_name == 'cold_storage_inward' %>
+              <div class="cs-form__field">
+                <%= f.number_field :party_rent, step: :any, label: 'Party Rent' %>
+              </div>
+            <% else %>
+              <div class="cs-form__field">
+                <%= f.number_field :labour, step: :any, label: 'Labour' %>
+              </div>
+            <% end %>
+          <% end %>
+
+          <div class="cs-form__field cs-form__span-full">
+            <%= f.text_area :comment, rows: 3, label: 'Comment', placeholder: 'Enter comment' %>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card cs-form__card mb-4">
+      <div class="card-header d-flex align-items-center justify-content-between">
+        <h6 class="mb-0">Line Items</h6>
+        <span class="cs-form__stock">Total stock <strong id="doc-stock-total">0</strong></span>
+      </div>
+      <div class="card-body">
+        <div id="line-items">
+          <%= f.fields_for items_assoc do |line| %>
+            <%= render item_partial, f: line %>
+          <% end %>
+        </div>
+
+        <div class="cs-form__add mt-3">
+          <%= search_field_tag :count, nil, class: 'add-count cs-form__add-count',
+                placeholder: 'x10', title: 'Type a number and press Enter to add that many lines' %>
+          <div class="links">
+            <%= link_to_add_association f, items_assoc, partial: item_partial,
+                  class: "new-line-item btn-primary cs-form__add-line",
+                  data: {
+                    association_insertion_node: '#line-items',
+                    association_insertion_method: 'append'
+                  } do %>
+              <i class="fa fa-plus"></i> Add Line
+            <% end %>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card cs-form__card mb-4">
+      <div class="card-header">
+        <h6 class="mb-0">Attachments</h6>
+      </div>
+      <div class="card-body">
+        <div class="cs-form__upload">
+          <%= f.file_field :document_images, multiple: true, accept: 'image/*,.png',
+                label: 'Upload images', class: "cursor-pointer upload_field" %>
+        </div>
+        <% if @model_object.persisted? && @model_object.document_images.attached? %>
+          <div class="cs-form__thumbs">
+            <% @model_object.document_images.each do |image| %>
+              <%= image_tag image %>
+            <% end %>
+          </div>
+        <% end %>
+      </div>
+    </div>
+
+    <div class="cs-form__actions">
+      <%= link_to "Cancel", index_path, class: "btn-outline-custom" %>
+      <%= @model_object.new_record? ?
+            f.submit("Create", class: "btn-primary", data: { disable_with: "Creating..." }) :
+            f.submit("Update", class: "btn-primary", data: { disable_with: "Updating..." }) %>
+    </div>
+  <% end %>
+</div>
+
+<script>
+  $(document).ready(function () {
+    FontAwesome.dom.i2svg();
+    setTimeout(function () {
+      $(".chosen-select").chosen({ allow_single_deselect: true, width: '100%' });
+    }, 50);
+
+    // Typing a count and pressing Enter adds that many rows at once -- cold
+    // store operators book dozens of identical lots in one go.
+    $('.add-count').on('keypress', function (e) {
+      if (e.keyCode !== 13) return true;
+      e.preventDefault();
+      var count = parseInt($(this).val(), 10) || 0;
+      for (var i = 0; i < count; i++) { $('.new-line-item').trigger('click'); }
+      $(this).val('');
+      return false;
+    });
+
+    $('#line-items').on('cocoon:after-insert', function () {
+      setTimeout(function () {
+        $(".chosen-select:not(.chosen-done)").addClass('chosen-done').chosen({
+          allow_single_deselect: true, width: '100%'
+        });
+      }, 20);
+      recalcStock();
+    });
+    $('#line-items').on('cocoon:after-remove', recalcStock);
+
+    // --- running stock total, and the wage rate <-> total pairing -----------
+    function totalStock() {
+      var total = 0;
+      $('.doc-qty').each(function () { total += parseFloat($(this).val()) || 0; });
+      return total;
+    }
+
+    function recalcStock() {
+      var total = totalStock();
+      $('#doc-stock-total').text(total);
+      // Keep the per-unit boxes honest when the lines change under them.
+      $('.wage-rate').each(function () {
+        var totalField = $($(this).data('total'));
+        var rate = parseFloat($(this).val());
+        if (!isNaN(rate) && total > 0) { totalField.val(rate * total); }
+      });
+    }
+
+    $(document).on('input', '.doc-qty', recalcStock);
+    $(document).on('lot:quantity-changed', recalcStock);
+
+    $(document).on('input', '.wage-rate', function () {
+      var total = totalStock();
+      var rate = parseFloat($(this).val()) || 0;
+      $($(this).data('total')).val(total > 0 ? rate * total : 0);
+    });
+
+    $(document).on('input', '.wage-total', function () {
+      var total = totalStock();
+      var value = parseFloat($(this).val()) || 0;
+      var rate = $('.wage-rate[data-total="#' + $(this).attr('id') + '"]');
+      rate.val(total > 0 ? (value / total).toFixed(2) : '');
+    });
+
+    // Seed the per-unit boxes from what is already saved.
+    $('.wage-total').each(function () {
+      var total = totalStock();
+      var value = parseFloat($(this).val()) || 0;
+      if (total > 0 && value > 0) {
+        $('.wage-rate[data-total="#' + $(this).attr('id') + '"]').val((value / total).toFixed(2));
+      }
+    });
+
+    // --- remaining amount, and the party's running balance ------------------
+    function recalcRemaining() {
+      var bill = parseFloat($('.doc-total-bill').val()) || 0;
+      var paid = parseFloat($('.doc-amount').val()) || 0;
+      var remaining = bill - paid;
+      var el = $('#doc-remaining');
+      el.text(remaining.toFixed(2));
+      el.toggleClass('is-due', remaining > 0);
+      el.toggleClass('is-settled', remaining === 0);
+      el.toggleClass('is-overpaid', remaining < 0);
+    }
+    $(document).on('input', '.doc-total-bill, .doc-amount', recalcRemaining);
+
+    $(document).on('change', '.party-select', function () {
+      var id = $(this).val();
+      if (!id) { $('#doc-party-balance').text('—'); return; }
+      // set_sys_user_balance is the same helper the legacy forms call.
+      if (typeof set_sys_user_balance === 'function') {
+        set_sys_user_balance(id, 'doc-party-balance');
+      }
+    });
+
+    recalcStock();
+    recalcRemaining();
+    $('.party-select').trigger('change');
+  });
+</script>

@@ -1,0 +1,26 @@
+<%#
+  Printed Damage / Settlement voucher, on the invoice the other vouchers print
+  (partials/_invoice_document, _invoice_styles); its kind (Damage, Settlement
+  or Production) and number ride under the date, as an order's do. It was a
+  POS receipt of its own (the legacy invoice partials head their page
+  "Delivery Order" / "Purchase Order" and so could not print it). Rendered by
+  VoucherPersistence#render_voucher_invoice (voucher_print_template);
+  ?print=true opens the print dialog, then returns to a new settlement.
+%>
+<%= render partial: "v2/zerobase/purchases/partials/invoice_styles" %>
+<%= render partial: "v2/zerobase/purchases/partials/invoice_document",
+           locals: { doc: @model_object, deposits: @deposits } %>
+<% if @pos_setting&.is_qr.present? && @pos_setting&.website.present? && @qr_svg_base64.present? %>
+  <div class="inv-qr">
+    <img class="figure" src="data:image/svg+xml;base64,<%= @qr_svg_base64 %>">
+  </div>
+<% end %>
+<% if params[:print].present? %>
+  <% next_path = v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") %>
+  <% print_delay    = @pos_setting&.extra_settings.present? ? @pos_setting.extra_settings["printfun"].to_f : 100 %>
+  <% redirect_delay = @pos_setting&.extra_settings.present? ? @pos_setting.extra_settings["redirectfun"].to_f : 1200 %>
+  <script type="text/javascript">
+    window.setTimeout(function () { window.print(); }, <%= print_delay.positive? ? print_delay : 100 %>);
+    window.setTimeout(function () { window.location.replace(<%= raw next_path.to_json %>); }, <%= redirect_delay.positive? ? redirect_delay : 1200 %>);
+  </script>
+<% end %>

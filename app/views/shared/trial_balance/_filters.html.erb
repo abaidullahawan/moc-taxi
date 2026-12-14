@@ -1,0 +1,148 @@
+<%#
+	Filter form for the Trial Balance tab. It rides its own ransack key (+tb+),
+	so it never fights the search form on the main tab.
+
+	When +remote+ the form posts over AJAX and re-renders the pane in place (the
+	v2 modules). Otherwise it reloads the page, and +tab+ travels with it so the
+	reload comes back on this pane (the legacy modules).
+%>
+<% remote = local_assigns.fetch(:remote, false) %>
+<%= search_form_for q, as: :tb, url: url, class: "admin-controls", id: "trial-balance-search-form", method: "get", remote: remote do |f| %>
+	<%= hidden_field_tag :tab, TrialBalanceTab::TAB unless remote %>
+	<div class="p-3">
+		<div class="row m-0">
+			<div class="col-lg-3 col-md-6 col-12 pb-lg-0 pb-3 pr-3 pl-0">
+				<%= f.select party_param,
+					options_for_select(parties.map { |party| ["#{party.name} \u{27F6} #{party.code}", party.id] }, f.object.public_send(party_param)),
+					{ include_blank: "Select the #{party_label}" },
+					{
+						multiple: true,
+						class: "form-control chosen-select",
+						data: { placeholder: "Select the #{party_label}" }
+					} %>
+			</div>
+
+			<div class="col-lg-3 col-md-6 col-12 pb-lg-0 pb-3 pr-3 pl-0">
+				<%= f.select :account_id_in,
+					options_for_select(accounts.map { |account| ["#{account.title} \u{27F6} #{account.code}", account.id] }, f.object.account_id_in),
+					{ include_blank: "Select the Account" },
+					{
+						multiple: true,
+						class: "form-control chosen-select",
+						data: { placeholder: "Select the Account" }
+					} %>
+			</div>
+
+			<div class="col-lg-3 col-md-6 col-12 pb-lg-0 pb-3 pr-3 pl-0">
+				<%= f.search_field :created_at, id: "reportrange_trial_balance", class: 'form-control' %>
+				<div class="d-none">
+					<%= f.search_field :created_at_gteq, class: 'form-control input-sm', placeholder: "YYYY-MM-DD" %>
+					<%= f.search_field :created_at_lteq, class: 'form-control input-sm', placeholder: "YYYY-MM-DD" %>
+				</div>
+			</div>
+
+			<div class="col-lg-3 col-md-6 col-12 pb-md-0 pb-3 pr-3 pl-0">
+				<div class="pagination-limit">
+					<span class="label-text">Show</span>
+					<div class="select-wrapper">
+						<%= select_tag :limit, options_for_select([25, 50, 100, 500, 1000], selected: per_page.to_i),
+							class: "limit-select",
+							id: "trial-balance-pagination-limit",
+							style: "cursor: pointer;" %>
+					</div>
+					<span class="label-text">entries</span>
+				</div>
+			</div>
+
+			<div class="col-lg-3 col-md-6 col-12 pb-md-0 pb-3 pr-3 pl-0 pt-3">
+				<button class="btn btn-primary" title="Search the trial balance" name="search_submit" type="submit" value="Search">
+					<i class="fa fa-search mr-1"></i>Search
+				</button>
+			</div>
+		</div>
+	</div>
+<% end %>
+
+<script>
+	// The app only wires Chosen up on page load, so a pane that arrives over
+	// AJAX would be left with raw multi-selects. Do it here, where the markup is.
+	//
+	// Chosen measures its placeholder as it initialises, so it has to wait until
+	// the pane is actually on screen: a v2 tab injects this markup while its
+	// panel is still hidden, and a select wired there comes out collapsed to a
+	// stub. Anything already wired just gets told to re-measure.
+	(function () {
+		var attempts = 0;
+
+		function wireChosen() {
+			var $form = $('#trial-balance-search-form');
+			if (!$form.length) { return; }
+			if (!$form.is(':visible') && attempts++ < 60) { setTimeout(wireChosen, 100); return; }
+
+			$form.find('.chosen-select').each(function () {
+				var $select = $(this);
+				if ($select.next('.chosen-container').length) {
+					$select.trigger('chosen:updated');
+				} else {
+					$select.chosen({ allow_single_deselect: true, width: '100%' });
+				}
+			});
+		}
+
+		$(wireChosen);
+	})();
+
+	// The tab's own date range. The page's main picker owns #reportrange, so
+	// this one keeps to its own ids and writes into the tb_* hidden fields.
+	$(function () {
+		var picker = $('#reportrange_trial_balance');
+		if (!picker.length || picker.data('daterangepicker')) { return; }
+
+		var gteq = $('#tb_created_at_gteq').val();
+		var lteq = $('#tb_created_at_lteq').val();
+		var start = gteq ? moment(new Date(gteq)) : moment();
+		var end = lteq ? moment(new Date(lteq)) : moment();
+
+		function label(start, end) {
+			picker.find('span').html(start.format('YYYY-MM-DD') + ' - ' + end.format('YYYY-MM-DD'));
+		}
+
+		picker.daterangepicker({
+			startDate: start,
+			endDate: end,
+			ranges: {
+				'Today': [moment(), moment()],
+				'Yesterday': [moment().subtract(1, 'days'), moment().subtract(1, 'days')],
+				'Last 7 Days': [moment().subtract(6, 'days'), moment()],
+				'Last 30 Days': [moment().subtract(29, 'days'), moment()],
+				'This Month': [moment().startOf('month'), moment().endOf('month')],
+				'Last Month': [moment().subtract(1, 'month').startOf('month'), moment().subtract(1, 'month').endOf('month')],
+				'This Year': [moment().startOf('year'), moment().endOf('year')],
+				'Last Year': [moment().subtract(1, 'year').startOf('year'), moment().subtract(1, 'year').endOf('year')],
+				'5 Year': [moment().subtract(5, 'years'), moment()]
+			},
+			locale: { format: 'YYYY-MM-DD' }
+		}, label);
+		label(start, end);
+
+		picker.on('change', function () {
+			var parts = $(this).val().split(' - ');
+			$('#tb_created_at_gteq').val(parts[0]);
+			$('#tb_created_at_lteq').val(parts[1]);
+		});
+	});
+
+	// Page size takes effect straight away. A remote pane just resubmits its own
+	// form; a full-page tab reloads with the tab kept open. Rebound each render,
+	// so re-rendering the pane cannot stack up duplicate handlers.
+	$(document).off('change.trialBalanceLimit').on('change.trialBalanceLimit', '#trial-balance-pagination-limit', function () {
+	<% if remote %>
+		$(this).closest('form').submit();
+	<% else %>
+		var url = new URL(window.location.href);
+		url.searchParams.set('limit', $(this).val());
+		url.searchParams.set('tab', '<%= j TrialBalanceTab::TAB %>');
+		window.location.href = url.toString();
+	<% end %>
+	});
+</script>

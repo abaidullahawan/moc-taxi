@@ -1,0 +1,57 @@
+<%#
+  One lead card on the board (V2::Concerns::LeadBoard). Also the response of
+  board_cards, which appends the next page of a column.
+
+  Three lines and no more: name + agent, project · source, phone · age ·
+  follow-ups. Everything else (the code, the agent's full name) is in the
+  hover tooltip — a busier card made the whole board read as clutter.
+
+  lead_board.js drags it, so: links are draggable="false" (otherwise the
+  browser starts its own link drag), and the whole card opens the lead on a
+  plain click via data-href.
+
+  locals: lead
+%>
+<% sys        = @pos_setting_sys_type_downcase %>
+<% show_url   = v2_route("v2_#{sys}_lead_path", lead) %>
+<% agent      = lead.assigned_user %>
+<% mobile     = lead.contact&.mobile.presence %>
+<%# The first number only: imported mobiles carry notes, and the full field is
+    still in the tooltip. %>
+<% dial       = WhatsappShare.dial_phone(mobile) %>
+<% follow_ups = @board_follow_up_counts[lead.id].to_i %>
+<% initials   = agent ? agent.name.to_s.split.first(2).map { |w| w[0] }.join.upcase : nil %>
+<%# The same agent always gets the same avatar colour, from the token set. %>
+<% avatar_tone = agent ? %w[accent success warning neutral][agent.id % 4] : 'none' %>
+<% context    = [lead.lead_project&.title, lead.lead_source&.title].compact %>
+<% details = [lead.name, lead.code.presence, *context, mobile,
+              (agent ? "Agent: #{agent.name}" : "Unassigned")].compact.join(" · ") %>
+<li class="lb-card" data-lb-card data-id="<%= lead.id %>" data-href="<%= show_url %>"
+    <% if @board_can_move %>data-move-url="<%= v2_route("move_card_v2_#{sys}_lead_path", lead, via: :patch) %>"<% end %>
+    tabindex="0" aria-label="<%= lead.name %>" title="<%= details %>">
+  <div class="lb-card-head">
+    <a class="lb-card-title" href="<%= show_url %>" draggable="false"><%= lead.name %></a>
+    <span class="lb-avatar" data-tone="<%= avatar_tone %>"
+          aria-label="<%= agent ? "Assigned to #{agent.name}" : 'Unassigned' %>">
+      <% if initials %><%= initials %><% else %><i class="fas fa-user" aria-hidden="true"></i><% end %>
+    </span>
+  </div>
+
+  <% if context.any? %>
+    <p class="lb-card-context"><%= context.join(" · ") %></p>
+  <% end %>
+
+  <div class="lb-card-foot">
+    <% if dial %>
+      <a class="lb-meta lb-meta--link" href="tel:<%= dial %>" draggable="false">
+        <i class="fas fa-phone" aria-hidden="true"></i><%= dial %>
+      </a>
+    <% end %>
+    <span class="lb-meta lb-meta--age"><%= time_ago_in_words(lead.created_at).sub(/\Aabout /, '') %></span>
+    <% if follow_ups.positive? %>
+      <span class="lb-badge" aria-label="<%= pluralize(follow_ups, 'follow-up') %>">
+        <i class="fas fa-bell" aria-hidden="true"></i><%= follow_ups %>
+      </span>
+    <% end %>
+  </div>
+</li>

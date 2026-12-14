@@ -1,0 +1,336 @@
+<style>
+    table {
+      border-collapse: collapse;
+      width: 100%;
+    }
+
+    th, td {
+      border: 1px solid black;
+      text-align: left;
+      padding: 8px;
+    }
+
+    .header {
+      background-color: #86d8d0;
+    }
+    .header2{
+      background-color: #d6f2ef;
+      text-align: center;
+    }
+    .header-color{
+      color: #2b7366;
+      text-align: center;
+    }
+    .text-center{
+      text-align: center;
+    }
+    .mt-10{
+      margin-top: 10px;
+    }
+    .mt-5{
+      margin-top: 5px;
+    }
+    .d-flex{
+        display: flex;
+        display: -webkit-box;
+        margin: 20px;
+      }
+    .w-33{
+      width: 33%;
+    }
+  </style>
+<%if @pos_setting&.logo_images&.attached? %>
+  <% if params[:rawahel].present? %>
+    <%= wicked_pdf_image_tag @pos_setting.logo_images&.second&.service_url, style: 'width: 100%; height: 200px'%>
+  <% elsif params[:medinah].present? %>
+    <%= wicked_pdf_image_tag @pos_setting.logo_images&.third&.service_url, style: 'width: 100%; height: 200px'%>
+  <% else %>
+    <%= wicked_pdf_image_tag @pos_setting.logo_images&.first&.service_url, style: 'width: 100%; height: 200px'%>
+  <% end %>
+<% end %>
+<table>
+  <tr>
+    <th class='header'>Bill To</th>
+    <th class='header' colspan='3'>Invoice No</th>
+    <th class='header'>UTS-<%= format('%04d', @purchase_sale_detail.id.to_i) %></th>
+  </tr>
+  <tr>
+    <th>Mr./Mrs</th>
+    <td colspan='3'><%= @purchase_sale_detail&.l_c %></td>
+    <th class='header-color'>Booking Date</th>
+  </tr>
+  <tr>
+    <th>Nationality</th>
+    <td colspan='3'><%= @purchase_sale_detail.g_d %></td>
+    <td class='header2'><%= @purchase_sale_detail.created_at&.strftime('%d %b %Y') %></td>
+  </tr>
+  <tr>
+    <th>Cell No</th>
+    <td colspan='3'><%= @purchase_sale_detail.job_no %></td>
+    <th class='header-color'>Booking Reference</th>
+  </tr>
+  <tr>
+    <th>Start Trip Date</th>
+    <td colspan='3'><%= @purchase_sale_detail.start_date&.strftime('%d %b %Y') %></td>
+    <td class='header2'><%= @purchase_sale_detail.reference_no %></td>
+  </tr>
+  <tr>
+    <th>End Trip Date</th>
+    <td colspan='3'><%= @purchase_sale_detail.end_date&.strftime('%d %b %Y') %></td>
+    <th class='header-color'>Company Name</th>
+  </tr>
+  <tr>
+    <th>No of Pax</th>
+    <td colspan='3'><%= @purchase_sale_detail.company_name %></td>
+    <td class='header2'><%= @purchase_sale_detail.sys_user&.occupation%></td>
+  </tr>
+  <tr>
+    <th>Arrival Details</th>
+    <td colspan='4'><%= @purchase_sale_detail.comment %></td>
+  </tr>
+  <tr>
+    <th>Departure Details</th>
+    <td colspan='4'><%= @purchase_sale_detail.external_comments %></td>
+  </tr>
+  <tr>
+    <th>Makkah Hotels</th>
+    <td colspan='4'><%= @purchase_sale_detail.makkah_hotel %></td>
+  </tr>
+  <tr>
+    <th>Madina Hotels</th>
+    <td colspan='4'><%= @purchase_sale_detail.madinah_hotel %></td>
+  </tr>
+  <tr>
+    <th>Notes</th>
+    <td colspan='4'><%= @purchase_sale_detail.qr_code %></td>
+  </tr>
+  <tr>
+    <th class='header' >Route</th>
+    <th class='header' colspan='2'>Vehicle</th>
+    <th class='header'>Qty</th>
+    <% unless params[:no_price].present? %>
+    <th class='header'>Amount</th>
+    <% end %>
+  </tr>
+  <% total_price = 0 %>
+  <% other_payments_sum = @sale_other_payment_credits_sum.to_f %>
+  <% voucher_paid = @purchase_sale_detail.amount.to_f %>
+  <% discount_amt = @purchase_sale_detail.discount_price.to_f %>
+  <% summary_extra_rows = (@sale_other_payment_ledgers.present? || other_payments_sum.positive?) ? 1 : 0 %>
+  <% @purchase_sale_detail.purchase_sale_items&.order(expiry_date: :asc).each do |item| %>
+    <tr>
+      <td >
+        <%= (item.expiry_date&.strftime('%d/%m/%Y, %I:%M %p').to_s + ' || ') if item&.product&.id.to_i != @pos_setting.extra_settings.try(:[], 'full_package_product').to_i %> <b><%= item&.product&.title %></b>
+      </td>
+      <td colspan='2'><%= item.size_13 %></td>
+      <td><%= item.quantity %></td>
+      <% unless params[:no_price].present? %>
+      <td>
+        <% total_price += item.total_sale_price.to_i %>
+        SAR <%= number_with_delimiter(item.total_sale_price) %>
+      </td>
+      <% end %>
+    </tr>
+  <% end %>
+  <% if params[:no_price].present? %>
+  <tr>
+    <td colspan='4' class='text-center'>
+      <%= render 'invoice_qr_code' %>
+    </td>
+  </tr>
+  <% else %>
+  <tr>
+    <td rowspan="<%= 5 + summary_extra_rows %>" class='text-center'>
+      <%= render 'invoice_qr_code' %>
+    </td>
+    <th colspan='3' class='header-color'>Subtotal</th>
+    <td >SAR <%= number_with_delimiter(total_price) %></td>
+  </tr>
+  <tr>
+    <% if @purchase_sale_detail.discount_price.present? && @purchase_sale_detail.discount_price.to_i > 0 %>
+      <th colspan='3' class='header-color'>Discount</th>
+      <td>SAR <%= number_with_delimiter(@purchase_sale_detail.discount_price.to_i) %></td>
+    <% else %>
+      <th colspan='3' class='header-color'></th>
+      <td>  </td>
+    <% end %>
+  </tr> 
+  <tr>
+    <th colspan='3' class='header-color'>Total</th>
+    <td>SAR <%= number_with_delimiter(total_price.to_i - discount_amt.to_i) %></td>
+  </tr>
+  <tr>
+    <th colspan='3' class='header-color'>Received Amount (voucher)</th>
+    <td>SAR <%= number_with_delimiter(voucher_paid.to_i) %></td>
+  </tr>
+  <% if @sale_other_payment_ledgers.present? || other_payments_sum.positive? %>
+  <tr>
+    <th colspan='3' class='header-color'>Other payments (deposit)</th>
+    <td>SAR <%= number_with_delimiter(other_payments_sum.round(2)) %></td>
+  </tr>
+  <% end %>
+  <tr>
+    <th colspan='3' class='header-color'>Remaining Balance</th>
+    <td>
+      SAR <%= number_with_delimiter(total_price.to_i - discount_amt.to_i - voucher_paid.to_i - other_payments_sum.to_i) %>
+    </td>
+  </tr>
+  <% end %>
+  <tr>
+    <% if params[:no_price].present? %>
+    <th colspan='4' class='header text-center'>Thank you for Chosing Us!</th>
+    <% else %>
+    <th colspan='2' class='text-center'>Thank you for Chosing Us!</th>
+    <th colspan='3' class='header text-center'>All Rates are in Saudi Riyal</th>
+    <% end %>
+  </tr>
+</table>
+<% unless params[:no_price].present? %>
+<%= render 'purchase_sale_details/shared/sale_other_payments_pdf' %>
+<% end %>
+<p style='margin-top: 20px; font-weight: bold; text-align: center;'>
+  If you have any questions concerning this invoice, use the following contact information:
+</p>
+<p style='border-top: 1px solid black; border-bottom: 2px solid black; text-align: center; padding: 10px;'>
+  Nouman Javed, <%= @pos_setting&.phone %> ,
+  <% if params[:rawahel].present? %>
+    info@Rawahelalsafwa.com
+  <% elsif params[:medinah].present? %>
+    info@Medinahtaxi.com
+  <% else %>
+    <%= @pos_setting&.address %>
+  <% end %>
+</p>
+
+<div style="display: block;clear: both;page-break-after: always;"></div>
+
+<%if @pos_setting&.logo_images&.attached? %>
+  <% if params[:rawahel].present? %>
+    <%= wicked_pdf_image_tag @pos_setting.logo_images&.second&.service_url, style: 'width: 100%; height: 200px'%>
+  <% elsif params[:medinah].present? %>
+    <%= wicked_pdf_image_tag @pos_setting.logo_images&.third&.service_url, style: 'width: 100%; height: 200px'%>
+  <% else %>
+    <%= wicked_pdf_image_tag @pos_setting.logo_images&.first&.service_url, style: 'width: 100%; height: 200px'%>
+  <% end %>
+<% end %>
+
+<div style="padding: 10px;">
+  <p class="text-center" style="font-size: x-large">کشف ______ رکاب<p>
+  <table>
+    <tr class= "header">
+      <th class= "text-center" colspan='1'>
+        <div class ="header"> جنسية  </div>
+        <div class="mt-5 header" >Nationality</div>
+      </th>
+      <th class= "text-center" colspan='1'>
+        <div>رقم الجوال</div>
+        <div class="mt-5">Mobile Number</div>
+      </th>
+      <th class= "text-center" colspan='2'>
+        <div> رقم الھویة / الجواز </div>
+        <div class="mt-5">Number ID/Iqama/Passport</div>
+      </th>
+      <th class= "text-center" colspan='4'>
+        <div> اسم الضیف </div>
+        <div class="mt-5">Guest Name</div>
+      </th>
+      <td style= "width: 10%" class= "text-center">S / م</td>
+    </tr>
+    <% @purchase_sale_detail.contacts.each_with_index do |contact, i| %>
+      <tr>
+        <td class= "text-center" colspan='1'> <%= contact&.country&.title%></td>
+        <td class= "text-center" colspan='1'> <%= contact.mobile%></td>
+        <td class= "text-center" colspan='2'> <%= contact.fax%></td>
+        <td class= "text-center" colspan='4'> <%= contact.address%></td>
+        <td><%= i+1 %></td>
+      </tr>
+     <% end %>
+  </table>
+</div>
+<div class='d-flex'>
+  <div class="mt-10 w-33">
+    <p> Date --------------------------------------------</p>
+    <p>Orgin Form --------------------------------------</p>
+
+    <p>Destination to ----------------------------------</p>
+
+  </div>
+
+  <div class="mt-10 w-33" style="margin-left: 50px">
+    <% @purchase_sale_detail.links.each do |link| %>
+        <% if link.qrcode.present? %>
+            <% qrURL = link.qrcode.to_s %>
+          <%
+            require "rqrcode"
+            qrcode = RQRCode::QRCode.new(qrURL)
+            @svg = qrcode.as_svg(
+                color: "000",
+                shape_rendering: "crispEdges",
+                module_size: 11,
+                standalone: true,
+                use_path: true
+              )
+              @str=Base64.encode64(@svg ).gsub("\n", '')
+          %>
+          <img width="150px" height="115px" class="figure" style=""src=<%="data:image/svg+xml;base64,"+@str%> />
+        <%end%>
+      <% end %>
+  </div>
+
+  <div class="mt-10 w-33">
+    <p> --------------------------------------------- التاریخ </p>
+    <p> ------------------------------------------- جهةالقدوم </p>
+
+    <p>-------------------------------------- جهةالوصوم </p>
+  </div>
+
+</div>
+
+
+<div style="border-top: 1px solid black; border-bottom; text-align: center; padding: 10px;"></div>
+<div class= "text-center mt-5">12 536 2102 مکة  المکرمة : معاویة ، حي اللراشدیة 3664 .س.ت، 4031273392 ھاتف </div>
+<div style="border: 1px solid black; margin-top: 2px"></div>
+
+<div class='d-flex'>
+  <div class="w-33"> Mob - 056 063 8976 </div>
+  <div class="w-33"> www.rawahelalsafwa.com </div>
+  <div class="w-33" style='margin-left: 80px'>.رقم الجوال ـ ٦٤٨٩٧٦. ٥٦ </div>
+
+</div>
+
+<%# ----- Terms & Conditions (shown on every taxi invoice, priced or no-price) ----- %>
+<div style="page-break-before: always;"></div>
+<%
+  terms = [
+    ['#4CAF50', '#E8F5E9', ['Parking charges are not included in the rates.', 'Any parking fee will be paid by the client/company.']],
+    ['#2196F3', '#E3F2FD', ['Jeddah Airport &#8646; Makkah Hotel transfers do not include restaurant stops.', 'Waiting or extra stops will be charged separately.']],
+    ['#E65100', '#FFE3CC', ['Makkah Ziyarah duration is 2.5&#8211;3 hours.', 'Extra time will be charged per hour.']],
+    ['#5E35B1', '#EDE7F6', ['Makkah Ziyarah will follow the official Ziyarah poster only.', 'Meeqat, museums, and climbing activities are not included.']],
+    ['#00897B', '#E0F2F1', ['Madinah Ziyarah duration is 2&#8211;2.5 hours.', 'Wadi-e-Jinn, farms, and other unlisted locations are not included.']],
+    ['#E53935', '#FFEBEE', ['Taif Ziyarah duration is 5 hours and includes Ziyarah points and Meeqat only.', 'Cable Car (Telefric Park) visits will be charged extra.']],
+    ['#FFB300', '#FFF6DC', ['The route &#8220;Madinah Hotel to Madinah Train Station&#8221; does not include Meeqat.', 'Any Meeqat stop will be charged extra.']],
+    ['#1E88E5', '#E3F2FD', ['If a client wishes to change the pickup time,', 'they must inform us at least 8 hours in advance.']],
+    ['#8E24AA', '#F3E5F5', ['Please cooperate with drivers, as hotel parking time', 'is restricted by traffic authorities.']],
+    ['#43A047', '#E8F5E9', ['Thank you for accepting and following our terms and conditions.', 'We appreciate your cooperation.']]
+  ]
+%>
+<table style="border-collapse:separate;border-spacing:0 5px;width:100%;border:none;">
+  <tr>
+    <td colspan="3" style="background:#0d2438;color:#ffffff;text-align:center;font-size:20px;font-weight:bold;letter-spacing:3px;padding:12px;border:none;border-radius:6px;">
+      TERMS &amp; CONDITIONS
+    </td>
+  </tr>
+  <% terms.each_with_index do |(color, bg, lines), i| %>
+  <tr>
+    <td style="width:55px;background:<%= color %>;color:#ffffff;font-size:22px;font-weight:bold;text-align:center;vertical-align:middle;border:none;padding:6px;">
+      <%= i + 1 %>
+    </td>
+    <td style="width:1px;background:<%= bg %>;border:none;padding:0;vertical-align:middle;">
+      <div style="width:0;height:0;border-top:13px solid transparent;border-bottom:13px solid transparent;border-left:13px solid <%= color %>;"></div>
+    </td>
+    <td style="background:<%= bg %>;color:#222222;padding:8px 14px;border:none;vertical-align:middle;line-height:1.4;">
+      <% lines.each do |line| %><%= line.html_safe %><br><% end %>
+    </td>
+  </tr>
+  <% end %>
+</table>

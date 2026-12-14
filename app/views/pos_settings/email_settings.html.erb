@@ -1,0 +1,469 @@
+<%#
+  DEVELOPER TOOLS — Email Settings (pos_settings#email_settings)
+
+  The automatic emails in one place: when the daily report goes out, whether
+  new-lead alerts are on, how mail is being sent right now, who each company's
+  emails go to, and what was sent or failed recently.
+
+  Served on the Bootstrap-free shell (ApplicationController::TAILWIND_PAGES),
+  so it uses only the .crm-* component layer and vanilla JS, like
+  databases.html.erb.
+%>
+<%
+  kinds = { 'daily_report' => 'Daily report', 'user_performance' => 'User performance', 'lead_alert' => 'New lead alert', 'activity' => 'Activity alert', 'test' => 'Test email' }
+  interval = @schedule[:activity_interval]
+  when_fmt = ->(time) { time&.in_time_zone(EmailSchedule::ZONE)&.strftime('%d %b %Y, %-I:%M %p') }
+  send_time = Time.zone.parse(@schedule[:time]).strftime('%-I:%M %p')
+%>
+<div class="crm-page settings-email">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <header class="crm-head">
+    <div class="crm-head-main">
+      <span class="crm-head-icon" aria-hidden="true"><i class="fas fa-envelope"></i></span>
+      <div class="crm-head-text">
+        <h1 class="crm-head-title">Email Settings</h1>
+        <nav class="crm-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="<%= root_path %>">Dashboard</a></li>
+            <li>Developer Tools</li>
+            <li aria-current="page">Email Settings</li>
+          </ol>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <section class="crm-stats crm-stats--tiles" aria-label="Status">
+    <div class="crm-stat crm-stat--static <%= @schedule[:enabled] ? 'crm-stat--teal' : 'crm-stat--amber' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-clock"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Daily report</span>
+        <span class="crm-stat-hint">
+          <%= @schedule[:enabled] ? "Next: #{when_fmt.call(@next_run)}" : 'Switched off' %>
+        </span>
+      </div>
+      <span class="crm-stat-count"><%= @schedule[:enabled] ? send_time : 'Off' %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static <%= @schedule[:performance] ? 'crm-stat--teal' : 'crm-stat--amber' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-ranking-star"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">User performance</span>
+        <span class="crm-stat-hint"><%= @schedule[:performance] ? 'With the daily report, to companies using the CRM' : 'Switched off' %></span>
+      </div>
+      <span class="crm-stat-count"><%= @schedule[:performance] ? send_time : 'Off' %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static <%= @schedule[:lead_alerts] ? 'crm-stat--teal' : 'crm-stat--amber' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-user-plus"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">New lead alerts</span>
+        <span class="crm-stat-hint">About a minute after a lead arrives</span>
+      </div>
+      <span class="crm-stat-count"><%= @schedule[:lead_alerts] ? 'On' : 'Off' %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static <%= interval.positive? ? 'crm-stat--teal' : 'crm-stat--amber' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-list-check"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Activity alerts</span>
+        <span class="crm-stat-hint"><%= interval.positive? ? "#{EmailSchedule.interval_label(interval)}, when something changes" : 'Switched off' %></span>
+      </div>
+      <span class="crm-stat-count"><%= if interval.zero? then 'Off' elsif interval < 60 then "#{interval} min" else "#{interval / 60} h" end %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static <%= @sidekiq_processes.positive? ? 'crm-stat--teal' : 'crm-stat--rose' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-gears"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Sidekiq</span>
+        <span class="crm-stat-hint"><%= @sidekiq_processes.positive? ? 'Sends the emails' : 'Not running: nothing will send' %></span>
+      </div>
+      <span class="crm-stat-count"><%= @sidekiq_processes.positive? ? 'Running' : 'Down' %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static <%= @email_retries.positive? ? 'crm-stat--rose' : 'crm-stat--teal' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-rotate"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Waiting retries</span>
+        <span class="crm-stat-hint">Failed emails Sidekiq will try again</span>
+      </div>
+      <span class="crm-stat-count"><%= @email_retries %></span>
+    </div>
+  </section>
+
+  <div class="settings-email-grid">
+    <%# ---- Schedule ------------------------------------------------------ %>
+    <section class="crm-card">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">Schedule</h2>
+      </div>
+      <div class="crm-card-body">
+        <%= form_with url: update_email_settings_pos_settings_path, method: :patch, local: true, class: 'settings-email-form' do %>
+          <div class="crm-field">
+            <label class="crm-label" for="email-time">Daily report time (Pakistan time)</label>
+            <input type="time" id="email-time" name="time" class="crm-input settings-email-time"
+                   value="<%= @schedule[:time] %>" step="300" required>
+            <p class="crm-field-note">Each company gets the full previous day, with the PDF of every entry.</p>
+          </div>
+
+          <label class="crm-check-row">
+            <input type="hidden" name="enabled" value="0">
+            <input type="checkbox" name="enabled" value="1" <%= 'checked' if @schedule[:enabled] %>>
+            Send the daily report
+          </label>
+          <label class="crm-check-row">
+            <input type="hidden" name="performance" value="0">
+            <input type="checkbox" name="performance" value="1" <%= 'checked' if @schedule[:performance] %>>
+            Send the user performance email at the same time
+          </label>
+          <p class="crm-field-note">
+            Each CRM user's previous day: actions, calls, visits, leads moved to Closed, follow-ups done and overdue,
+            and who did nothing. Only to companies with CRM work in the last <%= UserPerformanceDigest::IN_USE_DAYS %> days.
+          </p>
+          <label class="crm-check-row">
+            <input type="hidden" name="lead_alerts" value="0">
+            <input type="checkbox" name="lead_alerts" value="1" <%= 'checked' if @schedule[:lead_alerts] %>>
+            Send an email when a new lead arrives
+          </label>
+
+          <div class="settings-email-actions">
+            <button type="submit" class="crm-btn crm-btn--primary">Save</button>
+            <span class="crm-muted">Takes effect within a minute. No restart needed.</span>
+          </div>
+        <% end %>
+      </div>
+    </section>
+
+    <%# ---- How mail is sent --------------------------------------------- %>
+    <section class="crm-card">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">Sending</h2>
+      </div>
+      <div class="crm-card-body">
+        <dl class="crm-kv">
+          <div class="crm-kv-row">
+            <dt class="crm-kv-key">Sends through</dt>
+            <dd class="crm-kv-val">
+              <% if @delivery_method.to_s == 'gmail_api' %>
+                <span class="crm-pill crm-pill--ok">Gmail API</span> over HTTPS
+              <% else %>
+                <span class="crm-pill crm-pill--muted"><%= @delivery_method.to_s.upcase %></span>
+                <% unless @gmail_api_ready %><span class="crm-muted">Gmail API credentials not set</span><% end %>
+              <% end %>
+            </dd>
+          </div>
+          <div class="crm-kv-row">
+            <dt class="crm-kv-key">From</dt>
+            <dd class="crm-kv-val">MunshiOnClick &lt;munchionclick@gmail.com&gt;</dd>
+          </div>
+          <div class="crm-kv-row">
+            <dt class="crm-kv-key">Schedule in Sidekiq</dt>
+            <dd class="crm-kv-val">
+              <% if @cron_job %>
+                <code><%= @cron_job.cron %></code>
+                <span class="crm-pill <%= @cron_job.status == 'enabled' ? 'crm-pill--ok' : 'crm-pill--muted' %>"><%= @cron_job.status %></span>
+              <% else %>
+                <span class="crm-pill crm-pill--warn">Not loaded</span>
+                <span class="crm-muted">Saving above, or restarting Sidekiq, loads it</span>
+              <% end %>
+            </dd>
+          </div>
+          <div class="crm-kv-row">
+            <dt class="crm-kv-key">User performance in Sidekiq</dt>
+            <dd class="crm-kv-val">
+              <% if @performance_job %>
+                <code><%= @performance_job.cron %></code>
+                <span class="crm-pill <%= @performance_job.status == 'enabled' ? 'crm-pill--ok' : 'crm-pill--muted' %>"><%= @performance_job.status %></span>
+              <% else %>
+                <span class="crm-pill crm-pill--warn">Not loaded</span>
+                <span class="crm-muted">Saving above, or restarting Sidekiq, loads it</span>
+              <% end %>
+            </dd>
+          </div>
+          <div class="crm-kv-row">
+            <dt class="crm-kv-key">Last scheduled run</dt>
+            <dd class="crm-kv-val"><%= when_fmt.call(@cron_job&.last_enqueue_time) || content_tag(:span, 'Not yet', class: 'crm-kv-empty') %></dd>
+          </div>
+        </dl>
+
+        <%= form_with url: send_test_email_pos_settings_path, method: :post, local: true, class: 'settings-email-inline' do %>
+          <label class="crm-label" for="test-to">Send a test email now</label>
+          <div class="settings-email-row">
+            <input type="email" id="test-to" name="to" class="crm-input" placeholder="you@example.com" required
+                   value="<%= current_user.email_to.to_s.split(/[,;\s]+/).first %>">
+            <button type="submit" class="crm-btn crm-btn--ghost">Send test</button>
+          </div>
+          <p class="crm-field-note">Sent from this web server straight away; the result shows at the top.</p>
+        <% end %>
+
+        <% if @email_retries.positive? %>
+          <%= form_with url: clear_email_retries_pos_settings_path, method: :post, local: true, class: 'settings-email-inline' do %>
+            <div class="settings-email-row">
+              <button type="submit" class="crm-btn crm-btn--danger-ghost"
+                      onclick="return confirm('Drop <%= @email_retries %> failed email(s) waiting to be retried? They will not be sent.')">
+                Clear <%= pluralize(@email_retries, 'waiting retry', plural: 'waiting retries') %>
+              </button>
+            </div>
+            <p class="crm-field-note">Stops a backlog of failed emails from all going out at once later.</p>
+          <% end %>
+        <% end %>
+      </div>
+    </section>
+  </div>
+
+  <%# ---- Activity alerts ----------------------------------------------- %>
+  <section class="crm-card settings-email-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Activity alerts</h2>
+      <span class="crm-muted">Every create, edit and delete, batched into one email per company</span>
+    </div>
+    <div class="crm-card-body">
+      <%= form_with url: update_email_settings_pos_settings_path, method: :patch, local: true, class: 'settings-email-form' do %>
+        <input type="hidden" name="section" value="activity">
+        <div class="crm-field">
+          <label class="crm-label" for="activity-interval">Send</label>
+          <select id="activity-interval" name="activity_interval" class="crm-input crm-input--select settings-email-time">
+            <% EmailSchedule::ACTIVITY_INTERVALS.each do |minutes| %>
+              <option value="<%= minutes %>" <%= 'selected' if minutes == interval %>>
+                <%= EmailSchedule.interval_label(minutes) %>
+              </option>
+            <% end %>
+          </select>
+          <p class="crm-field-note">
+            Only when something changed. One email per company each time, listing what was added, edited or deleted,
+            by whom. Gmail allows about 500 emails a day, so shorter intervals across many busy companies can hit that.
+          </p>
+        </div>
+
+        <fieldset class="crm-field">
+          <legend class="crm-label">Include</legend>
+          <input type="hidden" name="activity_types[]" value="">
+          <div class="settings-email-types">
+            <% EmailSchedule::ACTIVITY_TYPES.each do |type, label| %>
+              <label class="crm-check-row">
+                <input type="checkbox" name="activity_types[]" value="<%= type %>" <%= 'checked' if @schedule[:activity_types].include?(type) %>>
+                <%= label %>
+              </label>
+            <% end %>
+          </div>
+          <label class="crm-check-row settings-email-everything">
+            <input type="hidden" name="activity_everything" value="0">
+            <input type="checkbox" name="activity_everything" value="1" <%= 'checked' if @schedule[:activity_everything] %>>
+            Everything else the app tracks (invoice lines, stock, ledger rows, settings&hellip;): much longer emails
+          </label>
+          <% if @schedule[:lead_alerts] %>
+            <p class="crm-field-note">New leads are left out here while new lead alerts are on; lead edits and deletes still show.</p>
+          <% end %>
+        </fieldset>
+
+        <div class="crm-field">
+          <label class="crm-check-row">
+            <input type="hidden" name="activity_follow_ups" value="0">
+            <input type="checkbox" name="activity_follow_ups" value="1" <%= 'checked' if @schedule[:activity_follow_ups] %>>
+            Today's and yesterday's follow-ups, with a PDF
+          </label>
+          <p class="crm-field-note">
+            Yesterday's list says what was done on each: marked done, notes added, status changes, the next follow-up booked.
+            Sent at most once every 12 hours per company, even with a shorter interval, and also when nothing else changed.
+          </p>
+        </div>
+
+        <div class="settings-email-actions">
+          <button type="submit" class="crm-btn crm-btn--primary">Save</button>
+          <span class="crm-muted">
+            <% if @activity_job %>
+              In Sidekiq: <code><%= @activity_job.cron %></code> (<%= @activity_job.status %>)
+            <% else %>
+              Not loaded in Sidekiq yet. Saving loads it.
+            <% end %>
+          </span>
+        </div>
+      <% end %>
+    </div>
+  </section>
+
+  <%# ---- Companies ----------------------------------------------------- %>
+  <section class="crm-card settings-email-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Companies</h2>
+    </div>
+    <div class="crm-table-wrap">
+      <table class="crm-table">
+        <thead>
+          <tr>
+            <th scope="col">Company</th>
+            <th scope="col">Recipients (Email To / CC / BCC on its users)</th>
+            <th scope="col">Last daily report</th>
+            <th scope="col">Last user performance</th>
+            <th scope="col">Last lead alert</th>
+            <th scope="col">Last activity alert</th>
+            <th scope="col">Send or preview</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @companies.each do |company| %>
+            <% recipients = company[:recipients] %>
+            <% any = recipients.values.any?(&:present?) %>
+            <tr data-report-row data-company="<%= company[:key] %>">
+              <td class="crm-cell-strong"><%= company[:key] %></td>
+              <td>
+                <% if any %>
+                  <% recipients.each do |field, list| %>
+                    <% next if list.empty? %>
+                    <div><span class="crm-muted"><%= field.to_s.upcase %>:</span> <%= list.join(', ') %></div>
+                  <% end %>
+                <% else %>
+                  <span class="crm-muted">None set, so nothing is sent</span>
+                <% end %>
+              </td>
+              <% [company[:last_report], company[:last_performance], company[:last_alert], company[:last_activity]].each do |entry| %>
+                <td>
+                  <% if entry %>
+                    <span class="crm-pill <%= entry.status == 'sent' ? 'crm-pill--ok' : 'crm-pill--danger' %>"><%= entry.status %></span>
+                    <div class="crm-cell-muted"><%= when_fmt.call(entry.at) %></div>
+                  <% else %>
+                    <span class="crm-muted">&mdash;</span>
+                  <% end %>
+                </td>
+              <% end %>
+              <td>
+                <div class="settings-email-row">
+                  <input type="date" class="crm-input settings-email-date" data-report-date
+                         value="<%= Time.zone.yesterday.iso8601 %>" max="<%= Time.zone.today.iso8601 %>"
+                         aria-label="Day to report on">
+                  <select class="crm-input crm-input--select settings-email-kind" data-report-kind aria-label="Email to send">
+                    <option value="daily">Daily report</option>
+                    <option value="performance">User performance</option>
+                  </select>
+                  <button type="button" class="crm-btn crm-btn--primary crm-btn--sm" data-report-send <%= 'disabled' unless any %>>Send</button>
+                </div>
+                <div class="settings-email-previews">
+                  <span class="crm-muted">Preview:</span>
+                  <button type="button" class="settings-email-link" data-preview="daily">Daily report</button>
+                  <button type="button" class="settings-email-link" data-preview="performance">User performance</button>
+                  <button type="button" class="settings-email-link" data-preview="activity">Activity</button>
+                  <button type="button" class="settings-email-link" data-preview="lead">Lead alert</button>
+                </div>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <%# ---- History ------------------------------------------------------- %>
+  <section class="crm-card settings-email-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">History</h2>
+      <span class="crm-muted">Last <%= EmailLog::LIMIT %> emails</span>
+    </div>
+    <% if @log.empty? %>
+      <div class="crm-empty-state">
+        <span class="crm-empty-icon" aria-hidden="true"><i class="fas fa-inbox"></i></span>
+        <h3 class="crm-empty-title">Nothing sent yet</h3>
+        <p class="crm-empty-sub">Daily reports, user performance emails, new lead and activity alerts, and test emails show up here as they go out.</p>
+      </div>
+    <% else %>
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              <th scope="col">Email</th>
+              <th scope="col">Company</th>
+              <th scope="col">Status</th>
+              <th scope="col">Details</th>
+              <th scope="col">Sent to</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @log.each do |entry| %>
+              <tr>
+                <td class="crm-cell-muted settings-email-nowrap"><%= when_fmt.call(entry.at) %></td>
+                <td class="settings-email-nowrap"><%= kinds.fetch(entry.kind, entry.kind) %></td>
+                <td><%= entry.company %></td>
+                <td><span class="crm-pill <%= entry.status == 'sent' ? 'crm-pill--ok' : 'crm-pill--danger' %>"><%= entry.status %></span></td>
+                <td class="settings-email-detail"><%= entry.detail %></td>
+                <td class="crm-cell-muted settings-email-detail"><%= entry.recipients.presence || '—' %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </section>
+</div>
+
+<script>
+  // "Send" in the Companies table: queues that company's daily report (or,
+  // picked in the row's menu, its user performance email) through the same
+  // endpoint as the Database Overview button. Vanilla DOM + fetch:
+  // jQuery isn't loaded on this shell.
+  (function () {
+    var page = document.querySelector('.settings-email');
+    if (!page || page.dataset.bound) return;
+    page.dataset.bound = 'true';
+
+    var ENDPOINT = "<%= j send_daily_report_pos_settings_path %>";
+    var PREVIEW = "<%= j email_preview_pos_settings_path %>";
+
+    // Preview links open the email in a new tab, nothing sent. The daily
+    // report and user performance use the day picked in the same row.
+    page.addEventListener('click', function (event) {
+      var link = event.target.closest('[data-preview]');
+      if (!link) return;
+      var row = link.closest('[data-report-row]');
+      var query = new URLSearchParams({
+        company: row.dataset.company,
+        type: link.dataset.preview,
+        date: row.querySelector('[data-report-date]').value
+      });
+      window.open(PREVIEW + '?' + query.toString(), '_blank', 'noopener');
+    });
+
+    function flash(message, ok) {
+      if (typeof window.crmToast === 'function') return window.crmToast(message, ok ? 'ok' : 'bad');
+      var box = document.getElementById('crm-flash');
+      if (!box) return window.alert(message);
+      box.textContent = message;
+      box.hidden = false;
+      box.className = 'crm-flash ' + (ok ? 'crm-flash--ok' : 'crm-flash--bad');
+    }
+
+    function csrfToken() {
+      var m = document.querySelector('meta[name="csrf-token"]');
+      return m ? m.getAttribute('content') : '';
+    }
+
+    page.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-report-send]');
+      if (!button) return;
+      var row = button.closest('[data-report-row]');
+
+      button.disabled = true;
+      button.textContent = 'Sending…';
+      fetch(ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'X-CSRF-Token': csrfToken(),
+          'Accept': 'application/json'
+        },
+        credentials: 'same-origin',
+        body: new URLSearchParams({
+          company: row.dataset.company,
+          date: row.querySelector('[data-report-date]').value,
+          kind: row.querySelector('[data-report-kind]').value
+        }).toString()
+      })
+        .then(function (r) { return r.json().catch(function () { return {}; }); })
+        .then(function (data) {
+          flash((data && data.message) || 'Could not send the email.', !!(data && data.success && !data.warn));
+        })
+        .catch(function () { flash('Could not reach the server to send the email.', false); })
+        .then(function () { button.disabled = false; button.textContent = 'Send'; });
+    });
+  })();
+</script>

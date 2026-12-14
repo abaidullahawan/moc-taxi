@@ -1,0 +1,431 @@
+<div id="custom-alert" class="alert alert-danger d-none">
+  <span class="custom-alert-text"></span>
+  <button type="button" class="close" data-bs-dismiss="alert" aria-label="Close">
+    <span aria-hidden="true">×</span>
+  </button>
+</div>
+<div class="row-lg-12 m-4">
+  <div class="float-left">
+    <h2 class="ml-2 logo-back"><i class="fa fa-users mr-2"></i>Users</h2>
+    <ol class="breadcrumb">
+      <li class="breadcrumb-item">
+        <a href="<%= root_path %>">Dashboard</a>
+      </li>
+      <li class="breadcrumb-item active">
+        <a href="<%= pos_sys_users_path %>">Users</a>
+      </li>
+    </ol>
+  </div>
+  <% if check_can_create(@module_permission) %>
+    <div class="float-right mt-3">
+      <%= link_to payable_sys_users_pos_sys_users_path, class: "btn btn-outline-primary mt-3 " do %>
+          Payable
+      <% end %>
+      <%= link_to receiveable_pos_sys_users_path, class: "btn btn-outline-danger  mt-3 " do %>
+          Receiveable
+      <% end %>
+      <%= link_to transfer_ledger_books_path, class: "btn btn-outline-info mt-3 " do %>
+          Payment Transfer
+      <% end %>
+      <%= link_to new_pos_sys_user_path, style:"width: 150px;", class: "btn btn-success mt-3 mr-1" do %>
+          <i class="fa fa-plus-circle"></i>
+          Create
+      <% end %>
+    </div>
+  <% end %>
+</div>
+<div class="clearfix"></div>
+<div class="hidden m-4" id="sys_users_list">
+  <div class="row">
+    <div class="col-lg-12 col-sm-12">
+      <div class="clearfix"></div>
+      <div class="float-right">
+        <div class="dropdown ml-auto">
+          <span class="btn btn-outline-info btn-sm mt-2" title= "About This page"><i class="fa fa-question-circle mr-1"></i>Help</span>
+          <div class="dropdown-content">
+            <% if @help.present? %>
+              <% @help&.help_links.each do |link| %>
+                <a type="button" class="" target="_blank" href="<%= link[1] %>" >Help in <%= link[0] %></a>
+              <% end %>
+            <% end %>
+          </div>
+        </div>
+      </div>
+      <div class="row">
+        <ul class="nav nav-tabs mb-2" role="tablist">
+          <li class="nav-item">
+            <a class="nav-link tab-label sys-user-search-exp-tab active" data-bs-toggle="tab" href="#search" role="tab"><i class="fa fa-search mr-2"></i>Search</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link tab-label sys-user-search-exp-tab" data-bs-toggle="tab" href="#analytics" data-remote="true" role="tab"><i class="fa fa-signal mr-2"></i>Analytics</a>
+          </li>
+			  	<%if (check_can_import_export(@module_permission))%>
+			  		<li class="nav-item">
+	  	  		<a class="nav-link tab-label" data-bs-toggle="tab" href="#import-export" role="tab"><i class="fa fa-exchange-alt mr-2"></i>Import/Export</a>
+			  		</li>
+			  	<%end%>
+          <li class="nav-item">
+            <a class="nav-link tab-label sys-user-logs-tab" data-bs-toggle="tab" href="#logs" role="tab"><i class="fa fa-history mr-2"></i>Logs</a>
+          </li>
+        </ul>
+      </div>
+
+    <%= hidden_field_tag "userCount", @user_count, { :id => "userCount" } %>
+    <%= hidden_field_tag "balanceSum", @balance_sum, { :id => "balanceSum" } %>
+    <%= hidden_field_tag "userGroupTitle", @user_group_title, { :id => "userGroupTitle" } %>
+    <%= hidden_field_tag "userGroupCount", @user_group_count, { :id => "userGroupCount" } %>
+    <%= hidden_field_tag "statusTitle", @status_title, { :id => "statusTitle" } %>
+    <%= hidden_field_tag "statusCount", @status_count, { :id => "statusCount" } %>
+    <%= hidden_field_tag "cityTitle", @city_title, { :id => "cityTitle" } %>
+    <%= hidden_field_tag "cityUser", @city_user, { :id => "cityUser" } %>
+
+        <div class="tab-content mb-3">
+        <div class="tab-pane active no-tab-border" id="search" role="tabpanel">
+          <%= search_form_for @q, url: pos_sys_users_path, class: "admin-controls", method: "get" do |f| %>
+            <div class="card shadow mb-3 p-3">
+              <div class="row ml-1 mr-1 mb-2 p-2 d-flex">
+                <span class="col-lg-3 form-group float-left">
+                  <%= f.select :id_in, options_from_collection_for_select(@all_user, "id", ->(st){"#{st.name} \u{27F6} \u{27F6} #{st.code} "},f.object.id_in),{include_blank: "Select Name/Code"},{ multiple: true, class: "form-control chosen-select", data: {placeholder: "Select Name/Code"} } %>
+                </span>
+                <span class='col-lg-2 form-group float-left'>
+                  <%= f.select :user_group_eq, options_for_select(SysUser.user_groups, f.object.user_group_eq), {:include_blank => "Select User Group"},:class=>"form-control chosen-select" %>
+                </span>
+                <span class="col-lg-3 form-group float-left">
+                  <%= f.search_field :cnic_eq, class: "form-control chosen-select", placeholder: "Search by Cnic" %>
+                </span>
+                <span class="col-lg-3 form-group float-left">
+                  <%= f.search_field :contact_mobile_eq, class: "form-control chosen-select", placeholder: "Search by Mobile no" %>
+                </span>
+                <span class="col-lg-2 form-group float-left">
+                  <%= f.select :status_eq, SysUser.statuses.map { |key, value| [key.humanize, value] },{include_blank: "Select Status", hide_label:true, required: true },:class=>"form-control chosen-select" %>
+                </span>
+                <span class="col-lg-2 form-group float-left">
+                  <button class="form-control btn btn-primary" name="search_submit" type="submit" value="Search" style="width:80px"><i class="fa fa-search"></i></button>
+                  <button type='submit' class='dynamic-submit-btn d-none' formtarget='_blank'></button>
+                </span>
+              </div>
+            </div>
+          <% end %>
+          <div class='card shadow p-4 sys-user-book-index-card'>
+            <div class="row d-flex" style="position: absolute;">
+              <div>
+                <%if (check_can_delete(@module_permission))%>
+	                <button class="btn btn-danger file-btn-color delete-selected mt-4 ml-3" type='button' value='SysUser'>
+	                	<i class="fa fa-trash"></i>
+	                </button>		
+                <%end%>
+              </div> 
+              <div class="mt-4 ml-3">
+                <% if check_can_download_pdf(@module_permission)%>
+                  <button class=" btn btn-danger file-btn-color files-download-btn" style="width: 80px;" title="Download user pdf" name="pdf" type="submit" value="pdf" formtarget="_blank">PDF</button>
+                <% end %>
+                <% if check_can_download_csv(@module_permission)%>
+                  <button class=" btn btn-warning file-btn-color files-download-btn" style="width: 80px;" title="Download user csv" name="csv" type="submit" value="csv">CSV</button>
+                <% end %>
+              </div> 
+            </div>
+            <div class="mt-3">
+              <table data-toggle="table" data-search="true" class="overflow-hidden content-table">
+                <%= render 'map_columns/map_column_partials' %>
+                  <thead>
+                    <tr>
+                      <th><input type="checkbox" id="master" class='select-all-checkbox'>
+                        </th>
+                      <th>ID<%= sort_link(@q, :id, "", {}, class: 'sorting-button ml-3') %></th>
+                      <th>DP</th>
+                      <th>Code<%= sort_link(@q, :code, "", {}, class: 'sorting-button ml-3') %></th>
+                      <th>Name<div class='float-right'><%= sort_link(@q, :cnic, "", {}, class: 'sorting-button') %></div></th>
+                      <th>Cnic</th>
+                      <th>Group<%= sort_link(@q, :user_group, "", {}, class: 'sorting-button ml-3') %></th>
+                      <th>Status</th>
+                      <th>Occupation</th>
+                      <th>OB</th>
+                      <th>Balance<div class='float-right'><%= sort_link(@q, :balance, "", {}, class: 'sorting-button') %></div></th>
+                      <th>Address</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                <tbody>
+                   <% @sys_users.each do |sys_user| %>
+                    <% date = (sys_user.ledger_books.present? ? sys_user.ledger_books.last.created_at : sys_user.created_at)%>
+                    <tr class=<%=((DateTime.now.to_datetime-date.to_datetime).to_i>30 && !sys_user.balance.to_i.zero?) ? '' : ''%>>
+                      <td><%= check_box_tag 'object_ids[]', sys_user.id %></td>
+                      <td><%= sys_user.id %></td>
+                      <td>
+                      <div>
+                        <% if  sys_user.profile_image.attached? %>
+                          <%= image_tag sys_user.profile_image.service_url, class:"shadow border-radius-1 dp-size" %>
+                        <% end %>
+                      </div>
+                      </td>
+                      <td><%= sys_user.code %></td>
+                      <td class="urdu-font">
+                          <%=link_to ledger_books_path('q[sys_user_id_eq]':sys_user.id) do%>
+                            <i class="fa fa-address-book"></i><%= sys_user.name %>
+                          <%end %>
+                        </td>
+                      </td>
+                      <td><%= sys_user.cnic %></td>
+                      <td><%= link_to sys_user.user_group, user_groups_path() %></td>
+                      <td><%= sys_user.status %></td>
+                      <td><%= sys_user.occupation %></td>
+                      <td><b><%= number_with_delimiter(sys_user.opening_balance.to_f.round(2)) %></b></td>
+                      <td>
+                        <div class="icon-container">
+                          <span class="mt-2 mr-1"><%= number_with_delimiter(sys_user.balance.to_f.round(2)) %></span>
+                          <%if sys_user.balance.to_f > 0  %>
+                            <div class="my-icon my-view float-right">
+                              <div class="my-tooltip text-primary">
+                                Jama/Payable
+                              </div>
+                                <%= link_to pos_sys_user_path(sys_user), remote: true, class:"icon-div" do %>
+                                  <i class="fa fa-arrow-up mt-2 text-primary" aria-hidden="true"></i>
+                                <%end %>
+                            </div>
+                          <% end %> 
+                          <%if sys_user.balance.to_f < 0  %>
+                            <div class="my-icon my-view">
+                              <div class="my-tooltip text-danger">
+                                Benam/Recievable
+                              </div>
+                                <%= link_to pos_sys_user_path(sys_user), remote: true, class:"icon-div" do %>
+                                  <i class="fa fa-arrow-down mt-2 text-danger" aria-hidden="true"></i>
+                                <%end %>
+                            </div>
+                          <% end %> 
+                          <%if sys_user.balance.to_f == 0  %>
+                            <div class="my-icon my-view">
+                              <div class="my-tooltip text-success">
+                                Nil
+                              </div>
+                                <%= link_to pos_sys_user_path(sys_user), remote: true, class:"icon-div" do %>
+                                  <i class="fa fa-check mt-2 text-success" aria-hidden="true"></i>
+                                <%end %>
+                            </div>
+                          <% end %>  
+                        </div>
+                       </td>
+                      <td>
+                        <%if sys_user.contact.present?%>
+                        <%=sys_user.contact.city.title if sys_user.contact.city.present?%>
+                        <%end%>
+                      </td>
+                      <td>
+                        <div class="icon-container-1">
+                          <div class="my-icon-1 my-view-1">
+                            <div class="my-tooltip-1">
+                                <div class="icon-container">
+	                    						<%if (check_can_update(@module_permission))%>
+	                    							<div class="my-icon my-view">
+	                    								<div class="my-tooltip">
+	                    									Edit
+	                    									</div>
+	                    										<%= link_to edit_pos_sys_user_path(sys_user), class:"icon-div" do %>
+	                    											<i class="fa fa-edit mt-2" aria-hidden="true"></i>
+	                    										<%end %>
+	                    							</div>
+	                    						<% end %>
+                                  <div class="my-icon my-view">
+                                    <div class="my-tooltip">
+                                      Balance Adjust
+                                    </div>
+                                    <%= link_to ledger_balance_adjust_pos_sys_users_path(id: sys_user.id), class:"icon-div" do %>
+                                      <i class="fas fa-adjust mt-2" aria-hidden="true"></i>
+                                    <%end %>
+                                  </div>
+	                    						<%if (check_can_delete(@module_permission))%>
+	                    							<div class="my-icon my-view">
+	                    								<div class="my-tooltip">
+	                    									Delete
+	                    								</div>
+	                    								<%= link_to pos_sys_user_path(sys_user), method: :delete, data: {title: 'Confirmation' ,confirm: 'Are you sure?', commit: 'Sure!'}, :remote => true, :class => 'delete icon-div' do %>
+	                    								<i class="fa fa-trash mt-2" aria-hidden="true"></i>
+	                    								<%end %>
+	                    							</div>
+	                    						<%end%>
+	                    						<%if (check_can_read(@module_permission))%>
+	                    							<div class="my-icon my-view">
+	                    								<div class="my-tooltip">
+	                    									Show
+	                    								</div>
+	                    								<%= link_to pos_sys_user_path(sys_user), class:"icon-div" do %>
+	                    									<i class="fa fa-eye mt-2" aria-hidden="true"></i>
+	                    								<%end %>
+	                    							</div>
+	                    						<%end%>
+	                    						<%if (check_can_download_pdf(@module_permission))%>
+                                    <div class="my-icon my-view">
+                                      <div class="my-tooltip">
+                                        PDF
+                                      </div>
+                                          <%= link_to pos_sys_users_path('q[id_eq]':sys_user.id,'pdf':true), title: 'Download PDF', target: '_blank', class:"icon-div" do %>
+                                            <i class="fa fa-file-pdf text-danger mt-2 " aria-hidden="true"></i>
+                                          <%end %>
+                                    </div>
+	                    						<%end%>
+	                    						<%if (check_can_download_csv(@module_permission))%>
+                                    <div class="my-icon my-view">
+	                    								<div class="my-tooltip">
+	                    									CSV
+	                    								</div>
+	                    									<%= link_to pos_sys_users_path('q[id_eq]':sys_user.id,'csv':true), title: 'Download CSV', class:"icon-div" do%>
+	                    									<i class="fa fa-file-excel mt-2 text-success" aria-hidden="true"></i>
+	                    								<%end %>
+                                     </div>
+	                    						<%end%>
+                                </div>
+                                </div>
+                                    <span class="icon-div-1">
+                                          <i class="fa fa-ellipsis-v mt-2" aria-hidden="true"></i>
+                                    </span>
+                                </div>
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                      </td>
+                    </tr>
+                    <% end %>
+                    <tr>
+                      <td colspan="10"><h5>Total</h5></td>
+                      <td colspan="3"><b><%=number_with_delimiter(@sys_user_balance.to_f.round(2)) %></b></td>
+                    </tr>
+                  </tbody>
+              </table>
+            </div>
+            <div class="col-lg-12 digg_pagination mt-3">
+              <div class="float-left page_info">
+                <%= page_entries_info @sys_users %>
+              </div>
+              <div class="float-right">
+              <%= paginate @sys_users, :container => false %>
+              </div>
+            </div>
+          </div>
+        </div>
+          <div class="tab-pane card shadow p-5" id="analytics" role="tabpanel">
+            <div class="row d-flex">
+              <div class="col-lg-6">
+                <div class="my-chart-Container">
+                  <div class="mychartBox card shadow mt-2">
+                    <canvas id="myChart"></canvas>
+                  </div> 
+                </div>
+              </div>
+              <div class="col-lg-6">
+                <div class="my-chart-Container">
+                  <div class="mychartBox card shadow mt-2">
+                    <canvas id="myChart4"></canvas>
+                  </div> 
+                </div>
+              </div>
+            </div>
+            <div class="row d-flex mt-3">
+              <div class="col-lg-6">  
+                <div class="my-chart-Container">
+                  <div class="mychartBox card shadow mt-2">
+                    <canvas id="myChart1"></canvas>
+                  </div> 
+                </div>
+              </div> 
+              <div class="col-lg-6">
+                <div class="my-chart-Container">
+                  <div class="mychartBox card shadow mt-2">
+                    <canvas id="myChart2"></canvas>
+                  </div> 
+                </div>
+              </div>
+            </div>
+            <div class="col-lg-6">  
+              <div class="my-chart-Container">
+                <div class="mychartBox card shadow mt-2">
+                  <canvas id="myChart3"></canvas>
+                </div> 
+              </div>
+            </div>      
+          </div>
+          <div class="tab-pane card shadow p-3" id="import-export" role="tabpanel">
+            <p>
+              <%= search_form_for @q, url: pos_sys_users_path, class: "admin-controls", method: "get" do |f| %>
+                <div class="d-flex ml-2">
+                  <button class="btn btn-danger ml-2" name="export_data" type="submit" value="export_data">Export Data</button>
+                  <button class="btn btn-info ml-2" type="button" data-bs-toggle="modal" data-bs-target="#importFile">Import Data</button>
+                </div>
+              <% end %>
+            </p>
+          </div>
+          <div class="tab-pane card shadow mt-2" id="logs" role="tabpanel">
+            <p>
+              <div class="d-flex">
+                <%= link_to view_history_pos_sys_users_path, class: "btn btn-success d-none", id: "sys-user-logs", remote:true do %>
+                  show logs
+                <% end %>
+                <div id = "show-logs"></div>
+              </div>
+              <div class="my-loader mx-auto"></div>
+            </p>
+          </div>
+        </div>
+</div>
+
+<%= form_for :bulk_import, url: bulk_import_data_path, method: :post, html: {class: "bulk-import-form"} do |f| %>
+  <div class="modal fade" id="importFile" tabindex="-1" role="dialog" aria-labelledby="importFileTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="exampleModalLongTitle">Import file</h5>
+          <button type="button" class="close" data-bs-dismiss="modal" aria-label="Close">
+            <span aria-hidden="true">&times;</span>
+          </button>
+        </div>
+        <div class="modal-body">
+          <%= f.file_field :file, required: true, accept: '.csv' %>
+          <%= f.hidden_field :table_name, value: 'SysUser' %>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+          <%= f.submit 'Import', class: 'btn btn-primary' %>
+        </div>
+      </div>
+    </div>
+  </div>
+<% end %>
+<div class="show-data"></div>
+
+<script>
+  $(document).ready(function() {
+     var sortingButtons = $('.sorting-button')
+    for(var i=0; i<sortingButtons.length; i++){
+      $(sortingButtons[i]).html("<svg xmlns='http://www.w3.org/2000/svg' width='15' height='15' fill='blue' enable-background='new 0 0 512 512' viewBox='0 0 512 512'><path d='M163.919,494.293c-2.83,0-5.496-1.33-7.196-3.593L45.97,343.348c-2.986-3.974-2.187-9.615,1.787-12.602 c3.974-2.986,9.616-2.187,12.602,1.787l103.557,137.777l103.493-137.775c2.986-3.975,8.627-4.775,12.602-1.791 c3.974,2.985,4.775,8.627,1.79,12.602L171.113,490.698C169.414,492.961,166.749,494.293,163.919,494.293z'/><path d='M163.917 494.293c-4.971 0-9-4.029-9-9V26.192c0-4.971 4.029-9 9-9s9 4.029 9 9v459.101C172.917 490.264 168.888 494.293 163.917 494.293zM459.507 182.622c-2.734 0-5.435-1.241-7.203-3.597L348.78 41.18 245.257 179.025c-2.985 3.975-8.626 4.777-12.601 1.792-3.974-2.984-4.777-8.626-1.792-12.601l110.72-147.43c1.699-2.263 4.365-3.595 7.196-3.595s5.497 1.332 7.196 3.595l110.72 147.43c2.985 3.975 2.183 9.616-1.792 12.601C463.285 182.034 461.388 182.621 459.507 182.622z'/><path d='M348.78,494.293c-4.971,0-9-4.029-9-9V26.192c0-4.971,4.029-9,9-9s9,4.029,9,9v459.101 C357.78,490.264,353.751,494.293,348.78,494.293z'/></svg>")
+    }
+    if ($(".bootstrap-table").length == 0){
+      $("table").bootstrapTable();
+    }
+    $("#sys_users_list").removeClass('hidden');
+    FontAwesome.dom.i2svg();
+
+    $('.sys-user-logs-tab').on('click', function(){
+      $('#sys-user-logs').click();
+      $('.sys-user-book-index-card').addClass('d-none')
+    })
+
+    $('.files-download-btn').on('click', function(){
+      var name_btn = $(this).attr('name')
+      $('.dynamic-submit-btn').attr('name', name_btn)
+      $('.dynamic-submit-btn').val($(this).val())
+      $('.dynamic-submit-btn').click()
+    })
+
+
+    $('.sys-user-search-exp-tab').on('click', function(){
+      $('.sys-user-book-index-card').removeClass('d-none')
+    })
+  });
+
+  $(function() {
+    setTimeout(function() { $(".my-loader").fadeOut(1500); }, 5000)
+  })
+</script>
+
+

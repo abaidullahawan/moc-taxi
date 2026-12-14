@@ -1,0 +1,256 @@
+<%#
+  Customer / supplier form body, on the .crm-form-grid layer.
+
+  What it was: nested `.row` / `.col-lg-*` / `.form-group.float-left` inside two
+  stacked `.card.p-4.shadow.m-4` wrappers. The Tailwind shell loads no Bootstrap
+  grid, so the floats collapsed — the first row rendered three-wide while
+  "User type" and "Status" below it were squeezed side by side at their natural
+  width, and the Custom Details pane laid out as a ragged two-column float.
+
+  Six things fixed besides the layout:
+
+    * Duplicated labels. Three fields carried a hand-written <label> AND a
+      generated one, because `hide_label: true` was passed in the OPTIONS hash
+      for text_field (where bootstrap_form reads it) but the manual label was
+      left above it. On screen that read "First Name" over "Name", "Last Name"
+      over "Father", and the same for Relation/Suffix.
+    * The remaining labels were raw attribute names — "Cnic", "Gst", "Ntn",
+      "Nom name", "Nom father", "Nom cnic", "Nom relation".
+    * `credit_status` was a select of SysUser.statuses (Active / Passive /
+      Deleted). That column is an INTEGER holding a User id — the live values
+      are 821-845 and resolve to agent names, which is how V2's CRM index reads
+      it (SysUser.where(credit_status: visible_team_member_ids)). Choosing
+      "Active" wrote 0 into it. It is an agent picker now.
+    * Opening balance (readonly) and Balance (disabled) rendered as ordinary
+      inputs, so both looked editable and silently ignored typing. They are
+      marked as read-only in the label and carry the disabled styling.
+    * The Chosen `chosen-select` class did nothing here — Chosen is not loaded
+      on this shell. The selects carry data-crm-single instead, which
+      crm_scaffold.js does enhance.
+    * The footer was `.modal-footer` — a leftover from when this form lived in
+      a Bootstrap modal, which floated the submit button outside the card.
+
+  Every field name, value and submit target is unchanged, so the controller and
+  its strong params are untouched.
+%>
+<% if sys_user.errors.any? %>
+  <div class="crm-flash crm-flash--bad" role="alert">
+    <strong><%= pluralize(sys_user.errors.count, "error") %> prohibited this record from being saved:</strong>
+    <ul>
+      <% sys_user.errors.full_messages.each do |message| %>
+        <li><%= message %></li>
+      <% end %>
+    </ul>
+  </div>
+<% end %>
+
+<%# --- identity -------------------------------------------------------- %>
+<div class="crm-form-grid">
+  <div class="crm-field">
+    <label class="crm-label" for="sys_user_code">Code</label>
+    <%= f.text_field :code, placeholder: "Enter the code", required: true,
+          hide_label: true, class: "crm-input",
+          value: (f.object.code.nil? ? ("AGC-" + "%.4i" % (SysUser.maximum(:id).present? ? SysUser.maximum(:id).next : 1)) : f.object.code) %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="sys_user_cnic">CNIC</label>
+    <%= f.text_field :cnic, placeholder: "Enter CNIC", hide_label: true, class: "crm-input" %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="sys_user_user_group">User group</label>
+    <%= f.select :user_group,
+          SysUser.user_groups.map { |key, _v| [key.humanize, key] },
+          { include_blank: "Please Select User Group", hide_label: true },
+          { class: "crm-input crm-input--select", required: true, data: { crm_single: true } } %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="sys_user_name">
+      Name <i class="fas fa-language" aria-hidden="true" title="Urdu input supported"></i>
+    </label>
+    <%= f.text_field :name, required: true, placeholder: "Enter Name",
+          hide_label: true, class: "crm-input urdu-font" %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="sys_user_suffix">Relation</label>
+    <%= f.select :suffix, options_for_select(%w[S/O D/O W/O], f.object.suffix),
+          { include_blank: "Please Select Relation", hide_label: true },
+          { class: "crm-input crm-input--select", data: { crm_single: true } } %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="sys_user_father">
+      Father's name <i class="fas fa-language" aria-hidden="true" title="Urdu input supported"></i>
+    </label>
+    <%= f.text_field :father, placeholder: "Enter Father Name",
+          hide_label: true, class: "crm-input urdu-font" %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="sys_user_user_type_id">User type</label>
+    <%= f.select :user_type_id,
+          options_from_collection_for_select(@user_types, 'id', 'title',
+            f.object.user_type_id.presence || @user_types.first&.id),
+          { include_blank: "Please Select User Type", hide_label: true },
+          { class: "crm-input crm-input--select urdu-font", required: true, data: { crm_single: true } } %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="sys_user_status">Status</label>
+    <%= f.select :status, SysUser.statuses.map { |key, _v| [key.humanize, key] },
+          { include_blank: "Please Select Status", hide_label: true },
+          { class: "crm-input crm-input--select", required: true, data: { crm_single: true } } %>
+  </div>
+</div>
+
+<%# --- tabbed detail ---------------------------------------------------- %>
+<%# data-crm-tabs, not data-bs-toggle="tab". Bootstrap's tab plugin is not
+    loaded on the Tailwind shell, so these three panes never switched: Custom
+    Details was stuck open and Nominee Details / Contact Form were unreachable —
+    the three labels rendered as plain text above the form. crm_scaffold.js
+    drives .crm-tab / [data-crm-pane] with no dependency. %>
+<div data-crm-tabs data-active-tab="custom" class="crm-form-section">
+  <div class="crm-tabbar crm-tabbar--form">
+    <nav class="crm-tabs" role="tablist">
+      <button type="button" role="tab" class="crm-tab is-active"
+              aria-selected="true" data-crm-tab="custom">Custom Details</button>
+      <button type="button" role="tab" class="crm-tab"
+              aria-selected="false" data-crm-tab="nominee">Nominee Details</button>
+      <button type="button" role="tab" class="crm-tab"
+              aria-selected="false" data-crm-tab="contact">Contact Form</button>
+    </nav>
+  </div>
+
+  <section data-crm-pane="custom" role="tabpanel">
+    <%= f.hidden_field :for_crms, value: false %>
+
+    <div class="crm-form-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="sys_user_occupation">Contact number / occupation</label>
+        <%# The column is `occupation`, but it holds a phone number on 10,874 of
+            13,257 rows on this tenant — the listing and the record screen both
+            surface it as Contact for that reason. %>
+        <%= f.text_field :occupation, placeholder: "Phone number or occupation",
+              hide_label: true, class: "crm-input" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="sys_user_credit_limit">Credit limit</label>
+        <%= f.number_field :credit_limit, hide_label: true, class: "crm-input" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="sys_user_credit_status">Assigned agent</label>
+        <%# Was a select of SysUser.statuses — Active / Passive / Deleted — over
+            an integer column that actually stores a User id. Picking "Active"
+            wrote 0. The agent list is the same one V2's CRM index filters on. %>
+        <%= f.select :credit_status,
+              options_from_collection_for_select(
+                User.where(id: SysUser.distinct.where.not(credit_status: nil).select(:credit_status)).order(:name),
+                'id', 'name', f.object.credit_status),
+              { include_blank: "Unassigned", hide_label: true },
+              { class: "crm-input crm-input--select", data: { crm_single: true } } %>
+      </div>
+
+      <%# Both balances are maintained by the ledger, not typed here. The old
+          form rendered them as ordinary inputs (one readonly, one disabled),
+          so they invited editing and then ignored it. %>
+      <div class="crm-field">
+        <label class="crm-label" for="sys_user_opening_balance">Opening balance</label>
+        <%= f.number_field :opening_balance, hide_label: true,
+              class: "crm-input", readonly: true,
+              value: (f.object.opening_balance.presence || 0) %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="sys_user_balance">Balance</label>
+        <%= f.number_field :balance, hide_label: true, class: "crm-input", disabled: true %>
+        <p class="crm-field-note">Both balances are maintained by the ledger.</p>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="sys_user_profile_image">Profile image</label>
+        <%= f.file_field :profile_image, hide_label: true, class: "crm-input" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="sys_user_gst">GST</label>
+        <%= f.text_area :gst, hide_label: true, class: "crm-input", rows: 2 %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="sys_user_ntn">NTN</label>
+        <%= f.text_area :ntn, hide_label: true, class: "crm-input", rows: 2 %>
+      </div>
+
+      <%# Rendered only when there is something to pick: ChartOfAccount is
+          empty on this tenant, so fields_for yielded nothing and the field was
+          a heading over blank space. %>
+      <% if @chart_of_accounts.present? %>
+      <div class="crm-field">
+        <label class="crm-label">Chart of account</label>
+        <%= f.fields_for :chart_of_account_links do |cf| %>
+          <%= cf.select :chart_of_account_id,
+                options_from_collection_for_select(@chart_of_accounts, 'id', 'title',
+                  cf.object.chart_of_account_id),
+                { prompt: "Select the Chart of Account", hide_label: true },
+                { class: "crm-input crm-input--select", data: { crm_single: true } } %>
+        <% end %>
+      </div>
+      <% end %>
+    </div>
+
+    <%# The attached image and its Remove control, outside the field grid: it is
+        a preview, not an input, and in the grid it stretched a column to the
+        image's width. %>
+    <% if sys_user.profile_image.attached? %>
+      <div class="crm-form-section">
+        <%= image_tag sys_user.profile_image, alt: "",
+              style: "max-width:220px;border-radius:10px;display:block;margin-bottom:.6rem;" %>
+        <%= link_to 'Remove image',
+              delete_image_attachment_application_path(sys_user.profile_image.signed_id),
+              method: :delete, class: 'crm-btn crm-btn--danger crm-btn--sm',
+              data: { confirm: 'Are you sure?', turbo: false } %>
+      </div>
+    <% end %>
+  </section>
+
+  <section data-crm-pane="nominee" role="tabpanel" hidden>
+    <div class="crm-form-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="sys_user_nom_name">Nominee name</label>
+        <%= f.text_field :nom_name, placeholder: "Enter Name", hide_label: true, class: "crm-input" %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="sys_user_nom_father">Nominee's father</label>
+        <%= f.text_field :nom_father, placeholder: "Enter Father", hide_label: true, class: "crm-input" %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="sys_user_nom_cnic">Nominee CNIC</label>
+        <%= f.text_field :nom_cnic, placeholder: "Enter CNIC", hide_label: true, class: "crm-input" %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="sys_user_nom_relation">Relation to this person</label>
+        <%= f.text_field :nom_relation, placeholder: "Enter Relation with User", hide_label: true, class: "crm-input" %>
+      </div>
+    </div>
+  </section>
+
+  <section data-crm-pane="contact" role="tabpanel" hidden>
+    <%= f.fields_for :contact do |af| %>
+      <%= render 'contact', af: af %>
+    <% end %>
+  </section>
+</div>
+
+<%# --- footer ------------------------------------------------------------
+    Was .modal-footer with a float:right submit — a leftover from when this
+    form was rendered inside a Bootstrap modal. %>
+<div class="crm-form-foot">
+  <%= link_to "Cancel", pos_sys_users_path, class: "crm-btn crm-btn--ghost" %>
+  <%= f.submit(f.object.id.nil? ? "Save" : "Update",
+        class: "crm-btn crm-btn--primary submit-btn") %>
+</div>

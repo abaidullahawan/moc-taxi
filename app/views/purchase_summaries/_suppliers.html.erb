@@ -1,0 +1,126 @@
+<%# Supplier concentration + what the money is spent on.
+
+    Concentration is the point of the left panel: a shop buying 60% of its stock
+    from one wholesaler has a negotiating problem and a supply risk, and neither
+    is visible from a spend total alone. %>
+<%
+  total = @suppliers.sum { |s| s[:spend] }
+  max_supplier = @suppliers.map { |s| s[:spend] }.max.to_f
+  top_two = @suppliers.first(2).sum { |s| s[:spend] }
+  cat_total = @categories.sum { |c| c[:spend] }
+  opacities = [1, 0.84, 0.68, 0.54, 0.42, 0.32, 0.26, 0.22]
+%>
+
+<div class="ss-grid-2">
+  <section class="ss-panel">
+    <div class="ss-panel-head">
+      <div>
+        <h3 class="ss-panel-title">Suppliers</h3>
+        <p class="ss-panel-sub">Ranked by spend</p>
+      </div>
+    </div>
+
+    <div class="ss-panel-body ss-panel-body--flush">
+      <% if @suppliers.empty? %>
+        <p class="ss-empty">No purchases in this period.</p>
+      <% else %>
+        <div class="ss-tablewrap">
+          <table class="ss-table">
+            <thead>
+              <tr>
+                <th class="ss-t-rank">#</th>
+                <th>Supplier</th>
+                <th class="ss-t-num">Invoices</th>
+                <th class="ss-t-num">Spend</th>
+                <th class="ss-t-num ss-t-share">Share</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @suppliers.each_with_index do |supplier, i| %>
+                <tr>
+                  <td class="ss-t-rank"><%= format('%02d', i + 1) %></td>
+                  <td>
+                    <span class="ss-t-name"><%= supplier[:name] %></span>
+                    <% if supplier[:id].nil? %>
+                      <span class="ss-t-sub">Unattributed counter purchases</span>
+                    <% end %>
+                  </td>
+                  <td class="ss-t-num"><%= sales_number(supplier[:invoices]) %></td>
+                  <td class="ss-t-num ss-t-strong"><%= sales_money(supplier[:spend]) %></td>
+                  <td class="ss-t-num">
+                    <span class="ss-ibar">
+                      <i style="width: <%= max_supplier.positive? ? (supplier[:spend] / max_supplier * 100).round : 0 %>%"></i>
+                    </span><%= number_with_precision(supplier[:share], precision: 1) %>%
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </div>
+
+    <% if total.positive? %>
+      <div class="ss-panel-foot">
+        <div>
+          <span class="ss-f-label">Top 2 suppliers</span>
+          <span class="ss-f-value ss-f-value--sm">
+            <%= number_with_precision(top_two / total * 100, precision: 1) %><i>%</i>
+          </span>
+        </div>
+        <div>
+          <span class="ss-f-label">Suppliers used</span>
+          <span class="ss-f-value ss-f-value--sm"><%= @suppliers.size %></span>
+        </div>
+      </div>
+    <% end %>
+  </section>
+
+  <section class="ss-panel">
+    <div class="ss-panel-head">
+      <div>
+        <h3 class="ss-panel-title">Spend by Category</h3>
+        <p class="ss-panel-sub">What the money buys</p>
+      </div>
+    </div>
+
+    <div class="ss-panel-body">
+      <% if @categories.empty? %>
+        <p class="ss-empty">No itemised purchases in this period.</p>
+      <% else %>
+        <div class="ss-comp" role="img"
+             aria-label="Spend composition: <%= @categories.map { |c| "#{c[:name]} #{c[:share].round(1)} percent" }.join(', ') %>">
+          <% @categories.each_with_index do |cat, i| %>
+            <span class="ss-comp-seg"
+                  style="flex: 0 0 <%= number_with_precision(cat[:share], precision: 2) %>%;
+                         opacity: <%= opacities[i] || 0.2 %>"></span>
+          <% end %>
+        </div>
+
+        <div class="ss-comp-key">
+          <% @categories.each_with_index do |cat, i| %>
+            <div class="ss-comp-row">
+              <i class="ss-comp-sw" style="opacity: <%= opacities[i] || 0.2 %>"></i>
+              <span class="ss-comp-name"><%= cat[:name] %></span>
+              <span class="ss-comp-val"><%= sales_money(cat[:spend]) %></span>
+              <span class="ss-comp-share"><%= number_with_precision(cat[:share], precision: 1) %>%</span>
+            </div>
+          <% end %>
+        </div>
+      <% end %>
+    </div>
+
+    <% if cat_total.positive? %>
+      <div class="ss-panel-foot">
+        <div>
+          <span class="ss-f-label">Itemised spend</span>
+          <span class="ss-f-value ss-f-value--sm"><%= sales_money(cat_total) %></span>
+        </div>
+        <div>
+          <span class="ss-f-label">Categories</span>
+          <span class="ss-f-value ss-f-value--sm"><%= @categories.size %></span>
+        </div>
+      </div>
+    <% end %>
+  </section>
+</div>

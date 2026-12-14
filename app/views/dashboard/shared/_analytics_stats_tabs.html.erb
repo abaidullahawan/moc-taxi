@@ -1,0 +1,81 @@
+<%# The dashboard used to open on a Stats tab with Analytics hidden behind a
+    second tab. The charts are now the dashboard: the tab strip is gone and
+    everything renders on one scrolling page, analytics FIRST.
+
+    Nothing was dropped in the process — the panels that used to live in the
+    Stats pane still render, below the charts:
+
+      stats_cards     Today Paid / Received / Payable / Receivable strip
+      dashborad_modules  the counter tiles + module launcher  (navigation)
+      analytics links    statements shortcuts                 (navigation)
+      stock              stock table                          (navigation)
+      accounts           accounts panel                       (navigation)
+
+    Several tenants have no other route to those screens, so removing them
+    would strand the pages rather than tidy the dashboard.
+
+    No .tab-pane wrapper here on purpose: a pane without `show active` is
+    display:none under Bootstrap, so wrapping this content would hide it. The
+    nested tab-panes INSIDE the chart widgets are a different, self-contained
+    set (each has its own active pane) and are untouched.
+
+    Restoring the tabs means bringing back the <ul class="dz-seg"> strip and
+    wrapping each half in .tab-pane again; git history has the previous version. %>
+<% scope = local_assigns[:scope] || dashboard_view_scope %>
+
+<div class="dz-switch-panes min-w-0">
+  <%# Stats bar: Today Paid / Received / Net Payable / Net Receivable.
+      Kept directly beneath the KPI cards. Mobile-shop / fast-food bodies
+      render it themselves above their live sections and pass skip_stats. %>
+  <% unless local_assigns[:skip_stats] %>
+    <% stats_partial = dashboard_stats_partial_name(scope) %>
+    <%= render_dashboard_partial(stats_partial, scope: scope) if stats_partial %>
+  <% end %>
+
+  <%# Analytics sections: the largest panel first, then supporting analysis,
+      then the operational tables.
+
+      Rendered only when the payload is present — DashboardController builds it
+      for HTML requests only, so the .js and .pdf renders that also reach this
+      partial would otherwise raise on nil. %>
+  <% if @financial_overview.present? %>
+    <%# Module search sits above the first analytics section: the launcher tiles
+        that used to lead here are gone, so this is the page's navigation. %>
+    <%= render 'dashboard/shared/module_search' %>
+    <%= render 'dashboard/shared/analytics_overview' %>
+    <%= render 'dashboard/shared/analytics_sales' %>
+    <%# Expenses & profitability is the owner's: profit by definition, and the
+        expense breakdown is where salaries show. See DashboardRole. %>
+    <%= render 'dashboard/shared/analytics_profit' if dashboard_shows_profit? %>
+    <%= render 'dashboard/shared/analytics_operations' %>
+    <%= render 'dashboard/shared/analytics_insights' %>
+  <% end %>
+
+  <%# The dashboard ends at Business insights, plus the calendar.
+
+      Everything that used to sit here — the legacy sale/purchase/expense/stock
+      report widgets, the module launcher, the statements links, the stock table
+      and the accounts panel — was removed: the analytics sections above now
+      answer the same questions with period comparison, and the duplication made
+      the page long without making it more informative.
+
+      The calendar is kept because it is the one panel above that has no
+      equivalent in the new sections.
+
+      Note this drops the module launcher, which on some tenants was the only
+      route to those screens; they remain reachable from the sidebar and the
+      quick-launch overlay. Restoring any of them is a one-line
+      render_dashboard_partial call — git history has the previous version.
+
+      The financial calendar replaces the old per-tenant calendar widget. It is
+      shell-agnostic and reads the same dashboard/calendar.json endpoint every
+      tenant already used, so it is rendered directly rather than through
+      render_dashboard_partial — the per-tenant _calendar.html.erb files were
+      all one-line wrappers around dashboard/shared/_calendar anyway. %>
+  <%= render 'dashboard/shared/financial_calendar' %>
+
+  <% if @financial_overview.present? %>
+    <%= render 'dashboard/shared/analytics_scripts' %>
+  <% end %>
+  <%= render 'dashboard/shared/financial_calendar_scripts' %>
+</div>

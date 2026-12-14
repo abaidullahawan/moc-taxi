@@ -1,0 +1,80 @@
+<%#
+  Thermal tickets (KOT, customer receipt), printed by the browser. The page is
+  the paper's width (Restaurant::Settings: 80mm or 58mm) and as long as the
+  ticket; copies repeat it with a page break between. With ?embed=1 it is
+  printing from a hidden frame on the till's page (restaurant/shared/_printed)
+  and stays put afterwards.
+
+  The template sets @print_kind ('kot' / 'bill') and @print_return (where to go
+  once printed). A second ticket printed in the same go -- the KOT after a
+  receipt -- is content_for(:extra_ticket) with @extra_print_kind: it gets its
+  own paper width (a named @page) and its own number of copies. With ?print=1 and auto print on, it prints as it opens and
+  goes back afterwards; otherwise the bar at the top has Print and Back. The
+  bar is not printed.
+%>
+<% settings = restaurant_settings %>
+<% paper = settings.paper_mm(@print_kind) %>
+<% auto = params[:print].present? && settings.auto_print?(@print_kind) %>
+<% extra = content_for?(:extra_ticket) && @extra_print_kind %>
+<% extra_paper = settings.paper_mm(@extra_print_kind) if extra %>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= content_for(:title) %></title>
+  <style>
+    @page { size: <%= paper %>mm auto; margin: 0; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: #fff; color: #000; }
+    body { font: <%= paper < 70 ? 11 : 12 %>px/1.35 "DejaVu Sans Mono", "Courier New", monospace; }
+    .ticket { width: <%= paper %>mm; padding: 3mm 3mm 6mm; }
+    .ticket + .ticket { page-break-before: always; break-before: page; }
+    <% if extra %>
+    @page extra { size: <%= extra_paper %>mm auto; margin: 0; }
+    .ticket--extra { page: extra; width: <%= extra_paper %>mm; font-size: <%= extra_paper < 70 ? 11 : 12 %>px; }
+    <% end %>
+    .center { text-align: center; }
+    .big { font-size: 1.5em; font-weight: 700; }
+    .bold { font-weight: 700; }
+    .rule { border: 0; border-top: 1px dashed #000; margin: 2mm 0; }
+    .row { display: flex; justify-content: space-between; gap: 2mm; }
+    .row > :last-child { text-align: right; white-space: nowrap; }
+    table { width: 100%; border-collapse: collapse; }
+    td { vertical-align: top; padding: .4mm 0; }
+    td.num { text-align: right; white-space: nowrap; padding-left: 1.5mm; }
+    .note { padding-left: 4mm; font-style: italic; }
+    .bar { display: flex; gap: 8px; justify-content: center; padding: 12px; font: 14px system-ui, sans-serif; }
+    .bar a, .bar button { padding: 8px 16px; border: 1px solid #000; border-radius: 6px; background: #fff; color: #000; font: inherit; text-decoration: none; cursor: pointer; }
+    @media screen { body { background: #e5e5e5; } .ticket { margin: 0 auto 12px; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.2); } }
+    @media print { .bar { display: none; } }
+    <% if params[:preview].present? %>@media screen { body { padding-top: 12px; } }<% end %>
+  </style>
+</head>
+<body>
+  <%# ?preview=1: inside the till's preview dialog, which has its own Print. %>
+  <% unless params[:preview].present? %>
+    <div class="bar">
+      <button type="button" onclick="window.print()">Print</button>
+      <a href="<%= @print_return %>"><%= @print_return_label || "Back" %></a>
+    </div>
+  <% end %>
+  <% content = yield %>
+  <% settings.copies(@print_kind).times do %>
+    <div class="ticket"><%= content %></div>
+  <% end %>
+  <% if extra %>
+    <% settings.copies(@extra_print_kind).times do %>
+      <div class="ticket ticket--extra"><%= content_for(:extra_ticket) %></div>
+    <% end %>
+  <% end %>
+  <% if auto %>
+    <script>
+      <% unless params[:embed].present? %>
+      window.addEventListener('afterprint', function () { window.location.replace(<%= raw @print_return.to_json %>); });
+      <% end %>
+      window.addEventListener('load', function () { window.print(); });
+    </script>
+  <% end %>
+</body>
+</html>

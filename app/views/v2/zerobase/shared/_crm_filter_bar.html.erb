@@ -1,0 +1,98 @@
+<%#
+  Server-side (Ransack) filter bar for the simple settings modules.
+
+  Shared by deal_types, task_types, lead_statuses, lead_sources, lead_projects
+  and client_statuses, whose index/archived filters were byte-identical copies.
+
+  The <select multiple> keeps its name and options exactly as before — only the
+  presentation changes, via data-crm-multi (crm_scaffold.js), since Chosen is a
+  jQuery plugin and is not loaded on this shell.
+
+  locals:
+    search:     the Ransack object (@q or @deleted)
+    as:         nil for the live tab, :d for archived
+    options:    collection for the id_in select
+    label_text: human name of the model
+    archived:   adds the hidden tab field so the form returns to the right tab
+    name_attr:   the record's display attribute (default :title) — pools name
+                 theirs `name`, so both the Ransack predicate and the option
+                 labels have to follow it
+    placeholder: search box placeholder (default "Title, code or comment")
+    option_label: attribute read for the id_in option labels, when name_attr is
+                  a Ransack key spanning an association rather than a method on
+                  the record (product_stocks sorts on `product_title`)
+    search_attr: the full Ransack predicate for the search box. Defaults to
+                 "<name_attr>_or_comment_or_id_cont", which is what every
+                 title + code + comment module wants. contract_types has no
+                 `comment` column at all and allowlists its ransackable
+                 attributes explicitly, so the default predicate would raise
+                 there — it passes its own.
+%>
+<% as        = local_assigns[:as] %>
+<% archived  = local_assigns[:archived] || false %>
+<% name_attr = local_assigns[:name_attr] || :title %>
+<% search_attr = local_assigns[:search_attr] || :"#{name_attr}_or_comment_or_id_cont" %>
+
+<%= search_form_for search,
+      **( as ? { as: as } : {} ),
+      url: v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"),
+      class: "crm-filters",
+      id: archived ? "search-form-archived" : "search-form",
+      method: "get" do |f| %>
+
+  <% if archived %><%= hidden_field_tag :tab, 'archived' %><% end %>
+
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label" for="<%= archived ? 'd_id_in' : 'q_id_in' %>">
+        <%= label_text %>
+      </label>
+      <%# "Name ⟶ code" where there is a code. call_logs has no code column at
+          all, so the arrow and the trailing blank are dropped rather than
+          labelling every option "Someone ⟶ ".
+
+          name_attr may be a Ransack sort key spanning an association
+          (product_stocks sorts on `product_title`), which is not a method on
+          the record. `option_label` names what to read for the label in that
+          case; it falls back to name_attr, and then to the id, so a model
+          whose display attribute lives on an association still lists. %>
+      <% label_for = ->(p) {
+           attr = local_assigns[:option_label] || name_attr
+           (p.try(attr) || p.try(:title) || p.try(:name) || "##{p.id}").to_s
+         } %>
+      <%= f.select :id_in,
+            options_for_select(options.map { |p|
+              code = p.try(:code).presence
+              [arrow_label(label_for.call(p), code), p.id]
+            }, f.object.id_in),
+            {},
+            { multiple: true,
+              class: "crm-select",
+              data: { crm_multi: true, placeholder: "All #{label_text.to_s.pluralize.downcase}" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="<%= "#{archived ? 'd' : 'q'}_#{search_attr}" %>">
+        Search
+      </label>
+      <%= f.search_field search_attr,
+            class: "crm-input",
+            placeholder: local_assigns[:placeholder] || "Title, code or comment" %>
+    </div>
+
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit">Per page</label>
+      <%= select_tag :limit,
+            options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+            class: "crm-input crm-input--select",
+            id: "pagination-limit" %>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+      <button type="submit" class="dynamic-submit-btn crm-hidden" formtarget="_blank"></button>
+    </div>
+  </div>
+<% end %>

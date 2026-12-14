@@ -1,0 +1,185 @@
+<%#
+  Expense Entries index, on the Tailwind shell.
+
+  What it was: a Bootstrap page whose whole body sat behind `.hidden` until
+  jQuery removed the class on ready, nav-tabs driven by data-bs-toggle, a
+  bootstrap-table carrying a second search box of its own, Chosen on two
+  filters, a moment.js/daterangepicker widget writing into two hidden Ransack
+  fields, a hover icon-stack per row, and Bootstrap modals for show/edit/import.
+
+  What replaces each, all of it in crm_scaffold.js:
+
+    the `.hidden` + $().removeClass -> nothing; the page renders server-side
+    nav-tabs / data-bs-toggle        -> data-crm-tabs
+    bootstrap-table                  -> the crm table plus one labelled row filter
+    Chosen                           -> data-crm-multi
+    daterangepicker + moment.js      -> shared/crm_date_range (same hidden fields)
+    the hover icon stack             -> a <details> row menu
+    the show / edit modals           -> a native <dialog> (see _entry_dialogs)
+    the import modal                 -> shared/crm_import_panel's <details>
+
+  Four things the old page showed that were not true — see the controller and
+  _entries_table for the detail:
+
+    * the totals row summed the PAGINATED relation while being labelled
+      "Total", so page 2 of a search reported a different total from page 1;
+    * `@expense_total` was computed from two ivars this action never assigns,
+      so it was always 0.0 (nothing rendered it);
+    * the Logs tab read `log.changeset`, which returns {} on this data (Psych 4
+      refuses the Time objects in the stored YAML), so its Amount and Comment
+      columns were blank on every row — LogsHelper#log_changeset exists for
+      exactly this and is what the rebuilt pane uses;
+    * the Credit column is always empty and Debit rendered `amount`, not
+      `debit`. Both are shown correctly now.
+
+  Every endpoint, every Ransack param and both PDF submit buttons are unchanged.
+%>
+<% can_create = check_can_create(@module_permission) %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-receipt",
+        title: "Expense Entries",
+        crumb: "Expense Entries",
+        actions: capture {
+          if can_create
+            concat(link_to(new_expense_path, class: "crm-btn crm-btn--primary") do
+              concat tag.i(nil, class: "fas fa-plus", aria: { hidden: true })
+              concat "Create"
+            end)
+          end
+          concat(link_to(expenses_path, class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-folder-open", aria: { hidden: true })
+            concat "Expenses"
+          end)
+        } %>
+
+  <%= render "expense_entries/summary" %>
+
+  <%# Which pane opens on load. Both the trial balance's grouping switch and
+      its filter bar are plain GETs that reload the page, and without this they
+      would land the user back on All entries every time — the tab would feel
+      like it had thrown their work away. `records` unless the request came
+      from the trial balance pane. %>
+  <% open_tab = %w[records breakdown ledger_tb logs import].include?(params[:tab]) ? params[:tab] : "records" %>
+
+  <%# Each tab is a real URL (see config/routes.rb), so a tab can be
+      bookmarked, shared and reloaded into rather than living only in this
+      page's client-side state. The panes are still rendered together and
+      switched by crm_scaffold.js once the page is up — what the routes add is
+      an address for each, and the server opens the right one on load.
+
+      The current search travels with every tab link, so switching tabs keeps
+      the date range and filters the user set rather than resetting them. %>
+  <% tab_query = request.query_parameters.except('tab') %>
+  <% tab_url   = ->(path) { tab_query.any? ? "#{path}?#{tab_query.to_query}" : path } %>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= open_tab %>">
+    <%# Two different reports, deliberately named apart.
+        "Breakdown" regroups the expense entries on this page by head or
+        account. "Trial balance" is the double-entry one off the general
+        ledger. Calling both "trial balance" would put two panes with
+        different totals under the same name. %>
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: open_tab,
+          active_scope: open_tab,
+          tabs: [
+            { key: 'records',   label: 'All entries', count: @summary_count,
+              url: tab_url.call(expense_entries_path), active_when: 'records' },
+            { key: 'breakdown', label: 'Breakdown', count: @trial_balance[:rows].size,
+              url: tab_url.call(breakdown_expense_entries_path), active_when: 'breakdown' },
+            # The badge counts rows that do not reconcile, not rows in the
+            # report -- on a tab whose whole purpose is finding discrepancies,
+            # the number worth carrying in the tab strip is how many there are.
+            # Nil when everything agrees, so a clean reconciliation shows no
+            # badge rather than a "0".
+            { key: 'ledger_tb', label: 'Trial balance',
+              count: (@reconciliation.rows.reject(&:balanced?).size.nonzero?),
+              url: tab_url.call(trial_balance_expense_entries_path), active_when: 'ledger_tb' },
+            { key: 'logs',      label: 'Logs',
+              url: tab_url.call(logs_expense_entries_path), active_when: 'logs' },
+            ( check_can_import_export(@module_permission) ?
+              { key: 'import', label: 'Import / Export',
+                url: tab_url.call(import_export_expense_entries_path), active_when: 'import' } : nil )
+          ].compact %>
+
+    <%# --- All entries ------------------------------------------------------ %>
+    <section data-crm-pane="records" role="tabpanel">
+      <%# The filters and the table share ONE form, because the two PDF buttons
+          in the table's toolbar submit the search params they are looking at.
+          Splitting them would have meant duplicating every filter field into a
+          second form to keep the PDFs honouring the current search. %>
+      <%= search_form_for @q, url: expense_entries_path,
+            class: "crm-filters", id: "search-form-records", method: "get" do |f| %>
+        <%= render "expense_entries/index_filters", f: f %>
+        <%= render "expense_entries/entries_table", f: f %>
+      <% end %>
+    </section>
+
+    <%# --- Breakdown (the expense entries, regrouped) ------------------------ %>
+    <%# Carries its own copy of the filter bar. The pane is a sibling of the
+        records pane, not a child, so it cannot share that one form — and
+        without filters here the date range would only be changeable by
+        switching back to All entries first. Same fields, same GET params, so
+        both panes always answer for the same window. %>
+    <section data-crm-pane="breakdown" role="tabpanel" hidden>
+      <%# Posts to this tab's own URL, so a search keeps you on the tab you
+          searched from. The hidden :tab field this used to carry is gone — the
+          route supplies it. %>
+      <%= search_form_for @q, url: breakdown_expense_entries_path,
+            class: "crm-filters", id: "search-form-breakdown", method: "get" do |f| %>
+        <%= hidden_field_tag :tb_group, @trial_balance_group %>
+        <%= render "expense_entries/index_filters", f: f %>
+      <% end %>
+      <%= render "expense_entries/trial_balance" %>
+    </section>
+
+    <%# --- Trial balance (entries vs payments) ------------------------------- %>
+    <%# The trial balance for THIS module and nothing else: expense_entries
+        against the payments they generate. Every entry writes a Payment
+        (ExpenseEntry#modify_account_balance), so the two tables are two
+        records of the same money and proving they agree is the check this page
+        owns.
+
+        The Keepr general-ledger trial balance used to render here too. It
+        answers a different question — does the chart of accounts balance —
+        which belongs to the accounting module, not to expense entries, and
+        having two tables headed "trial balance" with unrelated totals on one
+        screen was the confusing part. It lives at
+        keepr_accounts#trial_balance_keepr, reachable from the sidebar under
+        Accounting. %>
+    <section data-crm-pane="ledger_tb" role="tabpanel" hidden>
+      <%= search_form_for @q, url: trial_balance_expense_entries_path,
+            class: "crm-filters", id: "search-form-ledger-tb", method: "get" do |f| %>
+        <%= render "expense_entries/index_filters", f: f %>
+      <% end %>
+      <%= render "expense_entries/reconciliation" %>
+    </section>
+
+    <%# --- Logs (loaded on first open) -------------------------------------- %>
+    <%# The lazy link carries the current search, so arriving from a link that
+        filters the history — the reconciliation's "missing entry" ids point at
+        ?q[item_id_eq]=550 — fetches that entry's trail rather than the whole
+        unfiltered log. Without this the param reached the page and was then
+        dropped by the fetch. %>
+    <section data-crm-pane="logs" role="tabpanel" hidden>
+      <%= link_to 'Load history',
+            view_history_expense_entries_path(@search_params.present? ? { q: @search_params } : {}),
+            remote: true, id: "expense-logs", class: "crm-lazy-link",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-logs"></div>
+      <div class="loader mx-auto hidden"></div>
+    </section>
+
+    <%# --- Import / Export -------------------------------------------------- %>
+    <% if check_can_import_export(@module_permission) %>
+      <section data-crm-pane="import" role="tabpanel" hidden>
+        <%= render "expense_entries/index_import_export" %>
+      </section>
+    <% end %>
+  </div>
+
+  <%= render "expense_entries/entry_dialogs" %>
+</div>

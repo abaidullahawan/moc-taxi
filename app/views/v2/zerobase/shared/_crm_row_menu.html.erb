@@ -1,0 +1,99 @@
+<%#
+  Per-row action menu.
+
+  Was an Alpine dropdown that measured available space against
+  .fixed-table-body (a bootstrap-table wrapper that no longer exists here). Now
+  a native <details>, matching the converted subscription pages —
+  app/assets/dashboard/subscriptions.js already handles click-away and
+  one-menu-at-a-time for .dash-row-menu.
+
+  locals:
+    record:      the row's model object
+    archived:    renders Restore / permanent Delete instead of the normal actions
+    extra_items: optional [{ label:, icon:, path:, target: }] a screen adds to
+                 the normal actions, listed after View details
+    edit_path:   optional; where Edit goes instead of this record's own edit
+                 form (a ledger entry raised by a sale opens the sale's form)
+    no_delete:   optional; leaves Delete out (a record deleted only through
+                 another, as a production voucher is through its daily run)
+%>
+<% archived = local_assigns[:archived] || false %>
+<% extra_items = Array(local_assigns[:extra_items]).compact %>
+
+<details class="crm-row-menu dash-row-menu">
+  <summary class="crm-row-menu-btn" aria-label="Actions for <%= record.try(:title) || record.try(:name) || record.id %>">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path fill-rule="evenodd" clip-rule="evenodd"
+        d="M6 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S4.25 12.972 4.25 12v-.01c0-.967.783-1.745 1.75-1.745Zm12 0c.967 0 1.75.783 1.75 1.75v.01c0 .967-.783 1.75-1.75 1.75S16.25 12.972 16.25 12v-.01c0-.967.783-1.745 1.75-1.745ZM12 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S10.25 12.972 10.25 12v-.01c0-.967.783-1.745 1.75-1.745Z"
+        fill="currentColor"/>
+    </svg>
+  </summary>
+
+  <div class="crm-menu crm-menu--right">
+    <% if archived %>
+      <%= link_to v2_route("restore_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record),
+                  method: :patch, remote: true, data: { turbo: false },
+                  class: "crm-menu-item" do %>
+        <i class="fas fa-rotate-left" aria-hidden="true"></i>Restore
+      <% end %>
+      <% if check_can_delete(@module_permission) %>
+        <%= link_to v2_route("really_destroy_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record),
+                    method: :delete, remote: true,
+                    data: { confirm: "This will permanently delete #{record.try(:title) || record.try(:name) || 'this record'}. Are you sure?", turbo: false },
+                    class: "crm-menu-item crm-menu-item--danger delete" do %>
+          <i class="fas fa-trash" aria-hidden="true"></i>Delete permanently
+        <% end %>
+      <% end %>
+    <% else %>
+      <% if check_can_update(@module_permission) %>
+        <%= link_to local_assigns[:edit_path].presence ||
+                      v2_route("edit_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record),
+                    class: "crm-menu-item" do %>
+          <i class="fas fa-pen" aria-hidden="true"></i>Edit
+        <% end %>
+      <% end %>
+      <% if check_can_read(@module_permission) %>
+        <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record),
+                    class: "crm-menu-item" do %>
+          <i class="fas fa-eye" aria-hidden="true"></i>View details
+        <% end %>
+      <% end %>
+      <%# nil for anything that is not a document (types, products, users…). %>
+      <%= whatsapp_share_menu_item(record) if check_can_read(@module_permission) %>
+      <%# Users and staff only: their ledger for a date range (WhatsappLedger).
+          Gated on reading the ledger, which it sends, not on this list. %>
+      <%= whatsapp_ledger_menu_item(record) %>
+      <% extra_items.each do |item| %>
+        <%= link_to item[:path], class: "crm-menu-item", target: item[:target], data: { turbo: false } do %>
+          <i class="fas <%= item[:icon] %>" aria-hidden="true"></i><%= item[:label] %>
+        <% end %>
+      <% end %>
+      <% if check_can_download_pdf(@module_permission) %>
+        <% pdf_path = v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+                               format: :html, 'q[id_eq]': record.id, 'pdf': 'show') %>
+        <%= link_to pdf_path, title: "Download PDF", class: "crm-menu-item" do %>
+          <i class="fas fa-file-pdf" aria-hidden="true"></i>Export PDF
+        <% end %>
+        <%# nil for anything that is not a document, as above. %>
+        <%= whatsapp_pdf_menu_item(record, pdf_path) %>
+      <% end %>
+      <% if check_can_download_csv(@module_permission) %>
+        <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+                         format: :csv, 'q[id_eq]': record.id, 'csv': 'show'),
+                    title: "Download CSV", class: "crm-menu-item" do %>
+          <i class="fas fa-file-csv" aria-hidden="true"></i>Export CSV
+        <% end %>
+      <% end %>
+      <% if check_can_delete(@module_permission) && !local_assigns[:no_delete] %>
+        <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record),
+                    method: :delete, remote: true,
+                    data: { title: 'Confirmation',
+                            confirm: "Are you sure you want to delete #{record.try(:title) || record.try(:name) || 'this record'}?",
+                            commit: 'Confirm', turbo: false },
+                    class: "crm-menu-item crm-menu-item--danger delete" do %>
+          <i class="fas fa-trash" aria-hidden="true"></i>Delete
+        <% end %>
+      <% end %>
+    <% end %>
+  </div>
+</details>

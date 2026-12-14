@@ -1,0 +1,64 @@
+<%# ---------------------------------------------------------------------------
+    BRAND COLOUR SCHEME — Settings → Branding → Brand Colour.
+
+    Re-points the app's accent palette at the company's brand colour, at
+    runtime, the same way dark_theme.css re-points it for dark mode: every
+    utility and component reads var(--color-accent) and friends, so redefining
+    those variables re-themes the whole shell without touching a view.
+
+    The accent exists in THREE mirrored token systems (see dark_theme.css):
+      --color-*  the Tailwind @theme palette (chrome, crm-* components)
+      --dz-*     the dashboard body          (generated/dashboard_v2.css)
+      --ss-*     the summary pages, scoped to the page wrapper, not :root
+    plus --circular-* for the quick-launch menu. All four are mapped here, or
+    the page splits into a branded half and a blue half.
+
+    How it wins:
+      * --brand-* hold the per-theme values: light on :root, dark under the
+        same two selectors dark_theme.css uses (explicit attribute, and the OS
+        preference unless light was chosen).
+      * The mapping rules use `html:root:root` — specificity (0,2,1), one
+        element above the (0,2,0) of dark_theme.css's `:root[data-theme]` and
+        `:root:not([data-theme="light"])` — so they win in both themes
+        regardless of stylesheet order. They are unlayered, so they also beat
+        the layered Tailwind theme and @layer dz defaults.
+
+    The mapping lives in _brand_theme_map so the Branding pane can reuse it for
+    its live preview (settings_workspace.js, applyBrandTheme), which computes
+    the --brand-* values itself.
+
+    Colours come from PosSetting#brand_theme, which already adjusted them for
+    contrast. Rendered only when a brand colour is set; otherwise the app keeps
+    its own blue and this emits nothing.
+    --------------------------------------------------------------------------- %>
+<% theme = @pos_setting&.brand_theme %>
+<% if theme %>
+  <% l = theme[:light]; d = theme[:dark] %>
+  <style id="brand-theme">
+    :root {
+      --brand-accent: <%= l[:accent] %>;
+      --brand-accent-400: <%= l[:accent_400] %>;
+      --brand-accent-soft: <%= l[:accent_soft] %>;
+      --brand-grad: linear-gradient(135deg, <%= l[:grad_from] %> 0%, <%= l[:accent] %> 100%);
+      --brand-grad-accent: linear-gradient(135deg, <%= l[:accent] %> 0%, <%= l[:accent_400] %> 100%);
+    }
+    :root[data-theme="dark"] {
+      --brand-accent: <%= d[:accent] %>;
+      --brand-accent-400: <%= d[:accent_400] %>;
+      --brand-accent-soft: <%= d[:accent_soft] %>;
+      --brand-grad: linear-gradient(135deg, <%= d[:grad_from] %> 0%, <%= d[:accent] %> 100%);
+      --brand-grad-accent: linear-gradient(135deg, <%= d[:grad_from] %> 0%, <%= d[:accent_400] %> 100%);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --brand-accent: <%= d[:accent] %>;
+        --brand-accent-400: <%= d[:accent_400] %>;
+        --brand-accent-soft: <%= d[:accent_soft] %>;
+        --brand-grad: linear-gradient(135deg, <%= d[:grad_from] %> 0%, <%= d[:accent] %> 100%);
+        --brand-grad-accent: linear-gradient(135deg, <%= d[:grad_from] %> 0%, <%= d[:accent_400] %> 100%);
+      }
+    }
+
+<%= render 'layouts/shared/brand_theme_map' %>
+  </style>
+<% end %>

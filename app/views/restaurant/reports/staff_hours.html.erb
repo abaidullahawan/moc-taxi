@@ -1,0 +1,60 @@
+<%# Staff hours: from Staff check-in. Hours per person over the period's
+    finished shifts, then every shift that began in it (latest first),
+    including any still open. %>
+<% period = @period %>
+<% people = @report.staff_hours %>
+<% shifts = @report.shifts %>
+<% open_count = shifts.count { |shift| shift.check_out.nil? } %>
+<% total = people.sum { |row| row[:hours] } %>
+
+<div class="crm-page rst-page rst-report">
+  <%= render "restaurant/reports/head", period: period, title: "Staff hours" %>
+
+  <dl class="rst-stats rst-stats--report rst-stats--four">
+    <%= render "restaurant/reports/stat", label: "Hours worked", value: rst_duration(total), tone: "money" %>
+    <%= render "restaurant/reports/stat", label: "Shifts", value: shifts.size - open_count, small: "finished" %>
+    <%= render "restaurant/reports/stat", label: "People", value: people.size %>
+    <%= render "restaurant/reports/stat", label: "Still on shift", value: open_count, tone: "free", path: restaurant_attendance_path %>
+  </dl>
+
+  <div class="rst-report-split">
+    <%= render "restaurant/reports/bars", id: "rst-people", title: "Hours by person",
+          empty: "No finished shifts in this period. Shifts come from Staff check-in.",
+          rows: people.map { |row| { label: row[:name], value: row[:hours], shown: rst_duration(row[:hours]), sub: pluralize(row[:shifts], "shift") } } %>
+
+    <section class="crm-card rst-report-table" aria-labelledby="rst-shifts-table">
+      <div class="rst-card-head">
+        <h2 class="rst-chart-title" id="rst-shifts-table">Every shift</h2>
+        <%= link_to "Attendance register", show_staff_attendances_path, class: "rst-card-link" %>
+      </div>
+      <% if shifts.empty? %>
+        <p class="rst-muted rst-bars-empty">No shifts in <%= period.label %>.</p>
+      <% else %>
+        <div class="crm-table-wrap">
+          <table class="crm-table">
+            <thead>
+              <tr>
+                <th scope="col">Day</th>
+                <th scope="col">Staff</th>
+                <th scope="col">In</th>
+                <th scope="col">Out</th>
+                <th scope="col" class="crm-col-num">Hours</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% shifts.each do |shift| %>
+                <tr>
+                  <td><%= shift.check_in.strftime("%a %-d %b") %></td>
+                  <td class="crm-cell-strong"><%= shift.staff&.name || "Deleted staff" %></td>
+                  <td><%= shift.check_in.strftime("%I:%M %p") %></td>
+                  <td><%= shift.check_out ? shift.check_out.strftime(shift.check_out.to_date == shift.check_in.to_date ? "%I:%M %p" : "%a %I:%M %p") : content_tag(:span, "On shift", class: "rst-status rst-status--ready") %></td>
+                  <td class="crm-col-num"><%= shift.check_out ? rst_duration(shift.check_out - shift.check_in) : "—" %></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </section>
+  </div>
+</div>

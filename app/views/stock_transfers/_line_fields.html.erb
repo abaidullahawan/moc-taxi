@@ -1,0 +1,53 @@
+<%# One line of a stock transfer: a product or a raw item, the quantity, and
+    for a product tracked by serial its serials (one per unit). The voucher
+    lines' box (crm-line-row), without data-line-row: the billing script is
+    not for these. %>
+<% line = f.object %>
+<% stock_attrs = lambda do |kind, record|
+     stocks = @branch_stocks&.dig(kind, record.id)
+     { 'data-branch-stock' => stocks&.to_json, 'data-serial' => (true if kind == 'Product' && record.with_serial) }.compact
+   end %>
+<%# Fields lined up by their tops: a note under one (_line_error) then grows
+    the row down instead of lifting that field above the others. %>
+<div class="nested-fields crm-line-row crm-line-row--plain" style="align-items: start">
+
+  <div class="crm-line-field crm-line-field--item">
+    <label class="crm-line-label">Product</label>
+    <%= f.select :product_id,
+          options_for_select(@products.map { |p| [arrow_label(p.title, p.code), p.id, stock_attrs.call('Product', p)] }, line.product_id),
+          { include_blank: "Select the product" }, class: "crm-input crm-input--select", data: { crm_single: true } %>
+  </div>
+  <% if @items.any? %>
+    <div class="crm-line-field crm-line-field--item">
+      <label class="crm-line-label">or raw item</label>
+      <%= f.select :item_id,
+            options_for_select(@items.map { |i| [i.title, i.id, stock_attrs.call('Item', i)] }, line.item_id),
+            { include_blank: "—" }, class: "crm-input crm-input--select", data: { crm_single: true } %>
+    </div>
+  <% end %>
+  <%# The pick's stock in the From branch, as a sale line's Stock column:
+      written by stock_transfer_form.js from the option's data-branch-stock,
+      again when the pick or From changes. Not focusable, so Tab still goes
+      Product -> Qty. %>
+  <div class="crm-line-field crm-line-field--stock">
+    <span class="crm-line-label">Stock</span>
+    <div class="crm-line-stock"><span class="line-stock" data-transfer-stock></span></div>
+  </div>
+  <div class="crm-line-field crm-line-field--qty">
+    <label class="crm-line-label">Qty</label>
+    <%= f.number_field :quantity, step: "any", min: 0, class: "crm-input crm-input--num", required: true,
+          value: (line.quantity unless line.new_record? && line.quantity.to_f.zero?) %>
+    <%= render "line_error", line: line, field: :quantity %>
+  </div>
+  <div class="crm-line-field crm-line-field--note" data-transfer-serials hidden>
+    <label class="crm-line-label">Serials, one per line <span data-serial-count></span></label>
+    <%= f.text_area :serial, rows: 2, class: "crm-input crm-serials-input", placeholder: "Scan each unit that moves" %>
+    <%= render "line_error", line: line, field: :serial %>
+  </div>
+  <div class="crm-line-remove">
+    <%= link_to_remove_association f, class: "crm-iconbtn crm-iconbtn--danger", title: "Remove this line" do %>
+      <i class="fa fa-minus-circle" aria-hidden="true"></i>
+      <span class="crm-sr">Remove this line</span>
+    <% end %>
+  </div>
+</div>

@@ -1,0 +1,336 @@
+/*
+ * Tailwind v4 source for the Devise sign-in page ONLY.
+ *
+ * Build:  npm run tw:auth
+ * Output: app/assets/builds/auth_tailwind.css
+ *
+ * Like landing.tailwind.css and unlike application.tailwind.css, this entry
+ * DOES include preflight. Sign-in renders through layouts/devise.html.erb, which
+ * deliberately does NOT load application.css — so Bootstrap's form styles and
+ * the .user_login_form wrapper in common.scss cannot reach this page, and the
+ * reset has no existing base styling to disturb.
+ *
+ * That isolation is the reason this replaces auth_v2.scss rather than sitting
+ * beside it: the old stylesheet spent much of its length undoing Bootstrap
+ * (see its `form.new_user { border: 0 … }` block).
+ *
+ * Scope: app/views/devise/sessions/**. Nothing else links this stylesheet.
+ */
+
+@import "tailwindcss";
+
+@source "../../views/devise/sessions/**/*.erb";
+@source "../../views/layouts/devise.html.erb";
+/* The mobile logo reuses home/_logo_mark.html.erb, so its classes have to be
+   scanned here too or they will not end up in this build. */
+@source "../../views/home/_logo_mark.html.erb";
+/* Sign in with QR: the approval, scanner and Link a device pages render
+   through the same devise layout, so they share this build. */
+@source "../../views/qr_logins/**/*.erb";
+
+/* ---------------------------------------------------------------------------
+ * Palette
+ *
+ * Deliberately the same tokens as the landing page: someone arriving here from
+ * the marketing site should not feel they have changed product. Kept in this
+ * file rather than shared so the two builds stay independent — neither page
+ * ships the other's utilities.
+ * ------------------------------------------------------------------------- */
+@theme {
+  --color-ink-950: #071224;
+  --color-ink-900: #0d1b34;
+  --color-ink-800: #14284a;
+  --color-ink:     #0f2140;
+
+  --color-slate-body:  #46586f;
+  --color-slate-muted: #6b7d94;
+
+  --color-brand-300: #8fbaff;
+  --color-brand-400: #5a97ff;
+  --color-brand-500: #2b71f5;
+  --color-brand-600: #1a5adb;
+
+  --color-sky-50:  #f5f9ff;
+  --color-sky-100: #eaf2ff;
+  --color-sky-200: #d8e7ff;
+  --color-sky-300: #bcd5fb;
+
+  --color-line:      #e2ebf7;
+  --color-line-soft: #eef4fc;
+
+  --font-sans: "Plus Jakarta Sans", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --shadow-soft: 0 2px 8px -2px rgba(15, 33, 64, 0.06), 0 8px 24px -8px rgba(15, 33, 64, 0.08);
+  --shadow-lift: 0 4px 14px -4px rgba(15, 33, 64, 0.10), 0 18px 44px -14px rgba(15, 33, 64, 0.16);
+
+  --animate-rise: rise 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-bloom-a: bloom-a 23s ease-in-out infinite;
+  --animate-bloom-b: bloom-b 31s ease-in-out infinite;
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes bloom-a {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50%      { transform: translate3d(5%, 7%, 0) scale(1.14); }
+}
+
+@keyframes bloom-b {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1.08); }
+  50%      { transform: translate3d(-6%, -5%, 0) scale(0.92); }
+}
+
+/* Staggered entrance: set --d on the element to delay it. */
+@utility rise-in {
+  animation: rise 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: var(--d, 0ms);
+}
+
+/* Colour clouds on the brand panel. Heavily blurred so they read as light
+   rather than as shapes. */
+@utility auth-bloom {
+  border-radius: 9999px;
+  filter: blur(64px);
+  will-change: transform;
+}
+
+/* Faint grid on the brand panel, masked so it dissolves before the copy. */
+@utility auth-grid {
+  background-image:
+    linear-gradient(to right,  rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 80% 70% at 30% 0%, #000 10%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 30% 0%, #000 10%, transparent 78%);
+}
+
+/* The rotating word in the brand headline. A fixed min-height stops the
+   headline reflowing as the word changes length, and the caret is a border so
+   it needs no extra element. */
+@utility typed-word {
+  display: inline-block;
+  min-height: 1.15em;
+  border-right: 2px solid var(--color-brand-400);
+  padding-right: 3px;
+  animation: caret 1.05s step-end infinite;
+}
+
+@keyframes caret {
+  0%, 100% { border-color: var(--color-brand-400); }
+  50%      { border-color: transparent; }
+}
+
+/* ---------------------------------------------------------------------------
+ * Autofill
+ *
+ * Chrome paints its own background and text colour on autofilled inputs, which
+ * overrides Tailwind's and leaves the field looking yellow-white against the
+ * panel. There is no way to set the background directly, so the standard trick
+ * is a very long inset shadow in the colour we want.
+ * ------------------------------------------------------------------------- */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #ffffff inset;
+  box-shadow: 0 0 0 1000px #ffffff inset;
+  -webkit-text-fill-color: var(--color-ink-900);
+  caret-color: var(--color-ink-900);
+}
+
+/* ---------------------------------------------------------------------------
+ * Sign in with QR
+ *
+ * Components rather than utilities: qr_login.js drives every state through a
+ * data-state attribute on the panel, and the rules below show and hide what
+ * each state needs. Nothing here depends on classes added by script.
+ * ------------------------------------------------------------------------- */
+@layer components {
+  /* Password | QR code switch above the form. */
+  .auth-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 9999px;
+    background: var(--color-sky-100);
+  }
+  .auth-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 9999px;
+    padding: 0.55rem 0.75rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--color-slate-body);
+    transition: background-color 150ms, color 150ms, box-shadow 150ms;
+    cursor: pointer;
+  }
+  .auth-tab:hover { color: var(--color-ink-900); }
+  .auth-tab[aria-selected="true"] {
+    background: #fff;
+    color: var(--color-ink-900);
+    box-shadow: var(--shadow-soft);
+  }
+  .auth-tab:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px rgb(43 113 245 / 0.35);
+  }
+
+  /* The code itself: always dark on white with a generous quiet zone, so it
+     scans the same whatever surrounds it. */
+  .qr-tile {
+    position: relative;
+    width: min(15.5rem, 72vw);
+    aspect-ratio: 1;
+    padding: 1.1rem;
+    border-radius: 20px;
+    background: #fff;
+    border: 1px solid var(--color-line);
+    box-shadow: var(--shadow-lift);
+    margin-inline: auto;
+  }
+  .qr-tile svg { display: block; width: 100%; height: 100%; }
+  .qr-code-slot { position: relative; width: 100%; height: 100%; }
+
+  .qr-logo {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    display: grid;
+    place-items: center;
+    padding: 6px 8px;
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: 0 0 0 3px #fff;
+    color: var(--color-ink-900);
+  }
+
+  .qr-skeleton {
+    position: absolute;
+    inset: 1.1rem;
+    border-radius: 10px;
+    background: linear-gradient(100deg, var(--color-sky-100) 30%, var(--color-sky-50) 50%, var(--color-sky-100) 70%);
+    background-size: 300% 100%;
+    animation: qr-shimmer 1.4s ease-in-out infinite;
+  }
+
+  /* Covers the code once it can no longer be used, so nobody scans a dead
+     one. The code underneath stays as a blurred hint of what was there. */
+  .qr-overlay {
+    position: absolute;
+    inset: 0;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    padding: 1rem;
+    border-radius: 20px;
+    text-align: center;
+    background: rgb(255 255 255 / 0.9);
+    backdrop-filter: blur(5px);
+    -webkit-backdrop-filter: blur(5px);
+  }
+
+  [data-state="loading"] .qr-code-slot,
+  [data-state="error"] .qr-code-slot { visibility: hidden; }
+  .qr-panel:not([data-state="loading"]) .qr-skeleton { display: none; }
+  .qr-panel:not([data-state="waiting"]) .qr-logo { display: none; }
+
+  [data-state="approved"] .qr-overlay[data-for="approved"],
+  [data-state="linked"]   .qr-overlay[data-for="linked"],
+  [data-state="expired"]  .qr-overlay[data-for="expired"],
+  [data-state="denied"]   .qr-overlay[data-for="denied"],
+  [data-state="error"]    .qr-overlay[data-for="error"] { display: flex; }
+
+  /* Time left on the current code. */
+  .qr-meter {
+    height: 4px;
+    border-radius: 9999px;
+    background: var(--color-sky-100);
+    overflow: hidden;
+  }
+  .qr-meter > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--color-brand-500);
+    transition: width 1s linear, background-color 300ms;
+  }
+  .qr-meter[data-low="true"] > span { background: #d97706; }
+  .qr-panel:not([data-state="waiting"]) .qr-meter { visibility: hidden; }
+
+  /* Approved: a ring and a tick drawn in, then the page moves on. */
+  .qr-tick circle {
+    stroke-dasharray: 151;
+    stroke-dashoffset: 151;
+    animation: qr-draw 500ms ease-out forwards;
+  }
+  .qr-tick path {
+    stroke-dasharray: 36;
+    stroke-dashoffset: 36;
+    animation: qr-draw 350ms 380ms ease-out forwards;
+  }
+
+  .qr-steps { counter-reset: qr-step; }
+  .qr-steps > li { counter-increment: qr-step; }
+  .qr-steps > li::before {
+    content: counter(qr-step);
+    display: inline-grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 1.4rem;
+    height: 1.4rem;
+    border-radius: 9999px;
+    background: var(--color-sky-100);
+    color: var(--color-brand-600);
+    font-size: 0.72rem;
+    font-weight: 700;
+  }
+
+  /* In-app scanner viewfinder. */
+  .qr-viewfinder {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: 20px;
+    background: var(--color-ink-950);
+  }
+  .qr-viewfinder video { width: 100%; height: 100%; object-fit: cover; }
+  .qr-viewfinder::after {
+    content: "";
+    position: absolute;
+    inset: 16%;
+    border-radius: 18px;
+    box-shadow: 0 0 0 9999px rgb(7 18 36 / 0.45);
+    outline: 3px solid rgb(255 255 255 / 0.9);
+    pointer-events: none;
+  }
+}
+
+@keyframes qr-shimmer {
+  from { background-position: 100% 0; }
+  to   { background-position: 0 0; }
+}
+
+@keyframes qr-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+/* Respect reduced motion: no entrance offsets, no ambient loops. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

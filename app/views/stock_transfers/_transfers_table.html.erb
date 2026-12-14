@@ -1,0 +1,246 @@
+<%#
+  The transfers table with its toolbar, on All records and on Archived.
+
+  The toolbar is the other lists' (v2/zerobase/shared/_crm_toolbar), told
+  what is this list's own:
+    bulk_actions  Delete selected / Restore / Delete permanently post to
+        bulk_destroy / bulk_restore / bulk_really_destroy, which archive! and
+        restore_and_book! each transfer -- giving the stock back and moving
+        it again, a restore refused when the From branch no longer has it.
+        The generic /bulk_delete_data would only have flagged the rows.
+    selection_actions  Export PDF: each ticked transfer as a document, one
+        to a page (?pdf=show&ids=); Export CSV: the ticked rows' list CSV
+        (?csv=index&ids=)
+    Download report  one row per list template the tenant has
+        (@report_templates, StockTransfersController#load_report_templates:
+        its pdf_templates bar 'show', named by their titles), PDF and the
+        CSV of the same method, over the ticked rows or else the filtered
+        list. Passed as the toolbar's report_variants on one placeholder
+        report, as the voucher lists pass their Summary / Detailed.
+  Every export is queued and drawn on the tenant's stock_transfers
+  templates (pdf_templates / csv_templates: index, detailed, show; seeded,
+  editable on the Templates tab). They are not on Archived, as on the other
+  lists. The search box is the filter bar's Search (crm_scaffold.js
+  findServerSearchField).
+
+  A row's lines are @lines_by_transfer's: an archived transfer keeps the
+  lines archived with it. They open from a chevron at the start of the row
+  into a collapsed row below it (_lines_detail), as the sale and purchase
+  lists show a voucher's items; that row carries data-crm-row-detail so the
+  in-page filter, the sort and a row's removal keep it with its transfer. The foot's quantity is every transfer the search
+  matches, not just this page (@quantity_total).
+
+  locals:
+    tab:        'records' or 'archived'
+    collection: that tab's page of transfers
+    search:     its Ransack search
+%>
+<% archived     = (tab == 'archived') %>
+<% qty          = ->(value) { (value.to_f % 1).zero? ? number_with_delimiter(value.to_i) : number_with_delimiter(value.to_f.round(2)) } %>
+<% show_code    = StockTransfer.codes_in_use? %>
+<% can_edit     = check_can_update(@module_permission) %>
+<% can_delete   = check_can_delete(@module_permission) %>
+<% can_pdf      = check_can_download_pdf(@module_permission) %>
+<% can_csv      = check_can_download_csv(@module_permission) %>
+<% search_key   = archived ? :d : :q %>
+<% list_params  = params[search_key].present? ? { search_key => params[search_key].to_unsafe_h } : {} %>
+<% cols         = 9 + (show_code ? 1 : 0) %>
+<% serial_term  = params.dig(search_key, :with_serial).to_s %>
+<% report_rows  = archived ? [] : Array(@report_templates) %>
+<% export_actions = if !archived
+     capture do %>
+       <% if can_pdf %>
+         <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm"
+                 data-crm-needs-selection data-crm-export-selected
+                 data-url="<%= stock_transfers_path(pdf: 'show', **list_params) %>"
+                 title="The selected transfers' printouts as one PDF, one to a page">
+           <i class="fas fa-file-pdf" aria-hidden="true"></i>Export PDF
+         </button>
+       <% end %>
+       <% if can_csv %>
+         <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm"
+                 data-crm-needs-selection data-crm-export-selected
+                 data-url="<%= stock_transfers_path(csv: 'index', **list_params) %>"
+                 title="The selected transfers as a spreadsheet">
+           <i class="fas fa-file-csv" aria-hidden="true"></i>Export CSV
+         </button>
+       <% end %>
+     <% end
+   end %>
+
+<% if collection.any? %>
+  <div data-crm-bulk>
+    <%= render "v2/zerobase/shared/crm_toolbar", archived: archived,
+          reports: (report_rows.any? ? [Report.new(title: "Stock transfers", report_model: "stock_transfers")] : []),
+          report_variants: report_rows.map { |row| { label: row[:title], params: { template: row[:method] }, pdf_only: !row[:csv] } },
+          export_route: "stock_transfers_path",
+          selection_actions: export_actions,
+          bulk_actions: {
+            destroy:        { url: bulk_destroy_stock_transfers_path,
+                              title: "Archive them: each one's stock goes back to its From branch" },
+            restore:        { url: bulk_restore_stock_transfers_path, allowed: can_edit,
+                              title: "Move the stock again; refused where the From branch no longer has it" },
+            really_destroy: { url: bulk_really_destroy_stock_transfers_path }
+          } %>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--wide" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-expand" scope="col"><span class="crm-sr">Lines</span></th>
+            <th class="crm-col-check" scope="col"><%= render "v2/zerobase/shared/crm_checkbox", all: true %></th>
+            <th class="crm-col-id" scope="col">#</th>
+            <% if show_code %>
+              <th class="crm-t-nowrap" scope="col">Code</th>
+            <% end %>
+            <th scope="col">Date</th>
+            <th scope="col">From → To</th>
+            <th scope="col">Products / items</th>
+            <th class="crm-col-num" scope="col">Quantity</th>
+            <th scope="col">Created by</th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% collection.each do |transfer| %>
+            <% lines = @lines_by_transfer[transfer.id] || [] %>
+            <% name  = transfer.code.presence || "##{transfer.id}" %>
+            <% panel_id = "transfer_lines_#{transfer.id}" %>
+            <tr id="row_<%= transfer.id %>">
+              <td class="crm-col-expand">
+                <% if lines.any? %>
+                  <button type="button" class="crm-row-expand" data-bs-toggle="collapse"
+                          data-bs-target="#<%= panel_id %>" aria-controls="<%= panel_id %>" aria-expanded="false"
+                          aria-label="Show the lines on transfer <%= name %>">
+                    <i class="fas fa-chevron-circle-down" aria-hidden="true"></i>
+                  </button>
+                <% end %>
+              </td>
+              <td class="crm-col-check"><%= render "v2/zerobase/shared/crm_checkbox", record: transfer %></td>
+              <td class="crm-col-id">
+                <% if archived %>
+                  <%= transfer.id %>
+                <% else %>
+                  <%= link_to transfer.id, stock_transfer_path(transfer), class: "crm-id-link" %>
+                <% end %>
+              </td>
+              <% if show_code %>
+                <%# The code opens the transfer, as the # beside it does and as a
+                    sale's or purchase's code does on theirs. An archived one
+                    has no page to open (set_transfer finds live ones only). %>
+                <td class="crm-t-nowrap">
+                  <% if transfer.code.blank? %>
+                    <span class="crm-muted">—</span>
+                  <% elsif archived %>
+                    <%= transfer.code %>
+                  <% else %>
+                    <%= link_to transfer.code, stock_transfer_path(transfer), class: "crm-id-link",
+                          title: "Open transfer #{transfer.code}" %>
+                  <% end %>
+                </td>
+              <% end %>
+              <td class="crm-t-nowrap">
+                <%= transfer.created_at.in_time_zone.strftime("%d %b %Y %H:%M") %>
+                <% if archived && transfer.deleted_at %>
+                  <div class="crm-cell-sub">Archived <%= transfer.deleted_at.in_time_zone.strftime("%d %b %Y") %></div>
+                <% end %>
+              </td>
+              <td>
+                <span class="crm-cell-strong"><%= transfer.route_title %></span>
+                <% if transfer.comment.present? %><div class="crm-cell-sub"><%= transfer.comment %></div><% end %>
+              </td>
+              <td>
+                <%= lines.first(3).filter_map { |line| line.stockable&.title }.join(", ") %><%= " +#{lines.size - 3} more" if lines.size > 3 %>
+              </td>
+              <td class="crm-col-num"><%= qty.call(lines.sum { |line| line.quantity.to_f }) %></td>
+              <td><%= transfer.created_by_name.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td class="crm-col-action">
+                <details class="crm-row-menu dash-row-menu">
+                  <summary class="crm-row-menu-btn" aria-label="Actions for transfer <%= name %>">
+                    <i class="fas fa-ellipsis-vertical" aria-hidden="true"></i>
+                  </summary>
+                  <div class="crm-menu crm-menu--right">
+                    <% if archived %>
+                      <% if can_edit %>
+                        <%= link_to restore_stock_transfer_path(transfer), method: :patch, class: "crm-menu-item",
+                              data: { confirm: "Restore transfer #{name}? Its stock moves from #{transfer.from_title} to #{transfer.to_title} again." } do %>
+                          <i class="fas fa-rotate-left" aria-hidden="true"></i>Restore
+                        <% end %>
+                      <% end %>
+                    <% else %>
+                      <%= link_to stock_transfer_path(transfer), class: "crm-menu-item" do %>
+                        <i class="fas fa-eye" aria-hidden="true"></i>View
+                      <% end %>
+                      <% if can_edit %>
+                        <%= link_to edit_stock_transfer_path(transfer), class: "crm-menu-item" do %>
+                          <i class="fas fa-pen" aria-hidden="true"></i>Edit
+                        <% end %>
+                      <% end %>
+                      <%= link_to stock_transfer_path(transfer, print: 1), target: "_blank", class: "crm-menu-item" do %>
+                        <i class="fas fa-print" aria-hidden="true"></i>Print
+                      <% end %>
+                      <% if can_pdf %>
+                        <%= link_to stock_transfers_path(pdf: 'show', ids: transfer.id), class: "crm-menu-item" do %>
+                          <i class="fas fa-file-pdf" aria-hidden="true"></i>Export PDF
+                        <% end %>
+                      <% end %>
+                      <% if can_csv %>
+                        <%= link_to stock_transfers_path(csv: 'show', ids: transfer.id), class: "crm-menu-item" do %>
+                          <i class="fas fa-file-csv" aria-hidden="true"></i>Export CSV
+                        <% end %>
+                      <% end %>
+                      <% if can_delete %>
+                        <%= link_to stock_transfer_path(transfer), method: :delete, class: "crm-menu-item crm-menu-item--danger",
+                              data: { confirm: "Archive transfer #{name}? Its stock goes back to #{transfer.from_title}." } do %>
+                          <i class="fas fa-box-archive" aria-hidden="true"></i>Archive
+                        <% end %>
+                      <% end %>
+                    <% end %>
+                  </div>
+                </details>
+              </td>
+            </tr>
+
+            <% if lines.any? %>
+              <tr data-crm-row-detail>
+                <td colspan="<%= cols %>" class="crm-detail-cell">
+                  <%= render "stock_transfers/lines_detail",
+                        transfer: transfer, lines: lines, panel_id: panel_id, serial: serial_term %>
+                </td>
+              </tr>
+            <% end %>
+          <% end %>
+        </tbody>
+        <tfoot data-crm-refresh="transfer-totals-<%= tab %>">
+          <tr>
+            <td colspan="<%= cols - 3 %>">Total (all <%= pluralize(collection.total_count, "transfer") %>)</td>
+            <td class="crm-col-num"><%= qty.call(@quantity_total) %></td>
+            <td colspan="2"></td>
+          </tr>
+        </tfoot>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination", collection: collection, entry_name: "transfer",
+          page_params: (archived ? { tab: 'archived' } : {}) %>
+  </div>
+<% elsif params[search_key].present? %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-magnifying-glass", title: "No transfers match",
+        subtitle: "Nothing matched those filters. Reset them to see every #{archived ? 'archived ' : ''}transfer." %>
+<% elsif archived %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-archive", title: "No archived transfers",
+        subtitle: "An archived transfer gives its stock back to the From branch, and can be restored from here." %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-right-left", title: "No transfers yet",
+        subtitle: "Move stock from one branch to another. The company's stock stays the same.",
+        new_path: (check_can_create(@module_permission) ? new_stock_transfer_path : nil),
+        new_label: "New transfer" %>
+<% end %>

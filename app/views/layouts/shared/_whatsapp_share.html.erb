@@ -1,0 +1,316 @@
+<%#
+  Click handler for every a[data-whatsapp-share] (WhatsappShareHelper).
+
+  Asks WhatsappSharesController for the link first, so a party with no mobile
+  gets a message on this page instead of WhatsApp opening a chat picker. The
+  tab is opened after the reply; a popup blocker that refuses it (the click is
+  no longer "fresh" once the request is back) falls back to this tab.
+
+  Without JS the plain href still works: the controller redirects to wa.me, or
+  back here with the same message as a flash alert.
+%>
+<script>
+  (function () {
+    if (window.__whatsappShareBound) return;
+    window.__whatsappShareBound = true;
+
+    function notify(message) {
+      if (typeof window.crmToast === 'function') window.crmToast(message, 'bad');
+      else window.alert(message);
+    }
+
+    document.addEventListener('click', function (event) {
+      var link = event.target.closest && event.target.closest('a[data-whatsapp-share]');
+      if (!link) return;
+      event.preventDefault();
+      event.stopPropagation();
+
+      fetch(link.href, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+        .then(function (response) { return response.json(); })
+        .then(function (data) {
+          if (!data.url) return notify(data.error || 'This record cannot be shared on WhatsApp.');
+          // Not the 'noopener' feature: with it window.open always returns
+          // null, which would read as blocked and navigate this tab too.
+          var tab = window.open(data.url, '_blank');
+          if (tab) tab.opener = null;
+          else window.location.href = data.url;
+        })
+        .catch(function () { notify('Could not reach the server. Please try again.'); });
+    }, true);
+
+    // ── Send PDF on WhatsApp ([data-whatsapp-pdf], WhatsappShareHelper) ──────
+    //
+    // 1. POST data-whatsapp-pdf: checks the party's number and the company's
+    //    linked WhatsApp, and answers with a delivery id (WhatsappDelivery).
+    // 2. GET data-whatsapp-pdf-source (the screen's own PDF link) with
+    //    ?whatsapp_delivery=: queues that PDF for WhatsApp, not the browser.
+    // 3. Poll the delivery until Sidekiq has rendered and sent it.
+
+    var POLL_MS = 1500;
+    var POLL_LIMIT = 120; // three minutes
+
+    function say(message, kind, sticky) {
+      if (typeof window.crmToast === 'function') return window.crmToast(message, kind, sticky ? { duration: 0 } : {});
+      if (kind !== 'info') window.alert(message);
+      return null;
+    }
+
+    function drop(el) {
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    }
+
+    function json(response) {
+      return response.json().catch(function () { return {}; });
+    }
+
+    function withParam(url, name, value) {
+      return url + (url.indexOf('?') === -1 ? '?' : '&') + name + '=' + encodeURIComponent(value);
+    }
+
+    function pollDelivery(id, phone, progress, done) {
+      var tries = 0;
+      (function tick() {
+        fetch('<%= whatsapp_delivery_path('ID') %>'.replace(/ID$/, encodeURIComponent(id)),
+              { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+          .then(json)
+          .then(function (data) {
+            if (data.state === 'sent') { drop(progress); say('PDF sent on WhatsApp to ' + phone + '.', 'ok'); return done(); }
+            if (data.state === 'failed' || data.error) { drop(progress); say(data.error || 'The PDF could not be sent on WhatsApp.', 'bad'); return done(); }
+            if (++tries >= POLL_LIMIT) {
+              drop(progress);
+              say('The PDF is still being sent in the background. Check WhatsApp in a few minutes.', 'info');
+              return done();
+            }
+            setTimeout(tick, POLL_MS);
+          })
+          .catch(function () { setTimeout(tick, POLL_MS * 2); });
+      })();
+    }
+
+    document.addEventListener('click', function (event) {
+      var trigger = event.target.closest && event.target.closest('[data-whatsapp-pdf]');
+      if (!trigger) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (trigger.dataset.busy) return;
+
+      var menu = trigger.closest('details');
+      if (menu) menu.open = false;
+
+      deliver(trigger, trigger.dataset.whatsappPdf, null, 'Preparing the PDF for WhatsApp…');
+    }, true);
+
+    // ── Send ledger on WhatsApp ([data-whatsapp-ledger], users / staffs) ────
+    //
+    // Asks for the date range, then the same three steps as above: the POST
+    // answers with the ledger list's PDF link for that range as `source`.
+
+    function isoDate(d) {
+      function pad(n) { return (n < 10 ? '0' : '') + n; }
+      return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    }
+
+    function ledgerPresets() {
+      var now = new Date();
+      var y = now.getFullYear(), m = now.getMonth();
+      return [
+        ['Last 7 days', isoDate(new Date(y, m, now.getDate() - 6)), isoDate(now)],
+        ['This month', isoDate(new Date(y, m, 1)), isoDate(now)],
+        ['Last month', isoDate(new Date(y, m - 1, 1)), isoDate(new Date(y, m, 0))],
+        ['Last 3 months', isoDate(new Date(y, m - 2, 1)), isoDate(now)],
+        ['This year', isoDate(new Date(y, 0, 1)), isoDate(now)],
+        ['All time', '', '']
+      ];
+    }
+
+    // Resolves { from, to } ('' for an open end), or null when cancelled.
+    function askLedgerRange(name) {
+      var dlg = document.createElement('dialog');
+      if (typeof dlg.showModal !== 'function') return Promise.resolve({ from: '', to: '' });
+
+      var presets = ledgerPresets();
+      dlg.className = 'crm-dialog crm-wa-range';
+      dlg.innerHTML =
+        '<form method="dialog" novalidate>' +
+          '<div class="crm-dialog-head">' +
+            '<h2 class="crm-dialog-title">Send ledger on WhatsApp</h2>' +
+            '<button type="button" class="crm-dialog-x" data-wa-cancel aria-label="Close">&times;</button>' +
+          '</div>' +
+          '<div class="crm-dialog-body">' +
+            '<p class="crm-dialog-text"></p>' +
+            '<div class="crm-wa-range-presets" role="group" aria-label="Quick ranges"></div>' +
+            '<div class="crm-wa-range-dates">' +
+              '<div class="crm-field"><label class="crm-label" for="wa-ledger-from">From</label>' +
+                '<input type="date" id="wa-ledger-from" class="crm-input" name="from"></div>' +
+              '<div class="crm-field"><label class="crm-label" for="wa-ledger-to">To</label>' +
+                '<input type="date" id="wa-ledger-to" class="crm-input" name="to"></div>' +
+            '</div>' +
+            '<p class="crm-dialog-sub">Leave a date empty for no limit on that side.</p>' +
+            '<p class="crm-wa-range-error" role="alert" hidden></p>' +
+          '</div>' +
+          '<div class="crm-dialog-foot">' +
+            '<button type="button" class="crm-btn crm-btn--ghost" data-wa-cancel>Cancel</button>' +
+            '<button type="submit" class="crm-btn crm-btn--primary">' +
+              '<i class="fab fa-whatsapp" aria-hidden="true"></i><span>Send ledger</span>' +
+            '</button>' +
+          '</div>' +
+        '</form>';
+
+      // textContent: the name is the party's own.
+      dlg.querySelector('.crm-dialog-text').textContent = 'Which period of ' + name + "'s ledger should be sent?";
+      var from = dlg.querySelector('[name="from"]');
+      var to = dlg.querySelector('[name="to"]');
+      var error = dlg.querySelector('.crm-wa-range-error');
+      var box = dlg.querySelector('.crm-wa-range-presets');
+
+      function pick(btn) {
+        Array.prototype.forEach.call(box.children, function (b) {
+          var on = b === btn;
+          b.classList.toggle('is-active', on);
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+      }
+
+      presets.forEach(function (p) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'crm-btn crm-btn--ghost crm-btn--sm';
+        b.textContent = p[0];
+        b.addEventListener('click', function () { from.value = p[1]; to.value = p[2]; error.hidden = true; pick(b); });
+        box.appendChild(b);
+      });
+      // The last week by default: today and the six days before it.
+      from.value = presets[0][1];
+      to.value = presets[0][2];
+      pick(box.children[0]);
+      [from, to].forEach(function (input) { input.addEventListener('input', function () { pick(null); }); });
+
+      // .crm-btn and .crm-input are scoped under .crm-page.
+      (document.querySelector('.crm-page') || document.body).appendChild(dlg);
+
+      return new Promise(function (resolve) {
+        var settled = false;
+        function finish(value) {
+          if (settled) return;
+          settled = true;
+          resolve(value);
+          if (dlg.open) dlg.close();
+          if (dlg.parentNode) dlg.parentNode.removeChild(dlg);
+        }
+
+        dlg.addEventListener('click', function (e) {
+          if (e.target.closest('[data-wa-cancel]') || e.target === dlg) finish(null);
+        });
+        dlg.addEventListener('cancel', function (e) { e.preventDefault(); finish(null); });
+        dlg.querySelector('form').addEventListener('submit', function (e) {
+          e.preventDefault();
+          if (from.value && to.value && from.value > to.value) {
+            error.textContent = 'The start date is after the end date.';
+            error.hidden = false;
+            return;
+          }
+          finish({ from: from.value, to: to.value });
+        });
+
+        dlg.showModal();
+        dlg.querySelector('[type="submit"]').focus();
+      });
+    }
+
+    document.addEventListener('click', function (event) {
+      var trigger = event.target.closest && event.target.closest('[data-whatsapp-ledger]');
+      if (!trigger) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (trigger.dataset.busy) return;
+
+      var menu = trigger.closest('details');
+      if (menu) menu.open = false;
+
+      askLedgerRange(trigger.dataset.whatsappLedgerName || 'this party').then(function (range) {
+        if (!range) return;
+        deliver(trigger, trigger.dataset.whatsappLedger, range, 'Preparing the ledger for WhatsApp…');
+      });
+    }, true);
+
+    // Steps 1–3 for a trigger. params go in the POST body; the PDF link is
+    // the answer's `source` when it names one (ledgers), else the trigger's
+    // data-whatsapp-pdf-source (documents).
+    function deliver(trigger, url, params, preparing) {
+      if (trigger.dataset.busy) return;
+      trigger.dataset.busy = '1';
+
+      var token = (document.querySelector('meta[name="csrf-token"]') || {}).content;
+      var progress = say(preparing, 'info', true);
+      var done = function () { delete trigger.dataset.busy; };
+      var phone = '';
+      var body = params ? new URLSearchParams(params) : null;
+
+      fetch(url, {
+        method: 'POST', credentials: 'same-origin', body: body,
+        headers: { Accept: 'application/json', 'X-CSRF-Token': token }
+      })
+        .then(json)
+        .then(function (data) {
+          if (!data.delivery) throw new Error(data.error || 'This record cannot be sent on WhatsApp.');
+          phone = data.phone || 'the party';
+          var source = data.source || trigger.dataset.whatsappPdfSource;
+          // text/html so the action's respond_to picks the format its PDF is
+          // built in; the WhatsApp branch answers JSON instead.
+          return fetch(withParam(source, 'whatsapp_delivery', data.delivery),
+                       { headers: { Accept: 'text/html' }, credentials: 'same-origin' }).then(json);
+        })
+        .then(function (queued) {
+          if (!queued.delivery) throw new Error('The PDF could not be prepared for this record.');
+          pollDelivery(queued.delivery, phone, progress, done);
+        })
+        .catch(function (error) {
+          drop(progress);
+          say(error && error.message && error.message !== 'Failed to fetch' ? error.message : 'Could not reach the server. Please try again.', 'bad');
+          done();
+        });
+    }
+
+    // ── On-WhatsApp badges (table[data-whatsapp-presence]) ──────────────────
+    //
+    // One request per table for the ids on it; the badges of the ones on
+    // WhatsApp are unhidden. Tables that arrive later (the payables and
+    // receivables panes re-render in place) are picked up by the observer.
+
+    function checkPresence(table) {
+      if (table.dataset.whatsappPresenceChecked) return;
+      table.dataset.whatsappPresenceChecked = '1';
+
+      var badges = table.querySelectorAll('[data-whatsapp-presence-id]');
+      if (!badges.length) return;
+      var ids = Array.prototype.map.call(badges, function (b) { return b.dataset.whatsappPresenceId; });
+
+      fetch(withParam(table.dataset.whatsappPresence, 'ids', ids.join(',')),
+            { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+        .then(json)
+        .then(function (data) {
+          var on = {};
+          (data.ids || []).forEach(function (id) { on[String(id)] = true; });
+          Array.prototype.forEach.call(badges, function (b) {
+            if (on[b.dataset.whatsappPresenceId]) b.hidden = false;
+          });
+        })
+        .catch(function () { /* no badges is a complete page */ });
+    }
+
+    function scanPresence() {
+      Array.prototype.forEach.call(document.querySelectorAll('table[data-whatsapp-presence]'), checkPresence);
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scanPresence);
+    else scanPresence();
+    document.addEventListener('turbo:load', scanPresence);
+    if (window.MutationObserver) {
+      var pending = null;
+      new MutationObserver(function () {
+        if (pending) return;
+        pending = setTimeout(function () { pending = null; scanPresence(); }, 50);
+      }).observe(document.body, { childList: true, subtree: true });
+    }
+  })();
+</script>

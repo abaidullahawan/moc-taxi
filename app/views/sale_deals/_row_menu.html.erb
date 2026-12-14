@@ -1,0 +1,73 @@
+<%#
+  Per-row action menu for a sale deal.
+
+  Replaces the nested .icon-container-1 > .my-icon-1 > .my-tooltip-1 hover stack
+  (three icon links revealed on hover, each with its own CSS tooltip) with a
+  native <details> menu, the same control the other converted indexes use.
+  app/assets/dashboard/subscriptions.js handles click-away and
+  one-menu-at-a-time for .dash-row-menu.
+
+  The visibility rule is carried over unchanged: Edit and Delete are only
+  offered on a deal that is Clear, or to a super admin — an UnClear deal is
+  still awaiting approval, and the old markup gated the whole stack the same
+  way. Show is always available.
+
+  Not the shared v2/zerobase/shared/_crm_row_menu: that one builds its links
+  with send("..._v2_#{sys_type}_#{@object_name}_path"), which only resolves for
+  the v2 CRM controllers. Sale deals is a v1 controller with plain
+  sale_deal_path helpers, so the items are written out here.
+
+  locals:
+    sale_deal: the row's Sale (kind ReSaleDeal / NewSaleDeal)
+    deal_type: '8' (Re-Sale) or '9' (Fresh Sale) — decides which form :edit opens
+%>
+<%# developer? is paired with super_admin? here: it is the role the dev login
+    holds, and a super_admin?-only check hid Edit and Delete from it on every
+    UnClear deal even though its permission row grants can_update/can_delete.
+    Same pairing the rest of the app uses (ability.rb, users/_form). %>
+<% editable = current_user.super_admin? || current_user.developer? || sale_deal.status == 'Clear' %>
+
+<details class="crm-row-menu dash-row-menu">
+  <summary class="crm-row-menu-btn" aria-label="Actions for deal #<%= sale_deal.id %>">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path fill-rule="evenodd" clip-rule="evenodd"
+        d="M6 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S4.25 12.972 4.25 12v-.01c0-.967.783-1.745 1.75-1.745Zm12 0c.967 0 1.75.783 1.75 1.75v.01c0 .967-.783 1.75-1.75 1.75S16.25 12.972 16.25 12v-.01c0-.967.783-1.745 1.75-1.745ZM12 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S10.25 12.972 10.25 12v-.01c0-.967.783-1.745 1.75-1.745Z"
+        fill="currentColor"/>
+    </svg>
+  </summary>
+
+  <div class="crm-menu crm-menu--right">
+    <%= link_to sale_deal_path(sale_deal), class: "crm-menu-item" do %>
+      <i class="fas fa-eye" aria-hidden="true"></i>Show
+    <% end %>
+    <%= whatsapp_share_menu_item(sale_deal) %>
+
+    <%# The receipt PDF. Was a separate icon in the hover stack; same endpoint,
+        same params, still opening in a new tab. %>
+    <% if check_can_download_pdf(@module_permission) %>
+      <%= link_to sale_deal_path(sale_deal, pdf: true), class: "crm-menu-item",
+                  target: "_blank", rel: "noopener" do %>
+        <i class="fas fa-file-pdf" aria-hidden="true"></i>Receipt PDF
+      <% end %>
+      <%= whatsapp_pdf_menu_item(sale_deal, sale_deal_path(sale_deal, pdf: true)) %>
+    <% end %>
+
+    <% if editable && check_can_update(@module_permission) %>
+      <%= link_to edit_sale_deal_path(id: sale_deal.id,
+                                      type: deal_type == '8' ? 'ReSaleDeal' : 'NewSaleDeal'),
+                  class: "crm-menu-item" do %>
+        <i class="fas fa-pen" aria-hidden="true"></i>Edit
+      <% end %>
+    <% end %>
+
+    <% if editable && check_can_delete(@module_permission) %>
+      <%= link_to sale_deal_path(sale_deal), method: :delete, remote: true,
+                  data: { title: 'Confirmation',
+                          confirm: "Are you sure you want to delete deal ##{sale_deal.id}?",
+                          commit: 'Confirm', turbo: false },
+                  class: "crm-menu-item crm-menu-item--danger delete" do %>
+        <i class="fas fa-trash" aria-hidden="true"></i>Delete
+      <% end %>
+    <% end %>
+  </div>
+</details>

@@ -1,0 +1,119 @@
+<%#
+  Lead pool form (new / edit), on the Tailwind shell (TAILWIND_CRM_EXTRA_ACTIONS).
+
+  Laid out as a single column, top to bottom in the order a pool is thought
+  about: what it is called, how it hands out leads, whether it is live, and who
+  is in it. Project and notes follow as optional extras.
+
+    * Assignment rule: two choice cards rather than a select. There are only
+      two rules and the difference between them is the whole decision, so both
+      are on screen with their one-line meaning.
+    * Enabled: a switch over the status enum. The hidden "inactive" goes first
+      so an unticked switch still posts a value; without it, turning a pool off
+      would send nothing and it would stay active.
+    * Users: the data-crm-multi picker (crm_scaffold.js) — searchable, with the
+      picks as removable tags. With no candidates it renders disabled with the
+      reason, since an empty picker reads as broken.
+    * Project: optional. A pool with a project auto-assigns that project's new
+      leads (Lead#auto_assign_from_pool); without one it is used from the leads
+      list only.
+    * Code: generated (PoolsController#next_pool_code) and kept as a hidden
+      field; it is shown on the pool's page.
+
+  locals:
+    model_object: the pool being created or edited
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+<% rules = [
+     ['random',      'Rand Rule',  'random user per lead'],
+     ['round_robin', 'Robin Rule', 'round-robin rotation']
+   ] %>
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ? v2_route("v2_#{sys}_#{@table_name}_path", via: :post) : v2_route("v2_#{sys}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      html: { class: "crm-form pool-form" }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2><%= pluralize(model_object.errors.count, "error") %> prohibited this pool from being saved:</h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <%= f.hidden_field :code %>
+
+  <div class="pool-form-stack">
+    <%= f.text_field :name, label: "Pool Name", required: true, placeholder: "e.g. Sales Team Pool" %>
+
+    <fieldset class="pool-fieldset">
+      <legend class="pool-legend">Assignment Rule</legend>
+      <div class="pool-rules" role="radiogroup" aria-label="Assignment rule">
+        <% rules.each do |key, name, summary| %>
+          <% field_id = "pool_rule_#{key}" %>
+          <label class="crm-choice" for="<%= field_id %>">
+            <%= radio_button_tag "pool[rule]", key, model_object.rule == key, id: field_id %>
+            <span class="crm-choice-text">
+              <span class="crm-choice-title"><strong><%= name %></strong> — <%= summary %></span>
+              <span class="crm-choice-hint"><%= Pool::RULE_DESCRIPTIONS[key] %></span>
+            </span>
+          </label>
+        <% end %>
+      </div>
+    </fieldset>
+
+    <div class="pool-switch-row">
+      <div>
+        <span class="pool-switch-title" id="pool_status_label">Pool Enabled</span>
+        <span class="pool-switch-help">When enabled, managers can assign leads using this pool.</span>
+      </div>
+      <label class="crm-switch" for="pool_status_switch">
+        <%= hidden_field_tag "pool[status]", "inactive", id: nil %>
+        <%= check_box_tag "pool[status]", "active", model_object.active?,
+              id: "pool_status_switch", role: "switch",
+              "aria-labelledby": "pool_status_label" %>
+        <span class="crm-switch-track" aria-hidden="true"></span>
+      </label>
+    </div>
+
+    <div class="pool-field">
+      <%= f.label :member_ids, "Users in Pool" %>
+      <% if @available_members.any? %>
+        <%= f.select :member_ids,
+              options_from_collection_for_select(@available_members, 'id', 'name', model_object.member_ids),
+              { include_blank: false, hide_label: true },
+              { multiple: true, class: "crm-select",
+                data: { crm_multi: true, placeholder: "Select users" } } %>
+        <p class="form-text">A user can belong to more than one pool.</p>
+      <% else %>
+        <select class="form-control" disabled aria-label="Users in Pool">
+          <option>No users found — create users for this company first</option>
+        </select>
+      <% end %>
+    </div>
+
+    <%= f.select :lead_project_id,
+          options_from_collection_for_select(@projects, 'id', 'title', model_object.lead_project_id),
+          { include_blank: "No project — assign from the leads list only",
+            label: "Project (optional)",
+            help: "New leads in this project are handed out through this pool automatically." },
+          { class: "form-control" } %>
+
+    <%= crm_comment_history(Pool) do %>
+      <%= f.text_area :comment, label: "Notes (optional)", rows: 2, placeholder: "Anything the team should know about this pool",
+            data: { crm_history_target: true } %>
+    <% end %>
+  </div>
+
+  <div class="crm-form-foot pool-form-foot">
+    <%= f.submit(model_object.new_record? ? "Create Pool" : "Save Changes",
+          class: model_object.new_record? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.new_record? ? "Creating..." : "Saving..." }) %>
+    <%= link_to "Cancel", v2_route("v2_#{sys}_#{@table_name}_path"), class: "btn-outline-custom" %>
+  </div>
+<% end %>

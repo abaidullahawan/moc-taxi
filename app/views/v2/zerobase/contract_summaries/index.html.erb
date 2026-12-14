@@ -1,0 +1,84 @@
+<%# Contract Summary — rebuilt on the shared ss-* system.
+    `crm-summary-page` is what scopes that system (see the generated
+    sales_summary.css import in dashboard.tailwind.css), so it carries the
+    whole look; contract-summary-page is this screen's own hook.
+
+    Two things drove the structure, both from the data rather than the mockup:
+
+    1. A contracts register is not a sales ledger. Signings happen in ones and
+       twos, so the old "Today Contracts, +100% vs yesterday" headline was
+       noise dressed as a metric. The headline is now the size and health of
+       the book, with intake shown as a 30-day rate.
+
+    2. The register's real question is "what lapses next". The old page never
+       asked it — it had no renewal horizon at all — while charting a two-slice
+       donut of active vs expired that omitted draft and terminated entirely.
+       The renewal pipeline is now the spine of the page. %>
+<%# sales-summary-page is what DEFINES the --ss-* tokens (see the top of
+    sales_summary.scss); crm-summary-page carries the light-header overrides in
+    dashboard.tailwind.css. Both are needed — with only the latter, every
+    var(--ss-card) resolves to nothing and the panels come out transparent.
+    This is the same pair crm_summary/analytics_tab.html.erb uses. %>
+<div class="sales-summary-page crm-summary-page contract-summary-page mt-3" id="v2-contract-summary-wrap">
+
+  <%= render layout: "v2/zerobase/shared/summary_hero",
+             locals: { title: "Contract Summary",
+                       tab_groups: [{ label: "Summary view", tabs: [
+                 { id: "v2cs-tab-analytics", label: "Analytics", onclick: "showContractSummaryAnalyticsPanel()", active: true, controls: "contract_summary_analytics" },
+                 { id: "v2cs-tab-reports", label: "Reports", onclick: "showContractSummaryReportsPanel()", active: false, controls: "contract_summary_reports" }
+             ] }] } do %>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+    <path d="M14 2v6h6"/><path d="M8 13h6"/><path d="M8 17h4"/>
+    </svg>
+  <% end %>
+  <%= render partial: "v2/zerobase/contract_summaries/exec_strip" %>
+
+  <div id="contract_summary_analytics">
+    <%= render "v2/zerobase/shared/summary_section_head", title: "Renewals" %>
+    <%= render partial: "v2/zerobase/contract_summaries/renewals" %>
+    <%= render "v2/zerobase/shared/summary_section_head", title: "Composition" %>
+    <%= render partial: "v2/zerobase/contract_summaries/composition" %>
+    <%= render "v2/zerobase/shared/summary_section_head", title: "Intake" %>
+    <%= render partial: "v2/zerobase/contract_summaries/registers" %>
+    <%= render partial: "v2/zerobase/contract_summaries/calender" %>
+  </div>
+
+  <div class="d-none" id="contract_summary_reports">
+    <%= render partial: "v2/zerobase/contract_summaries/sale_details" %>
+  </div>
+</div>
+
+<script>
+  // Selection state lives in one place so the tabs and the panes can never
+  // disagree — the failure the Sales summary shipped with, where the panes
+  // swapped but .active never moved off the server-rendered default.
+  function setContractSummaryViewTab(view) {
+    var tabs = {
+      analytics: document.getElementById("v2cs-tab-analytics"),
+      reports: document.getElementById("v2cs-tab-reports")
+    };
+    Object.keys(tabs).forEach(function (key) {
+      var tab = tabs[key];
+      if (!tab) return;
+      var on = key === view;
+      tab.classList.toggle("active", on);
+      tab.setAttribute("aria-selected", String(on));
+    });
+  }
+
+  function showContractSummaryAnalyticsPanel() {
+    document.getElementById("contract_summary_reports").classList.add("d-none");
+    document.getElementById("contract_summary_analytics").classList.remove("d-none");
+    setContractSummaryViewTab("analytics");
+  }
+
+  function showContractSummaryReportsPanel() {
+    document.getElementById("contract_summary_analytics").classList.add("d-none");
+    document.getElementById("contract_summary_reports").classList.remove("d-none");
+    setContractSummaryViewTab("reports");
+    if (typeof initContractSummaryOverviewTables === "function") {
+      initContractSummaryOverviewTables();
+    }
+  }
+</script>

@@ -1,0 +1,114 @@
+<% today = Time.zone.today %>
+<div class="card h-100 p-2">
+  <h6 class="mb-0">Month Balance (<%= today.strftime('%B %Y') %>)</h6>
+  <div id="monthBalanceChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initMonthBalanceChart(payload) {
+    var el = document.querySelector("#monthBalanceChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+    el.innerHTML = "";
+
+    var daysInMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
+    var monthCategories = Array.from({ length: daysInMonth }, function (_, i) {
+      return (i + 1).toString();
+    });
+    var monthCredit = Array(daysInMonth).fill(0);
+    var monthDebit = Array(daysInMonth).fill(0);
+    if (payload && payload.recovery && payload.recovery.month) {
+      var m = payload.recovery.month;
+      if (m.categories) monthCategories = m.categories;
+      if (m.credit) monthCredit = m.credit;
+      if (m.debit) monthDebit = m.debit;
+    } else if (typeof StaffPageV2 !== "undefined" && StaffPageV2.isV2 && StaffPageV2.isV2()) {
+      monthCredit = Array(monthCategories.length).fill(0);
+      monthDebit = Array(monthCategories.length).fill(0);
+    }
+    var monthBalance = monthCredit.map(function (v, i) { return v - monthDebit[i]; });
+
+    var periodKey = "month";
+    window.BalanceSummaryData = window.BalanceSummaryData || {};
+    window.BalanceSummaryData[periodKey] = {
+      categories: monthCategories,
+      credit: monthCredit,
+      debit: monthDebit,
+      balance: monthBalance
+    };
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 260,
+        toolbar: { show: false },
+        zoom: { enabled: false },
+        events: {
+          dataPointSelection: function (_event, _chartContext, config) {
+            if (!window.SalesSummary) return;
+            var i = config.dataPointIndex;
+            if (i < 0) return;
+            window.SalesSummary.set("balance-summary", {
+              label: "Day " + monthCategories[i],
+              metrics: { credit: monthCredit[i], debit: monthDebit[i], balance: monthBalance[i] }
+            });
+          }
+        }
+      },
+      series: [
+        { name: "Credit", data: monthCredit },
+        { name: "Debit", data: monthDebit },
+        { name: "Balance", data: monthBalance }
+      ],
+      colors: ["#007bff", "#dc3545", "#28a745"],
+      stroke: { curve: "smooth", width: 3 },
+      xaxis: { categories: monthCategories },
+      markers: { size: 0 },
+      dataLabels: { enabled: false },
+      fill: {
+        type: "gradient",
+        gradient: { shadeIntensity: 0.3, opacityFrom: 0.5, opacityTo: 0.1, stops: [0, 90, 100] }
+      },
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val, ctx) {
+            var seriesIndex = ctx.seriesIndex;
+            var i = ctx.dataPointIndex;
+            if (i < 0) return val;
+
+            var c = monthCredit[i] || 0;
+            var d = monthDebit[i] || 0;
+            var b = monthBalance[i] || 0;
+
+            var dPct = c > 0 ? ((d / c) * 100).toFixed(1) : "0.0";
+            var bPct = c > 0 ? ((b / c) * 100).toFixed(1) : "0.0";
+
+            if (seriesIndex === 0) return val + " (100%)";
+            if (seriesIndex === 1) return val + " (" + dPct + "%)";
+            if (seriesIndex === 2) return val + " (" + bPct + "%)";
+            return val;
+          }
+        }
+      }
+    };
+
+    if (typeof ApexCharts !== "undefined") {
+      new ApexCharts(el, options).render();
+    }
+
+    if (window.setBalanceSummaryByPeriod) window.setBalanceSummaryByPeriod(periodKey);
+  }
+
+  (function () {
+    if (typeof StaffPageV2 !== "undefined" && StaffPageV2.onReady) {
+      StaffPageV2.onReady(function (p) { initMonthBalanceChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initMonthBalanceChart(null); });
+      document.addEventListener("turbolinks:load", function () { initMonthBalanceChart(null); });
+    }
+  })();
+</script>

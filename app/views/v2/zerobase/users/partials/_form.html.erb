@@ -1,0 +1,415 @@
+<%#
+  User form: a Profile pane and, for super admins / developers, a User
+  Permissions matrix.
+
+  Same fields, same routes, same submit behaviour. What changed with the shell
+  (see ApplicationController::TAILWIND_CRM_ACTIONS):
+    - the .row/.col-lg-6 columns are the crm form grid
+    - the Bootstrap pill tabs are data-crm-tabs, driven by crm_scaffold.js,
+      in the `form` variant (an underline strip; the pills are drawn for a
+      .crm-panel header and read as a grey band inside a white card body)
+    - the twelve fields are grouped into sections rather than run together as
+      one wall of inputs, which is what made the pane hard to scan
+    - the creator picker drops `chosen-select`, which is a jQuery plugin that is
+      not loaded here; it is a plain styled <select>
+    - .modal-footer is .crm-form-foot, which does not draw a modal's border
+    - the permission matrix's select-all / row-enable script is plain DOM code
+      rather than jQuery ($.prop / :checked filters have no equivalent here)
+
+  locals:
+    model_object: the user being created or edited
+%>
+<% sys        = @pos_setting_sys_type_downcase %>
+<% is_admin   = current_user.super_admin? || current_user.developer? %>
+<% show_perms = model_object.user_permissions.present? && is_admin %>
+
+<%= bootstrap_form_for(model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{sys}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{sys}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      html: { class: "crm-form" }) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prohibited this
+        <%= t("system_type.#{sys}.#{@model_name.downcase}.title", default: "user") %> from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div data-crm-tabs data-active-tab="profile">
+    <% if show_perms %>
+      <%= render "v2/zerobase/shared/crm_tabs",
+            active: "profile",
+            variant: "form",
+            tabs: [
+              { key: "profile", label: "Profile" },
+              { key: "permissions", label: "User permissions", count: model_object.user_permissions.size }
+            ] %>
+    <% end %>
+
+    <section data-crm-pane="profile" role="tabpanel">
+      <div class="crm-form-section">
+        <div class="crm-form-section-head">
+          <h3 class="crm-form-section-title">Identity</h3>
+        </div>
+        <div class="crm-form-grid">
+          <%= f.text_field :name, required: true, placeholder: "Enter Name", class: "urdu-font" %>
+          <%= f.text_field :user_name, required: true, placeholder: "Enter Username" %>
+          <%= f.text_field :father_name, placeholder: "Enter Father Name", class: "urdu-font" %>
+        </div>
+      </div>
+
+      <div class="crm-form-section">
+        <div class="crm-form-section-head">
+          <h3 class="crm-form-section-title">Contact</h3>
+        </div>
+        <div class="crm-form-grid">
+          <%= f.text_field :email, placeholder: "Enter Email", required: true %>
+          <%= f.text_field :phone, placeholder: "Enter Phone" %>
+          <%= f.text_field :fax, placeholder: "Enter Fax" %>
+          <%= f.text_field :city, placeholder: "Enter City" %>
+          <div class="crm-form-full">
+            <%= f.text_area :address, placeholder: "Enter Address", class: "urdu-font" %>
+          </div>
+        </div>
+      </div>
+
+      <div class="crm-form-section">
+        <div class="crm-form-section-head">
+          <h3 class="crm-form-section-title">Access</h3>
+          <span class="crm-form-section-note">Role and sign-in credentials</span>
+        </div>
+        <div class="crm-form-grid">
+          <%# A user cannot change their own role. %>
+          <% if is_admin && current_user.id != f.object.id %>
+            <%# The blank option needs a LABEL. bootstrap_form emits an unlabelled
+                blank <option> when the value is nil, which on a new user is
+                selected by default — so the field looked empty, and because it is
+                `required` the browser refused to submit with "Please select an
+                item in the list." and no visible reason. Naming it makes the
+                field's own state legible, and pre-selecting nothing is still
+                deliberate: a role must be chosen, never silently defaulted. %>
+            <%# user_role_options, not the user_roles/dealer_roles pair: those are
+                column-less enums that between them omitted :developer and, on a
+                Dealer tenant, every role but three -- under invented names
+                ("Adminrole"). The helper reads User.valid_roles, which is what
+                authorization itself tests. %>
+            <%= f.select :roles_mask,
+                  user_role_options,
+                  { label: "Role", include_blank: "Select Role" },
+                  { class: "form-control", required: true } %>
+          <% end %>
+
+          <%= f.password_field :password,
+                required: !model_object.persisted?,
+                help: (model_object.persisted? ? "Leave blank to keep the current password." : nil),
+                placeholder: model_object.persisted? ? "Unchanged" : "Enter password" %>
+          <%# "Created by" is the super admin that OWNS the new account, and
+              creator_list already narrows the options to super admins only. In a
+              tenant with exactly one (the normal case) the dropdown held a single
+              entry behind a "Select Creator" blank, so it read as empty and was
+              easy to submit unset -- which is how 20 accounts ended up with a nil
+              created_by_id, breaking User#superAdmin for them.
+
+              One option: preselect it and drop the blank, so the field states the
+              owner rather than asking a question with one answer. Several: keep
+              the picker. None: fall through to a disabled note rather than an
+              empty select the user cannot satisfy. %>
+          <%# Not on your own record: there the only choice was yourself, and
+              saving it made you your own creator (a loop that hung the
+              dashboard). The controller drops created_by_id on self-edit too. %>
+          <% creator_choices = @user_list.map { |i| ["#{i.name} \u{279E} #{i.user_name}", i.id] } %>
+          <% if current_user.id == f.object.id %>
+          <% elsif creator_choices.one? %>
+            <% only_creator_id = creator_choices.first.last %>
+            <%= f.select :created_by_id,
+                  options_for_select(creator_choices, f.object.created_by_id || only_creator_id),
+                  {},
+                  { class: "form-control" } %>
+          <% elsif creator_choices.any? %>
+            <%= f.select :created_by_id,
+                  options_for_select(creator_choices, f.object.created_by_id),
+                  { include_blank: "Select Creator" },
+                  { class: "form-control" } %>
+          <% else %>
+            <%# No super admin in this tenant (creator_list says that is a valid
+                state, not a bug). Say so instead of rendering an empty select:
+                a disabled field submits nothing, which would save a nil owner --
+                the exact state that breaks User#superAdmin. %>
+            <%= f.select :created_by_id,
+                  options_for_select([["No super admin in this company", ""]]),
+                  {},
+                  { class: "form-control", disabled: true } %>
+          <% end %>
+
+          <%# Company the user belongs to. Options are this user's own
+              company_list (company_options_for_user), and the controller
+              re-checks the posted value against that same list — the field is a
+              tenant key, not free text, so a hand-posted value is dropped.
+              Pre-selected from the company tab you arrived from. %>
+          <% company_choices = company_options_for_user %>
+          <% if company_choices.any? %>
+            <%= f.select :company_type,
+                  options_for_select(company_choices, f.object.company_type),
+                  { label: "Company", include_blank: "Unassigned" },
+                  { class: "form-control" } %>
+          <% end %>
+        </div>
+
+        <% if is_admin %>
+          <div class="crm-checkrow crm-checkrow--tail">
+            <label class="crm-toggle crm-toggle--chip" for="user_can_permit">
+              <%= check_box_tag 'user[can_permit]', 'true', model_object.can_permit, id: "user_can_permit" %>
+              <span>Can permit</span>
+            </label>
+            <label class="crm-toggle crm-toggle--chip" for="user_show_accounts">
+              <%= check_box_tag 'user[show_accounts]', 'true', model_object.show_accounts, id: "user_show_accounts" %>
+              <span>Show accounts</span>
+            </label>
+          </div>
+        <% end %>
+      </div>
+
+      <%# Branches the user may use (BranchUser): none ticked = every branch.
+          Only with two or more branches, and not on your own record. %>
+      <% if is_admin && branches_enabled? && current_user.id != f.object.id %>
+        <% always_all = model_object.persisted? && (model_object.developer? || model_object.super_admin?) %>
+        <% ticked = model_object.persisted? ? BranchUser.branch_ids_for(model_object) : [] %>
+        <div class="crm-form-section">
+          <div class="crm-form-section-head">
+            <h3 class="crm-form-section-title">Branches</h3>
+            <span class="crm-form-section-note">
+              <%= always_all ? "Developers, super admins and system operators use every branch" : "Tick the branches this user may use; none ticked = every branch" %>
+            </span>
+          </div>
+          <% unless always_all %>
+            <%= hidden_field_tag "user[branch_ids][]", "", id: nil %>
+            <div class="crm-checkrow">
+              <% Branch.choices.each do |branch| %>
+                <label class="crm-toggle crm-toggle--chip" for="user_branch_<%= branch.id %>">
+                  <%= check_box_tag "user[branch_ids][]", branch.id, ticked.include?(branch.id), id: "user_branch_#{branch.id}" %>
+                  <span><%= branch.title %></span>
+                </label>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+      <% end %>
+
+      <%# How far back the user sees sales and purchases (HistoryLimits): blank
+          follows the role's limit. Only for super admins, not on your own
+          record, and not for a user who always sees everything. %>
+      <% if is_admin && current_user.id != f.object.id && @pos_setting && !(model_object.persisted? && HistoryLimits.exempt?(model_object)) %>
+        <% history_limits = HistoryLimits.for(@pos_setting) %>
+        <% own_months     = model_object.persisted? ? history_limits.override_for(model_object) : nil %>
+        <% role_months    = model_object.persisted? ? history_limits.role_months_for(model_object) : nil %>
+        <div class="crm-form-section">
+          <div class="crm-form-section-head">
+            <h3 class="crm-form-section-title">Sales &amp; purchase history</h3>
+            <span class="crm-form-section-note">
+              How far back this user sees sales, purchases, returns and orders —
+              <%= link_to "role limits", edit_history_limits_path %>
+            </span>
+          </div>
+          <div class="crm-form-grid">
+            <div class="crm-field">
+              <%= label_tag "user_history_months", "History limit", class: "crm-label" %>
+              <%= select_tag "user[history_months]",
+                    options_for_select([["Role limit#{" (#{HistoryLimits.label(role_months.to_i)})" if model_object.persisted?}", ""]] +
+                                       HistoryLimits::CHOICES.map { |months, label| [label, months] },
+                                       own_months.nil? ? "" : own_months),
+                    id: "user_history_months", class: "crm-select crm-input" %>
+            </div>
+          </div>
+        </div>
+      <% end %>
+
+      <div class="crm-form-section">
+        <div class="crm-form-section-head">
+          <h3 class="crm-form-section-title">Advanced</h3>
+          <span class="crm-form-section-note">Optional; leave blank unless you need them</span>
+        </div>
+        <div class="crm-form-grid">
+          <%= f.text_area :extra_settings, placeholder: "Enter Extra Settings" %>
+          <%= f.text_area :company_list, placeholder: "Enter Company List" %>
+        </div>
+      </div>
+    </section>
+
+    <% if show_perms %>
+      <section data-crm-pane="permissions" role="tabpanel" hidden>
+        <p class="crm-callout">
+          <i class="fas fa-circle-info" aria-hidden="true"></i>
+          <span>
+            Clear <strong>Accessed</strong> to switch a module off entirely; the rest of that
+            row is disabled with it. The header checkboxes toggle a whole column.
+            Tick <strong>Hidden</strong> to remove a module from this system altogether.
+          </span>
+        </p>
+        <div class="crm-checkrow">
+          <%# Display-only (no name): reveals the Hidden column. ?hidden=true still opens it shown. %>
+          <label class="crm-toggle crm-toggle--chip" for="crm_perm_show_hidden">
+            <input type="checkbox" id="crm_perm_show_hidden" data-crm-perm-show-hidden
+                   <%= 'checked' if params[:hidden] == 'true' %>>
+            <span>Show Hidden column</span>
+          </label>
+        </div>
+        <div class="crm-table-wrap crm-perm-wrap">
+          <table class="crm-table crm-perm-table" data-crm-perms>
+            <thead>
+              <tr>
+                <th scope="col">Accessed</th>
+                <th class="crm-perm-module" scope="col">Module</th>
+                <% [["create", "Create"], ["read", "Read"], ["update", "Edit"], ["delete", "Delete"],
+                    ["can-download-pdf", "PDF"], ["can-download-csv", "CSV"],
+                    ["can-send-email", "Email"], ["can-import-export", "Import/Export"]].each do |key, label| %>
+                  <th scope="col">
+                    <label class="crm-perm-head" title="Toggle the whole <%= label %> column">
+                      <input type="checkbox" data-crm-perm-all="<%= key %>">
+                      <span><%= label %></span>
+                    </label>
+                  </th>
+                <% end %>
+                <th class="hidden_column_head" scope="col">
+                  <label class="crm-perm-head">
+                    <input type="checkbox" data-crm-perm-all="hidden">
+                    <span>Hidden</span>
+                  </label>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <%= f.fields_for :user_permissions do |perm| %>
+                <tr>
+                  <td>
+                    <%= perm.number_field :id, class: 'crm-hidden user-permission-id', skip_label: true %>
+                    <%= perm.check_box :can_accessed, checked: perm.object.can_accessed, skip_label: true,
+                          class: "can-access-checkbox", data: { crm_perm_access: true },
+                          "aria-label": "Accessed — #{perm.object.module}" %>
+                  </td>
+                  <td class="crm-cell-strong crm-perm-module"><%= perm.object.module %></td>
+                  <% [[:can_create, "create", "Create"], [:can_read, "read", "Read"],
+                      [:can_update, "update", "Edit"], [:can_delete, "delete", "Delete"],
+                      [:can_download_pdf, "can-download-pdf", "Download PDF"],
+                      [:can_download_csv, "can-download-csv", "Download CSV"],
+                      [:can_send_email, "can-send-email", "Send email"],
+                      [:can_import_export, "can-import-export", "Import / export"]].each do |attr, key, label| %>
+                    <td>
+                      <%= perm.check_box attr, checked: perm.object.public_send(attr),
+                            skip_label: true, data: { crm_perm: key },
+                            "aria-label": "#{label} — #{perm.object.module}" %>
+                    </td>
+                  <% end %>
+                  <td class="hidden_column_td">
+                    <%= perm.check_box :is_hidden, checked: perm.object.is_hidden,
+                          skip_label: true, data: { crm_perm: "hidden" },
+                          "aria-label": "Hidden — #{perm.object.module}" %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    <% end %>
+  </div>
+
+  <div class="crm-form-foot">
+    <%# Editing your own record (the sidebar "Profile" entry) goes back to the
+        dashboard, not to the users index: a non-privileged role cannot open
+        that index, so Cancel would have dropped them on "not authorized". %>
+    <% editing_self = model_object.id.present? && model_object.id == current_user&.id %>
+    <% cancel_path  = editing_self ? root_path : v2_route("v2_#{sys}_#{@table_name}_path") %>
+    <%= link_to "Cancel", cancel_path, class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>
+
+<script>
+  // Permission matrix behaviour, previously jQuery. Plain DOM: this shell loads
+  // no jQuery, and the shim it does load has no .prop()/:checked filtering.
+  (function () {
+    function init(table) {
+      if (!table || table.dataset.crmPermsInit === 'true') return;
+      table.dataset.crmPermsInit = 'true';
+
+      // The Hidden column is off by default; the "Show Hidden column" toggle
+      // (pre-ticked by ?hidden=true) reveals it.
+      var showHidden = document.querySelector('[data-crm-perm-show-hidden]');
+      function syncHiddenColumn() {
+        var show = showHidden ? showHidden.checked : false;
+        Array.prototype.forEach.call(
+          table.querySelectorAll('.hidden_column_td, .hidden_column_head'),
+          function (cell) { cell.style.display = show ? '' : 'none'; }
+        );
+      }
+      if (showHidden) showHidden.addEventListener('change', syncHiddenColumn);
+      syncHiddenColumn();
+
+      function column(key) {
+        return table.querySelectorAll('[data-crm-perm="' + key + '"]');
+      }
+
+      var heads = table.querySelectorAll('[data-crm-perm-all]');
+
+      // A column header reflects its column: ticked when all are on, the dash
+      // state when only some are. Recomputed after any change, including the
+      // ones the Accessed toggle causes.
+      function syncHeads() {
+        Array.prototype.forEach.call(heads, function (head) {
+          var boxes = column(head.getAttribute('data-crm-perm-all'));
+          var live = Array.prototype.filter.call(boxes, function (b) { return !b.disabled; });
+          var on = live.filter(function (b) { return b.checked; }).length;
+          head.checked = live.length > 0 && on === live.length;
+          head.indeterminate = on > 0 && on < live.length;
+        });
+      }
+
+      Array.prototype.forEach.call(heads, function (head) {
+        var boxes = column(head.getAttribute('data-crm-perm-all'));
+        head.addEventListener('change', function () {
+          Array.prototype.forEach.call(boxes, function (b) { if (!b.disabled) b.checked = head.checked; });
+          syncHeads();
+        });
+        Array.prototype.forEach.call(boxes, function (b) {
+          b.addEventListener('change', syncHeads);
+        });
+      });
+
+      // "Accessed" enables or disables the rest of its row.
+      Array.prototype.forEach.call(table.querySelectorAll('[data-crm-perm-access]'), function (access) {
+        function sync() {
+          var row = access.closest('tr');
+          if (!row) return;
+          row.classList.toggle('is-off', !access.checked);
+          Array.prototype.forEach.call(row.querySelectorAll('input'), function (input) {
+            if (input !== access && input.type === 'checkbox') input.disabled = !access.checked;
+          });
+        }
+        access.addEventListener('change', function () { sync(); syncHeads(); });
+        sync();
+      });
+
+      syncHeads();
+    }
+
+    function scan() {
+      Array.prototype.forEach.call(document.querySelectorAll('[data-crm-perms]'), init);
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', scan);
+    } else {
+      scan();
+    }
+  })();
+</script>

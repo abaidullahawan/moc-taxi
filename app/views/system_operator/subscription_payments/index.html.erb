@@ -1,0 +1,406 @@
+<%# ---------------------------------------------------------------------------
+    Subscription payments ledger — Tailwind, no Bootstrap.
+
+    Served through the Bootstrap-free shell (ApplicationController::TAILWIND_PAGES).
+    Replacements versus the previous version:
+      * Alpine tabs        -> server-rendered ?tab= links (the controller
+                              already reads params[:tab], so this is simpler
+                              AND survives a reload)
+      * Bootstrap modals   -> native <dialog>, opened by dash-modal.js
+      * link_to method:    -> button_to (real forms). Rails UJS ships in
+                              application.js, which this shell does not load,
+                              so those links degraded to GET.
+      * FontAwesome        -> dz_icon inline SVG
+    Controller logic is untouched.
+    --------------------------------------------------------------------------- %>
+
+<%
+  total_charged = @all_payments.sum(&:amount)
+  total_paid    = @all_payments.sum(&:amount_paid)
+  payable       = @all_payments.reject(&:paid?)
+  owing         = @subscription.outstanding_total.to_f
+
+  actions = capture do
+    concat(content_tag(:button, safe_join([dz_icon(:coins, size: 15), ' Record a payment']),
+      type: 'button', data: { dz_modal: 'record-payment' }, class: dz_btn(:primary)))
+    concat(content_tag(:button, safe_join([dz_icon(:plus, size: 15), ' Add billing month']),
+      type: 'button', data: { dz_modal: 'add-bill' }, class: dz_btn(:ghost)))
+    concat(link_to(system_operator_invoices_path(subscription_id: @subscription.id),
+      class: dz_btn(:ghost)) { safe_join([dz_icon(:receipt, size: 15), ' Invoices']) })
+    concat(link_to(system_operator_subscription_path(@subscription),
+      class: dz_btn(:ghost)) { safe_join([dz_icon(:id_card, size: 15), ' Subscription']) })
+    concat(link_to(system_operator_subscriptions_path,
+      class: dz_btn(:ghost)) { safe_join([dz_icon(:arrow_left, size: 15), ' Back']) })
+  end
+%>
+
+<%= render 'layouts/shared/page_header',
+      title: "Payments — #{@subscription.company_type}",
+      icon: :receipt,
+      crumbs: [['Dashboard', root_path],
+               ['Subscriptions', system_operator_subscriptions_path],
+               [@subscription.company_type, system_operator_subscription_path(@subscription)],
+               ['Payments', nil]],
+      actions: actions %>
+
+<%# ------------------------------------------------------------------ Summary %>
+<div class="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+  <%
+    tiles = [
+      { label: 'Outstanding', icon: :alert, tone: owing.positive? ? 'danger' : 'success',
+        value: number_with_delimiter(@subscription.outstanding_total),
+        value_cls: owing.positive? ? 'text-danger' : 'text-ink',
+        hint: "#{pluralize(@subscription.dues_count, 'month')} owing" },
+      { label: 'Collected', icon: :coins, tone: 'success',
+        value: number_with_delimiter(total_paid),
+        hint: "of #{number_with_delimiter(total_charged)} billed" },
+      { label: 'Access', icon: :shield, tone: 'accent',
+        body: (if @subscription.active_now?  then render('layouts/shared/badge', tone: :success, label: 'Active')
+               elsif @subscription.inactive? then render('layouts/shared/badge', tone: :danger,  label: 'Inactive')
+               else                               render('layouts/shared/badge', tone: :warning, label: 'Expired') end),
+        hint: "Valid till #{@subscription.expires_on&.strftime('%d %b %Y') || '—'}" },
+      { label: 'Monthly Rate', icon: :tag, tone: 'accent',
+        value: @subscription.amount.present? ? number_with_delimiter(@subscription.amount) : '—',
+        hint: @subscription.plan.presence || 'No plan set' },
+    ]
+    tone_ring = { 'accent' => 'bg-accent-soft text-accent', 'success' => 'bg-success-soft text-success',
+                  'danger' => 'bg-danger-soft text-danger' }
+  %>
+  <% tiles.each do |t| %>
+    <div class="flex items-center gap-3.5 rounded-[14px] border border-line bg-card px-4 py-4 shadow-card">
+      <span class="grid h-11 w-11 shrink-0 place-items-center rounded-[12px] <%= tone_ring[t[:tone]] %>">
+        <%= dz_icon(t[:icon], size: 19) %>
+      </span>
+      <div class="min-w-0">
+        <p class="text-[0.68rem] font-bold uppercase tracking-wider text-faint"><%= t[:label] %></p>
+        <div class="mt-1 <%= t[:value] ? "dash-nums text-[1.25rem] font-bold leading-tight #{t[:value_cls] || 'text-ink'}" : '' %>">
+          <%= t[:body] || t[:value] %>
+        </div>
+        <p class="mt-0.5 truncate text-[0.75rem] text-muted"><%= t[:hint] %></p>
+      </div>
+    </div>
+  <% end %>
+</div>
+
+<div class="overflow-hidden rounded-[16px] border border-line bg-card shadow-card">
+
+  <%# ------------------------------------------------------------------ Tabs
+      Plain links carrying ?tab=, not Alpine: the controller already branches
+      on params[:tab], so the active tab now survives a reload and pagination. %>
+  <div class="flex items-center gap-1 border-b border-line px-3 pt-3 sm:px-4">
+    <% [['ledger', 'Monthly Ledger', @all_payments.size], ['history', 'Payment History', @history_total]].each do |key, label, count| %>
+      <% on = (@tab == key) %>
+      <%= link_to system_operator_subscription_payments_path(@subscription, tab: key, limit: @per),
+            class: "flex items-center gap-2 rounded-t-[10px] border-b-2 px-4 py-2.5 text-[0.85rem] font-semibold transition-colors
+                    #{on ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-ink'}" do %>
+        <%= label %>
+        <span class="dash-nums rounded-full px-1.5 py-0.5 text-[0.7rem] font-bold <%= on ? 'bg-accent-soft text-accent' : 'bg-canvas text-muted' %>">
+          <%= count %>
+        </span>
+      <% end %>
+    <% end %>
+  </div>
+
+  <% if @tab == 'ledger' %>
+    <%# ------------------------------------------------------------- Ledger %>
+    <%= form_tag system_operator_subscription_payments_path(@subscription), method: :get, id: "ledger-search",
+          class: "flex flex-wrap items-center gap-3 border-b border-line px-4 py-3.5 sm:px-5" do %>
+      <%= hidden_field_tag :tab, 'ledger' %>
+      <%= select_tag :status,
+            options_for_select([["All bills (#{@all_payments.size})", 'all'],
+                                ["Paid (#{@paid_count})", 'paid'],
+                                ["Partial (#{@partial_count})", 'partial'],
+                                ["Unpaid (#{@unpaid_count})", 'unpaid']], @status),
+            id: "ledger-status", onchange: "this.form.requestSubmit();",
+            class: "cursor-pointer rounded-[10px] border border-line bg-canvas px-3 py-2 text-[0.85rem] font-medium text-text
+                    focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/10" %>
+
+      <div class="flex items-center gap-2 text-[0.8rem] text-muted">
+        <label for="ledger-limit">Show</label>
+        <%= select_tag :limit, options_for_select([25, 50, 100, 250, 500], @per),
+              id: "ledger-limit", onchange: "this.form.requestSubmit();",
+              class: "cursor-pointer rounded-[10px] border border-line bg-canvas px-2.5 py-2 text-[0.85rem] font-medium text-text
+                      focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/10" %>
+        <span>entries</span>
+      </div>
+    <% end %>
+
+    <% if @payments.total_count > 0 %>
+      <div class="overflow-x-auto">
+        <table class="w-full min-w-[48rem] border-collapse text-left">
+          <thead>
+            <tr class="border-b border-line bg-canvas/60 text-[0.68rem] font-bold uppercase tracking-wider text-muted">
+              <th class="px-4 py-3 sm:px-5">Invoice #</th>
+              <th class="px-3 py-3">Month</th>
+              <th class="px-3 py-3">Charge</th>
+              <th class="px-3 py-3">Paid</th>
+              <th class="px-3 py-3">Balance</th>
+              <th class="px-3 py-3">Status</th>
+              <th class="px-3 py-3">Last Payment</th>
+              <th class="px-3 py-3 text-center">Action</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-line">
+            <% @payments.each do |bill| %>
+              <tr class="transition-colors hover:bg-canvas/70">
+                <td class="px-4 py-3 text-[0.86rem] font-bold sm:px-5">
+                  <%= link_to bill.invoice_no, system_operator_invoice_path(bill),
+                        class: "text-accent transition-colors hover:text-ink" %>
+                </td>
+                <td class="px-3 py-3 text-[0.86rem] font-bold text-ink"><%= bill.month_label %></td>
+                <td class="dash-nums px-3 py-3 text-[0.85rem] text-text"><%= number_with_delimiter(bill.amount) %></td>
+                <td class="dash-nums px-3 py-3 text-[0.85rem] text-text"><%= number_with_delimiter(bill.amount_paid) %></td>
+                <td class="dash-nums px-3 py-3 text-[0.85rem] <%= bill.balance.positive? ? 'font-bold text-danger' : 'text-text' %>">
+                  <%= number_with_delimiter(bill.balance) %>
+                </td>
+                <td class="px-3 py-3">
+                  <% tone = { 'success' => :success, 'danger' => :danger, 'warning' => :warning,
+                              'info' => :accent, 'secondary' => :muted }[bill.status_class.to_s] || :muted %>
+                  <%= render 'layouts/shared/badge', tone: tone, label: bill.status_label %>
+                </td>
+                <td class="px-3 py-3 text-[0.85rem] text-text">
+                  <% if bill.paid_on.blank? %>
+                    —
+                  <% else %>
+                    <%= (bill.paid_on.to_date.strftime('%d %b %Y') rescue bill.paid_on) %>
+                  <% end %>
+                </td>
+                <td class="px-3 py-3 text-center">
+                  <details class="dash-row-menu relative inline-block text-left">
+                    <summary class="grid h-8 w-8 cursor-pointer place-items-center rounded-[8px] text-muted transition-colors hover:bg-accent-soft hover:text-accent">
+                      <%= dz_icon(:dots, size: 18) %>
+                    </summary>
+                    <div class="absolute right-0 z-50 mt-1 w-56 overflow-hidden rounded-[12px] border border-line bg-card py-1.5 text-left shadow-lift">
+                      <%= link_to "View invoice", system_operator_invoice_path(bill),
+                            class: dz_menu_item %>
+                      <%= link_to "Download PDF", system_operator_invoice_path(bill, format: :pdf),
+                            target: "_blank", class: dz_menu_item %>
+                      <% if bill.balance.positive? %>
+                        <%= button_to "Mark as Paid (#{number_with_delimiter(bill.balance)})",
+                              mark_paid_system_operator_subscription_payment_path(@subscription, bill),
+                              method: :patch, form_class: "block",
+                              form: { onsubmit: "return confirm('Mark #{j bill.month_label} fully paid?')" },
+                              class: "#{dz_menu_item(:success)} w-full text-left" %>
+                      <% else %>
+                        <%= button_to "Mark as Unpaid",
+                              mark_unpaid_system_operator_invoice_path(bill),
+                              method: :patch, form_class: "block",
+                              form: { onsubmit: "return confirm('Mark invoice #{j bill.invoice_no} as UNPAID? All recorded payments on it will be cleared.')" },
+                              class: "#{dz_menu_item(:danger)} w-full text-left" %>
+                      <% end %>
+                      <%= button_to "Delete bill",
+                            system_operator_subscription_payment_path(@subscription, bill),
+                            method: :delete, form_class: "block",
+                            form: { onsubmit: "return confirm('Remove the #{j bill.month_label} bill and its payments?')" },
+                            class: "#{dz_menu_item(:danger)} w-full text-left" %>
+                    </div>
+                  </details>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="flex flex-col items-center justify-between gap-3 border-t border-line px-4 py-3.5 sm:px-5 lg:flex-row">
+        <p class="text-[0.8rem] text-muted"><%= page_entries_info @payments, entry_name: 'bill' %></p>
+        <div class="dz-pagination">
+          <%= paginate @payments, params: { tab: 'ledger', status: @status, limit: @per }, outer_window: 0, window: 1 %>
+        </div>
+      </div>
+    <% else %>
+      <div class="flex flex-col items-center gap-2 px-6 py-16 text-center">
+        <span class="grid h-14 w-14 place-items-center rounded-full bg-canvas text-faint"><%= dz_icon(:receipt, size: 24) %></span>
+        <p class="text-[0.95rem] font-semibold text-ink">No <%= @status == 'all' ? 'bills yet' : "#{@status} bills" %></p>
+        <p class="text-[0.85rem] text-muted">Use <strong class="font-semibold text-ink">Add billing month</strong>, or renew the subscription.</p>
+      </div>
+    <% end %>
+
+  <% else %>
+    <%# ------------------------------------------------------------ History %>
+    <%= form_tag system_operator_subscription_payments_path(@subscription), method: :get, id: "history-search",
+          class: "flex flex-wrap items-center gap-3 border-b border-line px-4 py-3.5 sm:px-5" do %>
+      <%= hidden_field_tag :tab, 'history' %>
+
+      <div class="relative w-full min-w-0 sm:w-auto sm:flex-1 sm:max-w-xs">
+        <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint"><%= dz_icon(:search, size: 15) %></span>
+        <%= search_field_tag :hq, @hq, placeholder: "Search month, method or reference",
+              class: "w-full rounded-[10px] border border-line bg-canvas py-2 pl-9 pr-3 text-[0.85rem] text-text
+                      placeholder:text-faint focus:border-accent focus:bg-card focus:outline-none focus:ring-4 focus:ring-accent/10" %>
+      </div>
+
+      <div class="flex items-center gap-2 text-[0.8rem] text-muted">
+        <label for="history-limit">Show</label>
+        <%= select_tag :limit, options_for_select([25, 50, 100, 250, 500], @per),
+              id: "history-limit", onchange: "this.form.requestSubmit();",
+              class: "cursor-pointer rounded-[10px] border border-line bg-canvas px-2.5 py-2 text-[0.85rem] font-medium text-text
+                      focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/10" %>
+        <span>entries</span>
+      </div>
+
+      <button type="submit"
+              class="inline-flex items-center gap-1.5 rounded-[10px] bg-accent px-4 py-2 text-[0.85rem] font-semibold text-white
+                     transition-colors hover:bg-[#1d4fd8] focus:outline-none focus:ring-4 focus:ring-accent/20">
+        <%= dz_icon(:search, size: 15) %> Search
+      </button>
+
+      <% if @hq.present? %>
+        <%= link_to "Clear", system_operator_subscription_payments_path(@subscription, tab: 'history', limit: @per),
+              class: "rounded-[10px] px-3 py-2 text-[0.85rem] font-medium text-muted transition-colors hover:bg-canvas hover:text-ink" %>
+      <% end %>
+    <% end %>
+
+    <% if @history.total_count > 0 %>
+      <div class="overflow-x-auto">
+        <table class="w-full min-w-[44rem] border-collapse text-left">
+          <thead>
+            <tr class="border-b border-line bg-canvas/60 text-[0.68rem] font-bold uppercase tracking-wider text-muted">
+              <th class="px-4 py-3 sm:px-5">Date</th>
+              <th class="px-3 py-3">For Month</th>
+              <th class="px-3 py-3">Amount</th>
+              <th class="px-3 py-3">Method</th>
+              <th class="px-3 py-3">Reference</th>
+              <th class="px-3 py-3 text-center">Action</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-line">
+            <% @history.each do |bill, entry, idx| %>
+              <tr class="transition-colors hover:bg-canvas/70">
+                <td class="px-4 py-3 text-[0.85rem] text-text sm:px-5">
+                  <%= entry['on'].present? ? (Date.parse(entry['on']).strftime('%d %b %Y') rescue entry['on']) : '—' %>
+                </td>
+                <td class="px-3 py-3 text-[0.85rem] font-semibold text-ink"><%= bill.month_label %></td>
+                <td class="dash-nums px-3 py-3 text-[0.85rem] font-semibold text-success"><%= number_with_delimiter(entry['amount']) %></td>
+                <td class="px-3 py-3 text-[0.85rem] text-text"><%= entry['method'].presence || '—' %></td>
+                <td class="px-3 py-3 text-[0.85rem] text-text"><%= entry['reference'].presence || '—' %></td>
+                <td class="px-3 py-3 text-center">
+                  <%= button_to remove_payment_system_operator_subscription_payment_path(@subscription, bill, idx: idx),
+                        method: :delete, form_class: "inline-block",
+                        form: { onsubmit: "return confirm('Remove this installment from #{j bill.month_label}?')" },
+                        class: "inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-1.5 text-[0.8rem] font-semibold text-danger transition-colors hover:bg-danger-soft" do %>
+                    <%= dz_icon(:trash, size: 14) %> Remove
+                  <% end %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="flex flex-col items-center justify-between gap-3 border-t border-line px-4 py-3.5 sm:px-5 lg:flex-row">
+        <p class="text-[0.8rem] text-muted"><%= page_entries_info @history, entry_name: 'payment' %></p>
+        <div class="dz-pagination">
+          <%= paginate @history, params: { tab: 'history', hq: @hq.presence, limit: @per }, outer_window: 0, window: 1 %>
+        </div>
+      </div>
+    <% else %>
+      <div class="flex flex-col items-center gap-2 px-6 py-16 text-center">
+        <span class="grid h-14 w-14 place-items-center rounded-full bg-canvas text-faint"><%= dz_icon(:coins, size: 24) %></span>
+        <p class="text-[0.95rem] font-semibold text-ink">
+          <%= @hq.present? ? "No payments match “#{@hq}”" : "No payments recorded yet" %>
+        </p>
+        <p class="text-[0.85rem] text-muted">Recorded installments appear here.</p>
+      </div>
+    <% end %>
+  <% end %>
+</div>
+
+<%# ==================================================================== Modals
+    Native <dialog> — opened by the [data-dz-modal] buttons in the header via
+    dash-modal.js. Bootstrap's modal JS is not available on this shell. %>
+
+<dialog id="record-payment" class="dz-dialog">
+  <%= form_with url: record_payment_system_operator_subscription_payments_path(@subscription), method: :post, local: true do %>
+    <header class="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+      <h2 class="flex items-center gap-2 text-[0.95rem] font-bold text-ink">
+        <span class="text-accent"><%= dz_icon(:coins, size: 17) %></span> Record a payment
+      </h2>
+      <button type="button" data-dz-close class="grid h-8 w-8 place-items-center rounded-[8px] text-muted transition-colors hover:bg-canvas hover:text-ink" aria-label="Close">
+        <%= dz_icon(:close, size: 16) %>
+      </button>
+    </header>
+
+    <div class="px-5 py-4">
+      <% if payable.any? %>
+        <div class="mb-3">
+          <label for="payment_id" class="<%= dz_label %>">Billing month</label>
+          <select name="payment_id" id="payment_id" required class="<%= dz_input %> cursor-pointer">
+            <% payable.sort_by(&:period).each do |bill| %>
+              <option value="<%= bill.id %>"><%= bill.month_label %> — balance <%= number_with_delimiter(bill.balance) %></option>
+            <% end %>
+          </select>
+        </div>
+
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label for="amount" class="<%= dz_label %>">Amount paid</label>
+            <input type="number" step="0.01" name="amount" id="amount" required
+                   placeholder="Full or partial amount" class="<%= dz_input %> dash-nums">
+          </div>
+          <div>
+            <label for="paid_on" class="<%= dz_label %>">Paid on</label>
+            <input type="date" name="paid_on" id="paid_on"
+                   value="<%= Date.current.strftime('%Y-%m-%d') %>" class="<%= dz_input %>">
+          </div>
+          <div>
+            <label for="payment_method" class="<%= dz_label %>">Method</label>
+            <input type="text" name="payment_method" id="payment_method" placeholder="Cash / Bank" class="<%= dz_input %>">
+          </div>
+          <div>
+            <label for="reference" class="<%= dz_label %>">Reference</label>
+            <input type="text" name="reference" id="reference" placeholder="Receipt #" class="<%= dz_input %>">
+          </div>
+        </div>
+
+        <p class="mt-3 flex items-start gap-1.5 text-[0.78rem] text-muted">
+          <span class="mt-0.5 shrink-0 text-accent"><%= dz_icon(:info, size: 13) %></span>
+          Enter a partial amount to record an installment — the balance stays due.
+        </p>
+      <% else %>
+        <div class="rounded-[12px] border border-line bg-canvas px-4 py-3 text-[0.85rem] text-text">
+          Nothing outstanding. Use <strong class="font-semibold text-ink">Add billing month</strong> to create a charge first.
+        </div>
+      <% end %>
+    </div>
+
+    <footer class="flex items-center justify-end gap-2 border-t border-line bg-canvas/50 px-5 py-3.5">
+      <button type="button" data-dz-close class="<%= dz_btn(:ghost) %>">Cancel</button>
+      <% if payable.any? %>
+        <%= submit_tag "Record payment", class: "#{dz_btn(:primary)} cursor-pointer", data: { disable_with: "Saving..." } %>
+      <% end %>
+    </footer>
+  <% end %>
+</dialog>
+
+<dialog id="add-bill" class="dz-dialog dz-dialog--sm">
+  <%= form_with url: system_operator_subscription_payments_path(@subscription), scope: :subscription_payment, method: :post, local: true do |f| %>
+    <header class="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+      <h2 class="flex items-center gap-2 text-[0.95rem] font-bold text-ink">
+        <span class="text-accent"><%= dz_icon(:plus, size: 17) %></span> Add a billing month
+      </h2>
+      <button type="button" data-dz-close class="grid h-8 w-8 place-items-center rounded-[8px] text-muted transition-colors hover:bg-canvas hover:text-ink" aria-label="Close">
+        <%= dz_icon(:close, size: 16) %>
+      </button>
+    </header>
+
+    <div class="space-y-3 px-5 py-4">
+      <div>
+        <%= f.label :period, "Month", for: "bill_period", class: dz_label %>
+        <%= f.month_field :period, id: "bill_period", value: Date.current.strftime('%Y-%m'), required: true, class: dz_input %>
+      </div>
+      <div>
+        <%= f.label :amount, "Charge", for: "bill_amount", class: dz_label %>
+        <%= f.number_field :amount, id: "bill_amount", value: @subscription.amount, step: "0.01", class: "#{dz_input} dash-nums" %>
+      </div>
+      <p class="flex items-start gap-1.5 text-[0.78rem] text-muted">
+        <span class="mt-0.5 shrink-0 text-accent"><%= dz_icon(:info, size: 13) %></span>
+        “Renew +1 month” on the subscription also creates the next month as an unpaid bill.
+      </p>
+    </div>
+
+    <footer class="flex items-center justify-end gap-2 border-t border-line bg-canvas/50 px-5 py-3.5">
+      <button type="button" data-dz-close class="<%= dz_btn(:ghost) %>">Cancel</button>
+      <%= f.submit "Add bill", class: "#{dz_btn(:primary)} cursor-pointer", data: { disable_with: "Adding..." } %>
+    </footer>
+  <% end %>
+</dialog>

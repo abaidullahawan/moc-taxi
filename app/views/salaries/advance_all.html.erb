@@ -1,0 +1,396 @@
+<%#
+  Pay all (salaries#advance_all) on the Tailwind shell — the debit side of
+  Credit wages (salary_details/_credit_wages), and laid out the same way.
+  Every row posts one Salary payment, a debit in that staff member's ledger
+  paid out of the chosen account.
+
+    * Kiln tenants (batha / Factory): "Weekly labour kharcha". The list is
+      the first three departments' crews (SalariesController#advance_all);
+      each row is an Advance; the double-payment guard counts "since
+      Thursday".
+    * Everyone else: "Pay salaries". The list is active staff (non-agents on
+      jr, as Credit wages lists them); the run is paid as Salary — which, as
+      on the single salary form, settles the advances taken — or as Advance;
+      the guard counts "this month".
+
+  What it was (kiln only): one bootstrap_form per worker posting
+  `remote: true` to salaries#create, its row faded out by create.js.erb
+  (jQuery); a floated grid whose headers did not line up with the fields; a
+  page-level account and date wired with jQuery (set_account_info in
+  common.js). None of that loads on this shell.
+
+  What it is: a table. Each row posts salaries#create as JSON and turns into
+  "Paid" with a link to the slip. One account, one date and one payment type
+  for the run; the account can still be changed per row. A "Last payment"
+  column and the period count, because paying twice was one misclick away.
+  "Pay all" asks first, with the total.
+
+  Changed on the way:
+    * the amount was prefilled with wage_debit even when it was negative (the
+      worker owes an advance), and a negative "advance" posted happily, which
+      ADDED to their balance. Rows with nothing due start blank; the amount
+      must be at least 1 (advance / paid_salary are integer columns).
+
+  Posted per row: salary[staff_id], [payment_type], [account_id],
+  [created_at], and the amount as [advance] for an Advance or [paid_salary]
+  for a Salary — the fields the single advance and salary forms use.
+%>
+<%
+  kiln      = @kiln
+  jr        = current_user.company_type.eql?('jr')
+  who       = kiln ? 'Worker' : 'Staff'
+  owe_word  = kiln ? 'Dasti' : 'Advance'
+  staff     = @staffs_list.to_a
+  ids       = staff.map(&:id)
+  dept_of   = @departments.to_a.index_by(&:id)
+  paid      = Salary.booked_amount_sql
+  last_by   = Salary.where(id: Salary.where(staff_id: ids).group(:staff_id).select('MAX(id)')).index_by(&:staff_id)
+  period_from =
+    if kiln
+      Date.current.thursday? ? Date.current.beginning_of_day : Date.current.prev_occurring(:thursday).beginning_of_day
+    else
+      Date.current.beginning_of_month.beginning_of_day
+    end
+  period    = kiln ? 'since Thursday' : 'this month'
+  in_period = Salary.where(staff_id: ids, created_at: period_from..)
+  paid_n    = in_period.distinct.count(:staff_id)
+  paid_sum  = in_period.sum(paid).to_f
+  due       = ->(s) { s.wage_debit.to_f.positive? ? s.wage_debit.to_f.round : nil }
+  to_pay    = staff.sum { |s| due.(s).to_f }
+  advances  = staff.map { |s| s.wage_debit.to_f }.select(&:negative?).sum.abs
+  # Any search drops the controller's default list — on a kiln a blank
+  # department then lists every staff member, so "All departments".
+  filtered  = params[:q].present?
+  dept_pick = params.dig(:q, :department_id_eq).presence
+  account   = @account # User#user_account: an Account id, or nil
+  acct_opts = @accounts.map { |a| [a.title, a.id] }
+  crews     = @departments.first(3).map(&:title).to_sentence.presence || 'the first three departments'
+  default_hint = kiln ? crews : jr ? 'Agents left out' : 'Active staff'
+%>
+
+<div class="crm-page crm-index-page dbk-page wsb-page wsb-credit" data-kharcha-pay
+     data-slip-base="<%= salaries_path %>" data-who="<%= who.downcase %>">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "daily_books/page_head", icon: (kiln ? "fa-users" : "fa-money-bill-transfer"),
+        title: (kiln ? "Weekly labour kharcha" : "Pay salaries"), list_path: salaries_path, list_label: "Salary debit",
+        crumb: (kiln ? "Weekly kharcha" : "Pay all"),
+        actions: (kiln ? link_to(work_detail_salaries_path, class: "crm-btn crm-btn--ghost") {
+          tag.i(nil, class: "fas fa-scale-balanced", aria: { hidden: true }) + "Work / salary detail"
+        } : nil) %>
+
+  <div class="crm-stats crm-stats--4up">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-users"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label"><%= kiln ? 'Workers' : 'Staff' %></span>
+        <span class="crm-stat-hint"><%= dept_pick.present? ? 'In this department' : filtered ? 'Matching the filters' : default_hint %></span></div>
+      <span class="crm-stat-count"><%= number_with_delimiter(staff.size) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-coins"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Wages due</span>
+        <span class="crm-stat-hint">Owed to the <%= who.downcase %> listed</span></div>
+      <span class="crm-stat-count"><%= wage_amount(to_pay) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-calendar-check"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Paid <%= period %></span>
+        <span class="crm-stat-hint"><span data-pay-week-amount><%= wage_amount(paid_sum.round) %></span> so far</span></div>
+      <span class="crm-stat-count"><span data-pay-week><%= paid_n %></span> / <%= staff.size %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--rose">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-scale-unbalanced"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label"><%= owe_word %> out</span>
+        <span class="crm-stat-hint">Advances owed by the <%= who.downcase %> listed</span></div>
+      <span class="crm-stat-count"><%= wage_amount(advances.round) %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel">
+    <%= search_form_for @q, url: advance_all_salaries_path, class: "crm-filters", method: "get" do |f| %>
+      <div class="crm-filter-grid">
+        <% unless kiln %>
+          <div class="crm-field">
+            <label class="crm-label" for="q_id_in"><%= who %></label>
+            <%= f.select :id_in,
+                  options_from_collection_for_select(@staffs, "id", ->(st) { [st.name, st.father.presence, st.code].compact_blank.join(' · ') }, f.object.id_in),
+                  {}, { multiple: true, class: "crm-select", id: "q_id_in", data: { crm_multi: true, placeholder: "All staff" } } %>
+          </div>
+        <% end %>
+        <div class="crm-field">
+          <label class="crm-label" for="q_department_id_eq">Department</label>
+          <%= f.select :department_id_eq,
+                options_from_collection_for_select(@departments, 'id', 'title', f.object.department_id_eq),
+                { include_blank: "All departments" }, class: "crm-input crm-input--select", id: "q_department_id_eq" %>
+        </div>
+        <% if jr %>
+          <%# jr lists staff of every status (only agents are left out), so
+              Status still narrows the list here, as on Credit wages. %>
+          <div class="crm-field">
+            <label class="crm-label" for="q_staff_type_eq">Status</label>
+            <%= f.select :staff_type_eq, Staff.staff_types.map { |key, value| [key.humanize, value] },
+                  { include_blank: "Any status" }, class: "crm-input crm-input--select", id: "q_staff_type_eq" %>
+          </div>
+        <% end %>
+        <div class="crm-field crm-field--action">
+          <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+          </button>
+          <%= link_to "Reset", advance_all_salaries_path, class: "crm-btn crm-btn--ghost" %>
+        </div>
+      </div>
+    <% end %>
+
+    <% if staff.any? %>
+      <div class="wsb-credit-bar">
+        <% unless kiln %>
+          <div class="crm-field wsb-credit-date">
+            <label class="crm-label" for="pay_type">Pay as</label>
+            <%= select_tag :pay_type, options_for_select([['Salary — settles advances', 'Salary'], ['Advance', 'Advance']], 'Salary'),
+                  class: "crm-input crm-input--select", data: { pay_type: true } %>
+          </div>
+        <% end %>
+        <div class="crm-field wsb-credit-date">
+          <label class="crm-label" for="pay_account">Pay from</label>
+          <%= select_tag :pay_account, options_for_select(acct_opts, account),
+                include_blank: "Choose an account…", class: "crm-input crm-input--select", data: { pay_account_all: true } %>
+        </div>
+        <div class="crm-field wsb-credit-date">
+          <label class="crm-label" for="pay_date">Payment date</label>
+          <input type="datetime-local" id="pay_date" class="crm-input" data-pay-date
+                 value="<%= Time.current.strftime('%Y-%m-%dT%H:%M') %>">
+        </div>
+        <p class="wsb-credit-note">
+          Each row is paid on its own; nothing is paid until you press Pay.
+          Changing "Pay from" sets every row still open. Pay all skips rows with no amount.
+        </p>
+        <button type="button" class="crm-btn crm-btn--primary" data-pay-all>
+          <i class="fas fa-check-double" aria-hidden="true"></i>Pay all
+        </button>
+      </div>
+
+      <div class="crm-hidden">
+        <% staff.each do |s| %>
+          <%= form_with model: Salary.new, url: salaries_path, local: true,
+                id: "pay_form_#{s.id}", data: { pay_form: s.id } do |f| %>
+            <%= f.hidden_field :staff_id, value: s.id %>
+            <%= f.hidden_field :payment_type, value: (kiln ? 'Advance' : 'Salary') %>
+          <% end %>
+        <% end %>
+      </div>
+
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-table--wide wsb-credit-table">
+          <thead>
+            <tr>
+              <th scope="col"><%= who %></th>
+              <th class="crm-col-num" scope="col" title="Wages owed (wage_debit); negative is an advance still owed back">Wages due</th>
+              <th class="crm-col-num" scope="col" title="<%= kiln ? 'Pashgi: ' : '' %>the ledger balance, loans included">Ledger balance</th>
+              <th scope="col">Last payment</th>
+              <th class="crm-col-num" scope="col"><%= kiln ? 'Kharcha' : 'Amount' %></th>
+              <th scope="col">Pay from</th>
+              <th class="crm-col-action" scope="col"><span class="crm-sr">Pay</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <% staff.each do |s| %>
+              <% wd = s.wage_debit.to_f; last = last_by[s.id]; fid = "pay_form_#{s.id}" %>
+              <tr id="create_<%= s.id %>" data-pay-row="<%= s.id %>"
+                  data-this-week="<%= last && last.created_at >= period_from ? 1 : 0 %>">
+                <td>
+                  <span class="crm-t-strong"><%= s.name %></span>
+                  <span class="crm-note-line"><%= [s.father.presence, s.code.presence, dept_of[s.department_id]&.title].compact.join(' · ') %></span>
+                </td>
+                <td class="crm-col-num" data-pay-due>
+                  <% if wd.negative? %>
+                    <span class="crm-pill crm-pill--danger" title="Advance still owed back"><%= owe_word %> <%= wage_amount(wd.abs.round) %></span>
+                  <% elsif wd.positive? %>
+                    <%= wage_amount(wd.round) %>
+                  <% else %>
+                    <span class="crm-pill crm-pill--muted">Nothing due</span>
+                  <% end %>
+                </td>
+                <td class="crm-col-num"><%= wage_amount(s.balance.to_f.round) %></td>
+                <td class="crm-t-nowrap" data-pay-last>
+                  <% if last %>
+                    <%= link_to last.created_at.strftime('%-d %b %Y'), salary_path(last), target: "_blank", rel: "noopener" %>
+                    <span class="crm-note-line"><%= last.payment_type %> · <%= wage_amount(last.booked_amount) %></span>
+                  <% else %>
+                    <span class="crm-muted">None yet</span>
+                  <% end %>
+                </td>
+                <td class="crm-col-num">
+                  <%# Named for the run's default type (a no-JS submit posts
+                      it as is); the script posts it under the field for the
+                      "Pay as" chosen. %>
+                  <input type="number" name="salary[<%= kiln ? 'advance' : 'paid_salary' %>]" form="<%= fid %>" value="<%= due.(s) %>" placeholder="0" min="1" step="1" required
+                         class="crm-input crm-input--num wsb-credit-amount" data-pay-amount aria-label="Amount for <%= s.name %>">
+                </td>
+                <td>
+                  <%= select_tag "salary[account_id]", options_for_select(acct_opts, account),
+                        include_blank: "Choose…", required: true, form: fid, id: "pay_account_#{s.id}",
+                        class: "crm-input crm-input--select", data: { pay_account: true }, 'aria-label': "Account for #{s.name}" %>
+                </td>
+                <td class="crm-col-action" data-pay-action>
+                  <button type="submit" form="<%= fid %>" class="crm-btn crm-btn--ghost crm-btn--sm" data-pay-submit>
+                    <i class="fas fa-check" aria-hidden="true"></i>Pay
+                  </button>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="4">Total to pay</td>
+              <td class="crm-col-num" data-pay-total><%= wage_amount(to_pay) %></td>
+              <td colspan="2"></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    <% elsif kiln %>
+      <%= render "v2/zerobase/shared/crm_empty", icon: "fa-users",
+            title: (filtered ? "No workers in this department" : "No workers to pay"),
+            subtitle: (filtered ? "Pick another department, or reset to list #{crews}." : "Staff in #{crews} are listed here.") %>
+    <% else %>
+      <%= render "v2/zerobase/shared/crm_empty", icon: "fa-users",
+            title: (filtered ? "No staff match" : "No active staff"),
+            subtitle: (filtered ? "Clear the staff, department or status filter." : "Add staff, or mark them active, to pay them here.") %>
+    <% end %>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var page = document.querySelector('[data-kharcha-pay]');
+    if (!page) return;
+    var dateInput = page.querySelector('[data-pay-date]');
+    var allAccount = page.querySelector('[data-pay-account-all]');
+    var typeInput = page.querySelector('[data-pay-type]');
+    var who = page.getAttribute('data-who');
+    var base = page.getAttribute('data-slip-base');
+    var nf = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+
+    function fmtDate(d) { return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); }
+    function formOf(row) { return document.getElementById('pay_form_' + row.getAttribute('data-pay-row')); }
+    function nameOf(row) { return row.querySelector('.crm-t-strong').textContent; }
+    function toast(msg, kind) { if (window.crmToast) window.crmToast(msg, kind); }
+    function csrf() { var m = document.querySelector('meta[name="csrf-token"]'); return m ? m.content : ''; }
+    function open() { return Array.prototype.slice.call(page.querySelectorAll('[data-pay-row]:not(.is-credited)')); }
+    // Kiln runs are always Advance; elsewhere the run's "Pay as".
+    function payType() { return typeInput ? typeInput.value : 'Advance'; }
+
+    function total() {
+      var sum = 0;
+      open().forEach(function (r) { sum += Number(r.querySelector('[data-pay-amount]').value) || 0; });
+      page.querySelector('[data-pay-total]').textContent = nf.format(sum);
+    }
+
+    page.addEventListener('input', function (e) { if (e.target.matches('[data-pay-amount]')) total(); });
+    // "Pay from" sets every open row (set_account_info in common.js did this).
+    // The change event is what makes crm_scaffold's custom dropdown (.crm-cs)
+    // repaint: setting .value alone changed what would be posted while the
+    // row still showed "Choose…".
+    if (allAccount) allAccount.addEventListener('change', function () {
+      open().forEach(function (r) {
+        var sel = r.querySelector('[data-pay-account]');
+        if (sel.value === allAccount.value) return;
+        sel.value = allAccount.value;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    });
+
+    function pay(row) {
+      var form = formOf(row);
+      if (!form.reportValidity()) return Promise.resolve(false);
+      var btn = row.querySelector('[data-pay-submit]');
+      btn.disabled = true;
+      var data = new FormData(form);
+      var type = payType();
+      var amount = Number(row.querySelector('[data-pay-amount]').value) || 0;
+      // The amount goes in the field the single forms use for this type:
+      // advance for an Advance, paid_salary for a Salary.
+      data.delete('salary[advance]'); data.delete('salary[paid_salary]');
+      data.set(type === 'Salary' ? 'salary[paid_salary]' : 'salary[advance]', String(amount));
+      data.set('salary[payment_type]', type);
+      if (dateInput && dateInput.value) data.set('salary[created_at]', dateInput.value);
+      return fetch(form.action, {
+        method: 'POST', body: data, credentials: 'same-origin',
+        headers: { 'Accept': 'application/json', 'X-CSRF-Token': csrf() }
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (body) { return { ok: r.ok, body: body }; });
+      }).then(function (res) {
+        if (!res.ok || !res.body.id) {
+          btn.disabled = false;
+          var errs = res.body && typeof res.body === 'object' ? Object.keys(res.body).map(function (k) { return k + ' ' + [].concat(res.body[k]).join(', '); }) : [];
+          toast('Could not pay ' + nameOf(row) + (errs.length ? ': ' + errs.join('; ') : '. Check Salary debit before trying again.'), 'bad');
+          return false;
+        }
+        var when = dateInput && dateInput.value ? new Date(dateInput.value) : new Date();
+        row.classList.add('is-credited');
+        row.querySelectorAll('input, select').forEach(function (i) { i.disabled = true; });
+        row.querySelector('[data-pay-last]').innerHTML =
+          '<a href="' + base + '/' + res.body.id + '" target="_blank" rel="noopener">' + fmtDate(when) + '</a>' +
+          '<span class="crm-note-line">' + type + ' · ' + nf.format(amount) + '</span>';
+        row.querySelector('[data-pay-action]').innerHTML =
+          '<a class="crm-pill crm-pill--ok" href="' + base + '/' + res.body.id + '" target="_blank" rel="noopener"><i class="fas fa-check" aria-hidden="true"></i> Paid</a>';
+        var count = page.querySelector('[data-pay-week]');
+        if (row.getAttribute('data-this-week') !== '1') {
+          row.setAttribute('data-this-week', '1');
+          count.textContent = Number(count.textContent) + 1;
+        }
+        var wa = page.querySelector('[data-pay-week-amount]');
+        wa.textContent = nf.format((Number(wa.textContent.replace(/[^\d.-]/g, '')) || 0) + amount);
+        total();
+        return true;
+      }).catch(function () {
+        btn.disabled = false;
+        toast('Could not reach the server for ' + nameOf(row) + '. Check Salary debit before trying again.', 'bad');
+        return false;
+      });
+    }
+
+    document.addEventListener('submit', function (e) {
+      var form = e.target;
+      if (!form.matches || !form.matches('[data-pay-form]')) return;
+      e.preventDefault();
+      var row = page.querySelector('[data-pay-row="' + form.getAttribute('data-pay-form') + '"]');
+      pay(row).then(function (ok) { if (ok) toast(nameOf(row) + ' paid.', 'ok'); });
+    });
+
+    var allBtn = page.querySelector('[data-pay-all]');
+    if (allBtn) allBtn.addEventListener('click', function () {
+      var rows = open().filter(function (r) { return Number(r.querySelector('[data-pay-amount]').value) > 0; });
+      if (!rows.length) {
+        toast(open().length ? 'Enter an amount on the rows to pay.' : 'Everyone listed has been paid.', 'info');
+        return;
+      }
+      for (var i = 0; i < rows.length; i++) { if (!formOf(rows[i]).reportValidity()) return; }
+      var sum = rows.reduce(function (t, r) { return t + (Number(r.querySelector('[data-pay-amount]').value) || 0); }, 0);
+      var already = rows.filter(function (r) { return r.getAttribute('data-this-week') === '1'; }).length;
+      var type = payType();
+      var ask = window.crmConfirm || function (o) { return Promise.resolve(window.confirm(o.text)); };
+      ask({
+        title: 'Pay ' + rows.length + ' ' + (rows.length === 1 ? (who === 'worker' ? 'worker' : 'staff member') : who) + '?',
+        text: nf.format(sum) + ' in total will be paid as ' + (type === 'Salary' ? 'salary' : 'advances') +
+              (dateInput && dateInput.value ? ', dated ' + fmtDate(new Date(dateInput.value)) : '') + '.' +
+              (type === 'Salary' ? ' A salary settles the advances each one has taken.' : ''),
+        sub: already ? already + ' of them were already paid <%= period %>.' : undefined,
+        commit: 'Pay all', icon: 'fa-check-double', danger: false
+      }).then(function (yes) {
+        if (!yes) return;
+        allBtn.disabled = true;
+        var done = 0, failed = 0;
+        // One at a time: each payment rewrites the staff balance, the paying
+        // account and the cash-in-hand, and the old page never posted in
+        // parallel.
+        rows.reduce(function (p, row) {
+          return p.then(function () { return pay(row).then(function (ok) { ok ? done++ : failed++; }); });
+        }, Promise.resolve()).then(function () {
+          allBtn.disabled = false;
+          toast(done + ' paid' + (failed ? ', ' + failed + ' failed — see the rows still open.' : '.'), failed ? 'bad' : 'ok');
+        });
+      });
+    });
+  })();
+</script>

@@ -1,0 +1,871 @@
+<%@total_pro=0%>
+<%@total_discont=0%>
+<%# Sale of the Day / Purchases — restyled onto the shared .crm-page chrome
+    (doc/design.md), matching pos/orders/index.html.erb.
+
+    Chrome only. The JS hooks are deliberately untouched:
+    #purchase_sale_detail_list, .purchase-sale-search-exp-tab /
+    .purchase-sale-logs-tab / .analytics-tab, #analytics-path, #show-analytics,
+    .purchase-sale-book-index-card, .files-download-btn / .dynamic-submit-btn,
+    .chosen-select, .datepicker and every ransack field name.
+
+    MOVED TO THE TAILWIND SHELL. 'pos/purchase_sale_details' => %w[index] is now
+    in TAILWIND_PAGES and there is an @source line for THIS PARTIAL in
+    dashboard.tailwind.css — index.html.erb is a one-line wrapper, so sourcing
+    that alone would compile nothing (doc/design.md §4). Only :index moved;
+    new/edit/show, the returns screens and the PDF actions still render on the
+    Bootstrap shell.
+
+    What that means for the markup here:
+
+      * Bootstrap CSS/JS, jQuery, Chosen and bootstrap-table are NOT loaded.
+        dashboard_compat.js supplies a small jQuery surface plus delegated
+        data-bs-toggle="collapse" and ="tab" handlers, and stubs
+        .bootstrapTable() and .chosen() as no-ops, so the inline scripts at the
+        foot of this file keep working untouched.
+      * The three tabs keep .crm-tab.is-active for the open one. The shim
+        clears both `active` and `is-active` when it switches, which is what
+        stops two tabs reading as selected at once.
+      * There are no <select multiple> here, so unlike pos/orders/index this
+        file needs no data-crm-multi — the single selects are upgraded by
+        crm_scaffold.js automatically inside .crm-page.
+      * FontAwesome ships stylesheet-only, so `fas fa-*` still renders. %>
+<div class="crm-page crm-index-page hidden" id="purchase_sale_detail_list">
+  <% sale_view    = params[:sale].present? %>
+  <% receiving    = !sale_view && current_user.superAdmin.company_type == "batamega" %>
+  <% page_title   = sale_view ? "Sale of the Day" : (receiving ? "Receiving" : "Purchases") %>
+
+  <% head_actions = capture do %>
+    <% if sale_view %>
+      <%# Day stepper. The analytics band is scoped to one calendar day
+          (SaleOfDayAnalytics), so the date is a first-class control rather
+          than something buried in the Search tab. It carries only `date` —
+          the ransack filters below are independent and survive the step. %>
+      <% if @sale_of_day_date.present? %>
+        <div class="sod-daynav" role="group" aria-label="Change day">
+          <%= link_to pos_purchase_sale_details_path(sale: true, date: (@sale_of_day_date - 1).to_s),
+                class: "sod-daynav-step", 'aria-label': "Previous day" do %>
+            <i class="fas fa-chevron-left" aria-hidden="true"></i>
+          <% end %>
+          <span class="sod-daynav-date">
+            <span class="sod-daynav-label">Date</span>
+            <span class="sod-daynav-value"><%= @sale_of_day_date.strftime('%B %-d, %Y') %></span>
+          </span>
+          <% if @sale_of_day_date < Date.current %>
+            <%= link_to pos_purchase_sale_details_path(sale: true, date: (@sale_of_day_date + 1).to_s),
+                  class: "sod-daynav-step", 'aria-label': "Next day" do %>
+              <i class="fas fa-chevron-right" aria-hidden="true"></i>
+            <% end %>
+          <% else %>
+            <%# Tomorrow has no sales. A disabled control says that; a link to
+                an empty page makes the reader discover it. %>
+            <span class="sod-daynav-step is-disabled" aria-disabled="true">
+              <i class="fas fa-chevron-right" aria-hidden="true"></i>
+            </span>
+          <% end %>
+          <% unless @sale_of_day_date == Date.current %>
+            <%= link_to "Today", pos_purchase_sale_details_path(sale: true), class: "sod-daynav-today" %>
+          <% end %>
+        </div>
+      <% end %>
+      <% if check_can_create(@module_permission) %>
+        <%= link_to follow_ups_path('q[followable_type_eq]': 'PurchaseSaleDetail'), class: "crm-btn crm-btn--ghost" do %>
+          <i class="fas fa-clock" aria-hidden="true"></i>Follow Up
+        <% end %>
+        <%= link_to new_pos_purchase_sale_detail_path(transaction_type: :sale), class: "crm-btn crm-btn--ghost" do %>
+          <i class="fas fa-cube" aria-hidden="true"></i>Voucher for Raw Material
+        <% end %>
+        <%= link_to new_pos_purchase_sale_detail_path(transaction_type: :sale, product: true), class: "crm-btn crm-btn--primary" do %>
+          <i class="fas fa-plus" aria-hidden="true"></i>Make Voucher / Delivery
+        <% end %>
+      <% end %>
+    <% elsif receiving %>
+      <%= link_to new_pos_purchase_sale_detail_path(product: true), class: "crm-btn crm-btn--primary" do %>
+        <i class="fas fa-plus" aria-hidden="true"></i>Product Receiving
+      <% end %>
+    <% else %>
+      <%= link_to follow_ups_path('q[followable_type_eq]': 'PurchaseSaleDetail'), class: "crm-btn crm-btn--ghost" do %>
+        <i class="fas fa-clock" aria-hidden="true"></i>Follow Up
+      <% end %>
+      <%= link_to new_pos_purchase_sale_detail_path, class: "crm-btn crm-btn--ghost" do %>
+        <i class="fas fa-cube" aria-hidden="true"></i>Raw Material Purchase
+      <% end %>
+      <%= link_to new_pos_purchase_sale_detail_path(product: true), class: "crm-btn crm-btn--primary" do %>
+        <i class="fas fa-plus" aria-hidden="true"></i>Product Purchase
+      <% end %>
+    <% end %>
+  <% end %>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: sale_view ? "fa-cash-register" : "fa-shopping-basket",
+        title: page_title,
+        crumb: page_title,
+        new_path: nil,
+        actions: head_actions %>
+
+  <div class="crm-panel">
+    <div class="crm-tabbar">
+      <nav class="crm-tabs" role="tablist" aria-label="<%= page_title %> views">
+        <a class="crm-tab is-active tab-label purchase-sale-search-exp-tab" data-bs-toggle="tab" href="#search" role="tab">
+          <i class="fas fa-search" aria-hidden="true"></i>Search
+        </a>
+        <a class="crm-tab tab-label purchase-sale-logs-tab" data-bs-toggle="tab" href="#logs" role="tab">
+          <i class="fas fa-history" aria-hidden="true"></i>Logs
+        </a>
+        <a class="crm-tab tab-label analytics-tab" data-bs-toggle="tab" href="#analytics" role="tab">
+          <i class="fas fa-signal" aria-hidden="true"></i>Analytics
+        </a>
+      </nav>
+    </div>
+  <%# The Sale view renders its analytics server-side, so there is nothing to
+      fetch: the link is omitted and the .analytics-tab handler below no-ops on
+      the empty selector. Firing it would round-trip to analytics.js.erb, which
+      writes into #show-analytics — an element the Sale branch no longer
+      renders — and then run Chart.js, which this shell does not load.
+
+      Purchases and Receiving keep the lazy fetch exactly as before. %>
+  <% unless sale_view && @sale_of_day.present? %>
+    <% if params[:sale].present?%>
+      <%= link_to '', analytics_pos_purchase_sale_details_path(transaction_type: 'Sale'), id: 'analytics-path', class: 'd-none', remote: true %>
+    <% else %>
+      <%= link_to '', analytics_pos_purchase_sale_details_path(transaction_type: 'Purchase'), id: 'analytics-path', class: 'd-none', remote: true %>
+    <% end %>
+  <% end %>
+
+  <div class="tab-content">
+    <%# ── Search ────────────────────────────────────────────────────────────
+        Restructured from a flat ten-field grid where every filter carried the
+        same weight and the Search button was stranded mid-row.
+
+        Two jobs happen here and they are not the same size:
+
+          1. "Find voucher 8412" / "find bill HS-1BF5CE" — one known
+             identifier, wanted immediately. That is the lookup row on top.
+          2. "Narrow the book to a customer, a product, a week" — several
+             filters combined. That is the grouped grid below it.
+
+        Every ransack field name, class hook and the #multiCollapseExample1
+        collapse target are unchanged; only the arrangement and the chrome
+        around them are new. %>
+    <div class="tab-pane active" id="search" role="tabpanel">
+      <%= search_form_for @q, url: pos_purchase_sale_details_path, class: "admin-controls crm-filters psd-search", method: "get" do |f| %>
+        <%# #multiCollapseExample1 kept: it is a Bootstrap collapse target. %>
+        <div class="collapse show" id="multiCollapseExample1">
+
+          <%# The two identifier fields, given their own row and their own
+              weight. These are the fastest path to a single voucher and were
+              previously last in the grid, below eight dropdowns. %>
+          <div class="psd-lookup">
+            <div class="psd-lookup-fields">
+              <div class="crm-field">
+                <label class="crm-label">Voucher #</label>
+                <%= f.text_field :id_eq, class: "form-control crm-input", placeholder: "e.g. 8412" %>
+              </div>
+              <div class="crm-field">
+                <label class="crm-label">Bill / PO #</label>
+                <%= f.text_field :bill_no_eq, class: "form-control crm-input", placeholder: "e.g. HS-1BF5CE" %>
+              </div>
+            </div>
+            <div class="psd-lookup-actions">
+              <% if params[:sale].present?%>
+                <%=hidden_field_tag 'sale', 'true'%>
+              <%elsif params[:return].present?%>
+                <%=hidden_field_tag 'return', 'true'%>
+              <% end %>
+              <%# The day stepper's date rides along so stepping to a day and
+                  then searching does not silently bounce back to today. %>
+              <% if sale_view && @sale_of_day_date.present? %>
+                <%= hidden_field_tag 'date', @sale_of_day_date.to_s %>
+              <% end %>
+              <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+                <i class="fa fa-search" aria-hidden="true"></i>Search
+              </button>
+              <button type='submit' class='dynamic-submit-btn d-none' formtarget='_blank'></button>
+            </div>
+          </div>
+
+          <%# The remaining filters, grouped by the question they answer rather
+              than left in insertion order. Each group is a labelled band so the
+              eye can skip to "when" without reading "what". %>
+          <div class="psd-groups">
+            <section class="psd-group">
+              <h3 class="psd-group-title">What was sold</h3>
+              <div class="psd-group-grid">
+                <div class="crm-field">
+                  <label class="crm-label">Product</label>
+                  <%= f.select :purchase_sale_items_product_id_eq, options_from_collection_for_select(@products, 'id', 'title', f.object.purchase_sale_items_product_id_eq),{:include_blank => "Select product"}, class: "chosen-select"%>
+                </div>
+                <div class="crm-field">
+                  <label class="crm-label">Item</label>
+                  <%= f.select :purchase_sale_items_item_id_eq, options_from_collection_for_select(@items, 'id', 'title', f.object.purchase_sale_items_item_id_eq),{:include_blank => "Select Item"}, class: "chosen-select"%>
+                </div>
+              </div>
+            </section>
+
+            <section class="psd-group">
+              <h3 class="psd-group-title">Who it involved</h3>
+              <div class="psd-group-grid">
+                <div class="crm-field">
+                  <label class="crm-label">Customer</label>
+                  <%= f.select :sys_user_id_eq, options_from_collection_for_select(@customers, 'id', 'name', f.object.sys_user_id_eq),{:include_blank => "Select Customer"},class: 'form-control chosen-select'%>
+                </div>
+                <div class="crm-field">
+                  <label class="crm-label">User Type</label>
+                  <%= f.select :sys_user_user_group_eq, options_for_select(SysUser.user_groups, f.object.sys_user_user_group_eq), {:include_blank => "Select User Type"}, class: 'form-control chosen-select' %>
+                </div>
+                <div class="crm-field">
+                  <label class="crm-label">Account</label>
+                  <%= f.select :account_id_eq, options_from_collection_for_select(@accounts, 'id', 'title',f.object.account_id_eq),{:include_blank => "Select Account's"},class: 'form-control chosen-select'%>
+                </div>
+                <%if @pos_type_batha.present?%>
+                  <div class="crm-field">
+                    <label class="crm-label">Loader</label>
+                    <%= f.select :staff_id_eq, options_from_collection_for_select(@staffs, 'id', 'name',f.object.staff_id_eq),{:include_blank => "Select Loader's"},class: 'form-control chosen-select'%>
+                  </div>
+                <%end%>
+                <div class="crm-field">
+                  <label class="crm-label">Created by</label>
+                  <%= f.select :user_name_eq, @users,{:include_blank => "Select Creater"},class: 'form-control chosen-select'%>
+                </div>
+              </div>
+            </section>
+
+            <section class="psd-group">
+              <h3 class="psd-group-title">When</h3>
+              <div class="psd-group-grid">
+                <%# The controller rewrites both bounds in place — gteq to
+                    beginning_of_day, lteq to end_of_day — before this renders,
+                    so f.search_field would redisplay the submitted date as
+                    "2026-08-01 00:00:00 +0500" in a field whose placeholder
+                    says YYYY-MM-DD, and resubmitting compounded it. `value:`
+                    puts back the date the user actually chose. %>
+                <div class="crm-field">
+                  <label class="crm-label">Date from</label>
+                  <%= f.search_field :created_at_gteq, value: sale_of_day_date_bound(f.object.created_at_gteq),
+                        class: 'form-control crm-input input-sm datepicker', placeholder: "YYYY-MM-DD" %>
+                </div>
+                <div class="crm-field">
+                  <label class="crm-label">Date to</label>
+                  <%= f.search_field :created_at_lteq, value: sale_of_day_date_bound(f.object.created_at_lteq),
+                        class: 'form-control crm-input input-sm datepicker', placeholder: "YYYY-MM-DD" %>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      <% end %>
+
+      <%# ── Active filters ──────────────────────────────────────────────────
+          What is actually narrowing the table, and how many rows survived.
+          Without this the only way to know which of ten controls is set is to
+          re-read all ten — and there was no way to clear them at all.
+
+          Each chip removes exactly its own key and keeps the rest; Clear all
+          drops every ransack key but preserves `sale` and `date`, so clearing
+          filters does not also throw away which view and which day you are on. %>
+      <% active = sale_of_day_active_filters(params[:q]) %>
+      <% if active.any? %>
+        <%# Only the params that identify the VIEW travel with a chip link —
+            never params.permit!, which would drag controller/action into the
+            query string and let any stray param be reflected back into a URL. %>
+        <% view_params = params.permit(:sale, :return, :date, :limit).to_h.compact_blank %>
+        <div class="psd-active">
+          <span class="psd-active-label">Filtering by</span>
+          <div class="psd-active-chips">
+            <% active.each do |chip| %>
+              <%= link_to pos_purchase_sale_details_path(view_params.merge('q' => chip[:remove_params])),
+                    class: "psd-chip", title: "Remove #{chip[:label]} filter" do %>
+                <span class="psd-chip-key"><%= chip[:label] %></span>
+                <span class="psd-chip-val"><%= chip[:value] %></span>
+                <span class="psd-chip-x" aria-hidden="true">&times;</span>
+              <% end %>
+            <% end %>
+          </div>
+          <span class="psd-active-count">
+            <b class="crm-t-num"><%= number_with_delimiter(@purchase_sale_details.total_count) %></b>
+            <%= 'voucher'.pluralize(@purchase_sale_details.total_count) %>
+          </span>
+          <%= link_to "Clear all", pos_purchase_sale_details_path(view_params),
+                class: "psd-active-clear" %>
+        </div>
+      <% end %>
+    </div>
+    <div class="tab-pane" id="logs" role="tabpanel">
+      <div class="crm-panel-body">
+        <%= link_to view_history_pos_purchase_sale_details_path(type: @transaction_type_logs), class: "btn btn-success d-none", id: "purchase-sale-logs", remote:true do %>
+          show logs
+        <% end %>
+        <div id="show-logs"></div>
+        <div class="my-loader mx-auto"></div>
+      </div>
+    </div>
+    <div class="tab-pane" id="analytics" role="tabpanel">
+      <%# Sale of the Day renders its analytics server-side, so this pane holds
+          the band itself rather than an empty div waiting on analytics.js.erb.
+
+          That legacy partial draws six Chart.js canvases (two pies, four
+          generic bar/line). Chart.js is NOT loaded on the Tailwind shell —
+          layouts/application.html.erb only pulls it in for controller_name ==
+          'crms' — so on this page those six were already throwing
+          "Chart is not defined" and rendering blank. Nothing working is lost
+          by replacing them here.
+
+          Purchases and Receiving still take the else-branch and keep the old
+          behaviour untouched: #show-analytics stays, #analytics-path still
+          fires, analytics.js.erb still fills it. %>
+      <% if sale_view && @sale_of_day.present? %>
+        <%= render "pos/purchase_sale_details/sale_of_day" %>
+      <% else %>
+        <div class="crm-panel-body">
+          <div id="show-analytics" class="row"></div>
+        </div>
+      <% end %>
+    </div>
+  </div>
+  </div><%# /.crm-panel %>
+  <%# .purchase-sale-book-index-card is toggled by this page's own script when
+      the Logs / Analytics tabs open — it must stay on the results card. %>
+  <div class="purchase-sale-book-index-card crm-panel" data-crm-pane>
+    <%# The table earns a titled header on the Sale view: it is the transaction
+        detail behind the band above, and saying so is what makes the page read
+        as one document rather than two stacked widgets. %>
+    <% if sale_view %>
+      <div class="sod-tablehead">
+        <%# The table is the whole sale book under the Search tab's ransack
+            filters — it is NOT scoped to a single day, and the caption must not
+            claim otherwise. The day stepper in the header drives the Analytics
+            band; the date fields in Search drive these rows. The link makes
+            that separation actionable instead of leaving it to be discovered. %>
+        <div>
+          <h2 class="sod-surface-title">Transactions</h2>
+          <p class="sod-surface-sub">
+            All sale vouchers matching the current search.
+            <%= link_to "Show only #{@sale_of_day_date.strftime('%-d %b')}",
+                  pos_purchase_sale_details_path(
+                    sale: true, date: @sale_of_day_date.to_s,
+                    'q[created_at_gteq]': @sale_of_day_date.to_s,
+                    'q[created_at_lteq]': @sale_of_day_date.to_s),
+                  class: "crm-link" %>
+          </p>
+        </div>
+        <%# Filters rows already on the page, via crm_scaffold's data-crm-table.
+            The Ransack form in the Search tab still owns real querying — this
+            is the "find it on this page" box bootstrap-table used to draw. %>
+        <label class="sod-tablesearch">
+          <i class="fas fa-search" aria-hidden="true"></i>
+          <input type="search" data-crm-filter placeholder="Filter these rows…"
+                 class="crm-input crm-input--sm" aria-label="Filter transactions on this page">
+        </label>
+      </div>
+    <% end %>
+    <div class="crm-toolbar">
+      <div class="crm-toolbar-actions">
+          <div class="dropdown my-dropdown">
+            <button type="button" class="crm-btn crm-btn--danger-ghost file-btn-color">
+              <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF List
+            </button>
+            <div class="dropdown-content my-dropdown-content p-2" style="width: 200px;">
+              <% if params[:sale].present?%>
+                <button class="crm-btn crm-btn--danger-ghost files-download-btn file-btn-color mt-2" name="sale_submit" type="submit" value="Total Sale PDF A8" formtarget="_blank"> Quantity details A8</button>
+              <% elsif params[:return].present?%>
+                <button class="crm-btn crm-btn--danger-ghost files-download-btn file-btn-color mt-2" name="sale_submit" type="submit" value="Total Sale Return PDF A8" formtarget="_blank"> Quantity details A8</button>
+              <%else%>
+                <button class="crm-btn crm-btn--danger-ghost files-download-btn file-btn-color mt-2" name="purchase_submit" type="submit" value="Total Purchase PDF A8" formtarget="_blank"> Purchase A8</button>
+              <%end%>
+              <% if params[:sale].present?%>
+                <button class="crm-btn crm-btn--danger-ghost files-download-btn file-btn-color mt-2" name="sale_submit" type="submit" value="Total Sale PDF A4" formtarget="_blank"> Quantity details A4</button>
+              <% elsif params[:return].present?%>
+                <button class="crm-btn crm-btn--danger-ghost files-download-btn file-btn-color mt-2" name="sale_submit" type="submit" value="Total Sale Return PDF A4" formtarget="_blank"> Quantity details A4</button>
+              <%else%>
+                <button class="crm-btn crm-btn--danger-ghost files-download-btn file-btn-color mt-2" name="purchase_submit" type="submit" value="Total Purchase PDF A4" formtarget="_blank"> Purchase A4</button>
+              <%end%>
+              <% if params[:sale].present?%>
+                <button class="crm-btn crm-btn--danger-ghost files-download-btn file-btn-color mt-2" name="submit_pdf_staff_without" type="submit" value="Total Sale PDF A8" formtarget="_blank"> Sale list</button>
+                <button class="crm-btn crm-btn--danger-ghost files-download-btn file-btn-color mt-2" name="submit_pdf_staff_without_bulk" type="submit" value="Total Sale PDF A8" formtarget="_blank">bulk invoices</button>
+              <% elsif params[:return].present?%>
+                <button class="crm-btn crm-btn--danger-ghost files-download-btn file-btn-color mt-2" name="submit_pdf_staff_without" type="submit" value="Total Sale PDF A8" formtarget="_blank"> Sale Return list</button>
+                <button class="crm-btn crm-btn--danger-ghost files-download-btn file-btn-color mt-2" name="submit_pdf_staff_without_bulk" type="submit" value="Total Sale PDF A8" formtarget="_blank">bulk Return invoices</button>
+              <%end%>
+            </div>
+          </div>
+          <% if params[:sale].present?%>
+            <button class="crm-btn crm-btn--ghost files-download-btn file-btn-color" name="csv" type="button" value="csv">
+              <i class="fas fa-file-csv" aria-hidden="true"></i>CSV
+            </button>
+          <% end %>
+      </div>
+    </div>
+    <%# data-crm-table wires crm_scaffold's row filter to the search box above.
+        Sorting stays on Ransack's sort_link headers rather than the scaffold's
+        data-crm-sort: those sort the whole result set server-side, where the
+        client sorter would only reorder the 100 rows on this page and quietly
+        mislead anyone paging through a busy day.
+
+        data-toggle/data-search are left in place — bootstrap-table is stubbed
+        to a no-op on this shell, but the same partial renders on the Bootstrap
+        shell for the returns screens, where they are still live. %>
+    <div class="crm-table-wrap sod-table-scroll">
+    <%# ── The voucher book ──────────────────────────────────────────────────
+        Rebuilt from 13 equally-weighted columns into 8 with a clear hierarchy.
+
+        What changed and why:
+
+          * Total Bill / Discount / Paid / Remaining were four money columns
+            where three were 0.00 on almost every row — Paid repeats the bill
+            once settled, and Remaining repeats what Status already says. They
+            are now ONE Amount column carrying the bill, with discount and part
+            payment shown beneath it only when they are non-zero, and the
+            outstanding figure living with the Status pill that describes it.
+          * Every figure ran through number_with_delimiter on a float, so the
+            book read "16,040.0" — one decimal place, which is neither rupees
+            nor paisa. Money now uses sales_money (see SalesSummaryHelper).
+          * Comment rendered "<staff> | <comment>" with no guard, so a voucher
+            with no loader showed a leading "| DEMO-HIST".
+          * Rows were ~64px. At 100 rows per page that is four screens of
+            scrolling for one day's book.
+
+        Every ransack sort_link, JS hook and permission check is preserved. %>
+    <%# check, voucher, customer, items, amount, settlement, time, action = 8,
+        plus bill/PO and note on everything except MobileShop. %>
+    <% book_cols = pos_setting_sys_type != "MobileShop" ? 10 : 8 %>
+    <table class="crm-table crm-table--wide psd-book" data-crm-table data-toggle="table" data-search="true">
+      <thead>
+        <tr>
+          <th class="crm-col-check"></th>
+          <th class="crm-col-id"><%= sort_link(@q, :id, 'Voucher') %></th>
+          <th class="psd-col-customer"><%= sort_link(@q, :sys_user_name, 'Customer') %></th>
+          <th class="crm-t-right psd-col-items"><%= sort_link(@q, :purchase_sale_item_count, 'Items') %></th>
+          <th class="crm-t-right psd-col-amount"><%= sort_link(@q, :total_bill, 'Amount') %></th>
+          <th class="psd-col-status"><%= sort_link(@q, :status, 'Settlement') %></th>
+          <th class="crm-t-nowrap psd-col-time"><%= sort_link(@q, :created_at, 'Time') %></th>
+          <% if pos_setting_sys_type != "MobileShop" %>
+            <th class="psd-col-ref"><%= sort_link(@q, :bill_no, 'Bill / PO') %></th>
+            <th class="psd-col-note"><%= sort_link(@q, :comment, 'Note') %></th>
+          <% end %>
+          <th class="crm-col-action">Action</th>
+        </tr>
+      </thead>
+
+      <tbody>
+        <% @purchase_sale_details.each_with_index do |purchase_sale_detail, index| %>
+        <% demo_id = "demo#{index}"%>
+          <tr>
+            <td class="accordion-toggle acc-pointer" data-bs-toggle="collapse" data-bs-target="#<%= demo_id %>">
+              <i class="fas fa-chevron-circle-down"></i>
+            </td>
+            <%# The voucher number is the row's identity and the thing a
+                shopkeeper reads out on the phone, so it leads rather than
+                sitting in a grey chip. %>
+            <td class="crm-col-id">
+              <span class="psd-voucher crm-t-num"><%= purchase_sale_detail.voucher_id %></span><span class="psd-voucher-id crm-t-num">#<%= purchase_sale_detail.id %></span>
+            </td>
+            <%# psd-col-customer must be on the CELL as well as the header: the
+                width and the truncation both live there, and without it the
+                name wraps and drives the row to three lines. title= keeps the
+                full name reachable once it truncates. %>
+            <td class="urdu-font psd-col-customer">
+              <%= link_to sys_users_path('q[id_eq]':purchase_sale_detail.sys_user), class: "psd-customer crm-id-link", title: purchase_sale_detail&.sys_user&.name.presence || 'Walk-in' do %>
+                <%= purchase_sale_detail&.sys_user&.name.presence || 'Walk-in' %>
+              <%end %>
+            </td>
+            <td class="crm-t-num crm-t-right psd-col-items"><%= purchase_sale_detail.purchase_sale_items.count rescue 0 %></td>
+
+            <%# ── Amount ──────────────────────────────────────────────────
+                One column instead of four. The bill is the headline; the
+                deductions below it appear only when they are non-zero, so a
+                straightforward cash sale is a single clean figure rather than
+                a row of 0.00s. %>
+            <% bill      = purchase_sale_detail.total_bill.to_f %>
+            <% discount  = purchase_sale_detail.discount_price.to_f %>
+            <% paid      = purchase_sale_detail.amount.to_f %>
+            <% outstanding = bill - discount - paid %>
+            <td class="crm-t-num crm-t-right psd-col-amount">
+              <span class="psd-amount"><%= sales_money(bill) %></span>
+              <% if discount.round(2) != 0 || (outstanding.round(2) != 0 && paid.round(2) != 0) %>
+                <span class="psd-amount-sub">
+                  <% if discount.round(2) != 0 %>
+                    <span title="Discount">less <%= sales_money(discount) %></span>
+                  <% end %>
+                  <% if outstanding.round(2) != 0 && paid.round(2) != 0 %>
+                    <span title="Paid so far">paid <%= sales_money(paid) %></span>
+                  <% end %>
+                </span>
+              <% end %>
+            </td>
+
+            <%# ── Settlement ──────────────────────────────────────────────
+                The pill says the state, the figure beside it says how much is
+                still moving. On a settled voucher there is no figure, because
+                zero outstanding is what "Paid" already means.
+
+                The original compared total_bill.to_i here and outstanding as a
+                float in the branch below, so a voucher owing less than one
+                rupee took the danger branch while its own figure rounded to
+                0 — "Pending 0". Both now test the same rounded value. %>
+            <td class="psd-col-status">
+              <% if outstanding.round(2) > 0 %>
+                <span class="crm-pill crm-pill--danger">Pending</span>
+                <span class="psd-settle crm-t-num crm-neg"><%= sales_money(outstanding) %></span>
+              <% elsif outstanding.round(2) < 0 %>
+                <span class="crm-pill crm-pill--info">Overpaid</span>
+                <span class="psd-settle crm-t-num"><%= sales_money(outstanding.abs) %></span>
+              <% else %>
+                <%# status is nullable and nil on most rows, which rendered an
+                    empty pill — a grey capsule with nothing in it. The settled
+                    state is what the arithmetic above already proved. %>
+                <span class="crm-pill crm-pill--ok"><%= purchase_sale_detail.status.presence || 'Paid' %></span>
+              <% end %>
+            </td>
+
+            <td class="crm-date-time crm-t-nowrap psd-col-time">
+              <%# Date and clock time split: the time of day is what
+                  distinguishes rows within one day's book, so it carries the
+                  weight and the date sits behind it. An edited voucher still
+                  shows its updated stamp, now labelled rather than being a
+                  second bare timestamp the reader has to interpret. %>
+              <span class="psd-time"><%= purchase_sale_detail.created_at&.strftime("%H:%M") %></span>
+              <span class="psd-date"><%= purchase_sale_detail.created_at&.strftime("%d %b") %></span>
+              <% if purchase_sale_detail.created_at? && purchase_sale_detail.updated_at? &&
+                    purchase_sale_detail.created_at.strftime("%d%b%y") != purchase_sale_detail.updated_at.strftime("%d%b%y") %>
+                <span class="psd-edited" title="Edited <%= purchase_sale_detail.updated_at.strftime('%d %b %y, %H:%M') %>">edited</span>
+              <% end %>
+            </td>
+            <% if pos_setting_sys_type != "MobileShop" %>
+              <td class="crm-t-nowrap psd-col-ref">
+                <% expiry = (purchase_sale_detail.purchase_sale_items.expiry rescue nil) %>
+                <%= expiry %>
+                <% if purchase_sale_detail.bill_no.present? %>
+                  <span class="psd-ref"><%= purchase_sale_detail.bill_no %></span>
+                <% else %>
+                  <span class="psd-blank">—</span>
+                <% end %>
+              </td>
+              <%# Was "<staff> | <comment>" with no guard, so a voucher with no
+                  loader rendered a leading "| DEMO-HIST" and one with neither
+                  rendered a lone pipe. Each part now renders only if present. %>
+              <%# The GST badge is pulled OUT of the truncating text flow and
+                  pinned to the right of the cell. Left inline after the note it
+                  was pushed past the cell's right edge and clipped away by the
+                  ellipsis — a tax marker that disappears whenever the note runs
+                  long is worse than no marker, because its absence reads as
+                  "not GST". The note text gets its own truncating span so the
+                  badge keeps its room. %>
+              <td class="crm-cell-comment psd-col-note">
+                <div class="psd-note-line">
+                  <span class="psd-note-text" title="<%= [purchase_sale_detail.staff_full_name, purchase_sale_detail.comment].compact_blank.join(' · ') %>">
+                    <% if purchase_sale_detail.staff_full_name.present? %>
+                      <span class="psd-staff"><%= purchase_sale_detail.staff_full_name %></span>
+                    <% end %>
+                    <% if purchase_sale_detail.comment.present? %>
+                      <span class="psd-note"><%= purchase_sale_detail.comment %></span>
+                    <% end %>
+                  </span>
+                  <% if purchase_sale_detail.with_gst.present? %>
+                    <span class="psd-gst">GST</span>
+                  <% end %>
+                </div>
+              </td>
+            <% end %>
+            <td class="crm-col-action">
+              <details class="crm-row-menu dash-row-menu">
+                <summary class="crm-row-menu-btn" aria-label="Actions for voucher <%= purchase_sale_detail.voucher_id %>">
+                  <i class="fas fa-ellipsis-v" aria-hidden="true"></i>
+                </summary>
+                <div class="crm-menu crm-menu--right">
+                  <%if (check_can_read(@module_permission))%>
+                    <%# Both branches of the old with_gst test pointed at the same
+                        path, so the condition is dropped rather than duplicated. %>
+                    <%= link_to pos_purchase_sale_detail_path(purchase_sale_detail,pdf: true),target: "_blank", class: "crm-menu-item" do %>
+                      <i class="fas fa-eye" aria-hidden="true"></i>Show
+                    <% end %>
+                    <%= whatsapp_share_menu_item(purchase_sale_detail) %>
+                    <%# Show above IS the PDF, so reading is all it takes here. %>
+                    <%= whatsapp_pdf_menu_item(purchase_sale_detail, pos_purchase_sale_detail_path(purchase_sale_detail, pdf: true)) %>
+                  <%end%>
+                  <%if (check_can_update(@module_permission)) && purchase_sale_detail.purchase_sale_items.present?%>
+                    <% psd_edit_opts = if purchase_sale_detail.purchase_sale_items.first.product.present?
+                                         purchase_sale_detail.with_gst == "true" ? { product: true, with_gst: true } : { product: true }
+                                       else
+                                         {}
+                                       end %>
+                    <%= link_to edit_pos_purchase_sale_detail_path(purchase_sale_detail, psd_edit_opts), class: "crm-menu-item" do %>
+                      <i class="fas fa-edit" aria-hidden="true"></i>Edit
+                    <% end %>
+                  <% end %>
+                  <%if (check_can_download_pdf(@module_permission))%>
+                    <%= link_to pos_purchase_sale_detail_path(purchase_sale_detail, gatepass: true),target: "_blank", class: "crm-menu-item" do %>
+                      <i class="fas fa-print" aria-hidden="true"></i>Gate Pass
+                    <% end %>
+                    <% if purchase_sale_detail.with_gst=="true" %>
+                      <%= link_to pos_purchase_sale_detail_path(purchase_sale_detail,with_gst: true),target: "_blank", class: "crm-menu-item" do %>
+                        <i class="fas fa-print" aria-hidden="true"></i>PDF
+                      <% end %>
+                    <% else %>
+                      <%= link_to purchase_sale_detail,target: "_blank", class: "crm-menu-item" do %>
+                        <i class="fas fa-print" aria-hidden="true"></i>PDF
+                      <% end %>
+                    <%end%>
+                    <% if @pos_setting.sys_type == 'POS' || @pos_setting.sys_type == 'industry' || @pos_setting.sys_type == 'Factory' || @pos_setting.sys_type == 'MobileShop' %>
+                      <%= link_to dynamic_pdf_pos_purchase_sale_details_path(purchase_sale_detail_id: purchase_sale_detail.id),target: "_blank", class: "crm-menu-item" do %>
+                        <i class="fas fa-file-invoice" aria-hidden="true"></i>Invoice
+                      <% end %>
+                    <% end %>
+                  <% end %>
+                  <%if (check_can_delete(@module_permission))%>
+                    <%if ['Purchase','Sale'].include? purchase_sale_detail.transaction_type.to_s%>
+                      <%= link_to new_pos_purchase_sale_detail_path(purchase_sale_detail_id:purchase_sale_detail.id,product:true,transaction_type:'sale',purchase_sale_type: "SaleReturn"), class: "crm-menu-item" do %>
+                        <i class="fas fa-undo" aria-hidden="true"></i>Undo / Return
+                      <% end %>
+                    <%end%>
+                    <%= link_to pos_purchase_sale_detail_path(purchase_sale_detail), method: :delete, data: {title: 'Confirmation' ,confirm: 'Are you sure?', commit: 'Sure!'}, :remote => true, :class => 'delete crm-menu-item crm-menu-item--danger' do %>
+                      <i class="fas fa-trash" aria-hidden="true"></i>Delete
+                    <% end %>
+                  <% end %>
+                </div>
+              </details>
+            </td>
+          </tr>
+          <%# This detail row was missing its <tr> wrapper, so the browser hoisted
+              the cell out of the table. Wrapped so the accordion sits in the row
+              it belongs to. %>
+          <%# data-crm-row-detail pairs this panel with the voucher row above:
+              crm_scaffold hides and re-sorts the two together. Without it the
+              row filter left a blank line for every hidden voucher, because an
+              empty detail row matches every search term. %>
+          <tr data-crm-row-detail>
+          <%# book_cols is set once above the table so every colspan here and in
+              the tfoot follows the header instead of repeating a literal that
+              silently goes stale when a column is added or removed. %>
+          <td colspan="<%= book_cols %>" class="hiddenRow">
+            <div class="accordian-body collapse crm-subcard"  id="<%= demo_id %>">
+              <%if purchase_sale_detail.purchase_sale_items_names_and_quantity!=0%>
+                <table class="crm-table">
+                <%if purchase_sale_detail.transaction_type=="Sale"%>
+                  <thead>
+                    <tr>
+                      <th>Item Type</th>
+                      <th>Title</th>
+                      <th class="crm-t-right">Quantity</th>
+                      <th class="crm-t-right">Rate</th>
+                      <th class="crm-t-right">Amount</th>
+                      <%# index [4] is expiry_date, not the transaction date. %>
+                      <th class="crm-t-nowrap">Expiry</th>
+                      <th class="crm-t-right">Profit</th>
+                      <th class="crm-t-right">GST</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                  <%profit=0%>
+                  <%gst=0%>
+                  <%purchase_sale_detail.purchase_sale_items_names_and_quantity.each do |name_quantity|%>
+                    <tr>
+                      <%# number_with_delimiter on a TITLE is a no-op that reads
+                          as a bug; the item type and product name are text. %>
+                      <td><%= name_quantity[9].to_s.split('_type')[0] %></td>
+                      <td><%= name_quantity.first %></td>
+                      <td class="crm-t-num crm-t-right"><%= sales_number(name_quantity.second) %><% @total_pro += name_quantity.second %></td>
+                      <td class="crm-t-num crm-t-right"><%= sales_money(name_quantity.third) %></td>
+                      <td class="crm-t-num crm-t-right"><%= sales_money(name_quantity.fourth) %><% @total_discont += name_quantity.fourth if name_quantity.fourth.present? %></td>
+                      <td class="crm-t-nowrap"><%= name_quantity.fifth.strftime("%d %b %Y") if name_quantity.fifth.present? %></td>
+                      <td class="crm-t-num crm-t-right">
+                        <% name_quantity[9]=='Return_type' ? profit-=name_quantity[3].to_f-name_quantity[6].to_f : profit+=name_quantity[3].to_f-name_quantity[6].to_f %>
+                        <%# The sign is meaningful here (a return is negative),
+                            so it is kept rather than rounded away. %>
+                        <% row_profit = name_quantity[9]=='Return_type' ? -(name_quantity[3].to_f-name_quantity[6].to_f) : (name_quantity[3].to_f-name_quantity[6].to_f) %>
+                        <span class="<%= 'psd-neg' if row_profit.negative? %>"><%= sales_money(row_profit) %></span>
+                      </td>
+                      <td class="crm-t-num crm-t-right">
+                        <% gst+=name_quantity[10].to_f%>
+                        <%= sales_money(name_quantity[10]) %>
+                      </td>
+                    </tr>
+                  <%end%>
+                  <tr class="crm-row--total">
+                    <td colspan="6" class="crm-t-right crm-t-strong">Totals</td>
+                    <%# `number_with_delimiter(a - b)` applied the delimiter to
+                        `a` and then subtracted, so the total printed unformatted
+                        anyway. Both figures go through sales_money now. %>
+                    <% net_profit = profit.to_f - purchase_sale_detail.discount_price.to_f %>
+                    <td class="crm-t-num crm-t-right crm-t-strong <%= 'psd-neg' if net_profit.negative? %>"><%= sales_money(net_profit) %></td>
+                    <td class="crm-t-num crm-t-right crm-t-strong"><%= sales_money(gst) %></td>
+                  </tr>
+                  </tbody>
+                <%else%>
+                  <%# "Date" was index [4] of purchase_sale_items_names_and_quantity,
+                      which is expiry_date — NOT the transaction date. Under a
+                      bare "Date" header a 2028 expiry read as a nonsensical
+                      voucher date ("10Mar28"). Named for what it holds, and
+                      formatted with separators. %>
+                  <thead>
+                    <tr>
+                      <th>Title</th>
+                      <th class="crm-t-right">Quantity</th>
+                      <th class="crm-t-right">Rate</th>
+                      <th class="crm-t-right">Amount</th>
+                      <th class="crm-t-nowrap">Expiry</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                  <% purchase_total = 0 %>
+                  <%purchase_sale_detail.purchase_sale_items_names_and_quantity.each do |name_quantity|%>
+                    <%# Every figure here printed as a RAW FLOAT — quantity
+                        "500.0", rate "145.0", amount "72500.0" — one decimal
+                        place, which is neither rupees nor paisa, and no
+                        thousands separator on a six-figure total. The parent
+                        book already routes money through sales_money for
+                        exactly this reason (SalesSummaryHelper). %>
+                    <tr>
+                      <td><%=name_quantity.first%></td>
+                      <td class="crm-t-num crm-t-right"><%= sales_number(name_quantity.second) %><% @total_pro += name_quantity.second %></td>
+                      <td class="crm-t-num crm-t-right"><%= sales_money(name_quantity[5]) %></td>
+                      <td class="crm-t-num crm-t-right"><%= sales_money(name_quantity[6]) %><% purchase_total += name_quantity[6].to_f %><% @total_discont += name_quantity[6] if name_quantity.fourth.present? %></td>
+                      <td class="crm-t-nowrap"><%= name_quantity.fifth.strftime("%d %b %Y") if name_quantity.fifth.present? %></td>
+                    </tr>
+                  <%end%>
+                  <%# The Sale branch above carries a totals row; the purchase
+                      branch had none, so a multi-line voucher gave no figure to
+                      check against the Amount in the book. %>
+                  <tr class="crm-row--total">
+                    <td colspan="3" class="crm-t-right crm-t-strong">Total</td>
+                    <td class="crm-t-num crm-t-right crm-t-strong"><%= sales_money(purchase_total) %></td>
+                    <td></td>
+                  </tr>
+                  </tbody>
+                <%end%>
+                </table>
+              <%end%>
+            </div>
+          </td>
+          </tr>
+        <% end %>
+      </tbody>
+      <%# Totals for the whole filtered set, not just this page — @total_bil and
+          friends are summed over purchase_sale_detail_k in the controller.
+
+          Was three sparse rows whose colspans were built for the old
+          thirteen-column layout and which spread four figures across cells
+          they no longer lined up with. Now one row: the label and the
+          supporting figures sit under Customer, the money sits under Amount,
+          and the outstanding total sits under Settlement — each beneath the
+          column it actually totals. %>
+      <tfoot>
+        <tr class="crm-row--total psd-totals">
+          <td></td>
+          <td colspan="2" class="psd-totals-label">
+            Totals
+            <span class="psd-totals-scope">all matching vouchers</span>
+          </td>
+          <%# @total_pro accumulates float quantities, so number_with_delimiter
+              left the trailing ".0" — the footer read "8,468.0" under a column
+              of whole counts. sales_number matches the rows above it. %>
+          <td class="crm-t-num crm-t-right psd-col-items"><%= sales_number(@total_pro) %></td>
+          <td class="crm-t-num crm-t-right psd-col-amount">
+            <span class="psd-amount"><%= sales_money(@total_bil) %></span>
+            <span class="psd-amount-sub">
+              <% if @total_dis.to_f.round(2) != 0 %>
+                <span>less <%= sales_money(@total_dis) %></span>
+              <% end %>
+              <span>paid <%= sales_money(@total_am) %></span>
+            </span>
+          </td>
+          <td class="psd-col-status">
+            <% total_due = @total_bil.to_f - @total_am.to_f - @total_dis.to_f %>
+            <% if total_due.round(2) != 0 %>
+              <span class="psd-totals-key">Outstanding</span>
+              <span class="psd-settle crm-t-num <%= 'crm-neg' if total_due > 0 %>"><%= sales_money(total_due.abs) %></span>
+            <% end %>
+          </td>
+          <td colspan="<%= book_cols - 6 %>" class="psd-totals-profit">
+            <%# Profit has no column of its own — it is not a per-voucher figure
+                in this table — so it rides in the tail cells rather than being
+                given a column that would be blank on all 100 rows. %>
+            <span class="psd-totals-key">Profit</span>
+            <span class="crm-t-num crm-t-strong"><%= sales_money(@total_profit) %></span>
+          </td>
+        </tr>
+      </tfoot>
+    </table>
+    </div>
+    <div class="crm-pagefoot digg_pagination">
+      <div class="crm-pagefoot-info page_info">
+        <%= page_entries_info @purchase_sale_details %>
+      </div>
+      <div class="crm-pagefoot-nav">
+      <%= paginate @purchase_sale_details, :container => false %>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+
+<script>
+  $(document).ready(function() {
+    if ($(".bootstrap-table").length == 0){
+      $("table").bootstrapTable();
+    }
+    $("#purchase_sale_detail_list").removeClass('hidden');
+    FontAwesome.dom.i2svg();
+
+    <%# The .d-none toggling that used to live in these two handlers is now the
+        delegated listener below — see the note there for why element-bound
+        versions were never firing. The remaining work (kicking off the logs
+        fetch) still belongs to the tab itself. %>
+    $('.purchase-sale-logs-tab').on('click', function(){
+      $('#purchase-sale-logs').click();
+    })
+
+    $('.accordion-toggle').on('click', function(){
+      $(this).find('.fa-chevron-circle-down').toggleClass('rotate-icon')
+    })
+  });
+  $(document).ready(function() {
+    setTimeout(function(){
+      $(".chosen-select").chosen({
+      allow_single_deselect: true,
+      width: '100%'
+    });
+    }, 50);
+    $('.analytics-tab').on('click', function(){
+      // No-ops on the Sale view, where the band is server-rendered and
+      // #analytics-path is deliberately not emitted.
+      $('#analytics-path').click();
+    })
+
+    // The voucher table is hidden for Logs AND Analytics, and restored for
+    // Search. Bound on `document` rather than on each tab: these three
+    // handlers are registered from a $(document).ready() that runs before the
+    // shim has finished upgrading the tabbar, so element-bound versions
+    // silently matched an empty set and never fired — which is why the Logs
+    // tab had stopped hiding the table too. Delegation has no such ordering
+    // dependency.
+    document.addEventListener('click', function (ev) {
+      var tab = ev.target.closest &&
+                ev.target.closest('.analytics-tab, .purchase-sale-logs-tab, .purchase-sale-search-exp-tab');
+      if (!tab) return;
+      var hide = !tab.classList.contains('purchase-sale-search-exp-tab');
+      document.querySelectorAll('.purchase-sale-book-index-card').forEach(function (card) {
+        card.classList.toggle('d-none', hide);
+      });
+    });
+  });
+
+  $('.files-download-btn').on('click', function(){
+      var name_btn = $(this).attr('name')
+      $('.dynamic-submit-btn').attr('name', name_btn)
+      $('.dynamic-submit-btn').val($(this).val())
+      $('.dynamic-submit-btn').click()
+  })
+
+  $(function() {
+    setTimeout(function() { $(".my-loader").fadeOut(1500); }, 5000)
+  })
+</script>
+<script>
+$('.accordian-body').on('show.bs.collapse', function () {
+    $(this).closest("table")
+        .find(".collapse.in")
+        .not(this)
+        .collapse('toggle')
+})
+</script>

@@ -1,0 +1,588 @@
+/* ---------------------------------------------------------------------------
+   Legacy Bootstrap grid, for the billing forms that cannot be restructured.
+
+   WHY THIS FILE EXISTS
+
+   pos/orders#new and pos/purchase_sale_details#new render the invoice forms
+   (_form, _form_with_gst and the *_items_fields_* partials). Their page
+   chrome has been rebuilt on .crm-* components, but the form BODIES are still
+   Bootstrap grid markup — .row / .col-lg-* / .form-group / .btn — and they
+   have to stay that way.
+
+   The reason is not effort, it is correctness. The billing code that totals
+   these invoices (app/assets/javascripts/orders.js, order_purchases.js and
+   common.js — costUpdateReturn, costUpdateReturnOrder, costAtomUpdateReturn)
+   does not query by class from the row. It walks UP a fixed number of levels
+   and ACROSS a fixed sibling order:
+
+     $('#' + $('.quantity-price')[i].id).parent().parent().parent().css('display')
+     ...parent().parent().nextAll('span:first').text(result.stock)
+
+   There are ~45 such traversals. Every .parent() chain hard-codes how deeply
+   an input is nested inside its .form-group > .col-lg-* > .row, and the
+   nextAll('span:…') calls hard-code which sibling holds the stock and cost
+   readouts. Re-nesting a line-item row into .crm-field therefore does not
+   merely restyle it: the display check reads the wrong node, the loop's
+   guard fails, and the row is skipped — silently writing a WRONG INVOICE
+   TOTAL. That is the exact failure doc/tailwind-migration.md flags as
+   billing-critical.
+
+   So the markup is left alone and the GRID IS SUPPLIED INSTEAD. This shell
+   loads no Bootstrap (that is its whole point), which is why those forms
+   rendered as a single collapsed column: the column headers piled up as
+   "StockQtyRateTotal" and each field wrapped onto its own line.
+
+   SCOPE
+
+   Everything is scoped to .crm-legacy-form so it reaches only the two form
+   pages that opt in. It cannot leak onto the converted .crm-* pages, and it
+   defines only the handful of Bootstrap primitives these forms actually use
+   — it is deliberately NOT a Bootstrap port.
+
+   When the billing JS is eventually rewritten to query by class, these forms
+   can move to .crm-field and this file can be deleted.
+   --------------------------------------------------------------------------- */
+
+/* ---------------------------------------------------------------------------
+   The legacy sticky header inside pos/purchase_sale_details/_form.
+
+   new.html.erb now renders the title, the breadcrumb and the four live totals
+   itself, on .crm-record-header and .crm-stat. _form still opens with its own
+   .sticky-div carrying a second copy of all of it — dark "neumorphic" cards
+   floated right — because that partial is ALSO rendered by #edit, which is
+   still a Bootstrap page and needs it.
+
+   So it is hidden rather than deleted, and hidden with visibility/position
+   rather than display:none. The four total nodes inside it (.newBalance1,
+   .purchase_sale_detail_total_bill, .purchase_sale_discount_amount,
+   .purchase_sale_detail_amount) are written by remaingUpdateAmount() with
+   .text(), which updates every matching element; they must stay in the DOM and
+   keep their class names. Only this page's copy is affected — #edit renders the
+   same partial without the .crm-legacy-form wrapper and is untouched. */
+.crm-legacy-form .sticky-div {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Row / column. Bootstrap's 12-column flex grid.
+
+   Bootstrap pairs a row's negative gutter margins with .container's matching
+   positive padding. There is no .container in this markup — the rows sit
+   directly inside .card-body and .col wrappers — so negative margins made every
+   row 24px WIDER than its parent, and the last column in a full 12-wide row
+   wrapped onto its own line. That is what put "Discount" underneath
+   "Customer/Supplier" instead of beside "Paid".
+
+   The gutter is therefore carried entirely by the columns' padding, with no
+   negative margin to cancel: rows stay exactly as wide as what contains them,
+   at the cost of half a gutter of outer inset, which .card-body's own padding
+   already provides. */
+.crm-legacy-form .row {
+  display: flex;
+  flex-wrap: wrap;
+  margin-right: 0;
+  margin-left: 0;
+  /* gap MUST be reset. The shell sets a 13.6px flex gap further up the tree,
+     and it inherits into these rows on top of the columns' own padding: three
+     gaps added ~41px to a row that was already exactly 12 columns wide, which
+     is what actually pushed "Discount" onto its own line — not the widths,
+     which measured as fitting. Bootstrap's grid spaces with padding alone, so
+     the gap is zeroed and the gutter left to the columns. */
+  gap: 0;
+}
+
+.crm-legacy-form .row.no-gutters {
+  margin-right: 0;
+  margin-left: 0;
+}
+
+.crm-legacy-form .row.no-gutters > [class*="col"] {
+  padding-right: 0;
+  padding-left: 0;
+}
+
+/* box-sizing is NOT inherited from anywhere here. Bootstrap sets it globally on
+   *, and Tailwind's preflight would too — but this build deliberately omits
+   preflight (see application.tailwind.css) so it cannot reset the 800-odd
+   legacy Bootstrap views. Without it a .col-lg-4 is 33.33% PLUS 1.5rem of
+   gutter padding, so a 4+4+2+2 row measured 1092px inside a 1091px parent and
+   the last column wrapped onto its own line — which is why "Discount" sat
+   under "Customer/Supplier" instead of beside "Paid". Declared on the columns
+   and the controls they hold rather than on *, to keep the blast radius inside
+   .crm-legacy-form. */
+.crm-legacy-form [class*="col-lg-"],
+.crm-legacy-form [class*="col-md-"],
+.crm-legacy-form [class*="col-xl-"],
+.crm-legacy-form .col,
+.crm-legacy-form .row,
+.crm-legacy-form .card,
+.crm-legacy-form .card-body,
+.crm-legacy-form input,
+.crm-legacy-form select,
+.crm-legacy-form textarea,
+.crm-legacy-form .form-control {
+  box-sizing: border-box;
+}
+
+.crm-legacy-form [class*="col-lg-"],
+.crm-legacy-form [class*="col-md-"],
+.crm-legacy-form [class*="col-xl-"],
+.crm-legacy-form .col {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  padding-right: 0.75rem;
+  padding-left: 0.75rem;
+}
+
+/* .col with no number is Bootstrap's "share what's left" column. */
+.crm-legacy-form .col {
+  flex: 1 0 0%;
+}
+
+/* The widths these forms actually use. Bootstrap's lg breakpoint is 992px;
+   below it every column goes full-width, which is the correct phone/tablet
+   behaviour for a form this dense. */
+/* Widths are `flex-basis` with shrink LEFT ON (Bootstrap's own `flex: 0 0 N%`
+   pins shrink to 0). Sub-pixel rounding means a nominally-12-wide row can
+   compute to a fraction more than its container; with shrink disabled there is
+   no give and the last column drops to the next line — which is how "Discount"
+   ended up under "Customer/Supplier" even once the arithmetic said it fit.
+   Allowing shrink lets that fraction be absorbed instead of wrapping. */
+@media (min-width: 992px) {
+  .crm-legacy-form .col-lg-1  { flex: 0 1 8.333333%;  max-width: 8.333333%; }
+  .crm-legacy-form .col-lg-2  { flex: 0 1 16.666667%; max-width: 16.666667%; }
+  .crm-legacy-form .col-lg-3  { flex: 0 1 25%;        max-width: 25%; }
+  .crm-legacy-form .col-lg-4  { flex: 0 1 33.333333%; max-width: 33.333333%; }
+  .crm-legacy-form .col-lg-5  { flex: 0 1 41.666667%; max-width: 41.666667%; }
+  .crm-legacy-form .col-lg-6  { flex: 0 1 50%;        max-width: 50%; }
+  .crm-legacy-form .col-lg-7  { flex: 0 1 58.333333%; max-width: 58.333333%; }
+  .crm-legacy-form .col-lg-9  { flex: 0 1 75%;        max-width: 75%; }
+  .crm-legacy-form .col-lg-12 { flex: 0 1 100%;       max-width: 100%; }
+}
+
+@media (min-width: 768px) {
+  .crm-legacy-form .col-md-12 { flex: 0 0 100%; max-width: 100%; }
+}
+
+@media (min-width: 1200px) {
+  .crm-legacy-form .col-xl-12 { flex: 0 0 100%; max-width: 100%; }
+}
+
+/* ---------------------------------------------------------------------------
+   Cards. The forms wrap each section in .card > .card-body. Rendered as the
+   same surface .crm-card uses, so the legacy sections sit in the page without
+   looking like a different product.
+   --------------------------------------------------------------------------- */
+.crm-legacy-form .card {
+  background: var(--color-card, #fff);
+  border: 1px solid var(--color-line, #e6e9f0);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.04);
+  margin-bottom: 1rem;
+}
+
+/* The legacy markup carries Bootstrap's accent-stripe and padding helpers.
+   Neutralised here: .crm-card has no stripe, and the padding below owns it. */
+.crm-legacy-form .card.border-left-primary { border-left-color: var(--color-line, #e6e9f0); }
+.crm-legacy-form .card.h-100 { height: auto; }
+.crm-legacy-form .card.py-2 { padding-top: 0; padding-bottom: 0; }
+.crm-legacy-form .card-body { padding: 1.1rem; }
+
+/* ---------------------------------------------------------------------------
+   Fields. Bootstrap's .form-group is a bottom margin; the inputs themselves
+   are given the same shape as .crm-input so the two systems match on screen.
+   --------------------------------------------------------------------------- */
+.crm-legacy-form .form-group { margin-bottom: 1rem; }
+
+.crm-legacy-form input[type="text"],
+.crm-legacy-form input[type="number"],
+.crm-legacy-form input[type="email"],
+.crm-legacy-form input[type="date"],
+.crm-legacy-form input[type="datetime-local"],
+.crm-legacy-form input[type="password"],
+.crm-legacy-form select,
+.crm-legacy-form textarea,
+.crm-legacy-form .form-control {
+  display: block;
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--color-text, #1f2937);
+  background-color: var(--color-card, #fff);
+  border: 1px solid var(--color-line, #e6e9f0);
+  border-radius: 9px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.crm-legacy-form textarea { min-height: 82px; resize: vertical; }
+
+.crm-legacy-form input:focus,
+.crm-legacy-form select:focus,
+.crm-legacy-form textarea:focus,
+.crm-legacy-form .form-control:focus {
+  outline: none;
+  border-color: var(--color-accent, #2563eb);
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 0.12);
+}
+
+.crm-legacy-form input[readonly],
+.crm-legacy-form input:disabled {
+  background-color: var(--color-canvas, #f7f8fb);
+  color: var(--color-muted, #6b7280);
+}
+
+/* Rails' datetime_select renders five bare <select>s side by side. Without a
+   width rule each stretches to 100% and they stack; inline-block keeps the
+   date on one line. */
+.crm-legacy-form select[id$="_1i"], .crm-legacy-form select[id$="_2i"],
+.crm-legacy-form select[id$="_3i"], .crm-legacy-form select[id$="_4i"],
+.crm-legacy-form select[id$="_5i"] {
+  display: inline-block;
+  width: auto;
+  margin-right: 0.35rem;
+}
+
+/* Column headers above the line items ("Product / Stock / Qty / Rate / Total")
+   are <h5> inside the grid. Rendered as table-header labels, not headings. */
+.crm-legacy-form h5 {
+  margin: 0 0 0.4rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-muted, #6b7280);
+}
+
+.crm-legacy-form label,
+.crm-legacy-form .col-form-label,
+.crm-legacy-form .form-label {
+  display: block;
+  margin-bottom: 0.3rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--color-muted, #6b7280);
+}
+
+/* ---------------------------------------------------------------------------
+   Buttons. The forms' submits carry .btn .btn-success / .btn-info, which this
+   shell does not define — so Save and Save with Print rendered as unstyled
+   text. Mapped onto the .crm-btn look.
+   --------------------------------------------------------------------------- */
+.crm-legacy-form .btn,
+.crm-legacy-form input[type="submit"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.55rem 1rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.crm-legacy-form .btn-success,
+.crm-legacy-form input[type="submit"] {
+  color: #fff;
+  background-color: var(--color-accent, #2563eb);
+  border-color: var(--color-accent, #2563eb);
+}
+
+.crm-legacy-form .btn-success:hover,
+.crm-legacy-form input[type="submit"]:hover {
+  background-color: color-mix(in srgb, var(--color-accent, #2563eb) 84%, #000);
+  border-color: color-mix(in srgb, var(--color-accent, #2563eb) 84%, #000);
+}
+
+.crm-legacy-form .btn-info,
+.crm-legacy-form .btn-dark,
+.crm-legacy-form .btn-primary {
+  color: var(--color-text, #1f2937);
+  background-color: var(--color-card, #fff);
+  border-color: var(--color-line, #e6e9f0);
+}
+
+.crm-legacy-form .btn-info:hover,
+.crm-legacy-form .btn-dark:hover,
+.crm-legacy-form .btn-primary:hover {
+  border-color: var(--color-accent, #2563eb);
+  color: var(--color-accent, #2563eb);
+}
+
+/* The remove-row link ("Drop"). It ships as `.btn.btn-danger` with an inline
+   `style="width: 50px"`, which against the .btn rule above painted a solid red
+   50px block with its label clipped out of sight. Rendered as a quiet
+   destructive link instead — the inline width is overridden, since it exists
+   to size a solid button that is no longer solid. */
+.crm-legacy-form .btn-danger,
+.crm-legacy-form .remove_fields,
+.crm-legacy-form a.text-danger {
+  width: auto !important;
+  min-width: 0;
+  padding: 0.3rem 0.2rem;
+  color: var(--color-danger, #dc2626);
+  background-color: transparent;
+  border-color: transparent;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.crm-legacy-form .btn-danger:hover,
+.crm-legacy-form .remove_fields:hover { text-decoration: underline; }
+
+/* The Add-more-items / Add-product link. It carries .btn.btn-success in some of
+   these forms and a bare .links wrapper in others; both should read as the same
+   quiet "add a row" affordance rather than a primary action competing with
+   Save. Overrides the .btn-success fill above, so it follows it. */
+.crm-legacy-form .links a,
+.crm-legacy-form .new_product,
+.crm-legacy-form a.add_fields {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: auto;
+  padding: 0.35rem 0.2rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-success, #15803d);
+  background-color: transparent;
+  border-color: transparent;
+  text-decoration: none;
+}
+
+.crm-legacy-form .links a:hover,
+.crm-legacy-form .new_product:hover { text-decoration: underline; }
+
+/* ---------------------------------------------------------------------------
+   The float/spacing/typography helpers the markup sprinkles around. The floats
+   in particular MUST be neutralised: the columns above are already flex
+   children, and a stray float on top of that is what dropped "Total sale" and
+   "Total GST" onto their own rows.
+   --------------------------------------------------------------------------- */
+.crm-legacy-form .float-left,
+.crm-legacy-form .float-right { float: none !important; }
+
+.crm-legacy-form .d-flex { display: flex; }
+.crm-legacy-form .align-items-center { align-items: center; }
+.crm-legacy-form .justify-content-center { justify-content: center; }
+.crm-legacy-form .text-center { text-align: center; }
+.crm-legacy-form .text-uppercase { text-transform: uppercase; }
+.crm-legacy-form .font-weight-bold { font-weight: 700; }
+.crm-legacy-form .text-success { color: var(--color-success, #15803d); }
+.crm-legacy-form .text-light { color: #fff; }
+.crm-legacy-form .ml-auto { margin-left: auto; }
+/* The forms wrap each section in `.row.no-gutters > .col.mr-2`. That right
+   margin narrows the column the grid then measures its percentages against,
+   which is the second half of the overflow described on .row above. The gutter
+   between sections is the card's padding here, so it is dropped. */
+.crm-legacy-form .row > .col.mr-2 { margin-right: 0; }
+.crm-legacy-form .mt-2 { margin-top: 0.5rem; }
+.crm-legacy-form .mb-2 { margin-bottom: 0.5rem; }
+.crm-legacy-form .mb-4 { margin-bottom: 1.5rem; }
+.crm-legacy-form .mr-2 { margin-right: 0.5rem; }
+.crm-legacy-form .mr-3 { margin-right: 1rem; }
+.crm-legacy-form .p-0 { padding: 0; }
+
+/* `.hidden` is how the markup hides the status select, the carriage/loading
+   fields and the GST percent column. Tailwind's own [hidden] rule does not
+   cover a CLASS of that name, and the billing loop's display check depends on
+   these staying hidden. */
+.crm-legacy-form .hidden,
+.crm-legacy-form .d-none { display: none !important; }
+
+/* Bootstrap's responsive display helpers. Each line-item cell carries a
+   `<div class="d-lg-none d-sm-block">Quantity</div>` — a label meant for narrow
+   screens only, since the desktop layout puts the column headings in a row of
+   their own above. Undefined here, those divs rendered at EVERY width, which is
+   why each field appeared with its name twice ("Quantity" above "Quantity").
+   Restored to their Bootstrap meaning: visible below lg, hidden from lg up,
+   where the column header row takes over. */
+.crm-legacy-form .d-sm-block { display: block; }
+
+@media (min-width: 992px) {
+  .crm-legacy-form .d-lg-none { display: none !important; }
+}
+
+/* The action bar at the foot of the form.
+
+   The buttons ship wrapped in their own .col-lg-* cells AND carry .col-lg-12
+   on the control itself (`class: "btn btn-success col-lg-12 submit-btn"`).
+   Left to the grid rules above, each cell became a 100%-wide flex row and the
+   three actions stacked down the page. The bar is its own flex row instead,
+   with the cells sized by content — .actions wins because it is more specific
+   than the [class*="col-"] selector above.
+
+   The nested .actions is not a typo in this file: _form_with_gst really does
+   put a second .actions INSIDE the first one. */
+.crm-legacy-form .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 0.75rem;
+}
+
+.crm-legacy-form .actions .actions { margin-top: 0; }
+
+.crm-legacy-form .actions > [class*="col-"],
+.crm-legacy-form .actions .actions > [class*="col-"] {
+  flex: 0 0 auto;
+  width: auto;
+  max-width: none;
+  padding: 0;
+  float: none !important;
+}
+
+.crm-legacy-form .actions .btn,
+.crm-legacy-form .actions input[type="submit"] {
+  width: auto;
+  min-width: 150px;
+  float: none !important;
+}
+
+/* "Daily Sale" / "Purchase" is the secondary escape from this form, not a
+   third way to save it. */
+.crm-legacy-form .actions .btn-info { margin-right: auto; }
+
+/* ---------------------------------------------------------------------------
+   Bootstrap tables inside a legacy form.
+
+   The purchase / sale RETURN forms carry two nested-attribute tables that the
+   invoice forms do not — Expense Entries and Product Warranties, both
+   `.table.table-bordered`. Bootstrap's table rules are not loaded on this
+   shell, so those came out as bare HTML tables: header cells run together on
+   one line with no separation, no borders, no padding, and the inputs inside
+   them at their intrinsic width.
+
+   Deliberately NOT .crm-table: these tables hold FORM ROWS (a select, two
+   inputs and a remove link per row), not data cells, and .crm-table's padding
+   and font sizing are tuned for read-only listings. This is the minimum needed
+   to make them read as a table.
+
+   Scoped under .crm-legacy-form like everything else here, so the Bootstrap
+   pages that render the same partial are untouched. */
+.crm-legacy-form table.table {
+  width: 100%;
+  margin-bottom: 1rem;
+  border-collapse: collapse;
+}
+.crm-legacy-form table.table > thead > tr > th {
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-canvas);
+  font-size: 0.72rem; font-weight: 700; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--color-muted);
+  text-align: left; white-space: nowrap;
+}
+.crm-legacy-form table.table > tbody > tr > td {
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--color-line);
+  vertical-align: middle;
+}
+.crm-legacy-form table.table-bordered > thead > tr > th,
+.crm-legacy-form table.table-bordered > tbody > tr > td {
+  border: 1px solid var(--color-line);
+}
+/* The cells hold form controls; let them fill the column rather than sit at
+   their intrinsic width. The grid rules above only reach [class*="col-"]
+   wrappers, which these inputs do not have. */
+.crm-legacy-form table.table > tbody > tr > td > .form-control,
+.crm-legacy-form table.table > tbody > tr > td > select,
+.crm-legacy-form table.table > tbody > tr > td > textarea,
+.crm-legacy-form table.table > tbody > tr > td > input { width: 100%; }
+
+/* The section headings between them ("Expense Entries", "Product Warranties")
+   and the <hr/> separating each. Unstyled <h4>/<hr> read as browser defaults
+   against the rest of the converted page. */
+.crm-legacy-form > hr,
+.crm-legacy-form hr {
+  margin: 1.4rem 0 1rem;
+  border: 0;
+  border-top: 1px solid var(--color-line);
+}
+.crm-legacy-form h4 {
+  margin: 0 0 0.7rem;
+  font-size: 0.95rem; font-weight: 700; color: var(--color-ink);
+}
+
+/* ---------------------------------------------------------------------------
+   The production formula form's own running-cost figure.
+
+   productions/_form renders the total as a bare <h1 class="production_cost_price">
+   inside the first table, and new.html.erb now renders the same figure as a
+   labelled .crm-stat tile above the form. Both must stay in the DOM — the class
+   name IS the binding, materialCostUpdate() writes to EVERY element carrying
+   it — so the in-table copy is visually hidden rather than removed, exactly as
+   the invoice forms' .sticky-div is above.
+
+   Scoped to .crm-legacy-form, so productions#edit (still a Bootstrap page,
+   which renders this partial without the wrapper and has no tile of its own)
+   keeps showing it. */
+.crm-legacy-form h1.production_cost_price {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------------------
+   Production formula material rows.
+
+   Each row is one material: a product/item select plus five numbers. Every
+   field used to be .col-lg-12 with hide_label:true, so they stacked vertically
+   and the five numbers were five unlabelled boxes in a column. A labelled row
+   instead — the field classes are untouched, since materialCostUpdate() indexes
+   the matched sets positionally. */
+.crm-legacy-form .prod-mat-row {
+  display: flex; flex-wrap: wrap; align-items: end; gap: 0.7rem;
+  padding: 0.85rem;
+  margin-bottom: 0.7rem;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: var(--color-canvas);
+}
+/* The select leads the row and takes the slack; the numbers are fixed width so
+   they line up down a stack of rows. */
+.crm-legacy-form .prod-mat-row > .form-group:first-of-type,
+.crm-legacy-form .prod-mat-row > .chosen-container,
+.crm-legacy-form .prod-mat-row > select { flex: 1 1 14rem; min-width: 12rem; }
+
+.crm-legacy-form .prod-mat-field {
+  display: flex; flex-direction: column; gap: 0.25rem;
+  flex: 0 1 8.5rem; min-width: 7rem;
+  float: none;          /* the old markup floated these */
+  padding: 0; margin: 0;
+}
+.crm-legacy-form .prod-mat-label {
+  font-size: 0.68rem; font-weight: 700; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--color-muted);
+  margin: 0;
+}
+.crm-legacy-form .prod-mat-field input { width: 100%; }
+.crm-legacy-form .prod-mat-remove { margin-left: auto; align-self: end; }
+
+@media (max-width: 640px) {
+  .crm-legacy-form .prod-mat-field { flex: 1 1 45%; }
+}

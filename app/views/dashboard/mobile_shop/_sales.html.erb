@@ -1,0 +1,163 @@
+<%# SECTION — Sales.
+
+    The period's invoices against the same span before it. These are the
+    FinancialOverviewPayload's sale lines, so the takings here match the
+    Financial overview's revenue for the same days.
+
+    Left: the trend. Bars are takings; for the owner, a line shows gross
+    profit. A day of discounted bulk camera sales and a day of a few
+    high-margin hard drives can bring in the same money and look different
+    here. The server picks the grain for the period (hours for today, months
+    for this year, days otherwise) and fills empty buckets, so the axis is
+    evenly spaced. Drawn by dashboard/mobile_shop/_chart_scripts. The table is
+    the fallback when ApexCharts does not load.
+
+    Right: the headline figures. Profit and margin show only where the rest of
+    the dashboard shows them (dashboard_shows_profit?, the owner). %>
+<%
+  s = shop[:sales]
+  now = s[:now]
+  was = s[:prev]
+  trend = s[:trend]
+  owner = dashboard_shows_profit?
+  pct = ->(cur, prev) { prev.to_f.zero? ? nil : (((cur.to_f - prev.to_f) / prev.to_f) * 100).round(1) }
+  qty = ->(v) { number_with_delimiter(v.to_f % 1 == 0 ? v.to_i : v.to_f.round(1)) }
+  # The Financial overview's own period survives a switch here, and the other
+  # way round.
+  keep = request.query_parameters.slice('period', 'from', 'to')
+  grain_word = { 'hour' => 'hour', 'day' => 'day', 'month' => 'month' }[shop[:grain]]
+  has_trend = trend.any? { |r| r[:revenue].positive? }
+  best = trend.max_by { |r| r[:revenue] }
+  # What the deltas compare against. This year is compared with the same
+  # dates last year (DashboardMobileShop#shop_period_ranges), not the days
+  # just before it.
+  against = case shop[:period]
+            when 'ytd' then 'the same days last year'
+            when 'today' then 'yesterday by this time'
+            else "the #{shop[:days]} days before"
+            end
+%>
+
+<section class="dza-section" id="shop-sales">
+  <div class="dza-section-head dzk-head">
+    <h3 class="dza-section-title">Sales</h3>
+    <span class="dza-section-sub"><%= shop[:label] %> · against <%= against %></span>
+    <span class="dza-section-rule"></span>
+    <div class="dza-seg" role="group" aria-label="Shop period">
+      <% DashboardMobileShop::SHOP_PERIODS.each do |key, label| %>
+        <%= link_to label,
+              dashboard_path(keep.symbolize_keys.merge(shop_period: key, anchor: 'shop-sales')),
+              class: "dza-seg-btn #{'is-active' if key == shop[:period]}",
+              'aria-current': (key == shop[:period] ? 'true' : nil) %>
+      <% end %>
+    </div>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-8">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title"><%= owner ? 'Takings & gross profit' : 'Takings' %></h4>
+          <span class="dza-panel-sub">
+            <%= has_trend && best ? "best #{grain_word}: #{best[:label]}, Rs. #{number_with_delimiter(best[:revenue])}" : "by #{grain_word}" %>
+          </span>
+          <% if has_trend %>
+            <span class="dza-panel-tools">
+              <button type="button" class="dza-btn-ghost" data-shop-chart-toggle aria-pressed="false" hidden>Table</button>
+              <%= link_to 'Invoices', flattened_sales_path, class: 'dza-btn-ghost' if respond_to?(:flattened_sales_path) %>
+            </span>
+          <% end %>
+        </div>
+        <div class="dza-panel-body">
+          <% if has_trend %>
+            <div class="dza-chart dzm-chart" data-shop-chart="sales"
+                 data-labels="<%= trend.map { |r| r[:label] }.to_json %>"
+                 data-revenue="<%= trend.map { |r| r[:revenue] }.to_json %>"
+                 <% if owner %>data-profit="<%= trend.map { |r| r[:profit] }.to_json %>"<% end %>>
+              <div class="dza-chart-sk" aria-hidden="true">
+                <% 12.times do %><span></span><% end %>
+              </div>
+            </div>
+            <div class="dza-table-wrap" data-shop-chart-fallback style="max-height: 240px; overflow-y: auto;">
+              <table class="dza-table">
+                <thead>
+                  <tr>
+                    <th><%= grain_word.capitalize %></th>
+                    <th class="dza-num">Takings</th>
+                    <% if owner %><th class="dza-num">Gross profit</th><% end %>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% trend.each do |r| %>
+                    <tr class="<%= 'dza-strong' if r.equal?(best) %>">
+                      <td><%= r[:label] %></td>
+                      <td class="dza-num">Rs. <%= number_with_delimiter(r[:revenue]) %></td>
+                      <% if owner %>
+                        <td class="dza-num <%= 'dzk-neg' if r[:profit].negative? %>">Rs. <%= number_with_delimiter(r[:profit]) %></td>
+                      <% end %>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">No sales in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">The period</h4>
+          <span class="dza-panel-sub"><%= shop[:label].downcase %></span>
+        </div>
+        <div class="dza-panel-body">
+          <div class="dzf-figures">
+            <div class="dza-figure">
+              <span class="dza-figure-label">Takings</span>
+              <span class="dza-figure-value"><i>Rs.</i><%= number_with_delimiter(now[:revenue].round) %></span>
+              <span class="dza-figure-meta"><%= dza_delta(pct.(now[:revenue], was[:revenue])) %> was Rs. <%= number_with_delimiter(was[:revenue].round) %></span>
+            </div>
+            <% if owner %>
+              <div class="dza-figure">
+                <span class="dza-figure-label">Gross profit</span>
+                <span class="dza-figure-value <%= 'dzk-neg' if now[:profit].negative? %>"><i>Rs.</i><%= number_with_delimiter(now[:profit].round) %></span>
+                <span class="dza-figure-meta">
+                  <%= dza_delta(pct.(now[:profit], was[:profit])) %>
+                  <%= now[:margin] ? "#{now[:margin]}% margin" : 'no sales' %>
+                </span>
+              </div>
+            <% else %>
+              <div class="dza-figure">
+                <span class="dza-figure-label">Average invoice</span>
+                <span class="dza-figure-value"><i>Rs.</i><%= number_with_delimiter(now[:average].round) %></span>
+                <span class="dza-figure-meta"><%= dza_delta(pct.(now[:average], was[:average])) %> was Rs. <%= number_with_delimiter(was[:average].round) %></span>
+              </div>
+            <% end %>
+            <div class="dza-figure">
+              <span class="dza-figure-label">Invoices</span>
+              <span class="dza-figure-value"><%= number_with_delimiter(now[:bills]) %></span>
+              <span class="dza-figure-meta">
+                <%= dza_delta(pct.(now[:bills], was[:bills])) %>
+                <%= owner && now[:bills].positive? ? "avg Rs. #{number_with_delimiter(now[:average].round)}" : "was #{number_with_delimiter(was[:bills])}" %>
+              </span>
+            </div>
+            <div class="dza-figure">
+              <span class="dza-figure-label">Serials sold</span>
+              <span class="dza-figure-value"><%= number_with_delimiter(now[:serials]) %></span>
+              <span class="dza-figure-meta"><%= dza_delta(pct.(now[:serials], was[:serials])) %> of <%= qty.(now[:units]) %> units</span>
+            </div>
+          </div>
+
+          <div class="dzk-note">
+            "Serials sold" counts the units sold with a serial (cameras, phones,
+            recorders). "Units" also counts what is sold loose, like cable and
+            connectors.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

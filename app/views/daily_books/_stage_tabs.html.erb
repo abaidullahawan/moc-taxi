@@ -1,0 +1,44 @@
+<%#
+  Stage switcher shared by the three kiln daily books: Pathair (moulding),
+  Khakar (carrying) and Nakasi (unloading).
+
+  Replaces the .topnav strip and the Bootstrap button row each page carried in
+  its own shape (Nakasi's had four buttons, one of them a link to itself).
+
+  Each tab keeps the date window the user is looking at. The three lists do
+  not share a param name — Pathair and Khakar read q[book_date_*], Nakasi
+  reads q[created_at_*] — so the window is re-keyed per destination rather
+  than passing the current query string through.
+
+  Stage names come from the department titles by position (1st Pathair, 2nd
+  Khakar, 3rd Nakasi), the same rule every kiln screen uses; titles are free
+  text on the Departments page.
+
+  locals:
+    active: :pathair, :khakar or :nakasi
+    from / to: the window on screen, YYYY-MM-DD
+%>
+<%
+  depts = @departments.to_a
+  window = ->(gteq, lteq) do
+    from.present? || to.present? ? { q: { gteq => from, lteq => to }.compact_blank } : {}
+  end
+  stages = [
+    { key: :pathair, label: depts[0]&.title || 'Pathair', icon: 'fa-hands',
+      url: daily_books_path(window.call(:book_date_gteq, :book_date_lteq)) },
+    { key: :khakar,  label: depts[1]&.title || 'Khakar',  icon: 'fa-truck',
+      url: khakar_daily_books_path(window.call(:book_date_gteq, :book_date_lteq)) },
+    { key: :nakasi,  label: depts[2]&.title || 'Nakasi',  icon: 'fa-boxes-stacked',
+      url: nakasi_daily_books_path(window.call(:created_at_gteq, :created_at_lteq)) }
+  ]
+%>
+<div class="crm-tabbar">
+  <nav class="crm-tabs" aria-label="Production stage">
+    <% stages.each_with_index do |s, i| %>
+      <%= link_to s[:url], class: "crm-tab#{' is-active' if s[:key] == active}",
+                  'aria-current': (s[:key] == active ? 'page' : nil) do %>
+        <span class="dbk-step"><%= i + 1 %></span><%= s[:label] %>
+      <% end %>
+    <% end %>
+  </nav>
+</div>

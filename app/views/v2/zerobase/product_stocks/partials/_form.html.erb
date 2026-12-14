@@ -1,0 +1,57 @@
+<%# New / edit form for a stock row, on the Tailwind shell.
+
+    product_stocks shares none of the settings modules' columns, so it does not
+    go through crm_settings_form — it builds the same crm-form grid directly.
+    Same fields, same names, same required flag, same endpoint.
+
+    Three things from the Bootstrap version are corrected rather than carried:
+
+      - the error heading contained a literal `t("system_type...")` sitting
+        OUTSIDE any ERB tag, so it printed that source text to the user instead
+        of the model name. It is a real call now.
+      - `.chosen-select` asked for a jQuery plugin that is not loaded on this
+        shell. crm_scaffold.js upgrades every <select> on a .crm-page, so the
+        product picker keeps its search box without it.
+      - .modal-footer put a modal's border and padding on a page that is not a
+        modal; .crm-form-foot is the page equivalent. %>
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      html: { class: "crm-form" }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prohibited this
+        <%= t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.title",
+              default: @model_name.underscore.humanize) %> from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="crm-form-grid">
+    <%= f.select :product_id,
+          options_from_collection_for_select(@products, 'id', 'title', f.object.product_id),
+          { prompt: "Select the Product" },
+          { class: "crm-input crm-input--select", required: true } %>
+    <%= f.number_field :in_stock, label: "In stock" %>
+    <%= f.number_field :out_stock, label: "Out stock" %>
+    <%= f.number_field :stock %>
+  </div>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

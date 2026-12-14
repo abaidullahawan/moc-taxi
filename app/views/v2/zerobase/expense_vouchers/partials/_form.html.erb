@@ -1,0 +1,218 @@
+<%#
+  New / edit form for expense_vouchers, on the Tailwind shell.
+
+  Same fields, same names, same required flags, same endpoint. What changed and
+  what drives it now:
+
+    Chosen selects            -> data-crm-single
+    .row / .col-lg-*          -> crm-form-grid and crm-form-split
+    .modal-footer             -> crm-form-foot
+    the inline
+      expenseVoucherUpdate    -> data-crm-total / data-crm-amount
+      jQuery, plus the
+      price_in_words in
+      common.js
+
+  price_in_words lives in the Bootstrap bundle, so the "Payment in words" line
+  printed nothing at all once this page moved shells; crm_scaffold.js carries a
+  port of it with the same Lakh/Crore wording.
+
+  The two sections are now tabs, as on the expenses form — the entries list and
+  the follow-up list are each long enough that stacking all three made the
+  submit button a scroll away from the fields.
+
+  The cocoon:after-insert handler that renamed an inserted row's [amount] field
+  is gone too: link_to_add_association renders the row partial with the same
+  is_credit / is_debit locals, so the template already carries the right name.
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{sys}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{sys}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      # novalidate hands validation to initRequiredGuard: the browser cannot
+      # focus a required field sitting on a hidden pane, so native constraint
+      # validation blocks the submit and reports it only to the console.
+      html: { class: "crm-form", novalidate: true, data: { crm_validate: true } }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2><%= pluralize(model_object.errors.count, "error") %> prevented this voucher from being saved:</h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <%# The scope initLineTotals sums within: every [data-crm-amount] inside it
+      adds up into #expense_voucher_amount and into the two readouts in the aside. %>
+  <div class="crm-form-split"
+       data-crm-total
+       data-crm-total-input="expense_voucher_amount"
+       data-crm-total-out=".crm-total-value"
+       data-crm-total-words=".crm-total-words">
+
+    <div class="crm-form-main" data-crm-tabs data-active-tab="details">
+      <%# The voucher's own fields and the entries that make up its total used
+          to be two tabs, so the figure in the aside moved as you typed on a
+          pane you could not see, and you had to leave the header to check what
+          you had booked. They are one pane now — the entries are what the
+          voucher IS, not a separate step — and Follow ups, which is genuinely a
+          different job, stays a tab of its own. %>
+      <%= render "v2/zerobase/shared/crm_tabs",
+            active: "details",
+            variant: "form",
+            tabs: [
+              { key: 'details',    label: 'Voucher details' },
+              { key: 'follow_ups', label: 'Follow ups' }
+            ] %>
+
+      <%# ---------------- Voucher details + entries ---------------- %>
+      <section data-crm-pane="details" role="tabpanel">
+        <div class="crm-form-grid">
+          <%= render "v2/zerobase/shared/crm_voucher_code_field", f: f, document: "expense_voucher",
+                default: format("EV-%04d", (ExpenseVoucher.maximum(:id) || 0) + 1),
+                options: { label: "Voucher code", placeholder: "Enter voucher code", required: true } %>
+          <%= f.date_select :created_at, { label: "Voucher date" }, {} %>
+          <%# Collapsed until asked for: most vouchers are booked without a
+              narration, and the open box pushed the entries down the page.
+              A voucher that already has one opens with it showing. %>
+          <details class="crm-form-full crm-disclosure"
+                   <%= "open" if f.object.comment.present? || f.object.errors[:comment].any? %>>
+            <summary class="crm-label crm-disclosure-head">Summary / narration</summary>
+            <%= crm_comment_history(ExpenseVoucher) do %>
+              <%= f.text_area :comment, label: "Summary / narration", hide_label: true,
+                    placeholder: "Enter summary / narration", class: "urdu-font",
+                    data: { crm_history_target: true } %>
+            <% end %>
+          </details>
+        </div>
+
+        <%# The entries as a ledger: one caption strip, one line per entry, and
+            the running total closing the amount column -- where the eye
+            already is after typing a figure. Add entry sits under the last
+            line, where the next one will appear.
+
+            The amount caption names the side being booked. A voucher opened
+            from "New credit" books credits; a saved voucher shows whichever
+            side its lines carry, and "Amount" only when they are mixed. %>
+        <% sides = f.object.expense_entry_vouchers.reject(&:marked_for_destruction?).map do |e|
+             if e.credit.to_f.positive? then :credit
+             elsif e.debit.to_f.positive? then :debit
+             else (@is_credit ? :credit : :debit)
+             end
+           end.uniq %>
+        <% amount_caption = case sides
+                            when [:credit] then "Credit"
+                            when [:debit], [] then (@is_credit ? "Credit" : "Debit")
+                            else "Amount"
+                            end %>
+        <%# data-crm-history: the comments last written on voucher entries,
+            which each line lists under its Comment — for its expense type
+            once one is picked (comment_history.js). %>
+        <div class="crm-form-section crm-ledger" data-crm-nested
+             data-crm-history="<%= recent_comments(ExpenseEntryVoucher, key: :expense_type_id).to_json %>">
+          <div class="crm-nested-head">
+            <div>
+              <h3 class="crm-form-section-title">Voucher entries</h3>
+              <p class="crm-form-section-note">Each line books an amount to one expense type.</p>
+            </div>
+          </div>
+
+          <div class="crm-ledger-head" aria-hidden="true">
+            <span>#</span>
+            <span>Expense type</span>
+            <span>Comment</span>
+            <span class="crm-ledger-head-num"><%= amount_caption %></span>
+            <span></span>
+          </div>
+
+          <div id="voucher-line-items" class="crm-nested-rows crm-ledger-rows" data-crm-nested-rows>
+            <%= f.fields_for :expense_entry_vouchers do |entry_form| %>
+              <%= render partial: "/v2/zerobase/expense_vouchers/partials/expense_entry_vouchers_new",
+                    locals: { f: entry_form, is_credit: @is_credit, is_debit: @is_debit } %>
+            <% end %>
+          </div>
+          <p class="crm-nested-empty">No entries yet. Add one to give the voucher a total.</p>
+
+          <div class="crm-ledger-foot">
+            <%= link_to_add_association f, :expense_entry_vouchers,
+                  partial: "/v2/zerobase/expense_vouchers/partials/expense_entry_vouchers_new",
+                  render_options: { locals: { is_credit: @is_credit, is_debit: @is_debit } },
+                  class: "crm-btn crm-btn--ghost crm-btn--sm crm-ledger-add",
+                  data: {
+                    association_insertion_node: '#voucher-line-items',
+                    association_insertion_method: 'append'
+                  } do %>
+              <i class="fas fa-plus" aria-hidden="true"></i>Add entry
+            <% end %>
+            <div class="crm-ledger-total">
+              <span class="crm-ledger-total-label">Total</span>
+              <span class="crm-total-value crm-ledger-total-value">0.00</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <%# ---------------- Follow ups ---------------- %>
+      <section data-crm-pane="follow_ups" role="tabpanel" hidden>
+        <div class="crm-form-section" data-crm-nested>
+          <div class="crm-nested-head">
+            <div>
+              <h3 class="crm-form-section-title">Follow ups</h3>
+              <p class="crm-form-section-note">Reminders to raise against this voucher.</p>
+            </div>
+            <%= link_to_add_association f, :follow_ups,
+                  partial: 'crms/crm_follow_up_fields',
+                  class: "crm-btn crm-btn--ghost crm-btn--sm",
+                  data: {
+                    association_insertion_node: '#voucher-follow-ups',
+                    association_insertion_method: 'append'
+                  } do %>
+              <i class="fas fa-plus" aria-hidden="true"></i>Add follow up
+            <% end %>
+          </div>
+
+          <div id="voucher-follow-ups" class="crm-nested-rows" data-crm-nested-rows>
+            <%= f.fields_for :follow_ups do |follow_form| %>
+              <%= render 'crms/crm_follow_up_fields', f: follow_form %>
+            <% end %>
+          </div>
+          <p class="crm-nested-empty">No follow ups yet.</p>
+        </div>
+      </section>
+    </div>
+
+    <aside class="crm-form-aside">
+      <div class="crm-total-card">
+        <span class="crm-total-label">Voucher total</span>
+        <span class="crm-total-value">0.00</span>
+        <%= f.hidden_field :amount, id: "expense_voucher_amount" %>
+
+        <div class="crm-total-split">
+          <span class="crm-total-label">Payment in words</span>
+          <span class="crm-total-words"></span>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="crm-form-foot">
+    <button type="button" class="crm-btn crm-btn--ghost" data-crm-step="prev" hidden>
+      <i class="fas fa-arrow-left" aria-hidden="true"></i>Previous
+    </button>
+    <button type="button" class="crm-btn crm-btn--ghost" data-crm-step="next" hidden>
+      Next<i class="fas fa-arrow-right" aria-hidden="true"></i>
+    </button>
+    <%= link_to "Cancel", v2_route("v2_#{sys}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(f.object.new_record? ? "Create" : "Update",
+          class: f.object.new_record? ? "create-btn" : "update-btn",
+          data: { disable_with: f.object.new_record? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

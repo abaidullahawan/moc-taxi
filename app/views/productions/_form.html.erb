@@ -1,0 +1,128 @@
+<%#
+  The production formula form.
+
+  Rebuilt on the .crm-* layer. What it was: two bare <table>s used as a layout
+  grid — the first had six <th>s over a row of five inputs, so the headers did
+  not line up with the fields beneath them (Total Cost sat over the Sale Price
+  box and Comment over Status), and one column had no input at all. On this
+  shell those tables had no styling either, so the headers ran together as one
+  line of text and the fields had no borders.
+
+  Everything the arithmetic binds to is unchanged: materialCostUpdate() collects
+  .quantity-price / .cost-price / .total-cost-price / .sale-price /
+  .total-sale-price by class and pairs them by index, and writes the running
+  cost into #production_cost_price and every .production_cost_price node.
+%>
+<%= bootstrap_form_for(production, html: { class: "crm-form" }) do |f| %>
+  <% if production.errors.any? %>
+    <div id="error_explanation" class="crm-form-errors">
+      <h2><%= pluralize(production.errors.count, "error") %> prohibited this production from being saved:</h2>
+      <ul>
+        <% production.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <section class="crm-form-section">
+    <h2 class="crm-form-section-title">Formula</h2>
+    <div class="crm-form-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="production_product_id">Product</label>
+        <%= f.select :product_id,
+              options_from_collection_for_select(@products, 'id', ->(st){arrow_label(st.title, st.category_title)}, f.object.product_id),
+              { hide_label: true, prompt: "Select the Product" },
+              class: "chosen-select crm-input crm-input--select",
+              data: { crm_single: true },
+              required: true %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="production_operation_cost">Operation cost</label>
+        <%# "Opration Cost" in the old header — the typo was on screen. %>
+        <%# Part of the total cost (materialCostUpdate adds it to the materials);
+            it called the invoice remaingUpdate(), which left the total as it was. %>
+        <%= f.number_field :operation_cost, step: :any, hide_label: true,
+              class: "crm-input crm-input--num", placeholder: "0.00",
+              onchange: "materialCostUpdate()", onkeyup: "materialCostUpdate()" %>
+      </div>
+
+      <%# Written by materialCostUpdate(), never typed. The old markup showed it
+          as a bare <h1> in a table cell — a 2rem heading in the middle of a form
+          row — and the hidden_field beside it is what actually posts. %>
+      <div class="crm-field">
+        <label class="crm-label">Total cost</label>
+        <%= f.hidden_field :cost_price %>
+        <%# Whole rupees: cost_price / sale_price are decimal(10) with no scale
+            (materialCostUpdate rounds them the same way). %>
+        <output class="crm-input crm-input--num crm-input--derived production_cost_price">
+          <%= f.object.cost_price.to_d.round(0).to_i %>
+        </output>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="production_sale_price">Sale price</label>
+        <%# Filled from the materials until a price is typed here; a saved
+            formula keeps its own (materialCostUpdate). %>
+        <%= f.number_field :sale_price, step: :any, hide_label: true,
+              value: f.object.sale_price&.to_d&.round(0)&.to_i,
+              class: "crm-input crm-input--num", placeholder: "0",
+              help: "Whole rupees. Suggested from the materials until you type a price." %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="production_status">Status</label>
+        <%# By number: status is a plain integer column (Production#status_label).
+            Sent as the key ("Order"), every status was saved as 0, Clear. %>
+        <%= f.select :status,
+              Sale.statuses.map { |key, value| [key.humanize, value] },
+              { hide_label: true },
+              class: "crm-input crm-input--select", required: true %>
+      </div>
+
+      <%= crm_comment_history(Production, class: "crm-field crm-form-full") do %>
+        <label class="crm-label" for="production_comment">Comment</label>
+        <%= f.text_area :comment, rows: 2, placeholder: "Enter Comment", hide_label: true,
+              class: "crm-input", data: { crm_history_target: true } %>
+      <% end %>
+    </div>
+  </section>
+
+  <section class="crm-form-section" data-crm-nested>
+    <h2 class="crm-form-section-title">Materials</h2>
+
+    <%# Saved rows and added ones are the same row partials -- an item or a
+        product -- in one list. Saved rows used to be a <tr> of their own
+        (_materials_item_fields) in a table, with the added rows' <div>s
+        appended into its <tbody>, and a saved product row looked its price up
+        as an item. .crm-nested-rows + the trailing .crm-nested-empty is the
+        empty state the other nested forms use: the stylesheet shows the <p>
+        only while the rows box is :empty, so the box must hold no stray
+        whitespace -- hence the strip. %>
+    <% rows = capture do %>
+      <%= f.fields_for :materials do |material| %>
+        <% row_partial = material.object.item_id.present? ? 'materials_fields_item_new' : 'materials_fields_product_new' %>
+        <%= render row_partial, f: material %>
+      <% end %>
+    <% end %>
+    <div class="crm-line-rows crm-nested-rows" data-crm-nested-rows><%= rows.to_s.strip.html_safe %></div>
+    <p class="crm-nested-empty">A formula is the list of materials consumed to
+      make one unit. Add the items or finished products it uses — the total
+      cost above is their sum. Use Add item or Add product below.</p>
+
+    <div class="crm-nested-foot crm-actionbar">
+      <%= link_to_add_association 'Add item', f, :materials,
+            partial: 'materials_fields_item_new',
+            class: "crm-btn crm-btn--ghost crm-btn--sm" %>
+      <%= link_to_add_association 'Add product', f, :materials,
+            partial: 'materials_fields_product_new',
+            class: "crm-btn crm-btn--ghost crm-btn--sm" %>
+    </div>
+  </section>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", productions_path, class: "crm-btn crm-btn--ghost" %>
+    <%= f.submit "Save", class: "crm-btn crm-btn--primary" %>
+  </div>
+<% end %>

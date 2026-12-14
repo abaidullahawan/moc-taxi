@@ -1,0 +1,208 @@
+<%#
+  Nakasi (unloading) daily books, on the Tailwind shell.
+
+  Fixed while converting — the old table did not line up. Its header had one
+  column per product in Product.all (every product in the tenant: grocery,
+  coal, all of it), while each row emitted cells only for the products that
+  book actually unloaded. Any book missing a grade shifted every later figure
+  one column left, under the wrong heading. The columns are now the grades
+  unloaded in the period, and every row fills every one of them.
+
+  The second row under each book (its grade percentages) is folded into the
+  cells as a muted second line, so each book is one row and the table can be
+  scanned down a column.
+
+  Also gone: a buildTable() script that re-initialised the table as a 20x50
+  grid of "Row-i-j" placeholder cells whenever a `.toolbar input` changed.
+  There is no such toolbar on the page, so it only ever ran once — but it was
+  bootstrap-table and jQuery, which this shell does not load.
+
+  DailyBooksController#index_nakasi, its Ransack params (q[created_at_*]),
+  the pagination and the submit_pdf / email branches are unchanged.
+%>
+<%
+  from = daily_book_date_value(@book_date_gteq)
+  to   = daily_book_date_value(@book_date_lteq)
+
+  books  = @daily_books.to_a
+  ids    = books.map(&:id)
+  grades = nakasi_grades_by_book(ids)
+  wages  = daily_book_sums(ids, %w[amount])
+
+  set_ids   = @q.result.unscope(:order).select(:id)
+  set_rel   = DailyBook.where(id: set_ids)
+  count     = set_rel.count
+  set_grade = SalaryDetailProductQuantity.joins(:salary_detail)
+                                         .where(salary_details: { daily_book_id: set_ids })
+                                         .group(:product_id).sum(:quantity)
+                                         .transform_values(&:to_f)
+  set_rohra = set_rel.sum(:brick_rohra).to_i + set_rel.sum(:tile_rohra).to_i
+  set_wages = daily_book_set_sums(@q.result, %w[amount])['amount']
+  set_good  = set_grade.values.sum
+  set_total = set_good + set_rohra
+
+  # Grade columns: every grade unloaded in the period, largest first, plus
+  # any on this page that the set query missed (it cannot, but a column must
+  # never be missing for a cell that has a value).
+  grade_ids = (set_grade.sort_by { |_, q| -q }.map(&:first) + grades.values.flat_map(&:keys)).uniq
+  titles    = Product.with_deleted.where(id: grade_ids).pluck(:id, :title).to_h
+  top_grade = grade_ids.first
+  top_share = set_good.positive? && top_grade ? (set_grade[top_grade].to_f / set_good * 100).round(1) : nil
+
+  page_grade = Hash.new(0.0)
+  books.each { |b| (grades[b.id] || {}).each { |pid, q| page_grade[pid] += q } }
+  page_brick_rohra = books.sum { |b| b.brick_rohra.to_i }
+  page_tile_rohra  = books.sum { |b| b.tile_rohra.to_i }
+  page_wages = books.sum { |b| wages.dig(b.id, 'amount').to_f }
+%>
+
+<div class="crm-page crm-index-page dbk-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-boxes-stacked", title: "#{@departments.third&.title || 'Nakasi'} daily books",
+        crumb: "Daily books",
+        actions: capture {
+          if can?(:add, :all)
+            concat(link_to(new_nakasi_daily_books_path(department_id: @departments.third&.id), class: "crm-btn crm-btn--primary") do
+              concat tag.i(nil, class: "fas fa-plus", aria: { hidden: true })
+              concat "New Nakasi book"
+            end)
+          end
+        } %>
+
+  <div class="crm-stats crm-stats--4up">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-boxes-stacked"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Unloaded</span>
+        <span class="crm-stat-hint"><%= number_with_delimiter(count) %> <%= 'book'.pluralize(count) %> in this period</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(set_good.round) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-award"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label"><%= top_grade ? titles[top_grade] : 'Top grade' %></span>
+        <span class="crm-stat-hint">Share of what came out</span>
+      </div>
+      <span class="crm-stat-count"><%= top_share ? "#{top_share}%" : '—' %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--rose">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-heart-crack"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Rohra</span>
+        <span class="crm-stat-hint"><%= set_total.positive? ? "#{(set_rohra / set_total * 100).round(1)}% broken on unloading" : 'Nothing unloaded' %></span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(set_rohra) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-fire"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Fired, waiting</span>
+        <span class="crm-stat-hint">
+          <%= @raw_products.map { |rp| "#{rp.title} #{number_with_delimiter(rp.nakasi_stock.to_i)}" }.join(' · ').presence || 'In the kiln, not unloaded' %>
+        </span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(@raw_products.sum { |rp| rp.nakasi_stock.to_i }) %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel">
+    <%= render "daily_books/stage_tabs", active: :nakasi, from: from, to: to %>
+
+    <%= search_form_for @q, url: nakasi_daily_books_path, class: "crm-filters", method: "get" do |f| %>
+      <%= render "daily_books/filters", f: f, gteq: :created_at_gteq, lteq: :created_at_lteq,
+            from: from, to: to, label: "Unloading date", reset_path: nakasi_daily_books_path,
+            exports: [
+              { name: 'submit_pdf', value: 'Daily Production Details PDF A4', label: 'Daily PDF', icon: 'fa-file-pdf' },
+              { name: 'email', value: 'Email', label: 'Email', icon: 'fa-envelope' }
+            ] %>
+    <% end %>
+
+    <% if books.any? %>
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-table--wide">
+          <thead>
+            <tr>
+              <th scope="col">Date <%= crm_sort_link(@q, :created_at) %></th>
+              <% grade_ids.each do |pid| %>
+                <th class="crm-col-num" scope="col"><%= titles[pid] || 'Unknown' %></th>
+              <% end %>
+              <th class="crm-col-num" scope="col" title="Broken pieces, bricks and tiles">Rohra</th>
+              <th class="crm-col-num" scope="col">Total</th>
+              <th class="crm-col-num" scope="col">Wages</th>
+              <th scope="col">Comment</th>
+              <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <% books.each do |book| %>
+              <% g = grades[book.id] || {} %>
+              <% good = g.values.sum %>
+              <tr id="row_<%= book.id %>">
+                <td class="crm-t-nowrap">
+                  <span class="crm-t-strong"><%= book.created_at&.strftime('%-d %b %Y') %></span>
+                  <span class="crm-note-line"><%= book.created_at&.strftime('%A') %></span>
+                </td>
+                <% grade_ids.each do |pid| %>
+                  <% q = g[pid].to_f %>
+                  <td class="crm-col-num">
+                    <% if q.positive? %>
+                      <%= number_with_delimiter(q.round) %>
+                      <span class="crm-note-line"><%= (q / good * 100).round(1) %>%</span>
+                    <% else %>
+                      <span class="crm-muted">—</span>
+                    <% end %>
+                  </td>
+                <% end %>
+                <%# One column: the brick / tile split is a detail of the same
+                    figure, and two columns pushed the row menu off the panel. %>
+                <td class="crm-col-num">
+                  <%= number_with_delimiter(book.brick_rohra.to_i + book.tile_rohra.to_i) %>
+                  <span class="crm-note-line">B <%= number_with_delimiter(book.brick_rohra.to_i) %> · T <%= number_with_delimiter(book.tile_rohra.to_i) %></span>
+                </td>
+                <td class="crm-col-num crm-t-strong"><%= number_with_delimiter((good + book.brick_rohra.to_i + book.tile_rohra.to_i).round) %></td>
+                <td class="crm-col-num"><%= number_with_delimiter(wages.dig(book.id, 'amount').to_f.round) %></td>
+                <td class="crm-cell-comment urdu-font"><%= book.comment.presence || tag.span('—', class: 'crm-muted') %></td>
+                <td class="crm-col-action">
+                  <%= render "daily_books/row_menu", book: book, view_path: show_khakar_daily_book_path(book),
+                        edit_path: edit_nakasi_daily_book_path(book) %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <% page_good = page_grade.values.sum %>
+            <tr>
+              <td>Total (this page)</td>
+              <% grade_ids.each do |pid| %>
+                <td class="crm-col-num">
+                  <%= number_with_delimiter(page_grade[pid].round) %>
+                  <% if page_good.positive? %>
+                    <span class="crm-note-line"><%= (page_grade[pid] / page_good * 100).round(1) %>%</span>
+                  <% end %>
+                </td>
+              <% end %>
+              <td class="crm-col-num">
+                <%= number_with_delimiter(page_brick_rohra + page_tile_rohra) %>
+                <span class="crm-note-line">B <%= number_with_delimiter(page_brick_rohra) %> · T <%= number_with_delimiter(page_tile_rohra) %></span>
+              </td>
+              <td class="crm-col-num"><%= number_with_delimiter((page_good + page_brick_rohra + page_tile_rohra).round) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(page_wages.round) %></td>
+              <td colspan="2"></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <%= render "v2/zerobase/shared/crm_pagination", collection: @daily_books, entry_name: "book" %>
+    <% else %>
+      <%= render "v2/zerobase/shared/crm_empty",
+            icon: "fa-boxes-stacked", title: "No Nakasi books in this period",
+            subtitle: "Widen the dates above, or record today's unloading.",
+            new_path: (can?(:add, :all) ? new_nakasi_daily_books_path(department_id: @departments.third&.id) : nil),
+            new_label: "New Nakasi book" %>
+    <% end %>
+  </div>
+</div>

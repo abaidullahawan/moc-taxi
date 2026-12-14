@@ -1,0 +1,250 @@
+<%#
+  Kharcha Jumerat (salary_details#edit_bulk) on the Tailwind shell: the
+  kiln's weekly rate adjustment. For one department and a window (previous
+  Thursday to now by default) each worker's output is listed; typing a rate
+  per 1,000 works out the week's wage, and SalaryDetailsController#update_bulk
+  spreads it back over that week's entries.
+
+  What it was: Bootstrap grid, bootstrap-table, and adjustmentUpdate /
+  adjustmentKhakarUpdate / set_rate_info from common.js — jQuery, which this
+  shell does not load. Ported to the vanilla script at the bottom with the
+  same arithmetic and rounding, and the same field names posted.
+
+  Changed on the way, each to stop the adjustment writing a wrong week:
+    * "Same rate for everyone" now recalculates the rows it fills. It used to
+      set the inputs only, leaving every wage field blank.
+    * The rate is required on every row with output. update_bulk treats a
+      blank wage as 0 and rewrites that worker's week to rate 0 — a row left
+      empty silently wiped their wages. Enter 0 to mean zero.
+    * The window posted is the one the table was loaded for. The old script
+      copied whatever was in the date boxes at submit, so editing a date
+      without pressing Search adjusted a different week from the one shown.
+%>
+<%
+  pather   = @departments.first && @department.to_i == @departments.first.id
+  from     = daily_book_date_value(@created_at_gteq)
+  to       = daily_book_date_value(@created_at_lteq)
+  staff_of = Staff.where(id: @salary_details.keys).index_by(&:id)
+  rows     = @salary_details.select { |id, _| staff_of[id] }
+  total_q  = rows.values.sum(&:to_f)
+  dept     = @departments.find { |d| d.id == @department.to_i }
+%>
+
+<div class="crm-page crm-index-page dbk-page wsb-page" data-kharcha data-pather="<%= pather ? 1 : 0 %>">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-calendar-week", title: "Kharcha Jumerat", crumb: "Payroll" %>
+
+  <div class="crm-panel">
+    <%= render "salaries/payroll_tabs", active: :kharcha %>
+
+    <%= form_tag salary_detail_edit_bulk_path, method: :get, class: "crm-filters" do %>
+      <div class="crm-filter-grid">
+        <div class="crm-field">
+          <label class="crm-label" for="created_at_gteq">From</label>
+          <%= date_field_tag :created_at_gteq, from, class: "crm-input", required: true %>
+        </div>
+        <div class="crm-field">
+          <label class="crm-label" for="created_at_lteq">To</label>
+          <%= date_field_tag :created_at_lteq, to, class: "crm-input", required: true %>
+        </div>
+        <div class="crm-field">
+          <label class="crm-label" for="department_id_eq">Department</label>
+          <%= select_tag :department_id_eq, options_from_collection_for_select(@departments, 'id', 'title', @department.to_i),
+                class: "crm-input crm-input--select" %>
+        </div>
+        <div class="crm-field crm-field--action">
+          <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Load week
+          </button>
+          <%= link_to "Reset", salary_detail_edit_bulk_path, class: "crm-btn crm-btn--ghost" %>
+        </div>
+      </div>
+    <% end %>
+
+    <% if rows.any? %>
+      <div class="crm-callout" role="note">
+        <i class="fas fa-circle-info" aria-hidden="true"></i>
+        <span>
+          <strong><%= dept&.title %></strong>, <%= from.present? ? Date.iso8601(from).strftime('%-d %b') : '' %> – <%= to.present? ? Date.iso8601(to).strftime('%-d %b %Y') : '' %>.
+          Rates are per 1,000. Saving rewrites the rate on each worker's entries in this window and moves their wage balance by the difference.
+        </span>
+      </div>
+
+      <div class="crm-filter-grid" aria-label="Same rate for everyone">
+        <div class="crm-field">
+          <label class="crm-label" for="kharcha_all_rate">Same rate for everyone</label>
+          <input type="number" id="kharcha_all_rate" class="crm-input" step="any" min="0" placeholder="Rate" data-kharcha-fill="rate">
+        </div>
+        <% if pather %>
+          <div class="crm-field">
+            <label class="crm-label" for="kharcha_all_gift">Same gift for everyone</label>
+            <input type="number" id="kharcha_all_gift" class="crm-input" step="any" min="0" placeholder="Gift" data-kharcha-fill="gift_rate">
+          </div>
+          <div class="crm-field">
+            <label class="crm-label" for="kharcha_all_coverge">Same coverge for everyone</label>
+            <input type="number" id="kharcha_all_coverge" class="crm-input" step="any" min="0" placeholder="Coverge" data-kharcha-fill="coverge_rate">
+          </div>
+        <% end %>
+      </div>
+
+      <%= form_tag salary_detail_update_bulk_path, method: :post, class: "crm-form", data: { kharcha_form: true } do %>
+        <%= hidden_field_tag :user_created_at_gteq, from %>
+        <%= hidden_field_tag :user_created_at_lteq, to %>
+        <%= hidden_field_tag :department_id_eq, @department %>
+
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--wide dbk-entry">
+            <thead>
+              <tr>
+                <th scope="col">Code</th>
+                <th scope="col">Worker</th>
+                <th class="crm-col-num" scope="col">Output</th>
+                <th class="crm-col-num" scope="col">Rate</th>
+                <% if pather %>
+                  <th class="crm-col-num" scope="col">Gift</th>
+                  <th class="crm-col-num" scope="col">Coverge</th>
+                  <th class="crm-col-num" scope="col">Gift total</th>
+                  <th class="crm-col-num" scope="col">Coverge total</th>
+                <% end %>
+                <th class="crm-col-num" scope="col">Wage</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% rows.each do |staff_id, qty| %>
+                <% st = staff_of[staff_id] %>
+                <% sid = staff_id.to_s %>
+                <tr data-kharcha-row>
+                  <td class="crm-t-nowrap">
+                    <%= st.code %>
+                    <%= hidden_field_tag "user[id_#{sid}]", staff_id, id: nil %>
+                  </td>
+                  <td><span class="crm-t-strong"><%= st.name %></span><span class="crm-note-line"><%= st.father %></span></td>
+                  <td class="crm-col-num">
+                    <%= wage_amount(qty) %>
+                    <%= hidden_field_tag "user[quantity_#{sid}]", qty, id: nil, data: { kharcha: 'quantity' } %>
+                  </td>
+                  <td class="crm-col-num">
+                    <%= number_field_tag "user[rate_#{sid}]", nil, id: "user_rate_#{sid}", step: 'any', min: 0,
+                          required: qty.to_f.positive?, class: "crm-input dbk-cell-input dbk-cell-input--rate",
+                          'aria-label': "Rate for #{st.name}", data: { kharcha: 'rate' } %>
+                  </td>
+                  <% if pather %>
+                    <td class="crm-col-num">
+                      <%= number_field_tag "user[gift_rate_#{sid}]", nil, id: "user_gift_rate_#{sid}", step: 'any', min: 0,
+                            class: "crm-input dbk-cell-input dbk-cell-input--rate", 'aria-label': "Gift for #{st.name}", data: { kharcha: 'gift_rate' } %>
+                    </td>
+                    <td class="crm-col-num">
+                      <%= number_field_tag "user[coverge_rate_#{sid}]", nil, id: "user_coverge_rate_#{sid}", step: 'any', min: 0,
+                            class: "crm-input dbk-cell-input dbk-cell-input--rate", 'aria-label': "Coverge for #{st.name}", data: { kharcha: 'coverge_rate' } %>
+                    </td>
+                    <td class="crm-col-num">
+                      <span class="dbk-derived" data-kharcha-show="gift_rate_total">—</span>
+                      <%= hidden_field_tag "user[gift_rate_total_#{sid}]", '', id: nil, data: { kharcha: 'gift_rate_total' } %>
+                    </td>
+                    <td class="crm-col-num">
+                      <span class="dbk-derived" data-kharcha-show="coverge_rate_total">—</span>
+                      <%= hidden_field_tag "user[coverge_rate_total_#{sid}]", '', id: nil, data: { kharcha: 'coverge_rate_total' } %>
+                    </td>
+                  <% end %>
+                  <td class="crm-col-num crm-t-strong">
+                    <span class="dbk-derived" data-kharcha-show="wage_debit">—</span>
+                    <%= hidden_field_tag "user[wage_debit_#{sid}]", '', id: nil, data: { kharcha: 'wage_debit' } %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colspan="2">Total</td>
+                <td class="crm-col-num"><%= wage_amount(total_q) %></td>
+                <td></td>
+                <% if pather %>
+                  <td></td>
+                  <td></td>
+                  <td class="crm-col-num"><span data-kharcha-total="gift">—</span></td>
+                  <td class="crm-col-num"><span data-kharcha-total="coverge">—</span></td>
+                <% end %>
+                <td class="crm-col-num"><span data-kharcha-total="wage">—</span></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <div class="crm-form-foot">
+          <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Adjustment Update">
+            <i class="fas fa-check" aria-hidden="true"></i>Apply adjustment
+          </button>
+        </div>
+      <% end %>
+    <% else %>
+      <%= render "v2/zerobase/shared/crm_empty", icon: "fa-calendar-week",
+            title: "No output in this window",
+            subtitle: "Nobody in #{dept&.title || 'this department'} has entries between these dates. Pick another week or department." %>
+    <% end %>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var page = document.querySelector('[data-kharcha]');
+    if (!page) return;
+    var pather = page.getAttribute('data-pather') === '1';
+    var nf = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+
+    function num(el) { var v = parseFloat(el && el.value); return isNaN(v) ? null : v; }
+    function field(row, key) { return row.querySelector('[data-kharcha="' + key + '"]'); }
+    function put(row, key, value) {
+      var input = field(row, key);
+      var shown = row.querySelector('[data-kharcha-show="' + key + '"]');
+      if (input) input.value = value === null ? '' : value;
+      if (shown) shown.textContent = value === null ? '—' : nf.format(value);
+    }
+    // Same arithmetic as common.js adjustmentUpdate / adjustmentKhakarUpdate:
+    // rate per 1,000 of output, the wage rounded to 100 and gift / coverge to
+    // 10; the footer rounds the sums up.
+    function recalc() {
+      var wage = 0, gift = 0, coverge = 0, any = false;
+      page.querySelectorAll('[data-kharcha-row]').forEach(function (row) {
+        var q = num(field(row, 'quantity')) || 0;
+        var rate = num(field(row, 'rate'));
+        var g = pather ? num(field(row, 'gift_rate')) : null;
+        var c = pather ? num(field(row, 'coverge_rate')) : null;
+        if (rate === null && g === null && c === null) {
+          put(row, 'wage_debit', null);
+          if (pather) { put(row, 'gift_rate_total', null); put(row, 'coverge_rate_total', null); }
+          return;
+        }
+        any = true;
+        var w = Math.round(q * ((rate || 0) / 1000) / 100) * 100;
+        put(row, 'wage_debit', w);
+        wage += w;
+        if (pather) {
+          var gt = Math.round(q * ((g || 0) / 1000) / 10) * 10;
+          var ct = Math.round(q * ((c || 0) / 1000) / 10) * 10;
+          put(row, 'gift_rate_total', gt);
+          put(row, 'coverge_rate_total', ct);
+          gift += gt; coverge += ct;
+        }
+      });
+      var set = function (key, v) {
+        var el = page.querySelector('[data-kharcha-total="' + key + '"]');
+        if (el) el.textContent = any ? nf.format(v) : '—';
+      };
+      set('wage', Math.ceil(wage / 100) * 100);
+      set('gift', Math.ceil(gift / 10) * 10);
+      set('coverge', Math.ceil(coverge / 10) * 10);
+    }
+
+    page.addEventListener('input', function (e) {
+      var fill = e.target.getAttribute('data-kharcha-fill');
+      if (fill) {
+        page.querySelectorAll('[data-kharcha="' + fill + '"]').forEach(function (input) {
+          input.value = e.target.value;
+        });
+      }
+      if (fill || e.target.hasAttribute('data-kharcha')) recalc();
+    });
+  })();
+</script>

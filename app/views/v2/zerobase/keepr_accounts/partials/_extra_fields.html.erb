@@ -1,0 +1,51 @@
+<%# The fields keepr_accounts has beyond title + code + comment. Rendered inside
+    the shared form's grid — see v2/zerobase/shared/_crm_settings_form.html.erb.
+
+    `kind` lost `.chosen-select`: Chosen is a jQuery plugin and is not loaded on
+    this shell; crm_scaffold.js upgrades every select on a .crm-page instead.
+
+    The parent picker listed KeeprAccount.all, including the record being
+    edited — choosing yourself as your own parent is a cycle the ancestry gem
+    rejects with an exception rather than a validation error. It now excludes
+    the record and its descendants.
+
+    extra_settings is a json column; the loose `{"cash_flow"=>"cash"} or
+    {"cash_flow"=>"bank"}` text that used to sit bare in the markup above the
+    field is now the field's own hint, and json_field_value renders the stored
+    value as real JSON rather than Ruby's inspect syntax. %>
+<%= f.text_field :number, required: true,
+      placeholder: "Enter Account Number", class: "urdu-font" %>
+
+<%= f.select :kind,
+      options_for_select(KeeprAccount.kinds.keys.map { |k| [k.humanize, k] }, f.object.kind),
+      { include_blank: "Please Select Nature" },
+      { class: "crm-input crm-input--select" } %>
+
+<%# Exclude the record and everything under it: choosing your own descendant as
+    your parent is a cycle.
+
+    Walked over the parent_id COLUMN rather than has_ancestry's #subtree_ids,
+    because this chart records its tree in parent_id and leaves `ancestry` NULL
+    — subtree_ids therefore returns only the record itself and would let a cycle
+    through. See partials/_cell_level.html.erb for the full explanation. %>
+<% parent_scope = KeeprAccount.order(:number, :name) %>
+<% if f.object.persisted? %>
+  <% blocked = [f.object.id] %>
+  <% frontier = [f.object.id] %>
+  <% 10.times do %>
+    <% break if frontier.empty? %>
+    <% frontier = KeeprAccount.where(parent_id: frontier).pluck(:id) - blocked %>
+    <% blocked.concat(frontier) %>
+  <% end %>
+  <% parent_scope = parent_scope.where.not(id: blocked) %>
+<% end %>
+<%= f.collection_select :parent_id, parent_scope, :id, :name,
+      { include_blank: "Root account" },
+      { class: "crm-input crm-input--select" } %>
+
+<div class="crm-form-full">
+  <%= f.text_area :extra_settings, label: "Extra settings (JSON)", rows: 4,
+        class: "crm-mono",
+        placeholder: '{"cash_flow": "cash"} or {"cash_flow": "bank"}',
+        value: json_field_value(f.object.extra_settings) %>
+</div>

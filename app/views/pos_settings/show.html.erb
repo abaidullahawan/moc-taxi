@@ -1,0 +1,240 @@
+<%#
+  SYSTEM SETTINGS — read-only view (pos_settings#show)
+
+  Was a six-row Bootstrap list ("Pos Details") showing name, display name,
+  phone, logo, address and account. Two problems with that: it exposed six of
+  the ~45 configured values, so it answered almost nothing you would open a
+  settings view to ask; and the "Logo" row read `@pos_setting.logo`, a legacy
+  string column that is nil on every record — a permanently blank row.
+
+  It is now the full configuration, read-only, in the same section order as the
+  workspace (see _form.html.erb), so the two screens describe the settings the
+  same way. Every group deep-links to its pane for editing.
+
+  Served through the Bootstrap-free shell (ApplicationController::TAILWIND_PAGES).
+%>
+<% setting = @pos_setting %>
+
+<%# .urdu-font forces the Nastaleeq face at 20px !important; applied only when
+    Multi Language is on, or these names render in a fallback serif at a size
+    that matches nothing around them. %>
+<% urdu_class = setting.multi_language? ? 'urdu-font' : nil %>
+
+<%# Reaching an attachment hits the storage service, which raises when it is
+    unreachable or unconfigured. A read-only view that 500s because a logo
+    thumbnail is unavailable is worse than one that renders without it. %>
+<% logo = (setting.brand_logo rescue nil) %>
+<% logo_tag = logo && (image_tag(logo, alt: "#{setting.name} logo") rescue nil) %>
+<% extras = (setting.images.to_a rescue []) %>
+
+<div class="crm-page settings-index">
+  <header class="crm-head">
+    <div class="crm-head-main">
+      <span class="crm-head-icon" aria-hidden="true"><i class="fas fa-sliders-h"></i></span>
+      <div class="crm-head-text">
+        <h1 class="crm-head-title">System Settings</h1>
+        <nav class="crm-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="<%= root_path %>">Dashboard</a></li>
+            <li><a href="<%= pos_settings_path %>">Settings</a></li>
+            <li aria-current="page">View</li>
+          </ol>
+        </nav>
+      </div>
+    </div>
+    <div class="crm-head-actions">
+      <%= link_to "Back", pos_settings_path, class: "crm-btn crm-btn--ghost" %>
+      <% if can?(:update, :all) %>
+        <%= link_to edit_pos_setting_path(setting), class: "crm-btn crm-btn--primary" do %>
+          <i class="fas fa-pen" aria-hidden="true"></i> Edit Settings
+        <% end %>
+      <% end %>
+    </div>
+  </header>
+
+  <section class="crm-card settings-overview">
+    <%# ---- Identity ------------------------------------------------------ %>
+    <div class="settings-overview-head">
+      <%# Logo, else the monogram — in the brand colour when one is set. %>
+      <% branded = !logo_tag && setting.brand_color %>
+      <div class="settings-overview-mark <%= 'is-branded' if branded %>"
+           <% if branded %>style="--brand: <%= setting.brand_color %>; --brand-on: <%= setting.brand_on_color %>;"<% end %>>
+        <% if logo_tag %>
+          <%= logo_tag %>
+        <% else %>
+          <span class="settings-overview-initial"><%= setting.brand_initials %></span>
+        <% end %>
+      </div>
+      <div class="settings-overview-id">
+        <h2 class="settings-overview-name <%= urdu_class %>">
+          <%= setting.display_name.presence || setting.name %>
+        </h2>
+        <% if setting.brand_tagline %>
+          <p class="settings-overview-tagline <%= urdu_class %>"><%= setting.brand_tagline %></p>
+        <% end %>
+        <p class="settings-overview-meta">
+          <% if setting.display_name.present? && setting.display_name != setting.name %>
+            <span class="<%= urdu_class %>"><%= setting.name %></span>
+            <span class="settings-overview-dot" aria-hidden="true">·</span>
+          <% end %>
+          <span><%= setting.sys_type.to_s.humanize.presence || "—" %></span>
+          <span class="settings-overview-dot" aria-hidden="true">·</span>
+          <span><%= current_user.company_type %></span>
+        </p>
+      </div>
+    </div>
+
+    <%# ---- Company + dates ----------------------------------------------- %>
+    <div class="settings-overview-groups">
+      <%= render 'pos_settings/overview_group',
+            setting: setting, pane: 'company', icon: 'fa-building', title: 'Company',
+            rows: [
+              ['Account',      setting.account&.title],
+              ['Phone',        setting.phone],
+              ['Address',      setting.address],
+              ['Website',      setting.website],
+              ['Company mask', setting.company_mask],
+              ['DS prefix',    setting.ds_prefix],
+              ['Invoice note', setting.invoice_note]
+            ] %>
+
+      <%= render 'pos_settings/overview_group',
+            setting: setting, pane: 'dates', icon: 'fa-calendar-alt', title: 'Dates & Licence',
+            rows: [
+              ['Created', setting.created_at&.strftime('%e %b %Y, %H:%M')&.strip],
+              ['Expires', setting.expiry_date&.strftime('%e %b %Y, %H:%M')&.strip || 'Unlimited'],
+              ['Updated', setting.updated_at&.strftime('%e %b %Y, %H:%M')&.strip]
+            ] %>
+
+      <%= render 'pos_settings/overview_group',
+            setting: setting, pane: 'layout', icon: 'fa-file-invoice', title: 'Page Setup',
+            rows: [
+              ['Page size', setting.purchase_sale_detail_show_page_size],
+              ['Margins',   [setting.pdf_margin_top, setting.pdf_margin_right,
+                             setting.pdf_margin_bottom, setting.pdf_margin_left].join(' / ')],
+              ['Logo size', "#{setting.logo_width} × #{setting.logo_hieght}"],
+              ['Header',    setting.header_hieght],
+              ['Title pad', setting.title_padding]
+            ] %>
+
+      <%= render 'pos_settings/overview_group',
+            setting: setting, pane: 'layout', icon: 'fa-align-center', title: 'Placement & Tax',
+            rows: [
+              ['Logo',   PosSetting::PLACEMENT_OPTIONS.key(setting.header_logo_placement)&.to_s&.humanize ||
+                         setting.header_logo_placement],
+              ['Footer', setting.footer_address_placement.to_s.humanize],
+              ['GST',    setting.gst],
+              ['NTN',    setting.ntn]
+            ] %>
+
+      <%= render 'pos_settings/overview_group',
+            setting: setting, pane: 'codes', icon: 'fa-hashtag', title: 'Voucher Code Prefixes',
+            rows: PosSetting::VOUCHER_CODE_DOCUMENTS.map { |document, details| [details[:label], setting.voucher_prefix(document)] } %>
+
+      <%# ---- Features (state, not text) ---------------------------------- %>
+      <div class="settings-overview-group">
+        <div class="settings-overview-group-head">
+          <span class="settings-overview-group-title">
+            <i class="fas fa-toggle-on" aria-hidden="true"></i> Features
+          </span>
+          <% if can?(:update, :all) %>
+            <%= link_to "Edit", edit_pos_setting_path(setting, section: 'features'),
+                  class: "settings-overview-link" %>
+          <% end %>
+        </div>
+        <div class="settings-flags">
+          <% {
+               'Header'         => setting.header,
+               'Footer'         => setting.footer,
+               'QR codes'       => setting.is_qr,
+               'Multi language' => setting.multi_language,
+               'SMS'            => setting.is_sms
+             }.each do |label, on| %>
+            <span class="settings-state <%= on ? 'is-on' : 'is-off' %>">
+              <i class="fas <%= on ? 'fa-check' : 'fa-minus' %>" aria-hidden="true"></i>
+              <%= label %>
+            </span>
+          <% end %>
+        </div>
+      </div>
+
+      <%# SMS credentials only mean anything while SMS is on, and the password
+          is never echoed back — masked to its length. %>
+      <% if setting.is_sms? %>
+        <%= render 'pos_settings/overview_group',
+              setting: setting, pane: 'comms', icon: 'fa-comment-dots', title: 'SMS',
+              rows: [
+                ['User', setting.sms_user],
+                ['Mask', setting.sms_mask],
+                ['Pass', setting.sms_pass.present? ? '•' * [setting.sms_pass.to_s.length, 12].min : nil]
+              ] %>
+      <% end %>
+
+      <%# ---- Branding ---------------------------------------------------- %>
+      <div class="settings-overview-group">
+        <div class="settings-overview-group-head">
+          <span class="settings-overview-group-title">
+            <i class="fas fa-images" aria-hidden="true"></i> Branding
+          </span>
+          <% if can?(:update, :all) %>
+            <%= link_to "Edit", edit_pos_setting_path(setting, section: 'branding'),
+                  class: "settings-overview-link" %>
+          <% end %>
+        </div>
+        <% if extras.any? %>
+          <div class="settings-thumbs settings-thumbs--sm">
+            <% extras.each do |image| %>
+              <div class="settings-thumb">
+                <%= (image_tag(image, alt: "") rescue nil) ||
+                      tag.span(class: "settings-logo-empty") { tag.i(class: "fas fa-image") } %>
+              </div>
+            <% end %>
+          </div>
+        <% else %>
+          <p class="settings-overview-none">No extra images</p>
+        <% end %>
+      </div>
+    </div>
+
+    <%# ---- Advanced values ------------------------------------------------
+        JSON columns, shown as stored. Long enough to need their own full-width
+        block rather than a label/value row. %>
+    <% advanced = {
+         'Extra settings'    => setting.extra_settings,
+         'QR links'          => setting.qr_links,
+         'Custom pagination' => setting.custom_pagination,
+         'SMS templates'     => setting.sms_templates
+       }.reject { |_k, v| v.blank? } %>
+
+    <% styles = {
+         'Title'  => setting.title_style,
+         'Image'  => setting.image_style,
+         'Header' => setting.header_style,
+         'Footer' => setting.footer_style
+       }.reject { |_k, v| v.blank? } %>
+
+    <% if advanced.any? || styles.any? %>
+      <div class="settings-show-code">
+        <div class="settings-overview-group-head">
+          <span class="settings-overview-group-title">
+            <i class="fas fa-code" aria-hidden="true"></i> Advanced
+          </span>
+          <% if can?(:update, :all) %>
+            <%= link_to "Edit", edit_pos_setting_path(setting, section: 'advanced'),
+                  class: "settings-overview-link" %>
+          <% end %>
+        </div>
+
+        <% styles.each do |label, value| %>
+          <p class="settings-show-code-label"><%= label %> style</p>
+          <pre class="settings-ref-example"><%= value %></pre>
+        <% end %>
+
+        <% advanced.each do |label, value| %>
+          <p class="settings-show-code-label"><%= label %></p>
+          <pre class="settings-ref-example"><%= value.is_a?(String) ? value : value.inspect %></pre>
+        <% end %>
+      </div>
+    <% end %>
+  </section>
+</div>

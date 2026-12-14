@@ -1,0 +1,51 @@
+<%# Users receivable — see _crm_reconcile_table for what this replaced. %>
+<%= render "reports/trial_balance_partials/crm_reconcile_table",
+      id_prefix: "user-receivable",
+      records: @sys_user_receiveable,
+      debits: @sys_user_receiveable_ledger_book_debit,
+      credits: @sys_user_receiveable_ledger_book_credit,
+      empty_text: "No users receivable",
+      update_path: ->(u) { update_balance_sys_user_path(u) },
+      columns: [
+        { label: "Code",       value: ->(u) { u.code } },
+        { label: "Name",       value: ->(u) { link_to(u.name, ledger_books_path('q[sys_user_id_eq]': u.id), class: "crm-name-link") } },
+        { label: "User group", value: ->(u) { u.user_group } },
+        { label: "Status",     value: ->(u) { u.status } }
+      ],
+      totals: {
+        debit:   @sys_user_receiveable_ledger_book_debit_total,
+        credit:  @sys_user_receiveable_ledger_book_credit_total,
+        balance: @sys_user_receiveable.pluck('balance').map(&:abs).sum
+      },
+      filters: capture {
+        search_form_for @q, url: reports_trial_balance_users_reciveable_path,
+              method: :get, remote: true, html: { class: "crm-filters" } do |f|
+          concat(content_tag(:div, class: "crm-filter-grid") do
+            concat(content_tag(:div, class: "crm-field") do
+              concat tag.label("User group", class: "crm-label")
+              concat f.select(:user_group_eq,
+                        options_for_select(SysUser.user_groups, @user_group),
+                        { include_blank: "All user groups" }, class: "crm-input")
+            end)
+            concat(content_tag(:div, class: "crm-field") do
+              concat tag.label("Status", class: "crm-label")
+              concat f.select(:status_eq,
+                        SysUser.statuses.map { |k, v| [k.humanize, v] },
+                        { include_blank: "Any status" }, class: "crm-input")
+            end)
+            concat(content_tag(:div, class: "crm-field") do
+              concat tag.label("User", class: "crm-label")
+              concat f.select(:id_eq,
+                        options_from_collection_for_select(
+                          SysUser.where('balance < 0').order(:name), 'id', 'name', f.object.id_eq),
+                        { include_blank: "Any user" }, class: "crm-input")
+            end)
+            concat(content_tag(:div, class: "crm-field crm-field--action") do
+              concat(content_tag(:button, type: "submit", class: "crm-btn crm-btn--primary") do
+                concat tag.i(nil, class: "fas fa-magnifying-glass", aria: { hidden: true })
+                concat "Search"
+              end)
+            end)
+          end)
+        end
+      } %>

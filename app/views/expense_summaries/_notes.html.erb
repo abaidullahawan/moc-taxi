@@ -1,0 +1,95 @@
+<%# Expense Notes — computed from the figures above, emitted only when the data
+    supports them. No advice, no invented insights. %>
+<%
+  h = @headline
+  notes = []
+  total = @categories.sum { |c| c[:spend] }
+
+  spend_growth = sales_growth(h[:spend_prev], h[:spend])
+  if spend_growth
+    notes << {
+      tone: spend_growth >= 0 ? 'down' : 'up',
+      body: "Expense #{spend_growth >= 0 ? 'rose' : 'fell'} " \
+            "#{number_with_precision(spend_growth.abs, precision: 1)}% against the previous period, " \
+            "from #{sales_money(h[:spend_prev])} to #{sales_money(h[:spend])}."
+    }
+  end
+
+  # The comparison that matters: overhead against the trade it supported.
+  # Spend rising while the ratio falls means the business grew into it.
+  if h[:revenue].positive?
+    ratio_move = h[:expense_ratio] - h[:expense_ratio_prev]
+    tone = if h[:expense_ratio] > 100 then 'down'
+           elsif h[:expense_ratio_prev].positive? && ratio_move.abs >= 1 then (ratio_move > 0 ? 'down' : 'up')
+           end
+    body = "#{number_with_precision(h[:expense_ratio], precision: 1)}% of the period's " \
+           "#{sales_money(h[:revenue])} in sales went on running costs"
+    body += h[:expense_ratio_prev].positive? ?
+      ", against #{number_with_precision(h[:expense_ratio_prev], precision: 1)}% previously." : "."
+    notes << { tone: tone, body: body }
+  end
+
+  if (lead = @categories.first) && total.positive?
+    top_two = @categories.first(2).sum { |c| c[:spend] } / total * 100
+    notes << {
+      tone: top_two >= 60 ? 'down' : nil,
+      body: "#{lead[:name]} is the largest category at " \
+            "#{number_with_precision(lead[:share], precision: 1)}%; the top 2 account " \
+            "for #{number_with_precision(top_two, precision: 1)}%."
+    }
+  end
+
+  # The most actionable line when it fires: an overhead that jumped.
+  climbing = @categories.select { |c| c[:spend_prev].positive? }
+                        .map { |c| [c, sales_growth(c[:spend_prev], c[:spend])] }
+                        .reject { |_, g| g.nil? }
+                        .select { |c, g| g > 15 && c[:spend] >= total * 0.05 }
+                        .max_by { |_, g| g }
+  if climbing
+    cat, growth = climbing
+    notes << {
+      tone: 'down',
+      body: "#{cat[:name]} is up #{number_with_precision(growth, precision: 1)}% on the " \
+            "previous period, from #{sales_money(cat[:spend_prev])} to #{sales_money(cat[:spend])}."
+    }
+  end
+
+  # A single entry dominating the period is worth naming outright.
+  if (top = @largest.first) && top[:share] >= 20
+    notes << {
+      tone: 'down',
+      body: "One #{top[:category]} entry of #{sales_money(top[:amount])} is " \
+            "#{number_with_precision(top[:share], precision: 1)}% of the period's expense on its own."
+    }
+  end
+
+  if h[:entries].positive?
+    notes << {
+      tone: nil,
+      body: "#{pluralize(h[:entries], 'entry')} across #{pluralize(h[:categories], 'category')}, " \
+            "averaging #{sales_money(h[:average_entry])} each."
+    }
+  end
+%>
+
+<% if notes.any? %>
+  <section class="ss-panel">
+    <div class="ss-panel-head">
+      <div>
+        <h3 class="ss-panel-title">Expense Notes</h3>
+        <p class="ss-panel-sub">Derived from the figures shown above</p>
+      </div>
+    </div>
+
+    <div class="ss-panel-body">
+      <div class="ss-notes">
+        <% notes.each do |note| %>
+          <div class="ss-note">
+            <i class="ss-note-mark <%= "ss-note-mark--#{note[:tone]}" if note[:tone] %>"></i>
+            <p><%= note[:body] %></p>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </section>
+<% end %>

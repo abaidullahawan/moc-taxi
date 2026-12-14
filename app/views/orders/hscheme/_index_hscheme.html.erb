@@ -1,0 +1,807 @@
+<style>
+.total-bar:hover{
+background-color: #218838 !important;
+color: white !important;
+}
+.total-bar td{
+  border: none !important;
+  padding: 16px !important;
+}
+
+
+</style>
+
+<div class="row-lg-12 ml-3 mr-5">
+  <% if params[:sale].present?%>
+    <div class="float-left">
+      <h3 class="ml-2 logo-back"><i class="fas fa-cart-arrow-down mr-2"></i>Bookings</h3>
+      <ol class="breadcrumb">
+        <li class="breadcrumb-item">
+          <a href="<%= root_path %>">Dashboard</a>
+        </li>
+        <li class="breadcrumb-item active">
+          <a href="<%= orders_path(sale: 'true') %>">Bookings</a>
+        </li>
+      </ol>
+    </div>
+    <% if check_can_create(@module_permission) %>
+      <div class="float-right mt-3">
+        <%= link_to new_order_path(transaction_type: :sale, product: true), style:"width: 150px;", class: "btn btn-success mt-3" do %>
+          <i class="fa fa-plus-circle"></i>
+          Create
+        <% end %>
+      </div>
+      <div class="float-right mt-3">
+        <%= link_to follow_ups_path('q[followable_type_eq]': 'Order'), class: "btn btn-outline-info mt-3 mr-2" do %>
+          Follow Up
+        <% end %>
+      </div>
+    <% end %>
+  <% end %>  
+</div>
+<div class="m-4">
+  <div class="clearfix"></div>
+  <div class="hidden" id="order_list">
+    <div class="row">
+      <ul class="nav nav-tabs ml-1 mt-4 ml-3" role="tablist">
+        <li class="nav-item">
+          <a class="nav-link tab-label active order-search-exp-tab" data-bs-toggle="tab" href="#search" role="tab"><i class="fa fa-search mr-2"></i>Search</a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link tab-label order-logs-tab" data-bs-toggle="tab" href="#logs" role="tab"><i class="fa fa-history mr-2"></i>Logs</a>
+        </li>
+        <%if pos_setting_sys_type == "HousingScheme"%>
+          <li class="nav-item">
+            <a class="nav-link tab-label order-Bdifference-tab" data-bs-toggle="tab" href="#Bdifference" role="tab"><i class="fa fa-check mr-2"></i>B-Difference</a>
+          </li>
+        <%end%>
+      </ul>
+    </div>  
+    <div class="clearfix"></div>
+    <div class="tab-content">
+      <div class="tab-pane active no-tab-border mb-3 mt-2 mr-4" id="search" role="tabpanel">
+        <%= search_form_for @q, url: orders_path, class: "admin-controls", method: "get" do |f| %>
+          <div class="card shadow p-3 mb-3">
+            <div class="row mt-4">
+              <div class="col-lg-12 col-sm-12">
+                  <div class="col-lg-3 form-group float-left">
+                    <%= f.select :order_items_product_item_type_id_in, options_from_collection_for_select(ItemType.all, 'id', "title",f.object.order_items_product_item_type_id_in), {:include_blank => "Select the Line Item"},{:multiple => true,:class=>"form-control chosen-select", :data => {:placeholder => "Select the Line Item"} } %>
+                  </div>
+                  <div class="col-lg-3 form-group float-left">
+                    <%= f.select :order_items_product_id_in, options_from_collection_for_select(@products, 'id', ->(st){"#{st.title} \u{27F6} #{st.code}"},f.object.order_items_product_id_in), {:include_blank => "Select the Unit"},{:multiple => true,:class=>"form-control chosen-select", :data => {:placeholder => "Select the Unit "} }%>
+                  </div>
+                  <div class="col-lg-3 form-group float-left">
+                    <%= f.select :sys_user_id_in, options_from_collection_for_select(@customers, 'id', 'name', f.object.sys_user_id_in), {:include_blank => "Select the Customer"},{:multiple => true,:class=>"form-control chosen-select", :data => {:placeholder => "Select the Customer"} }%>
+                  </div>
+                  <% if params[:sale].present?%>
+                    <%=hidden_field_tag 'sale', 'true'%>
+                  <% end %>
+                  <div class="col-lg-3 form-group float-left d-flex">
+                    <%= f.search_field :created_at, id: "reportrange", class: 'form-control' %>
+                  </div>
+                  <div class="d-none">
+                    <%= f.search_field :created_at_gteq, class: 'form-control input-sm datepicker',placeholder: "YYYY-MM-DD" %>
+                    <%= f.search_field :created_at_lteq, class: 'form-control input-sm datepicker' ,placeholder: "YYYY-MM-DD"%>
+                  </div>
+                  <div class="col-lg-2 form-group float-left">
+                    <%= f.text_field :id_eq, class: "form-control",placeholder: "Voucher Number"%>
+                  </div>
+                  <div class="col-lg-3 form-group float-left">
+                    <%= f.text_field :sys_user_cnic_eq, class: "form-control",placeholder: "Customer CNIC"%>
+                  </div>
+                  <div class="col-lg-2 form-group float-left">
+                    <%order_status = {"Clear"=>0, "Cancel"=>5 , "Pending"=>6}%>
+                    <%= f.select :status_eq, order_status.map { |key, value| [key.humanize, value] },{include_blank: "Select Status", hide_label:true,class: 'form-control'}, class:"form-control chosen-select" %>
+                  </div>
+                  <div class="col-lg-1 form-group float-left">
+                    <button class="form-control btn btn-primary" name="search_submit" type="submit" value="Search" style="width:100px"><i class="fa fa-search"></i></button>
+                  </div>
+              </div>
+            </div>
+          </div>
+          <div class = "order-book-index-card card shadow p-3">
+            <div class="row d-flex" style="position: absolute;">
+              <div class="mt-4 ml-3">
+                <% if params[:sale].present?%>
+                  <%if (check_can_download_pdf(@module_permission))%>
+                    <div class="dropdown my-dropdown float-right mr-2">
+                      <button type="button" class="form-control btn btn-danger file-btn-color" style="width: 80px;">PDF</button>
+                      <div class="dropdown-content my-dropdown-content p-2" style="width: 100px;">
+                        <button class=" mx-2 form-control btn btn-danger file-btn-color" style="width: 100px;"  name="sale_submit" title="Download sales pdf" type="submit" value="Total Sale PDF A8" formtarget="_blank">Sale</button>
+                        <button class="form-control mx-2 mt-2 btn btn-danger file-btn-color" style="width: 100px" title="Download order pdf" name="hscheme_index" value="Total Order PDF" type="submit" formtarget="_blank">Order</button>
+                      </div>
+                    </div>
+                  <% end %>
+                <%else%>
+                  <button class="float-right form-control btn btn-danger file-btn-color" style="width: 120px;" name="purchase_submit" title= "Download purchase pdf" type="submit" value="Total Purchase PDF A8" formtarget="_blank">Purchase</button>
+                <%end%>
+              </div>
+              <div class="mt-4">
+                <%if (check_can_download_csv(@module_permission))%>
+                  <button class="btn btn-warning file-btn-color files-download-btn mr-1" title= "download orders csv" name="csv" type="submit" value="csv" style="width:80px">CSV</button>
+                <% end %>
+              </div>
+            </div>
+            <div class="mt-3">
+              <table class="table table-condensed" data-toggle="table" data-search="true" style="border-collapse:collapse; overflow: hidden;">
+                <thead>
+                    <tr>
+                      <th></th>
+                      <th>#</th>
+                      <th><%= sort_link(@q, :sys_user_name, 'Customers') %></th>
+                      <th><%= sort_link(@q, :purchase_sale_item_count, 'Plot') %></th>
+                      <th><%= sort_link(@q, :total_bill, 'Total Bill') %></th>
+                      <th><%= sort_link(@q, :amount, 'Received') %></th>
+                      <th><%= sort_link(@q, :discount, 'Discount') %></th>
+                      <th><%= sort_link(@q, :amount, 'Remaining') %></th>
+                      <th><%= sort_link(@q, :created_at, 'Created at') %></th>
+                      <!--th><%= sort_link(@q, :updated_at, 'Updated at') %></th-->
+                      <th><%= sort_link(@q, :comment, 'Summary') %></th>
+                      <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                  <% @orders.each_with_index do |order, index| %>
+                  <% demo_id = "demo#{index}"%>
+                  <tr class=<%=order.status =='Cancel' ? "table-danger " : (order.status =='Pending' ? "table-warning" : "")%>>
+                        <td class="p-4 accordion-toggle acc-pointer" data-bs-toggle="collapse" data-bs-target="#<%= demo_id %>">
+                          <i class="fas fa-chevron-circle-down"></i>
+                        </td>
+                        <td><b style="font-size:20px;"><%= order.voucher_id.to_s+'#'+order.id.to_s %></b></td>
+                        <td>
+                          <b style="font-size:17px;color:blue;">
+                            <%= link_to sys_users_path('q[id_eq]':order.sys_user) do %>
+                              <% if order&.sys_user&.father.present? %>
+                                <%= order&.sys_user&.name.to_s+ ' ' +order&.sys_user&.suffix.to_s+ ' ' +order&.sys_user&.father.to_s %>
+                              <% else %>
+                                <%= order&.sys_user&.name.to_s %>
+                              <% end %>
+                            <%end %>
+                          </b>
+                        </td>
+                        <td><%= order.order_items&.last&.product&.title %></td>
+                        <td>
+                          <h6>
+                            <% if order.purchase_sale_details.present? %>
+                              <%= number_with_delimiter(order.purchase_sale_details&.sum(:total_bill).to_f.round(2)) rescue 0 %>
+                            <% else %>
+                              <%= number_with_delimiter(order.order_items&.last&.total_sale_price.to_f.round(2)) %>
+                            <% end %>
+                          </h6>
+                        </td>
+                        <td><h6><%= number_with_delimiter(order.amount.to_i+order.purchase_sale_details.sum(:amount).to_i) %></h6></td>
+                        <td><h6><%= number_with_delimiter((order.discount_price.to_f+order.purchase_sale_details.sum(:discount_price).to_f).round(2)) %></h6></td>
+                        <td><h6><%= number_with_delimiter((order.total_bill.to_f.round(2))-(order.amount.to_i+order.purchase_sale_details.sum(:amount).to_i+order.purchase_sale_details.sum(:discount_price).to_i)) %></h6></td>
+                        <td>
+                          <%= order.created_at ? order.created_at.strftime("%d/%b/%y,%I:%M") : "-" %>
+                        </td>
+                        <!--td>
+                          <%= order.updated_at ? order.updated_at.strftime("%d/%b/%y,%I:%M") : "-" %>
+                        </td-->
+                        <td>
+                          <%= order.comment %><br>
+                          <b>Commission:</b><%= number_with_delimiter(order.purchase_sale_details&.sum(:carriage).round(2)) %><br>
+                          <b>Dealer:</b><%= order.purchase_sale_details&.first&.staff&.name %><br>
+                          <b>OWN:</b><%= number_with_delimiter(order.purchase_sale_details&.sum(:loading).round(2)) %>
+                        </td>
+                        <td>
+                        <div class="icon-container-1">
+                          <div class="my-icon-1 my-view-1">
+                            <div class="my-tooltip-1">
+                              <div class="icon-container">
+                                <div class="my-icon my-view">
+                                  <div class="my-tooltip">
+                                    Demarcation Form
+                                  </div>
+                                  <%if (check_can_download_pdf(@module_permission))%>
+                                    <%= link_to order_path(id: order.id, demarcation: true), target: "_blank", title: "Download Demarcation Form", class:"icon-div" do %>
+                                      <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                    <% end %>
+                                  <% end %>
+                                </div>
+                                <div class="my-icon my-view">
+                                  <div class="my-tooltip">
+                                    Allotment Letter
+                                  </div>
+                                  <%if (check_can_download_pdf(@module_permission))%>
+                                    <%= link_to order_path(id: order.id, allotment_letter: true), target: "_blank", title: "Download Allotment Letter", class:"icon-div" do %>
+                                      <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                    <% end %>
+                                  <% end %>
+                                </div>
+                                <div class="my-icon my-view">
+                                  <div class="my-tooltip">
+                                    Token Letter
+                                  </div>
+                                  <%if (check_can_download_pdf(@module_permission))%>
+                                    <%= link_to order_path(id: order.id, allotment_letter_2: true), target: "_blank", title: "Download Allotment Letter", class:"icon-div" do %>
+                                      <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                    <% end %>
+                                  <% end %>
+                                </div>
+                                <div class="my-icon my-view">
+                                  <div class="my-tooltip">
+                                    Booking Receipt Letter
+                                  </div>
+                                  <%if (check_can_download_pdf(@module_permission))%>
+                                    <%= link_to order_path(id: order.id, allotment_letter_3: true), target: "_blank", title: "Download Allotment Letter", class:"icon-div" do %>
+                                      <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                    <% end %>
+                                  <% end %>
+                                </div>
+                                <div class="my-icon my-view">
+                                  <div class="my-tooltip">
+                                    A4 PDF
+                                  </div>
+                                  <%if (check_can_download_pdf(@module_permission))%>
+                                    <%= link_to order, target: "_blank", title: "Download A4 size pdf", class:"icon-div" do %>
+                                              <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                    <% end %>
+                                  <% end %>
+                                </div>
+                                <!--div class="my-icon my-view">
+                                  <div class="my-tooltip">
+                                    Dynamic PDF
+                                  </div>
+                                  <%if (check_can_download_pdf(@module_permission))%>
+                                    <% if @pdf_template.present? %>
+                                      <% if params[:sale].present? %>
+                                        <%= link_to dynamic_pdf_orders_path(order_id: order.id, sale: true), target: "_blank", title: "Download A4 size pdf", class:"icon-div" do %>
+                                          <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                        <% end %>
+                                      <%else%>
+                                        <%= link_to dynamic_pdf_orders_path(order_id: order.id, purchase: true), target: "_blank", title: "Download A4 size pdf", class:"icon-div" do %>
+                                          <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                        <% end %>
+                                      <%end%>
+                                    <%end%>
+                                  <% end %>
+                                </div-->
+                                <% if @pos_setting&.extra_settings&.try(:[], 'booking_dynamic_receipt').present? %>
+                                  <div class="my-icon my-view">
+                                    <div class="my-tooltip">
+                                      Booking Receipt
+                                    </div>
+                                    <%if (check_can_download_pdf(@module_permission))%>
+                                      <%= link_to order_path(id: order.id, reciept: true), target: "_blank", title: "Download Booking Receipt", class:"icon-div" do %>
+                                        <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                      <% end %>
+                                    <% end %>
+                                  </div>
+                                <% end %>
+                                <% if @pos_setting&.extra_settings.present? && @pos_setting&.extra_settings['ghouse5'].present? %>
+                                  <div class="my-icon my-view">
+                                    <div class="my-tooltip">
+                                      Booking Receipt
+                                    </div>
+                                    <%if (check_can_download_pdf(@module_permission))%>
+                                      <%= link_to booking_reciept_orders_path(order_id: order), target: "_blank", title: "Download legal size print", class:"icon-div" do %>
+                                        <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                      <% end %>
+                                    <% end %>
+                                  </div>
+                                <% end %>
+                                <div class="my-icon my-view">
+                                  <div class="my-tooltip">
+                                    Legal Size PDF
+                                  </div>
+                                  <%if (check_can_download_pdf(@module_permission))%>
+                                    <%= link_to order_path(order,page_size:"legal"), target: "_blank", title: "Download legal size print", class:"icon-div" do %>
+                                              <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                    <% end %>
+                                  <% end %> 
+                                </div>
+                                <div class="my-icon my-view">
+                                  <div class="my-tooltip">
+                                    Bookig Size PDF
+                                  </div>
+                                  <%if (check_can_read(@module_permission))%>
+                                    <%= link_to booking_print_order_path(order,page_size:"legal",style: :new), target: "_blank", title: "Download booking size print", class:"icon-div" do %>
+                                              <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                    <% end %>
+                                  <%end%>    
+                                </div>
+                                <div class="my-icon my-view">
+                                  <div class="my-tooltip">
+                                    Edit
+                                  </div>
+                                    <%if order.order_items.present?%>
+                                      <%if order.order_items.first.product.present? %>
+                                        <%if (check_can_update(@module_permission) && !order.status.eql?('Cancel'))%>
+                                          <%= link_to edit_order_path(order,product: true), title: "Edit order", class:"icon-div" do %>
+                                            <i class="fa fa-edit mt-2" aria-hidden="true"></i>
+                                          <% end %>
+                                        <% end %>
+                                      <%else%>
+                                      <%if (check_can_update(@module_permission) && !order.status.eql?('Cancel'))%>
+                                        <%= link_to edit_order_path(order), title: "Edit order", class:"icon-div" do %>
+                                          <i class="fa fa-edit mt-2" aria-hidden="true"></i>
+                                        <% end %>
+                                        <% end %>
+                                      <%end%>
+                                    <%end%>
+                                </div>
+                                <%if (check_can_delete(@module_permission))%>
+                                  <div class="my-icon my-view">
+                                    <div class="my-tooltip">
+                                      Delete
+                                    </div>
+                                    <%= link_to order, method: :delete, data: {title: 'Confirmation' ,confirm: 'Are you sure?', commit: 'Sure!'},title:"Delete order", :remote => true, :class => 'delete', class:"icon-div" do %>
+                                      <i class="fa fa-trash mt-2" aria-hidden="true"></i>
+                                    <% end %>
+                                  </div>
+                                <% end %>  
+                                <div class="my-icon my-view">
+                                  <div class="my-tooltip">
+                                    Show
+                                  </div>
+                                  <%if (check_can_read(@module_permission))%>
+                                    <%= link_to order, title: "View detail", class:"icon-div" do %>
+                                      <i class="fa fa-eye mt-2" aria-hidden="true"></i>
+                                    <% end %>
+                                  <% end %>  
+                                </div>
+                              </div>
+                            </div>
+                            <span class="icon-div-1">
+                              <i class="fa fa-ellipsis-v mt-2" aria-hidden="true"></i>
+                            </span>
+                          </div>
+                        </div>
+                        </td>
+                      </tr>
+                    <tr>
+                      <td colspan="12" class="hiddenRow">
+                        <div class="accordian-body collapse card shadow-lg m-4" style="border-radius: 18px;" id="<%= demo_id %>">
+                          <h3 class='m-3' style='border-bottom: 1px solid lightgray;'>Installment Status</h3>
+                          <% if order.property_plans.present? %>
+                            <div class="row mx-3">
+                              <%= link_to edit_property_plan_path(order.property_plans.first), class: "btn m-2 #{order.property_plans.first.due_status=='Paid' ? 'btn-success':'btn-warning'}" do %>
+                                <i class="fa fa-gavel" aria-hidden="true"></i>
+                                <%=order.property_plans&.first&.due_date&.strftime('%b/%y')%>
+                                <%=order.property_plans&.first&.due_status%>
+                              <% end %>
+                              <div>
+                                <div class='d-flex ml-4 mb-1'>
+                                  <button class='btn btn-success mr-2'></button>
+                                  <b>Paid</b>
+                                </div>
+                                <div class='d-flex ml-4'>
+                                  <button class='btn btn-warning mr-2'></button>
+                                  <b>UnPaid</b>
+                                </div>
+                              </div>
+                              <%if (check_can_delete(@module_permission))%>
+                                <%= link_to delete_unpaid_installments_order_path(order.id), class: "btn ml-auto m-2 btn-danger", data: { confirm: "Are you sure you want to delete unpaid installments?" } do %>
+                                  Delete Unpaid Installments
+                                <% end %>
+                              <% end %>
+                            </div>
+                            <div class="row m-3">
+                              <%order.property_plans.first.property_installments.each_with_index do |property,i|%>
+                                <%= link_to property_installment_edit_property_plan_path(property), class: "btn m-2 col-2 #{property.due_status=='Paid' ? 'btn-success':'btn-warning'}" do %>
+                                  <%="%.2i" % (i+1).abs%>
+                                  <i class="fa fa-gavel" aria-hidden="true"></i>
+                                  <%=property&.due_date&.strftime('%b/%Y')%>
+                                  <%#=property&.due_status&.present? ? "Paid" : "UnPaid"%>
+                                <% end %>
+                              <%end%>
+                            </div>
+                          <% end %>
+
+                          <table>
+                            <div class="mt-3">
+                              <h5 class="float-left ml-2 font-weight-bold">Booking Details</h5>
+                              <% if order.status !='Pending' && order.status !='Cancel'%>
+                                <%= link_to booking_pending_order_path(order), class: "btn btn-danger d-flex float-right ml-2 mr-2 mb-2", style:"width: 120px;" do %>
+                                  <i class="fa fa-trash mr-2" aria-hidden="true"></i>
+                                  Warning
+                                <% end %>
+                              <% elsif order.status !='Cancel' && order.status =='Pending'  %>
+                                <%= link_to booking_pending_order_path(order), class: "btn btn-danger d-flex float-right ml-2 mr-2 mb-2", style:"width: 120px;" do %>
+                                  <i class="fa fa-trash mr-2" aria-hidden="true"></i>
+                                  UnWarn
+                                <% end %>
+                                <%= link_to booking_cancel_order_path(order), class: "btn btn-danger d-flex float-right ml-2 mr-2 mb-2", style:"width: 120px;" do %>
+                                  <i class="fa fa-trash mr-2" aria-hidden="true"></i>
+                                  Cancel
+                                <% end %>
+                              <%else%>
+                                <%= link_to booking_cancel_order_path(order), class: "btn btn-danger d-flex float-right ml-2 mr-2 mb-2", style:"width: 120px;" do %>
+                                  <i class="fa fa-reply mr-2" aria-hidden="true"></i>
+                                  Uncancel
+                                <% end %>
+                              <%end%>
+                              
+                              
+                              <%= link_to transfer_order_path(id: order.id), class: "btn btn-warning d-flex float-right ml-2 mr-2 mb-2", style:"width: 120px;" do %>
+                                  <i class="fa fa-exchange-alt mr-2" aria-hidden="true"></i>
+                                  Transfer
+                                <% end %>
+                                <%= link_to property_installment_property_plans_path('q[property_plan_order_sys_user_id_eq]':+order.sys_user_id.to_s), class: "btn btn-primary d-flex float-right ml-2 mr-2 mb-2", style:"width: 160px;" do %>
+                                  <i class="fa fa-gavel mr-2" aria-hidden="true"></i>
+                                  ChallanForm
+                                <% end %>
+                                <%= link_to new_purchase_sale_detail_path(transaction_type: :sale,product: true,sys_user_id: order.sys_user_id, order_id: order.id), class: "btn btn-success d-flex float-right ml-2 mr-2 mb-2", style:"width: 150px;" do %>
+                                  <i class="fa fa-gavel mr-2" aria-hidden="true"></i>
+                                  Possession
+                                <% end %>
+                                <% if @pos_setting&.extra_settings&.try(:[], 'allotment_button').present? %>
+                                  <%= link_to allotment_letter_order_path(order.id), class: "btn btn-info d-flex float-right ml-2 mr-2 mb-2", target: '_blank' do %>
+                                    <i class="fa fa-gavel mr-2" aria-hidden="true"></i>
+                                    Allotment Letter
+                                  <% end %>
+                                <% end %>
+                            </div>
+                            <tr class=<%=order.status =='Cancel' ? "table-danger" : "table-warning"%> style="font-size: 1.2em;">
+                              <th>Unit</th>
+                              <th>Unit Size</th>
+                              <th>Amount</th>
+                            </tr>
+                            <% order_credit = 0 %>
+                            <%if order.order_items_names_and_quantity!=0%>
+                              <%order.order_items_names_and_quantity.each do |name_quantity|%>
+                                <tr style="font-size: 1em;">
+                                  <td><%=name_quantity.first%> <%=name_quantity[5]%></td>
+                                  <td><%=name_quantity[8]%>-M <%=name_quantity[9]%>-Sqr</td>
+                                  <td>
+                                    <%= number_with_delimiter(order.amount.to_f.round(2))%>
+                                    <% order_credit = order.amount.to_f %>
+                                  </td>
+                                </tr>  
+                              <%end%>
+                            <%end%>
+                          </table>
+                          <table>
+                            <div class="mt-4">
+                              <h5 class="float-left ml-2 font-weight-bold">Deposit Details</h5>
+                              <% if order.status.eql?('Cancel') %>
+                                <b class='float-right mr-3 text-danger'>Uncancel first to Add-deposit or Fine-Extra</b>
+                              <% else %>
+                                <%= link_to new_purchase_sale_detail_path(transaction_type: :sale,product: true,sys_user_id: order.sys_user_id, order_id: order.id,service:true), class: "btn btn-warning d-flex float-right ml-2 mr-2 mb-2", style: "width: 130px;" do %>
+                                  <i class="fa fa-plus mr-2" aria-hidden="true"></i>
+                                  Fine-Extra
+                                <% end %>
+                                <%= link_to new_purchase_sale_detail_path(transaction_type: :sale,product: true,sys_user_id: order.sys_user_id, order_id: order.id), class: "btn btn-success d-flex float-right ml-2 mr-2 mb-2", style: "width: 150px;" do %>
+                                  <i class="fa fa-plus mr-2" aria-hidden="true"></i>
+                                  Add-Deposit
+                                <% end %>
+                              <% end %>
+                            </div>
+                            <tr class = <%=order.status =='Cancel' ? "table-danger" : "table-active" %> style="font-size: 1.2em;">
+                              <th>#</th>
+                              <th>Unit</th>
+                              <th>Total Bill</th>
+                              <th>Discount</th>
+                              <th>Received</th>
+                              <th>Remaining</th>
+                              <th>Date/Time</th>
+                              <th>Summary</th>
+                              <th>Action</th>
+                            </tr>
+                            <% previouse_balance = 0 %>
+                            <%if order.purchase_sale_details.present?%>
+                              <% order.purchase_sale_details.each do |purchase_sale_detail| %>
+                                <tr style="font-size: 1em;">  
+                                  <td><%= purchase_sale_detail.voucher_id.to_s+'#'+purchase_sale_detail.id.to_s %></td>
+                                  <td><%= purchase_sale_detail.purchase_sale_items.count rescue 0 %></td>
+                                  <td><%= number_with_delimiter(purchase_sale_detail.total_bill.to_f.round(2)) rescue 0 %></td>
+                                  <td><%= number_with_delimiter(purchase_sale_detail.discount_price.to_f.round(2)) %></td>
+                                  <td><%= number_with_delimiter(purchase_sale_detail.amount.to_f.round(2)) rescue 0%></td>
+                                  <td>
+                                    <% previouse_balance = (previouse_balance+order_credit+purchase_sale_detail.amount+purchase_sale_detail.discount_price.to_f) - purchase_sale_detail.total_bill.to_f %>
+                                    <% order_credit = 0 %>
+                                    <%= number_with_delimiter(previouse_balance.abs) %>
+                                  </td>
+                                  <td>
+                                    <%if purchase_sale_detail.created_at.strftime("%d%b%y")!=purchase_sale_detail.updated_at.strftime("%d%b%y")%>
+                                      <%= purchase_sale_detail.created_at.present? ? purchase_sale_detail.created_at.strftime("%d%b%y , %I:%M") : '' %> | <%= purchase_sale_detail.updated_at.present? ? purchase_sale_detail.updated_at.strftime("%d/%b/%y at %H:%M%p") : '' %>
+                                    <%else%>
+                                      <%= purchase_sale_detail.created_at.present? ? purchase_sale_detail.created_at.strftime("%d%b%y , %I:%M") : '' %>
+                                    <%end%>
+                                  </td>
+                                  <td><%= purchase_sale_detail.comment %></td>
+                                  <td>
+                                    <div class="icon-container-1">
+                                      <div class="my-icon-1 my-view-1">
+                                        <div class="my-tooltip-1">
+                                          <div class="icon-container">
+                                            <div class="my-icon my-view">
+                                              <div class="my-tooltip">
+                                                PDF
+                                              </div>
+                                              <%if (check_can_download_pdf(@module_permission))%>
+                                                <%= link_to purchase_sale_detail, target: "_blank", class:"icon-div" do %>
+                                                  <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                                <% end %>
+                                              <% end %>
+                                            </div>
+                                            <% if !order.status.eql?('Cancel') && purchase_sale_detail.purchase_sale_items_names_and_quantity!=0 %>
+                                              <div class="my-icon my-view">
+                                                <div class="my-tooltip">
+                                                  Add Commission
+                                                </div>
+                                                <% unless !current_user.super_admin? && purchase_sale_detail.staff_id.present? %>
+                                                  <%= link_to edit_purchase_sale_detail_path(purchase_sale_detail,product: true,commission: true), class:"icon-div" do %>
+                                                    <i class="fa fa-percentage mt-2" aria-hidden="true"></i>
+                                                  <% end %>
+                                                <% end %>
+                                              </div>
+                                            <% end %>
+
+                                            <div class="my-icon my-view">
+                                              <div class="my-tooltip">
+                                                Edit
+                                              </div>
+                                              <% unless !current_user.super_admin? && (purchase_sale_detail.staff_id.present? && purchase_sale_detail.carriage.positive?) %>
+                                                <% if purchase_sale_detail.purchase_sale_items.present? &&
+                                                  purchase_sale_detail.purchase_sale_items.first.product.present? &&
+                                                  check_can_update(@module_permission) && !order.status.eql?('Cancel') %>
+                                                  <%= link_to edit_purchase_sale_detail_path(purchase_sale_detail,product: true), class:"icon-div" do %>
+                                                    <i class="fa fa-edit mt-2" aria-hidden="true"></i>
+                                                  <% end %>
+                                                <% elsif check_can_update(@module_permission) && !order.status.eql?('Cancel') %>
+                                                  <%= link_to edit_purchase_sale_detail_path(purchase_sale_detail), class:"icon-div" do %>
+                                                    <i class="fa fa-edit mt-2" aria-hidden="true"></i>
+                                                  <% end %>
+                                                <% end %>
+                                              <% end %>
+                                            </div>
+                                            <% if check_can_delete(@module_permission) %>
+                                              <div class="my-icon my-view">
+                                                <div class="my-tooltip">
+                                                  Delete
+                                                </div>
+                                                <%= link_to purchase_sale_detail, method: :delete, data: {title: 'Confirmation' ,confirm: 'Are you sure?', commit: 'Sure!'}, :remote => true, :class => 'delete', class:"icon-div" do %>
+                                                  <i class="fa fa-trash mt-2" aria-hidden="true"></i>
+                                                <% end %>
+                                              </div>
+                                            <% end %>
+                                            <div class="my-icon my-view">
+                                              <div class="my-tooltip">
+                                                Show
+                                              </div>
+                                              <%if (check_can_read(@module_permission))%>
+                                                <%= link_to purchase_sale_detail, class:"icon-div" do %>
+                                                  <i class="fa fa-eye mt-2" aria-hidden="true"></i>
+                                                <% end %>
+                                              <% end %>    
+                                            </div>
+                                          </div>
+                                        </div>
+                                        <span class="icon-div-1">
+                                          <i class="fa fa-ellipsis-v mt-2" aria-hidden="true"></i>
+                                        </span>
+                                      </div>
+                                    </div>
+                                  </td> 
+                                </tr>  
+                                <%if purchase_sale_detail.purchase_sale_items_names_and_quantity!=0%>
+                                  <tr class=<%=order.status =='Cancel' ? "table-danger" : "table-warning" %> style="font-size: 1.2em;">
+                                    <th colspan="5">Unit</th>
+                                    <th colspan="2">Unit Size</th>
+                                    <th colspan="2">Amount</th>
+                                  </tr>
+                                  <%purchase_sale_detail.purchase_sale_items_names_and_quantity.each do |name_quantity|%>
+                                    <tr style="font-size: 1em;">  
+                                      <td colspan="5"><%=name_quantity.first%> <%=name_quantity[8]%></td>
+                                      <td colspan="2"><%=name_quantity[10]%>-M <%=name_quantity[12]%>-sqr</td>
+                                      <td colspan="2"><%=name_quantity.fifth.strftime("%d%b%y") if name_quantity.fifth.present?%></td>
+                                    </tr>
+                                  <%end%>
+                                <%end%>
+                              <% end %>
+                            <% end %>
+                            <%# bottom row %>
+                              <%if order.purchase_sale_details.present? %>
+                                <tr class="btn-success total-bar"> 
+                                  <td><h5>B-Total  </h5></td>
+                                  <td></td>
+                                  <td><h5><%= number_with_delimiter(order&.purchase_sale_details&.sum(:total_bill)) rescue 0 %></h5></td>
+                                  <td><h5><%= number_with_delimiter(order.discount_price.to_i+order.purchase_sale_details.sum(:discount_price).to_i.round(2)) %><h5></td>
+                                  <td><h5><%= number_with_delimiter(order.amount.to_i+order.purchase_sale_details.sum(:amount).to_i.round(2)) %></h5></td>
+                                  <td><h5><%= number_with_delimiter((order&.purchase_sale_details&.sum(:total_bill).to_f)-(order.amount.to_i+order.purchase_sale_details.sum(:amount).to_i+order.purchase_sale_details.sum(:discount_price).to_i).round(2)) %></h5></td>
+                                  <td></td>
+                                  <td></td>
+                                    <td><%if (order.sys_user.balance > 0 ) %>
+                                        <b style="font-size:20px;color:blue;">Jama</b>
+                                    <%elsif (order.sys_user.balance < 0 ) %>
+                                    <b style="font-size:20px;color:red;">Benam</b>
+                                    <%else%>
+                                    <b style="font-size:20px;color: #6cec53 ;">Nill</b>
+                                    <%end%></td>
+                                </tr>
+                              <%end%>
+                          </table>
+                        </div>
+                      </td>
+                    </tr>
+                  <% end %>
+                    <tr>
+                    <td><h5>Total:</h5></td>
+                    <td></td>
+                    <td></td>
+                    <td></td>
+                    <td><%= number_with_delimiter(@order_total_bill_count.to_f.round(2)) %></td>
+                    <td><%= number_with_delimiter(@order_total_received_count.to_f.round(2)) %></td>
+                    <td><%= number_with_delimiter(@order_discount_count.to_f.round(2)) %></td>
+                    <td><%= number_with_delimiter((@order_total_bill_count.to_f-(@order_total_received_count.to_f+@order_discount_count.to_f)).to_f.round(2)) %></td>
+                    <td></td>
+                    </tr>
+                </tbody>
+              </table>
+              <div class="col-lg-12 digg_pagination order-book-index-card mt-2">
+                <div class="float-left page_info">
+                  <%= page_entries_info @orders %>
+                </div>
+                <div class="float-right">
+                <%= paginate @orders, :container => false %>
+                </div>
+              </div>
+            </div>
+          </div>
+        <% end %>
+      </div>
+      <div class="tab-pane card shadow mt-2" id="logs" role="tabpanel">
+        <p>
+          <div class="d-flex">
+            <%= link_to view_history_orders_path(type: @transaction_type_order_logs), class: "btn btn-success d-none", id: "order-logs", remote:true do %>
+              show logs
+            <% end %>
+            <div id = "show-logs"></div>
+          </div>
+          <div class="my-loader mx-auto"></div>
+        </p>
+      </div>
+      <div class="tab-pane mb-3 card shadow-sm mt-2 p-3 " id="Bdifference" role="tabpanel">
+        <table>
+          <thead class="text-center" style='background-color: #f3f6f9;'>
+            <tr>
+              <th>ID</th>
+              <th>Customers</th>
+              <th>Discount</th>
+              <th>Booking.Total bill</th>
+              <th>deposit.Total bill</th>
+              <th>Bill Difference</th>
+              <th>Commission</th>
+              <th>OWN</th>
+              <th>Ledger Commission/OWN</th>
+            </tr>
+          </thead>
+          <tbody class="text-center">
+            <% @total_bill_difference_orders.each do |order| %>
+              <tr class=<%=order.status =='Cancel' ? "table-danger " : ""%>>
+                <td>
+                  <%= link_to orders_path('q[id_eq]': order.id, sale: true) do %>
+                    <%= order.id %>
+                  <% end %>
+                </td>
+                <td>
+                  <%= link_to sys_users_path('q[id_eq]': order.sys_user, sale: true) do %>
+                    <% if order&.sys_user&.father.present? %>
+                      <%= order&.sys_user&.name.to_s+ ' ' +order&.sys_user&.suffix.to_s+ ' ' +order&.sys_user&.father.to_s %>
+                    <% else %>
+                      <%= order&.sys_user&.name.to_s %>
+                    <% end %>
+                  <% end %>
+                </td>
+                <td>
+                  <%= number_with_delimiter(order.discount_price.to_f.round(2)+order.purchase_sale_details&.sum(:discount_price).to_f.round(2)) %>
+                </td>
+                <td>
+                  <%= number_with_delimiter(order.total_bill.to_f.round(2)) %>
+                </td>
+                <td><%= number_with_delimiter(order.purchase_sale_details&.first&.total_bill.to_f.round(2)) %></td>
+                <td> <%= number_with_delimiter(order.total_bill.to_f.round(2) - order.purchase_sale_details&.first&.total_bill.to_f.round(2)) %></td>
+                <td>
+                  <%= number_with_delimiter(order.purchase_sale_details&.sum(:carriage).to_f.round(2)) %>
+                </td>
+                <td>
+                  <%= number_with_delimiter(order.purchase_sale_details&.sum(:loading).to_f.round(2)) %>
+                </td>
+                <td>
+                  <%= number_with_delimiter(@staff_ledger_commission[order.id].to_f.round(2)) %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  $(document).ready(function() {
+    if ($(".bootstrap-table").length == 0){
+      $("table").bootstrapTable();
+    }
+    $("#order_list").removeClass('hidden');
+    FontAwesome.dom.i2svg();
+
+   $('.order-logs-tab').on('click', function(){
+      $('#order-logs').click();
+      $('.order-book-index-card').addClass('d-none')
+    })
+
+    $('.accordion-toggle').on('click', function(){
+      $(this).find('.fa-chevron-circle-down').toggleClass('rotate-icon')
+    })
+
+    $('.order-search-exp-tab').on('click', function(){
+      $('.order-book-index-card').removeClass('d-none')
+    })
+  });
+  $(document).ready(function() {
+    setTimeout(function(){
+      $(".chosen-select").chosen({
+  allow_single_deselect: true,
+  width: '100%'
+});
+    }, 50);
+  });
+
+  $(function() {
+    setTimeout(function() { $(".my-loader").fadeOut(1500); }, 5000)
+  })
+  $(function() {
+
+    var start = moment();
+    var end = moment();
+
+    function cb(start, end) {
+        $('#reportrange span').html(start.format('YYYY/MM/DD') + ' - ' + end.format('YYYY/MM/DD'));
+    }
+
+    var gteq = $('#q_created_at_gteq').val()
+    var lteq = $('#q_created_at_lteq').val()
+    if (gteq !== ''){
+      start = moment(new Date(gteq))
+    }
+    if(lteq !== ''){
+      end = moment(new Date(lteq))
+    }
+
+    $('#reportrange').daterangepicker({
+        startDate: start,
+        endDate: end,
+      ranges: {
+          'Select Date Range':[],
+           'Today': [moment(), moment()],
+           'Yesterday': [moment().subtract(1, 'days'), moment().subtract(1, 'days')],
+           'Last 7 Days': [moment().subtract(6, 'days'), moment()],
+           'Last 30 Days': [moment().subtract(29, 'days'), moment()],
+           '1 Year': [moment().subtract(1, 'years')],
+           '5 Year': [moment().subtract(5, 'years')],
+           'This Month': [moment().startOf('month'), moment().endOf('month')],
+           'Last Month': [moment().subtract(1, 'month').startOf('month'), moment().subtract(1, 'month').endOf('month')],
+           'This Month Last Year': [moment().subtract(1, 'years').startOf('month'), moment().subtract(1, 'years').endOf('month')],
+           'This Year': [moment().startOf('year'), moment().endOf('year')],
+           'Last Year': [moment().subtract(1, 'year').startOf('year'), moment().subtract(1, 'year').endOf('year')]
+        },
+        locale: {
+          format: 'YYYY/MM/DD'
+        }
+    }, cb);
+
+    cb(start, end);
+
+    $('#reportrange').on('change', function(){
+      var value = $(this).val()
+      var greater_eq = value.split(' - ')[0]
+      var less_eq = value.split(' - ')[1]
+      $('#q_created_at_gteq').val(greater_eq)
+      $('#q_created_at_lteq').val(less_eq)
+    })
+
+  });
+</script>
+
+<script>
+$('.accordian-body').on('show.bs.collapse', function () {
+    $(this).closest("table")
+        .find(".collapse.in")
+        .not(this)
+        .collapse('toggle')
+})
+</script>

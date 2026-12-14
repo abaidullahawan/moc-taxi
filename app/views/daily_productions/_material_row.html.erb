@@ -1,0 +1,46 @@
+<%#
+  One raw material of a daily production on the form: the formula's estimate
+  (fixed -- text, not a field) beside the quantity actually used (the one
+  input), both costed at the formula's rate.
+
+  Rendered for the run's own rows and, inside a <template> per formula, for the
+  rows each formula would load; daily_production_form.js clones those when the
+  formula changes and works every figure out again from the data-* below. The
+  server recomputes them all on save (DailyProduction#apply_formula).
+
+  In stock is the material's stock now plus what this run already took from
+  it (taken, DailyProduction#stock_taken_in_database): what the run can draw
+  on. The JS reddens it when the run's Actual used of that material, across
+  its rows, comes to more. No stock shown for a material since deleted.
+
+  locals: row (DailyProductionMaterial, saved or not), taken
+%>
+<% qty   = ->(value) { number_with_precision(value.to_f, precision: 3, strip_insignificant_zeros: true, delimiter: ",") } %>
+<% money = ->(value) { number_with_precision(value.to_f, precision: 2, delimiter: ",") } %>
+<% actual = row.actual_quantity %>
+<% stockable = row.stockable %>
+<% available = stockable && (stockable.stock.to_d + taken[row.stock_key]) %>
+<%# Used more than the formula allows is over (red), less is under (green). %>
+<% tone = ->(value) { value.positive? ? "dp-over" : (value.negative? ? "dp-under" : "") } %>
+<tr data-dp-row
+    data-unit-quantity="<%= row.unit_quantity.to_d %>"
+    data-cost-price="<%= row.cost_price.to_d %>"
+    <% if available %>data-stock="<%= available %>" data-stock-key="<%= row.stock_key.join('-') %>"<% end %>>
+  <td class="crm-cell-strong">
+    <%= row.title %>
+    <span class="crm-cell-sub"><%= row.kind %></span>
+  </td>
+  <td class="crm-col-num" data-dp-stock><%= available ? qty.call(available) : content_tag(:span, "—", class: "crm-muted") %></td>
+  <td class="crm-col-num" data-dp-estimated-qty><%= qty.call(row.estimated_quantity) %></td>
+  <td class="crm-col-num dp-actual-cell">
+    <input type="number" step="any" min="0" required
+           name="daily_production[actual_quantities][<%= row.material_id %>]"
+           value="<%= actual.nil? ? '' : actual.to_d.to_s('F').sub(/\.0\z/, '') %>"
+           class="crm-input crm-input--num crm-input--sm" data-dp-actual
+           aria-label="Actual quantity of <%= row.title %> used">
+  </td>
+  <td class="crm-col-num <%= tone.call(row.variance_quantity) %>" data-dp-variance-qty><%= qty.call(row.variance_quantity) %></td>
+  <td class="crm-col-num" data-dp-rate><%= money.call(row.cost_price) %></td>
+  <td class="crm-col-num" data-dp-estimated-cost><%= money.call(row.estimated_cost) %></td>
+  <td class="crm-col-num crm-cell-strong" data-dp-actual-cost><%= money.call(row.actual_cost) %></td>
+</tr>

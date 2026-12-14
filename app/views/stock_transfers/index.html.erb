@@ -1,0 +1,138 @@
+<%#
+  Stock transfers: the moves between branches that touch the user's branches,
+  as the other CRM lists show their records -- a tab per pane, each its own
+  URL (?tab=, CrmIndexTabs), loading only what it shows:
+
+    All records / Archived  the filter bar and the table (_index_filters,
+                            _transfers_table), q[...] / d[...]
+    Reports, Templates      the shared panes, off this table's rows
+    Analytics, Logs         loaded on opening (data-crm-lazy), as elsewhere
+    Import / Export         export only (_import_export)
+    Related links           where transfers lead
+
+  The tabs are links (server-side), each named with data-crm-tab so the bulk
+  actions move the two counts in place (crm_scaffold.js bumpTabCount).
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+<% can_add = check_can_create(@module_permission) %>
+<% tabs = [
+     { key: 'records',   label: 'All records', count: @model_listing_total },
+     { key: 'archived',  label: 'Archived',    count: @deleted_total },
+     { key: 'reports',   label: 'Reports' },
+     { key: 'analytics', label: 'Analytics' },
+     ({ key: 'import',   label: 'Import / Export' } if check_can_import_export(@module_permission)),
+     { key: 'logs',      label: 'Logs' },
+     { key: 'templates', label: 'Templates' },
+     { key: 'links',     label: 'Related links' }
+   ].compact %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-right-left",
+        title: "Stock transfers",
+        crumb: "Stock transfers",
+        new_path: (can_add ? new_stock_transfer_path : nil),
+        new_label: "New transfer" %>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= current_tab %>">
+    <div class="crm-tabbar">
+      <nav class="crm-tabs" role="tablist" aria-label="Stock transfers">
+        <% tabs.each do |tab| %>
+          <%= link_to tab_url(tab[:key]), class: "crm-tab#{' is-active' if tab_active?(tab[:key])}",
+                data: (tab.key?(:count) ? { crm_tab: tab[:key] } : nil) do %>
+            <%= tab[:label] %>
+            <% if tab.key?(:count) %>
+              <span class="crm-tab-count"><%= tab[:count].to_i %></span>
+            <% end %>
+          <% end %>
+        <% end %>
+      </nav>
+    </div>
+
+    <%# --- All records ------------------------------------------------------ %>
+    <section data-crm-pane="records" role="tabpanel" <%= 'hidden' unless tab_active?('records') %>>
+      <% if tab_active?('records') %>
+        <%= render "stock_transfers/index_filters", tab: "records", search: @q %>
+        <%= render "stock_transfers/transfers_table", tab: "records", collection: @model_listing, search: @q %>
+      <% end %>
+    </section>
+
+    <%# --- Archived --------------------------------------------------------- %>
+    <section data-crm-pane="archived" role="tabpanel" <%= 'hidden' unless tab_active?('archived') %>>
+      <% if tab_active?('archived') %>
+        <%= render "stock_transfers/index_filters", tab: "archived", search: @deleted, as: :d %>
+        <%= render "stock_transfers/transfers_table", tab: "archived", collection: @deleted_data, search: @deleted %>
+      <% end %>
+    </section>
+
+    <%# --- Reports ---------------------------------------------------------- %>
+    <section data-crm-pane="reports" role="tabpanel" <%= 'hidden' unless tab_active?('reports') %>>
+      <% if tab_active?('reports') %>
+        <%= render "v2/zerobase/shared/crm_reports_tab" %>
+      <% end %>
+    </section>
+
+    <%# --- Analytics (loaded on first open; V2::Concerns::StockTransfers) --- %>
+    <section data-crm-pane="analytics" role="tabpanel" <%= 'hidden' unless tab_active?('analytics') %>>
+      <% if tab_active?('analytics') %>
+        <%= link_to 'Load analytics', v2_route("v2_#{sys}_analytics_path", model: @model_name),
+              remote: true, id: "analytics-content", class: "crm-lazy-link",
+              data: { turbo: false, crm_lazy: true } %>
+        <div id="show-analytics"></div>
+        <div class="loader mx-auto hidden"></div>
+      <% end %>
+    </section>
+
+    <%# --- Import / Export -------------------------------------------------- %>
+    <% if check_can_import_export(@module_permission) %>
+      <section data-crm-pane="import" role="tabpanel" <%= 'hidden' unless tab_active?('import') %>>
+        <% if tab_active?('import') %>
+          <%= render "stock_transfers/import_export" %>
+        <% end %>
+      </section>
+    <% end %>
+
+    <%# --- Logs (the transfers' PaperTrail versions) ------------------------- %>
+    <section data-crm-pane="logs" role="tabpanel" <%= 'hidden' unless tab_active?('logs') %>>
+      <% if tab_active?('logs') %>
+        <%= link_to 'Load history',
+              v2_route("v2_#{sys}_logs_path",
+                   q: { item_type_in: ["", @model_name], item_id_eq: params.dig(:q, :item_id_eq) }.compact),
+              remote: true, id: "item-type-logs", class: "crm-lazy-link",
+              data: { turbo: false, crm_lazy: true } %>
+        <div id="show-logs"></div>
+        <div class="loader mx-auto hidden"></div>
+      <% end %>
+    </section>
+
+    <%# --- Templates -------------------------------------------------------- %>
+    <section data-crm-pane="templates" role="tabpanel" <%= 'hidden' unless tab_active?('templates') %>>
+      <% if tab_active?('templates') %>
+        <%= render "v2/zerobase/shared/crm_templates_tab" %>
+      <% end %>
+    </section>
+
+    <%# --- Related links ---------------------------------------------------- %>
+    <section data-crm-pane="links" role="tabpanel" <%= 'hidden' unless tab_active?('links') %>>
+      <% if tab_active?('links') %>
+        <%= render "v2/zerobase/shared/crm_related_links",
+              cards: [
+                { icon: "fa-code-branch", title: "Branches",
+                  desc: "The branches stock moves between, who may use each, and the navbar's branch pick.",
+                  path: branches_path },
+                { icon: "fa-box", title: "Products",
+                  desc: "Each product's stock, and how much of it each branch holds.",
+                  path: "/products" },
+                { icon: "fa-cubes", title: "Raw items",
+                  desc: "Raw materials, which move between branches on a transfer as products do.",
+                  path: "/items" },
+                { icon: "fa-barcode", title: "Serial numbers",
+                  desc: "Where each serial is, by branch; a transfer moves a product's serials with it.",
+                  path: "/serial_numbers" }
+              ] %>
+      <% end %>
+    </section>
+  </div>
+</div>

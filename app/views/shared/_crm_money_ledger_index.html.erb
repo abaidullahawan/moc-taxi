@@ -1,0 +1,262 @@
+<%#
+  Shared index for the two money-ledger modules — investments and loans.
+
+  Both v1 pages were the same 356/395-line Bootstrap scaffold: a
+  Search/Analytics/Import-Export/Logs .nav-tabs strip, a bootstrap-table with
+  a select-all master checkbox, Chosen multi-selects and a jQuery block that
+  clicked hidden `remote: true` links. None of that JS loads on the Tailwind
+  shell, so all of it is replaced with crm_scaffold's equivalents:
+
+    .nav-tabs / .tab-pane   -> data-crm-tabs / data-crm-tab / data-crm-pane
+    bootstrap-table         -> crm-table + data-crm-table
+    chosen-select multiple  -> data-crm-multi
+    #master select-all      -> shared/crm_checkbox + data-crm-bulk
+    hidden remote: links    -> [data-crm-lazy] inside the pane that needs them
+
+  NOT shared/crm_toolbar: that builds v2_<sys>_<model>_path helpers, and these
+  are v1 controllers with no v2 route — calling it would raise NoMethodError.
+  The bulk bar is written inline against the v1 paths instead.
+
+  The row actions were .my-tooltip divs holding the words "Edit" and "Delete".
+  Bootstrap's CSS positioned those out of the cell; without it the words render
+  inline beside every row (the same fault that printed "Update Balance" across
+  the trial balance). They are an inline <details> row menu here.
+
+  locals:
+    records:      the paginated collection
+    search:       the Ransack object (@q)
+    scope:        :investment or :loan — drives paths and copy
+    accounts:     for the account filter
+    total_debit / total_credit: the footer totals
+    logs_path:    view-history endpoint for the Logs tab
+    permission:   @module_permission
+%>
+<% scope       = local_assigns[:scope] %>
+<% records     = local_assigns[:records] %>
+<% search      = local_assigns[:search] %>
+<% singular    = scope.to_s %>
+<% plural      = singular.pluralize %>
+<% index_path  = send("#{plural}_path") %>
+<% new_path    = send("new_#{singular}_path") %>
+<% active_tab  = params[:tab].presence || 'records' %>
+<% can_create  = check_can_create(local_assigns[:permission]) %>
+<% total_debit  = local_assigns[:total_debit].to_f %>
+<% total_credit = local_assigns[:total_credit].to_f %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: scope == :loan ? "fa-hand-holding-dollar" : "fa-sack-dollar",
+        title: plural.titleize,
+        crumb: plural.titleize,
+        actions: capture {
+          if can_create
+            concat(link_to(new_path, class: "crm-btn crm-btn--primary") do
+              concat tag.i(nil, class: "fas fa-plus", aria: { hidden: true })
+              concat "New #{singular.titleize}"
+            end)
+          end
+        } %>
+
+  <%# Debit, credit and the net between them. The v1 page put the two totals in
+      a table footer row whose first two cells were empty and whose last three
+      columns had no total at all, so the net was never stated. %>
+  <div class="crm-stats">
+    <div class="crm-stat crm-stat--static crm-stat--rose">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-arrow-up"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Debit</span>
+        <span class="crm-stat-hint">Matching these filters</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(total_debit) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-arrow-down"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Credit</span>
+        <span class="crm-stat-hint">Matching these filters</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(total_credit) %></span>
+    </div>
+    <% net = total_debit - total_credit %>
+    <div class="crm-stat crm-stat--static <%= net.negative? ? 'crm-stat--rose' : 'crm-stat--accent' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-scale-balanced"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Net</span>
+        <span class="crm-stat-hint">Debit less credit</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(net) %></span>
+    </div>
+  </div>
+
+  <%= search_form_for search, url: index_path, method: :get,
+        html: { class: "crm-filters" } do |f| %>
+    <input type="hidden" name="tab" value="<%= active_tab %>">
+    <div class="crm-filter-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="q_account_id_in">Account</label>
+        <%# data-crm-multi is crm_scaffold's replacement for Chosen, which is
+            not loaded on this shell — the select rendered as a raw multi-line
+            list box that was several rows tall. %>
+        <%= f.select :account_id_in,
+              options_from_collection_for_select(
+                local_assigns[:accounts] || [], "id",
+                ->(a) { [a.title, a.bank_name].compact_blank.join(" → ") },
+                f.object.account_id_in),
+              { include_blank: "Any account" },
+              multiple: true, class: "crm-input", id: "q_account_id_in",
+              data: { crm_multi: true, placeholder: "Any account" } %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="q_comment_cont">Comment</label>
+        <%= f.search_field :comment_cont, class: "crm-input", id: "q_comment_cont",
+              placeholder: "Any part of the comment" %>
+      </div>
+      <%# crm_date_range takes explicit ids and writes the hidden Ransack
+          fields itself; it does not take the form builder. %>
+      <%= f.hidden_field :created_at_gteq, id: "q_created_at_gteq" %>
+      <%= f.hidden_field :created_at_lteq, id: "q_created_at_lteq" %>
+      <%= render "v2/zerobase/shared/crm_date_range",
+            label: "Date range",
+            gteq_id: "q_created_at_gteq", lteq_id: "q_created_at_lteq",
+            from_value: search.created_at_gteq, to_value: search.created_at_lteq,
+            id_prefix: "#{singular}-range" %>
+      <div class="crm-field crm-field--action">
+        <button type="submit" class="crm-btn crm-btn--primary">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+        </button>
+        <%= link_to "Reset", index_path, class: "crm-btn crm-btn--ghost" %>
+        <button type="submit" name="submit_pdf_staff_with" value="1"
+                formtarget="_blank" class="crm-btn crm-btn--ghost">
+          <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+        </button>
+      </div>
+    </div>
+  <% end %>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          tabs: [
+            { key: 'records', label: 'Records', count: records.total_count },
+            { key: 'logs',    label: 'Logs' }
+          ] %>
+
+    <div class="crm-panel-section" data-crm-pane="records">
+      <% if records.blank? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: scope == :loan ? "fa-hand-holding-dollar" : "fa-sack-dollar",
+              title: "No #{plural} recorded",
+              subtitle: "Nothing matches these filters yet." %>
+      <% else %>
+        <div data-crm-bulk>
+          <div class="crm-table-wrap">
+            <table class="crm-table crm-table--wide" data-crm-table>
+              <thead>
+                <tr>
+                  <th class="crm-col-check" scope="col">
+                    <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+                  </th>
+                  <th class="crm-col-id" scope="col">ID <%= crm_sort_link(search, :id) %></th>
+                  <th class="crm-col-num" scope="col">Debit <%= crm_sort_link(search, :debit) %></th>
+                  <th class="crm-col-num" scope="col">Credit <%= crm_sort_link(search, :credit) %></th>
+                  <th scope="col">Paid by <%= crm_sort_link(search, :account_id) %></th>
+                  <th scope="col">Comment</th>
+                  <th scope="col">Date <%= crm_sort_link(search, :created_at) %></th>
+                  <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <% records.each do |record| %>
+                  <tr id="row_<%= record.id %>">
+                    <td class="crm-col-check">
+                      <%= render "v2/zerobase/shared/crm_checkbox", record: record %>
+                    </td>
+                    <td class="crm-col-id">
+                      <%= link_to record.id, send("#{singular}_path", record), class: "crm-id-link" %>
+                    </td>
+                    <td class="crm-col-num<%= ' crm-fig-zero' if record.debit.to_f.zero? %>">
+                      <%= crm_amount(record.debit.to_f) %>
+                    </td>
+                    <td class="crm-col-num<%= ' crm-fig-zero' if record.credit.to_f.zero? %>">
+                      <%= crm_amount(record.credit.to_f) %>
+                    </td>
+                    <td class="crm-cell-strong"><%= record.account&.title || "—" %></td>
+                    <td class="crm-cell-comment <%= urdu_class(record.comment) %>">
+                      <span title="<%= record.comment %>"><%= record.comment %></span>
+                    </td>
+                    <td class="crm-cell-muted">
+                      <%= record.created_at&.strftime("%d %b %y, %H:%M") %>
+                      <%# The v1 cell appended updated_at whenever the dates
+                          differed, with no label saying which was which. %>
+                      <% if record.updated_at && record.created_at &&
+                            record.updated_at.to_date != record.created_at.to_date %>
+                        <span class="crm-note-line">
+                          edited <%= record.updated_at.strftime("%d %b %y") %>
+                        </span>
+                      <% end %>
+                    </td>
+                    <td class="crm-col-action">
+                      <%# An inline <details> menu, NOT shared/crm_row_menu:
+                          that builds v2_<sys>_<model>_path helpers which do not
+                          exist for these v1 routes. The v1 rows drew .my-tooltip
+                          divs holding the words "Edit" and "Delete", which
+                          render inline in the cell once Bootstrap's CSS is gone. %>
+                      <details class="crm-row-menu dash-row-menu">
+                        <summary class="crm-row-menu-btn"
+                                 aria-label="Actions for <%= singular %> <%= record.id %>">
+                          <i class="fas fa-ellipsis-vertical" aria-hidden="true"></i>
+                        </summary>
+                        <div class="crm-menu crm-menu--right">
+                          <%= link_to send("#{singular}_path", record), class: "crm-menu-item" do %>
+                            <i class="fas fa-eye" aria-hidden="true"></i>View
+                          <% end %>
+                          <% if check_can_update(local_assigns[:permission]) && can?(:update, :all) %>
+                            <%= link_to send("edit_#{singular}_path", record), class: "crm-menu-item" do %>
+                              <i class="fas fa-pen" aria-hidden="true"></i>Edit
+                            <% end %>
+                          <% end %>
+                          <% if check_can_delete(local_assigns[:permission]) && can?(:delete, :all) %>
+                            <%= link_to record, method: :delete, remote: true,
+                                  data: { confirm: "Delete this #{singular}? This cannot be undone.",
+                                          turbo: false },
+                                  class: "crm-menu-item crm-menu-item--danger delete" do %>
+                              <i class="fas fa-trash" aria-hidden="true"></i>Delete
+                            <% end %>
+                          <% end %>
+                        </div>
+                      </details>
+                    </td>
+                  </tr>
+                <% end %>
+              </tbody>
+              <tfoot>
+                <tr class="crm-tb-total-row">
+                  <td colspan="2">Total</td>
+                  <td class="crm-col-num"><%= crm_amount(total_debit) %></td>
+                  <td class="crm-col-num"><%= crm_amount(total_credit) %></td>
+                  <td colspan="4"></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+
+        <%= render "v2/zerobase/shared/crm_pagination",
+              collection: records, entry_name: singular.titleize,
+              page_params: { tab: active_tab } %>
+      <% end %>
+    </div>
+
+    <%# Fetched on first open rather than by a hidden link a jQuery block
+        clicked, so nothing is loaded for a tab that is never opened. %>
+    <div class="crm-panel-section" data-crm-pane="logs" hidden>
+      <a href="<%= local_assigns[:logs_path] %>" class="crm-lazy-link" data-crm-lazy>
+        Loading logs…
+      </a>
+      <%# id must match what view_history.js.erb targets. %>
+      <div id="show-logs"></div>
+    </div>
+  </div>
+</div>

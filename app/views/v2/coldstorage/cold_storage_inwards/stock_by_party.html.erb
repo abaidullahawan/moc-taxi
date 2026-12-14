@@ -1,0 +1,77 @@
+<div class="m-4">
+  <div class="d-flex justify-content-between align-items-center flex-wrap">
+    <h2 class="logo-back">Stock By Party</h2>
+    <%= link_to 'Download PDF',
+          send("stock_by_party_v2_#{@pos_setting_sys_type_downcase}_cold_storage_inwards_path",
+               params.to_unsafe_h.except('controller', 'action').merge(pdf: true)),
+          class: "btn-outline-custom", target: "_blank" %>
+  </div>
+
+  <%# Plain params rather than ransack: the same filter has to drive two
+      different tables, whose association names differ. %>
+  <%= form_tag send("stock_by_party_v2_#{@pos_setting_sys_type_downcase}_cold_storage_inwards_path"),
+        method: :get, class: "admin-controls mt-3" do %>
+    <div class="cs-filters"><div class="cs-filters__grid cs-filters__grid--report">
+      <div class="cs-filters__field">
+        <%= select_tag :party_id,
+              options_from_collection_for_select(@suppliers, 'id', 'name', params[:party_id]),
+              include_blank: 'Select the party', class: "form-control chosen-select" %>
+      </div>
+      <div class="cs-filters__field">
+        <%= select_tag :product_id,
+              options_from_collection_for_select(@products, 'id', 'title', params[:product_id]),
+              include_blank: 'Select the product', class: "form-control chosen-select" %>
+      </div>
+      <div class="cs-filters__field">
+        <%= text_field_tag :from, params[:from], type: 'date', class: "form-control", placeholder: 'From' %>
+      </div>
+      <div class="cs-filters__field">
+        <%= text_field_tag :to, params[:to], type: 'date', class: "form-control", placeholder: 'To' %>
+      </div>
+      <div class="cs-filters__field cs-filters__field--action">
+        <button class="search-btn" type="submit"><i class="fa fa-search"></i>Search</button>
+      </div>
+      </div>
+    </div>
+  <% end %>
+
+  <div class="card border mt-4">
+    <div class="card-body p-0" style="overflow-x: auto;">
+      <table class="table mb-0 no-bootstrap-table" data-bootstrap-table="false">
+        <thead>
+          <tr>
+            <th>Product</th>
+            <th class="text-right">Inward Qty</th>
+            <th class="text-right">Outward Qty</th>
+            <th class="text-right">Remaining Stock</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @product_titles.each do |title| %>
+            <% in_qty = @inward_products[title].to_f %>
+            <% out_qty = @outward_products[title].to_f %>
+            <tr>
+              <td><%= title %></td>
+              <td class="text-right"><%= number_with_delimiter in_qty.round(2) %></td>
+              <td class="text-right"><%= number_with_delimiter out_qty.round(2) %></td>
+              <td class="text-right"><%= number_with_delimiter (in_qty - out_qty).round(2) %></td>
+            </tr>
+          <% end %>
+          <% if @product_titles.blank? %>
+            <tr><td colspan="4" class="text-muted">No stock movement matches those filters.</td></tr>
+          <% end %>
+          <tr class="font-weight-bold">
+            <td>Total</td>
+            <td class="text-right"><%= number_with_delimiter @inward_products_total.round(2) %></td>
+            <td class="text-right"><%= number_with_delimiter @outward_products_total.round(2) %></td>
+            <td class="text-right">
+              <%= number_with_delimiter (@inward_products_total - @outward_products_total).round(2) %>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<%= render "/v2/coldstorage/shared/filter_styles" %>

@@ -1,0 +1,625 @@
+<%#
+  Incoming WhatsApp calls on every page (official numbers, WhatsappCall).
+
+  For users who may take any call (super admin, developer) in a company with
+  official numbers (WhatsappCallRingerHelper). It listens on each number's
+  live stream (the same ActionCable feed as the chat box) and, when a call
+  comes in, an "island" opens at the top of the page, with a ringtone, a
+  blinking tab title and, when allowed, a desktop notification.
+
+    ringing     the island opens: caller, Decline, Answer
+    Answer      takes the call right here: the browser answers Meta's offer
+                over WebRTC, the same steps as the chat box (answer → accept)
+    on a call   the island shrinks to a pill (timer, and bars that move with
+                both voices); hover or click opens it for Mute and End call
+    over        how it ended, then the island closes
+
+  The island lives on <html>, outside <body>, so a turbolinks visit (which
+  swaps <body>) keeps the call going. A full page load cannot: while a call
+  is on, the browser asks before leaving, and leaving hangs up (pagehide)
+  rather than leaving the customer on a silent line.
+
+  Pages with the full chat box (#wa-dock, not lead-only) ring there instead,
+  so this stays quiet on them. Vanilla JS and its own styles, so it works on
+  both shells.
+%>
+<% ringer_numbers = whatsapp_call_ringer_numbers %>
+<% if ringer_numbers.any? %>
+  <% ringer_config = {
+       cable: ActionCable.server.config.mount_path || '/cable',
+       inbox: whatsapp_inbox_path,
+       numbers: ringer_numbers.map do |n|
+         { id: n[:id], label: n[:label], ticket: WhatsappLive.ticket(n[:instance]),
+           ringing: whatsapp_chat_ringing_calls_path(wa_number: n[:id]),
+           answer: whatsapp_chat_call_answer_path(call_id: 'CALL_ID', wa_number: n[:id]),
+           accept: whatsapp_chat_call_accept_path(call_id: 'CALL_ID', wa_number: n[:id]),
+           reject: whatsapp_chat_call_reject_path(call_id: 'CALL_ID', wa_number: n[:id]),
+           hangup: whatsapp_chat_call_hangup_path(call_id: 'CALL_ID', wa_number: n[:id]) }
+       end
+     } %>
+  <% phone_icon = '<path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/>'.html_safe %>
+  <div id="wr-root" data-wr-root>
+    <style>
+      .wr-island { --wr-spring: cubic-bezier(.34, 1.32, .64, 1);
+                   position: fixed; top: 10px; left: 50%; z-index: 2147483000; transform: translateX(-50%);
+                   width: 400px; height: 76px; max-width: calc(100vw - 16px); border-radius: 38px; overflow: hidden;
+                   background: #000; color: #fff; box-sizing: border-box;
+                   box-shadow: 0 0 0 1px rgb(255 255 255 / .08), 0 12px 32px rgb(0 0 0 / .3);
+                   font: 14px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, "Segoe UI", sans-serif;
+                   text-align: left; -webkit-font-smoothing: antialiased;
+                   transition: width .5s var(--wr-spring), height .5s var(--wr-spring), border-radius .5s var(--wr-spring),
+                               opacity .25s ease; }
+      .wr-island[hidden] { display: none; }
+      .wr-island *, .wr-island *::before, .wr-island *::after { box-sizing: border-box; }
+      .wr-island.is-mini { width: 232px; height: 40px; border-radius: 20px; }
+      .wr-island.is-tucked { width: 126px; height: 34px; border-radius: 17px; opacity: 0; }
+
+      /* Two views share the island; the one not in use fades out. */
+      .wr-view { position: absolute; top: 0; left: 0; height: 100%; display: flex; align-items: center;
+                 transition: opacity .22s ease, filter .3s ease, transform .4s var(--wr-spring); }
+      .wr-full { width: 400px; max-width: calc(100vw - 16px); gap: 12px; padding: 0 16px; }
+      .wr-mini { width: 100%; gap: 9px; padding: 0 14px 0 7px; margin: 0; border: 0; background: none; color: inherit;
+                 font: inherit; cursor: pointer; opacity: 0; filter: blur(4px); pointer-events: none; }
+      .wr-island.is-mini .wr-full,
+      .wr-island.is-tucked .wr-full { opacity: 0; filter: blur(6px); transform: scale(.92); pointer-events: none; }
+      .wr-island.is-mini .wr-mini { opacity: 1; filter: none; pointer-events: auto; transition-delay: .12s; }
+
+      .wr-avatar { flex: none; width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+                   background: hsl(var(--wr-hue, 150) 28% 24%); color: hsl(var(--wr-hue, 150) 70% 82%);
+                   font-size: 15px; font-weight: 600; letter-spacing: .02em; }
+      .wr-avatar svg { width: 20px; height: 20px; fill: currentColor; }
+      .wr-mini .wr-avatar { width: 26px; height: 26px; font-size: 10px; }
+      .wr-mini .wr-avatar svg { width: 13px; height: 13px; }
+      .wr-text { flex: 1; min-width: 0; }
+      .wr-kicker { display: flex; align-items: center; gap: 5px; margin: 0 0 2px; font-size: 12px; color: #8e8e93;
+                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+      .wr-kicker svg { flex: none; width: 11px; height: 11px; fill: #30d158; }
+      .wr-island[data-state="answered"] .wr-kicker { color: #30d158; }
+      .wr-island.is-muted .wr-kicker { color: #ff9f0a; }
+      .wr-island.is-muted .wr-kicker svg { fill: #ff9f0a; }
+      .wr-island[data-state="over"] .wr-kicker { color: #ff6961; white-space: normal; display: -webkit-box;
+                                                -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+      .wr-island[data-state="over"] .wr-kicker svg { display: none; }
+      .wr-name { margin: 0; font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+      .wr-actions { flex: none; display: flex; gap: 10px; }
+      .wr-btn { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; display: inline-flex; align-items: center;
+                justify-content: center; color: #fff; cursor: pointer; transition: transform .15s ease, background-color .15s ease; }
+      .wr-btn[hidden] { display: none; }
+      .wr-btn svg { width: 20px; height: 20px; fill: currentColor; }
+      .wr-btn:hover:not(:disabled) { transform: scale(1.06); }
+      .wr-btn:active:not(:disabled) { transform: scale(.94); }
+      .wr-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+      .wr-btn:disabled { opacity: .5; cursor: default; }
+      .wr-btn--answer { background: #30d158; }
+      .wr-btn--end { background: #ff3b30; }
+      .wr-btn--end svg { transform: rotate(135deg); }
+      .wr-btn--mute { background: #2c2c2e; }
+      .wr-btn--mute[aria-pressed="true"] { background: #fff; color: #000; }
+      .wr-mic-off { display: none; }
+      .wr-btn--mute[aria-pressed="true"] .wr-mic-on { display: none; }
+      .wr-btn--mute[aria-pressed="true"] .wr-mic-off { display: block; }
+
+      .wr-time { font-size: 13px; font-weight: 600; color: #30d158; font-variant-numeric: tabular-nums; }
+      .wr-mini:focus-visible { outline: 2px solid #fff; outline-offset: -3px; border-radius: 20px; }
+      .wr-muted-dot { width: 6px; height: 6px; border-radius: 50%; background: #ff9f0a; }
+      .wr-muted-dot[hidden] { display: none; }
+      .wr-bars { margin-left: auto; display: flex; align-items: center; gap: 2.5px; height: 18px; }
+      .wr-bars i { display: block; width: 3px; height: 18px; border-radius: 2px; background: #30d158;
+                   transform: scaleY(.18); transition: transform .08s linear; }
+
+      @media (prefers-reduced-motion: reduce) {
+        .wr-island, .wr-view, .wr-bars i { transition-duration: .01s; transition-delay: 0s; }
+      }
+    </style>
+    <section class="wr-island is-tucked" data-wr-call role="dialog" aria-modal="false" aria-labelledby="wr-call-name" aria-describedby="wr-call-kicker" hidden>
+      <div class="wr-view wr-full" data-wr-full>
+        <span class="wr-avatar" data-wr-avatar aria-hidden="true"></span>
+        <div class="wr-text">
+          <p class="wr-kicker" id="wr-call-kicker" aria-live="assertive"><svg viewBox="0 0 24 24" aria-hidden="true"><%= phone_icon %></svg><span data-wr-kicker></span></p>
+          <p class="wr-name" id="wr-call-name" data-wr-name></p>
+        </div>
+        <div class="wr-actions">
+          <button type="button" class="wr-btn wr-btn--end" data-wr-decline aria-label="Decline" title="Decline">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><%= phone_icon %></svg>
+          </button>
+          <button type="button" class="wr-btn wr-btn--answer" data-wr-answer aria-label="Answer" title="Answer">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><%= phone_icon %></svg>
+          </button>
+          <button type="button" class="wr-btn wr-btn--mute" data-wr-mute aria-pressed="false" aria-label="Mute" title="Mute" hidden>
+            <svg class="wr-mic-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z"/></svg>
+            <svg class="wr-mic-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 11a7 7 0 0 1-1.2 3.9l-1.45-1.45A5 5 0 0 0 17 11zm-4 .17L9 5.17V5a3 3 0 0 1 6 0zM4.27 3 3 4.27l6 6V11a3 3 0 0 0 4.2 2.75l1.53 1.53A5 5 0 0 1 7 11H5a7 7 0 0 0 6 6.92V21h2v-3.08a6.9 6.9 0 0 0 2.98-1.02L19.73 21 21 19.73z"/></svg>
+          </button>
+          <button type="button" class="wr-btn wr-btn--end" data-wr-hangup aria-label="End call" title="End call" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><%= phone_icon %></svg>
+          </button>
+        </div>
+      </div>
+      <button type="button" class="wr-view wr-mini" data-wr-mini aria-label="Show call controls"
+              title="On a WhatsApp call. Keep this tab open: reloading or closing it ends the call.">
+        <span class="wr-avatar" data-wr-mini-avatar aria-hidden="true"></span>
+        <span class="wr-time" data-wr-time>0:00</span>
+        <span class="wr-muted-dot" data-wr-muted-dot title="Muted" hidden></span>
+        <span class="wr-bars" aria-hidden="true" data-wr-bars><i></i><i></i><i></i><i></i><i></i></span>
+      </button>
+      <audio data-wr-audio autoplay></audio>
+    </section>
+  </div>
+  <script type="application/json" id="wr-call-config"><%= raw json_escape(ringer_config.to_json) %></script>
+  <script>
+    (function () {
+      var config;
+      try { config = JSON.parse(document.getElementById('wr-call-config').textContent); } catch (e) { return; }
+      var fresh = document.querySelector('body [data-wr-root]');
+      // Already running (a turbolinks visit re-runs this): keep the island the
+      // call is on, drop this page's copy, take its newer stream tickets.
+      if (window.__waCallRinger) {
+        if (fresh) fresh.remove();
+        window.__waCallRinger.refresh(config);
+        return;
+      }
+      if (!fresh) return;
+      // Outside <body>, which turbolinks replaces on every visit.
+      document.documentElement.appendChild(fresh);
+      var root = fresh;
+
+      var box = root.querySelector('[data-wr-call]');
+      function q(sel) { return box.querySelector(sel); }
+      var el = { full: q('[data-wr-full]'), mini: q('[data-wr-mini]'), avatar: q('[data-wr-avatar]'), miniAvatar: q('[data-wr-mini-avatar]'),
+                 kicker: q('[data-wr-kicker]'), name: q('[data-wr-name]'), time: q('[data-wr-time]'), mutedDot: q('[data-wr-muted-dot]'),
+                 bars: Array.prototype.slice.call(box.querySelectorAll('[data-wr-bars] i')),
+                 answer: q('[data-wr-answer]'), decline: q('[data-wr-decline]'), mute: q('[data-wr-mute]'),
+                 hangup: q('[data-wr-hangup]'), audio: q('[data-wr-audio]') };
+      var numbers = {};
+      function index() { numbers = {}; config.numbers.forEach(function (n) { numbers[String(n.id)] = n; }); }
+      index();
+      function csrf() { return (document.querySelector('meta[name="csrf-token"]') || {}).content || ''; }
+      var ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+
+      // call: { id, numberId, name, phone, status: ringing|connecting|answered,
+      //         mine, over, overText, muted, expanded, pc, stream, startedAt }
+      var call = null;
+      var timers = { ring: null, blink: null, hide: null, clock: null, collapse: null };
+      var note = null, titleBefore = null;
+
+      // The full chat box on this page rings (and answers) calls itself.
+      function dockOwnsCalls() {
+        var dock = document.getElementById('wa-dock');
+        return !!(dock && dock.dataset.scope !== 'lead');
+      }
+
+      function url(kind, c) {
+        var n = numbers[c.numberId];
+        return n && n[kind] ? n[kind].replace('CALL_ID', encodeURIComponent(c.id)) : null;
+      }
+      function post(kind, c, body) {
+        var target = url(kind, c);
+        if (!target) return Promise.reject(new Error('This number is no longer set up.'));
+        var headers = { 'Accept': 'application/json', 'X-CSRF-Token': csrf() };
+        if (body) headers['Content-Type'] = 'application/json';
+        return fetch(target, { method: 'POST', credentials: 'same-origin', headers: headers, body: body ? JSON.stringify(body) : undefined })
+          .then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (data) {
+              if (!r.ok || data.error) throw new Error(data.error || 'WhatsApp did not answer (' + r.status + ').');
+              return data;
+            });
+          });
+      }
+
+      // ── sound: the same ringtone as the chat box (Web Audio) ──
+      var ctx = null;
+      function unlock() {
+        if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) { try { ctx = new AC(); } catch (e) {} }
+      }
+      ['pointerdown', 'keydown'].forEach(function (type) { document.addEventListener(type, unlock, { capture: true, passive: true }); });
+      function tone(freq, start, length, peak, type) {
+        var osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = type || 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(peak, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + length + 0.05);
+      }
+      function ringtone() {
+        if (!ctx || ctx.state !== 'running') return;
+        var t = ctx.currentTime;
+        [[0, 659.25], [0.16, 830.61], [0.32, 987.77], [0.62, 659.25], [0.78, 830.61], [0.94, 987.77], [1.1, 1318.5]]
+          .forEach(function (n) { tone(n[1], t + n[0], 0.42, 0.2); tone(n[1] * 2, t + n[0], 0.2, 0.035, 'triangle'); });
+      }
+
+      function startAlerts() {
+        stopAlerts();
+        unlock();
+        ringtone();
+        timers.ring = setInterval(ringtone, 2600);
+        var on = false;
+        var label = displayName(call) + ' is calling…';
+        titleBefore = document.title;
+        timers.blink = setInterval(function () { on = !on; document.title = on ? '📞 ' + label : titleBefore; }, 1000);
+        if (navigator.vibrate) { try { navigator.vibrate([400, 200, 400]); } catch (e) {} }
+        if (window.Notification && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
+          try {
+            note = new Notification('Incoming WhatsApp call', { body: label, tag: 'wa-call', requireInteraction: true });
+            note.onclick = function () { window.focus(); note.close(); };
+          } catch (e) {}
+        }
+      }
+      function stopAlerts() {
+        clearInterval(timers.ring);
+        timers.ring = null;
+        if (timers.blink) { clearInterval(timers.blink); timers.blink = null; document.title = titleBefore; }
+        if (note) { try { note.close(); } catch (e) {} note = null; }
+      }
+
+      function initials(name) {
+        var words = String(name || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+        return words.slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join('');
+      }
+      // Each caller keeps one colour: a hue from their number (or name).
+      function hue(c) {
+        var s = String(c.phone || c.name || ''), h = 0;
+        for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+        return h;
+      }
+      function displayName(c) { return c.name || (c.phone ? '+' + c.phone : 'Unknown caller'); }
+      function clockText(seconds) {
+        seconds = Math.max(0, Math.round(seconds));
+        return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+      }
+      function elapsed(c) { return c.startedAt ? clockText((Date.now() - c.startedAt) / 1000) : '0:00'; }
+      var PERSON = '<svg viewBox="0 0 24 24"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.2-8 5v2h16v-2c0-2.8-3.6-5-8-5z"/></svg>';
+
+      function kicker(c) {
+        if (c.over) return c.overText;
+        if (c.status === 'answered') return (c.muted ? 'Muted · ' : 'On call · ') + elapsed(c);
+        if (c.status === 'connecting') return 'Connecting…';
+        var number = numbers[c.numberId];
+        var line = config.numbers.length > 1 && number ? ' · ' + number.label : '';
+        return 'WhatsApp' + (c.name && c.phone ? ' · +' + c.phone : ' call') + line;
+      }
+
+      // Draws the island from call. Ringing, connecting and the end open it
+      // full; a call in progress shrinks it to the pill unless expanded.
+      function render() {
+        clearTimeout(timers.hide);
+        if (!call) return tuckAway();
+        var c = call;
+        // Booleans, always: classList.toggle(name, undefined) flips the class.
+        var ringing = c.status === 'ringing' && !c.mine && !c.over;
+        var live = !!c.mine && !c.over;
+        var talking = live && c.status === 'answered';
+        var mini = talking && !c.expanded;
+        box.dataset.state = c.over ? 'over' : c.status;
+        box.classList.toggle('is-mini', mini);
+        box.classList.toggle('is-muted', !!c.muted && talking);
+        el.full.inert = mini;
+        el.mini.inert = !mini;
+
+        el.kicker.textContent = kicker(c);
+        el.kicker.parentNode.title = c.over ? c.overText : '';
+        el.name.textContent = displayName(c);
+        var letters = initials(c.name);
+        [el.avatar, el.miniAvatar].forEach(function (a) {
+          if (letters) a.textContent = letters; else a.innerHTML = PERSON;
+          a.style.setProperty('--wr-hue', hue(c));
+        });
+        el.time.textContent = elapsed(c);
+        el.mutedDot.hidden = !c.muted;
+
+        el.answer.hidden = el.decline.hidden = !ringing;
+        el.answer.disabled = el.decline.disabled = false;
+        el.mute.hidden = !talking;
+        el.mute.setAttribute('aria-pressed', c.muted ? 'true' : 'false');
+        el.mute.setAttribute('aria-label', c.muted ? 'Unmute' : 'Mute');
+        el.mute.title = c.muted ? 'Unmute' : 'Mute';
+        el.hangup.hidden = !live;
+
+        if (box.hidden) {
+          box.hidden = false;
+          void box.offsetWidth; // start from the tucked pill, so it springs open
+        }
+        box.classList.remove('is-tucked');
+        if (c.over) {
+          timers.hide = setTimeout(function () { if (call === c) { call = null; render(); } }, /failed|could not|blocked|cannot|dropped/i.test(c.overText) ? 7000 : 3500);
+        }
+      }
+      // Shrinks back into a small pill and fades, then hides.
+      function tuckAway() {
+        if (box.hidden) return;
+        box.classList.remove('is-mini');
+        box.classList.add('is-tucked');
+        timers.hide = setTimeout(function () { if (!call) box.hidden = true; }, 450);
+      }
+
+      // The pill opens on hover or click and closes again on its own.
+      function collapseLater(ms) {
+        clearTimeout(timers.collapse);
+        timers.collapse = setTimeout(function () {
+          var c = call;
+          if (!c || !c.expanded || c.over || c.status !== 'answered') return;
+          if (box.matches(':hover') || box.querySelector(':focus-visible')) return collapseLater(1500);
+          c.expanded = false;
+          render();
+        }, ms);
+      }
+      function expand(ms) {
+        var c = call;
+        if (!c || c.over || c.status !== 'answered') return;
+        if (!c.expanded) { c.expanded = true; render(); }
+        collapseLater(ms);
+      }
+      box.addEventListener('mouseenter', function () { if (call && call.status === 'answered' && !call.expanded) expand(800); });
+      box.addEventListener('mouseleave', function () { if (call && call.expanded) collapseLater(800); });
+      el.mini.addEventListener('click', function () {
+        expand(4000);
+        // Keyboard users land on the controls they opened.
+        if (el.mini.matches(':focus-visible')) setTimeout(function () { el.mute.focus(); }, 60);
+      });
+
+      function show(info, numberId) {
+        if (call && !call.over) return; // one call at a time
+        call = { id: info.id, numberId: String(numberId), name: info.name, phone: info.phone, status: 'ringing' };
+        render();
+        startAlerts();
+      }
+
+      // ── the call itself (WebRTC; the server relays the SDP to Meta) ──
+      function media() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.RTCPeerConnection) {
+          return Promise.reject(new Error('This browser cannot take calls (it needs a secure https page).'));
+        }
+        return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+          .catch(function () { throw new Error('The microphone is blocked. Allow it for this site, then try again.'); });
+      }
+      // Meta takes the whole description at once (no trickle ICE): wait for
+      // the browser's addresses, 4s at most.
+      function iceDone(pc) {
+        if (pc.iceGatheringState === 'complete') return Promise.resolve();
+        return new Promise(function (resolve) {
+          var timer = setTimeout(resolve, 4000);
+          pc.addEventListener('icegatheringstatechange', function () {
+            if (pc.iceGatheringState === 'complete') { clearTimeout(timer); resolve(); }
+          });
+        });
+      }
+      function micOn(c) {
+        if (c.stream) c.stream.getAudioTracks().forEach(function (t) { t.enabled = !c.muted; });
+      }
+
+      // The pill's bars follow the call's sound: the louder of the caller and
+      // you (not you while muted).
+      function meter(c) {
+        var taps = [];
+        try {
+          if (!ctx || ctx.state !== 'running') return;
+          [el.audio.srcObject, c.stream].forEach(function (stream, i) {
+            if (!stream || !stream.getAudioTracks().length) return;
+            var analyser = ctx.createAnalyser();
+            analyser.fftSize = 64;
+            analyser.smoothingTimeConstant = 0.6;
+            var source = ctx.createMediaStreamSource(stream);
+            source.connect(analyser); // not to the speakers: the <audio> plays it
+            taps.push({ analyser: analyser, source: source, data: new Uint8Array(analyser.frequencyBinCount), mine: i === 1 });
+          });
+        } catch (e) { return; }
+        if (!taps.length) return;
+        var bands = [[1, 3], [3, 5], [5, 8], [8, 12], [12, 18]];
+        (function frame() {
+          if (call !== c || c.over) {
+            taps.forEach(function (t) { try { t.source.disconnect(); } catch (e) {} });
+            el.bars.forEach(function (b) { b.style.transform = ''; });
+            return;
+          }
+          if (box.classList.contains('is-mini')) {
+            taps.forEach(function (t) { t.analyser.getByteFrequencyData(t.data); });
+            bands.forEach(function (band, i) {
+              var level = 0;
+              taps.forEach(function (t) {
+                if (t.mine && c.muted) return;
+                var sum = 0;
+                for (var k = band[0]; k < band[1]; k++) sum += t.data[k];
+                level = Math.max(level, sum / (band[1] - band[0]) / 255);
+              });
+              el.bars[i].style.transform = 'scaleY(' + (0.18 + Math.min(1, level * 1.35) * 0.82).toFixed(3) + ')';
+            });
+          }
+          requestAnimationFrame(frame);
+        })();
+      }
+
+      function answer() {
+        var c = call;
+        if (!c || c.mine || c.over || c.status !== 'ringing') return;
+        c.mine = true; // before the claim, so our own "claimed" echo is not read as a colleague's
+        c.status = 'connecting';
+        stopAlerts();
+        render();
+        media().then(function (stream) {
+          if (c.over) { stream.getTracks().forEach(function (t) { t.stop(); }); return null; }
+          c.stream = stream;
+          return post('answer', c).then(function (data) {
+            var pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+            c.pc = pc;
+            // Muted until Meta has accepted: no audio before that.
+            stream.getAudioTracks().forEach(function (track) { track.enabled = false; pc.addTrack(track, stream); });
+            pc.ontrack = function (e) {
+              el.audio.srcObject = e.streams[0] || new MediaStream([e.track]);
+              el.audio.play().catch(function () {});
+            };
+            pc.onconnectionstatechange = function () {
+              if (pc.connectionState === 'failed' && call === c && !c.over) failed(c, 'The call connection dropped.');
+            };
+            return pc.setRemoteDescription({ type: 'offer', sdp: data.sdp })
+              .then(function () { return pc.createAnswer(); })
+              .then(function (desc) { return pc.setLocalDescription(desc); })
+              .then(function () { return iceDone(pc); })
+              .then(function () { return post('accept', c, { sdp: pc.localDescription.sdp }); });
+          });
+        }).then(function (data) {
+          if (!data || c.over) return;
+          c.status = 'answered';
+          c.startedAt = Date.now();
+          c.expanded = true; // open for a moment, then down to the pill
+          micOn(c);
+          clearInterval(timers.clock);
+          timers.clock = setInterval(function () {
+            if (call !== c || c.over) return clearInterval(timers.clock);
+            el.time.textContent = elapsed(c);
+            el.kicker.textContent = kicker(c);
+          }, 1000);
+          render();
+          collapseLater(2500);
+          meter(c);
+        }).catch(function (err) { failed(c, err.message); });
+      }
+
+      // Tears down the audio and shows how the call ended.
+      function end(c, text) {
+        if (!c || c.over) return;
+        c.over = true;
+        c.overText = text;
+        stopAlerts();
+        clearInterval(timers.clock);
+        clearTimeout(timers.collapse);
+        if (c.pc) { try { c.pc.close(); } catch (e) {} }
+        if (c.stream) c.stream.getTracks().forEach(function (t) { t.stop(); });
+        el.audio.srcObject = null;
+        if (call === c) render();
+      }
+      function failed(c, message) {
+        if (c && !c.over) post('hangup', c).catch(function () {});
+        end(c, message || 'The call could not connect.');
+      }
+      function hangUp() {
+        var c = call;
+        if (!c || c.over) return;
+        post('hangup', c).catch(function () {});
+        end(c, 'Call ended' + (c.startedAt ? ' · ' + elapsed(c) : ''));
+      }
+      function decline() {
+        var c = call;
+        if (!c || c.over) return;
+        el.answer.disabled = el.decline.disabled = true;
+        post('reject', c).catch(function () {});
+        end(c, 'Declined');
+      }
+      function endedText(info) {
+        if (info.status === 'ended') return 'Call ended' + (info.duration ? ' · ' + clockText(info.duration) : '');
+        if (info.status === 'rejected') return 'Declined';
+        if (info.status === 'failed') return 'The call failed' + (info.error ? ' (' + info.error + ')' : '');
+        return 'Missed call';
+      }
+
+      el.answer.addEventListener('click', answer);
+      el.decline.addEventListener('click', decline);
+      el.hangup.addEventListener('click', hangUp);
+      el.mute.addEventListener('click', function () {
+        if (!call || call.status !== 'answered' || call.over) return;
+        call.muted = !call.muted;
+        micOn(call);
+        render();
+        collapseLater(2500);
+      });
+
+      // A full page load ends the call: ask first, and hang up on the way out
+      // rather than leave the customer on a silent line.
+      function onCall() { return call && call.mine && !call.over; }
+      window.addEventListener('beforeunload', function (e) {
+        if (!onCall()) return;
+        e.preventDefault();
+        e.returnValue = '';
+      });
+      window.addEventListener('pagehide', function () {
+        if (!onCall() || !navigator.sendBeacon) return;
+        var form = new FormData();
+        form.append('authenticity_token', csrf());
+        navigator.sendBeacon(url('hangup', call), form);
+      });
+
+      function onEvent(numberId, ev) {
+        if (!ev || ev.type !== 'call' || !ev.call) return;
+        var info = ev.call;
+        if (ev.event === 'incoming') { if (!dockOwnsCalls()) show(info, numberId); return; }
+        var c = call;
+        if (!c || c.id !== info.id || c.over) return;
+        if (ev.event === 'claimed' || ev.event === 'answered') { if (!c.mine) end(c, 'Answered by a colleague'); }
+        else if (ev.event === 'ended') end(c, endedText(info));
+      }
+
+      // Calls already ringing (page opened mid-ring, or back after a drop).
+      function checkRinging() {
+        if (dockOwnsCalls() || (call && !call.over)) return;
+        config.numbers.forEach(function (n) {
+          fetch(n.ringing, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (data) {
+              var info = data && (data.calls || [])[0];
+              if (info && !dockOwnsCalls()) show(info, n.id);
+            }).catch(function () {});
+        });
+      }
+
+      // ── live feed: one socket, one subscription per number ──
+      var ws = null, retry = 0, stopped = false;
+      var listening = {}; // ticket → number id, for the open socket's subscriptions
+      function identifier(n) { return JSON.stringify({ channel: 'WhatsappChatChannel', ticket: n.ticket }); }
+      function connect() {
+        var target = new URL(config.cable, window.location.href);
+        target.protocol = target.protocol === 'https:' ? 'wss:' : 'ws:';
+        try { ws = new WebSocket(target.href, ['actioncable-v1-json', 'actioncable-unsupported']); } catch (e) { return later(); }
+        var socket = ws;
+        socket.onmessage = function (e) {
+          var msg;
+          try { msg = JSON.parse(e.data); } catch (err) { return; }
+          if (msg.type === 'welcome') {
+            listening = {};
+            config.numbers.forEach(function (n) {
+              listening[n.ticket] = n.id;
+              socket.send(JSON.stringify({ command: 'subscribe', identifier: identifier(n) }));
+            });
+            return;
+          }
+          if (msg.type === 'confirm_subscription') { if (retry) checkRinging(); retry = 0; return; }
+          if (!msg.message || !msg.identifier) return;
+          var ticket;
+          try { ticket = JSON.parse(msg.identifier).ticket; } catch (err) { return; }
+          if (ticket in listening) onEvent(listening[ticket], msg.message);
+        };
+        socket.onclose = function () { if (ws === socket) { ws = null; later(); } };
+      }
+      function later() {
+        if (stopped) return;
+        retry = Math.min(retry + 1, 6);
+        setTimeout(connect, Math.min(30000, 1000 * Math.pow(2, retry)));
+      }
+
+      window.__waCallRinger = {
+        // A later page's config: newer tickets (the next reconnect uses
+        // them; the open socket keeps its own, see listening).
+        refresh: function (next) {
+          if (!next || !next.numbers) return;
+          config = next;
+          index();
+          checkRinging();
+        }
+      };
+      // A turbolinks visit to a page without the ringer (signed out, or a
+      // user it no longer rings for): stop, unless a call is still on.
+      document.addEventListener('turbolinks:load', function () {
+        if (stopped || document.getElementById('wr-call-config') || onCall()) return;
+        stopped = true;
+        stopAlerts();
+        if (ws) { var socket = ws; ws = null; socket.close(); }
+        root.remove();
+        window.__waCallRinger = null;
+      });
+      // After the page has loaded, so it does not compete with it.
+      setTimeout(function () { connect(); checkRinging(); }, 1200);
+    })();
+  </script>
+<% end %>

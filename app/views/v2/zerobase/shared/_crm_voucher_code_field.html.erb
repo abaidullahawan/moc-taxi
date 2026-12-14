@@ -1,0 +1,28 @@
+<%#
+  The code field of a form that has always offered a typed code, on a record
+  that now takes a voucher code (VoucherCode :typed / :on_request). With a
+  prefix set for its document under POS settings -> Voucher Codes the code is
+  given on save, not typed: a new record shows the next one, read-only (the
+  model gives the real one, which another till may have taken first); an edit
+  shows its own and posts nothing, so it keeps it. Without a prefix the field
+  is what it always was, starting from `default`.
+
+  locals:
+    f         the form builder
+    document  the PosSetting::VOUCHER_CODE_DOCUMENTS key
+    default   the code a new record starts with when typed ("AGC-0007")
+    options   the text field's other options (label, placeholder, required, ...)
+%>
+<% options = local_assigns.fetch(:options, {}) %>
+<% setting = PosSetting.first %>
+<% if setting&.voucher_prefix(document) %>
+  <% if f.object.new_record? %>
+    <%= f.text_field :code, **options.except(:placeholder), readonly: true,
+          value: setting.next_voucher_code(document),
+          help: "Given on save, from the prefix in POS settings" %>
+  <% else %>
+    <%= f.text_field :code, **options.except(:placeholder, :required), disabled: true %>
+  <% end %>
+<% else %>
+  <%= f.text_field :code, **options, value: (f.object.code.presence || default) %>
+<% end %>

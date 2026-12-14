@@ -1,0 +1,361 @@
+<%# The Reports pane — the same figures as Analytics, as tables rather than
+    charts, for reading exact values and copying them out.
+
+    TWO THINGS THIS FILE USED TO DO THAT IT NO LONGER DOES:
+
+    1. It repeated the entire today-credit / today-debit / today-balance /
+       week-on-week block from index.html.erb, with the SAME element ids on
+       both copies. Duplicate ids are invalid HTML, and the fill code below had
+       to loop over both panels writing each figure twice to work around it.
+       The strip now lives once in _exec_strip and this pane starts at its own
+       content. The eachUserReportPanel loop is gone with it.
+
+    2. The group list badges were labelled "<n> sales" — copied from the sales
+       summary — on figures that are ledger credit and debit in PKR, not a
+       count of sales. They are labelled as money now.
+
+    Markup follows the summary system's table and pager components
+    (ss-tablewrap / ss-table / ss-t-* / ss-pager / ss-pg), the same ones
+    product_summaries/_product_details uses for its paginated tables — on this
+    shell Bootstrap's .table and .pagination have no styling at all.
+
+    The group tables paint from window.usersDashboardPayload via
+    UsersPageV2.onReady. The User overview table's period control is a BACKEND
+    filter — it re-requests the dashboard endpoint with `overview_grain` and
+    renders whichever period the server says it served, rather than switching
+    between three arrays held in the browser. %>
+<div class="ss-grid-2">
+  <section class="ss-panel" aria-labelledby="v2us-rep-debit-title">
+    <div class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2us-rep-debit-title">Debit by group</h2>
+        <p class="ss-panel-sub">Money paid out today, ranked by user group.</p>
+      </div>
+    </div>
+    <div class="ss-panel-body">
+      <div class="ss-tablewrap">
+        <table class="ss-table">
+          <thead>
+            <tr>
+              <th scope="col" class="ss-t-rank">#</th>
+              <th scope="col">Group</th>
+              <th scope="col" class="ss-t-num">Debit</th>
+              <th scope="col">Share</th>
+            </tr>
+          </thead>
+          <tbody id="v2us-rep-debit-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="ss-panel" aria-labelledby="v2us-rep-credit-title">
+    <div class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2us-rep-credit-title">Credit by group</h2>
+        <p class="ss-panel-sub">Money taken in today, ranked by user group.</p>
+      </div>
+    </div>
+    <div class="ss-panel-body">
+      <div class="ss-tablewrap">
+        <table class="ss-table">
+          <thead>
+            <tr>
+              <th scope="col" class="ss-t-rank">#</th>
+              <th scope="col">Group</th>
+              <th scope="col" class="ss-t-num">Credit</th>
+              <th scope="col">Share</th>
+            </tr>
+          </thead>
+          <tbody id="v2us-rep-credit-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<section class="ss-panel" aria-labelledby="v2us-rep-overview-title">
+  <div class="ss-panel-head">
+    <div>
+      <h2 class="ss-panel-title" id="v2us-rep-overview-title">User overview</h2>
+      <p class="ss-panel-sub">Credit, debit and balance per period, exact figures.</p>
+    </div>
+    <div class="ss-panel-tools">
+      <div class="ss-seg" id="v2us-rep-grain" role="tablist" aria-label="Overview period">
+        <button type="button" class="ss-seg-btn active" data-grain="day" role="tab" aria-selected="true">Day</button>
+        <button type="button" class="ss-seg-btn" data-grain="month" role="tab" aria-selected="false">Month</button>
+        <button type="button" class="ss-seg-btn" data-grain="year" role="tab" aria-selected="false">Year</button>
+      </div>
+    </div>
+  </div>
+  <div class="ss-panel-body">
+    <%# One table, re-filled by the segmented control. The old markup carried
+        three complete tables plus three separate pagination bars and hid two
+        of them with inline display:none. %>
+    <div class="ss-tablewrap">
+      <table class="ss-table">
+        <thead>
+          <tr>
+            <th scope="col" id="v2us-rep-period-head">Day</th>
+            <th scope="col" class="ss-t-num">Credit</th>
+            <th scope="col" class="ss-t-num">Debit</th>
+            <th scope="col" class="ss-t-num">Balance</th>
+          </tr>
+        </thead>
+        <tbody id="v2us-rep-body"></tbody>
+      </table>
+    </div>
+    <div class="ss-pagefoot" id="v2us-rep-pager"></div>
+  </div>
+</section>
+
+<script>
+(function () {
+  var PAGE_SIZE = 10;
+
+  // Keyed by the grain name the SERVER uses, so the value on the button is
+  // the value sent to the backend without a translation step in between.
+  var state = {
+    day:   { rows: [], page: 1, head: 'Day',   empty: 'No ledger activity this month.' },
+    month: { rows: [], page: 1, head: 'Month', empty: 'No ledger activity this year.' },
+    year:  { rows: [], page: 1, head: 'Year',  empty: 'No ledger activity on record.' }
+  };
+  var grain = 'day';
+
+  function fmt(n) {
+    return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  }
+
+  function cell(text, cls) {
+    var td = document.createElement('td');
+    if (cls) td.className = cls;
+    td.textContent = text;
+    return td;
+  }
+
+  function emptyRow(tbody, cols, text) {
+    var tr = document.createElement('tr');
+    var td = document.createElement('td');
+    td.colSpan = cols;
+    td.className = 'ss-t-muted';
+    td.style.textAlign = 'center';
+    td.textContent = text;
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+
+  // ---- ranked group tables ----
+
+  function groupRows(g) {
+    if (!g || !g.labels || !g.labels.length) return [];
+    var series = g.series || [];
+    return g.labels.map(function (label, i) {
+      return { name: label, value: Number(series[i]) || 0 };
+    }).filter(function (row) { return row.value > 0; });
+  }
+
+  function fillGroupTable(tbodyId, rows, kind) {
+    var tb = document.getElementById(tbodyId);
+    if (!tb) return;
+    tb.innerHTML = '';
+    if (!rows.length) {
+      emptyRow(tb, 4, 'Nothing posted today.');
+      return;
+    }
+    rows.sort(function (a, b) { return b.value - a.value; });
+    var total = rows.reduce(function (t, r) { return t + r.value; }, 0);
+    var top = rows[0].value || 1;
+
+    rows.forEach(function (row, i) {
+      var tr = document.createElement('tr');
+      tr.appendChild(cell(String(i + 1), 'ss-t-rank'));
+      tr.appendChild(cell(row.name != null ? String(row.name) : '', 'ss-t-name'));
+      // Labelled and coloured as money. The old badge read "<n> sales" on a
+      // PKR figure copied from the sales screen.
+      tr.appendChild(cell(fmt(row.value),
+        'ss-t-num ss-t-strong ss-nums' + (kind === 'credit' ? ' ss-t-credit' : '')));
+
+      var share = document.createElement('td');
+      share.className = 'ss-t-share';
+      var bar = document.createElement('span');
+      bar.className = 'ss-ibar';
+      var fill = document.createElement('i');
+      fill.style.width = (row.value / top * 100).toFixed(1) + '%';
+      bar.appendChild(fill);
+      share.appendChild(bar);
+      var pct = document.createElement('span');
+      pct.className = 'ss-t-sub';
+      pct.textContent = total ? (row.value / total * 100).toFixed(1) + '%' : '';
+      share.appendChild(pct);
+      tr.appendChild(share);
+
+      tb.appendChild(tr);
+    });
+  }
+
+  // ---- overview table ----
+
+  function renderPager(totalPages) {
+    var el = document.getElementById('v2us-rep-pager');
+    if (!el) return;
+    el.innerHTML = '';
+    var s = state[grain];
+    var total = s.rows.length;
+
+    var info = document.createElement('span');
+    info.className = 'ss-period-note';
+    if (!total) {
+      info.textContent = 'No entries';
+    } else {
+      var from = (s.page - 1) * PAGE_SIZE + 1;
+      var to = Math.min(s.page * PAGE_SIZE, total);
+      info.textContent = 'Showing ' + from + '–' + to + ' of ' + total;
+    }
+    el.appendChild(info);
+    if (totalPages <= 1) return;
+
+    // .ss-pager / .ss-pg is the summary system's pager; Bootstrap's
+    // .pagination has no styling on this shell.
+    var nav = document.createElement('span');
+    nav.className = 'ss-pager';
+    function addItem(label, target, disabled, active) {
+      var a = document.createElement('a');
+      a.className = 'ss-pg' + (disabled ? ' is-disabled' : '') + (active ? ' is-active' : '');
+      a.href = '#';
+      a.textContent = label;
+      if (!disabled) {
+        a.addEventListener('click', function (e) {
+          e.preventDefault();
+          state[grain].page = target;
+          renderTable();
+        });
+      }
+      nav.appendChild(a);
+    }
+    addItem('Prev', s.page - 1, s.page <= 1, false);
+    for (var p = 1; p <= totalPages; p++) {
+      if (totalPages > 7 && p > 2 && p < totalPages - 1 && Math.abs(p - s.page) > 1) {
+        if (p === 3 || p === totalPages - 2) {
+          var dots = document.createElement('span');
+          dots.className = 'ss-pg is-disabled';
+          dots.textContent = '…';
+          nav.appendChild(dots);
+        }
+        continue;
+      }
+      addItem(String(p), p, false, p === s.page);
+    }
+    addItem('Next', s.page + 1, s.page >= totalPages, false);
+    el.appendChild(nav);
+  }
+
+  function renderTable() {
+    var s = state[grain];
+    var tbody = document.getElementById('v2us-rep-body');
+    var head = document.getElementById('v2us-rep-period-head');
+    if (!tbody) return;
+    if (head) head.textContent = s.head;
+
+    var totalPages = Math.max(1, Math.ceil(s.rows.length / PAGE_SIZE));
+    if (s.page > totalPages) s.page = totalPages;
+    if (s.page < 1) s.page = 1;
+
+    tbody.innerHTML = '';
+    if (!s.rows.length) {
+      emptyRow(tbody, 4, s.empty);
+      renderPager(0);
+      return;
+    }
+
+    s.rows.slice((s.page - 1) * PAGE_SIZE, s.page * PAGE_SIZE).forEach(function (row) {
+      var bal = Number(row.balance) || 0;
+      var tr = document.createElement('tr');
+      tr.appendChild(cell(row.label != null ? String(row.label) : '', 'ss-t-name'));
+      tr.appendChild(cell(fmt(row.credit), 'ss-t-num ss-nums ss-t-credit'));
+      tr.appendChild(cell(fmt(row.debit), 'ss-t-num ss-nums'));
+      tr.appendChild(cell(fmt(bal), 'ss-t-num ss-nums ss-t-strong' + (bal > 0 ? ' ss-t-credit' : '')));
+      tbody.appendChild(tr);
+    });
+    renderPager(totalPages);
+  }
+
+  // The period control is a BACKEND filter: the payload carries one grain's
+  // rows, so switching period re-asks the server rather than swapping between
+  // arrays already in memory. A grain already fetched is served from `state`
+  // so going back to a period does not repeat the request.
+  var seq = 0;
+  function fetchGrain(g) {
+    var root = document.getElementById('v2users-api-root');
+    var base = root && root.dataset ? root.dataset.dashboardUrl : null;
+    if (!base) { renderTable(); return; }
+
+    var token = document.querySelector('meta[name="csrf-token"]');
+    var headers = { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
+    if (token) headers['X-CSRF-Token'] = token.getAttribute('content');
+
+    var mine = ++seq;
+    fetch(base + (base.indexOf('?') === -1 ? '?' : '&') + 'overview_grain=' + encodeURIComponent(g),
+      { credentials: 'same-origin', headers: headers, cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) {
+        // Only the newest request may paint.
+        if (mine !== seq) return;
+        var o = (d && d.users_overview) || {};
+        var served = o.grain || g;
+        if (state[served]) {
+          state[served].rows = o.rows || [];
+          state[served].page = 1;
+        }
+        renderTable();
+      })
+      .catch(function () {
+        if (mine !== seq) return;
+        // Leave the previous period's table up rather than emptying it.
+        renderTable();
+      });
+  }
+
+  var seg = document.getElementById('v2us-rep-grain');
+  if (seg) {
+    seg.addEventListener('click', function (ev) {
+      var btn = ev.target.closest('.ss-seg-btn');
+      if (!btn || !seg.contains(btn)) return;
+      Array.prototype.forEach.call(seg.querySelectorAll('.ss-seg-btn'), function (b) {
+        var on = b === btn;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      grain = btn.dataset.grain || 'day';
+      if (state[grain] && state[grain].rows.length) renderTable();
+      else fetchGrain(grain);
+    });
+  }
+
+  function apply(p) {
+    p = p || {};
+    fillGroupTable('v2us-rep-debit-body', groupRows(p.debit_by_group), 'debit');
+    fillGroupTable('v2us-rep-credit-body', groupRows(p.credit_by_group), 'credit');
+    var o = p.users_overview || {};
+    // Whatever grain the server actually served on first load.
+    var served = o.grain || 'day';
+    if (state[served]) {
+      state[served].rows = o.rows || [];
+      state[served].page = 1;
+      grain = served;
+      // Keep the lit button honest if the server served a different period.
+      if (seg) {
+        Array.prototype.forEach.call(seg.querySelectorAll('.ss-seg-btn'), function (b) {
+          var on = b.dataset.grain === served;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-selected', String(on));
+        });
+      }
+    }
+    renderTable();
+  }
+
+  if (typeof UsersPageV2 !== 'undefined' && UsersPageV2.onReady) {
+    UsersPageV2.onReady(apply);
+  }
+})();
+</script>

@@ -1,0 +1,78 @@
+<%= bootstrap_form_for(sale_close) do |f| %>
+  <% if sale_close.errors.any? %>
+    <div id="error_explanation">
+      <h2><%= pluralize(sale_close.errors.count, "error") %> prohibited this expense from being saved:</h2>
+      <ul>
+        <% sale_close.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="card border-radius-1 shadow p-4">
+    <div class="row">
+      <div class="col-lg-6">
+        <%= f.text_field :title, placeholder: "Enter title" %>
+      </div>
+      <div class="col-lg-6">
+        <%= f.select :account_id , options_from_collection_for_select(@accounts, 'id', 'title', f.object.account_id), {prompt: "Select the Account"}, class: 'chosen-select', required: true%>
+      </div>
+    </div>
+    <%= f.hidden_field :data_type, value: "credit" %>
+
+    <div class="row">
+      <div class="col-lg-6">
+        <%= f.date_field :data_from, label: "Sale from", placeholder: "Select Sale from", class: 'form-control', onchange: "calculateTotalSale()", required: true %>
+      </div>
+      <div class="col-lg-6">
+        <%= f.date_field :data_to, label: "Sale to", placeholder: "Select Sale to", class: 'form-control', onchange: "calculateTotalSale()", required: true %>
+      </div>
+    </div>
+
+    <div class="row mb-4">
+      <div class="col-lg-6">
+        <%= f.number_field :credit, step: :any, placeholder: "Enter the Amount", onkeyup:"price_in_words(this.value,'price_in_words');", onchange:"price_in_words(this.value,'price_in_words');" %>
+        <h5>Credit in Words: <span id="price_in_words" style="font-size:20px;color:blue;">0.0</span></h5>
+      </div>
+    </div>
+    <div class="col-lg-12">
+    <%= f.text_area :comment, placeholder:"Enter Comment", hide_label: true ,class: 'urdu-font'%>
+    </div>
+  <hr>
+
+  <div class="col-lg-12">
+    <%= link_to sale_closes_path, class:"btn btn-light btn-outline-secondary float-left" do %>
+      Cancel
+    <% end %>
+
+    <%=f.object.id.nil? ? (f.submit class: "btn btn-success submit-btn", style: "float: right")  :  (f.submit "Update", class: "btn btn-warning submit-btn", style: "float: right")%>
+  </div>
+</div>
+<% end %>
+<script>
+  $(document).ready(function() {
+      price_in_words($("#sale_close_credit").val(), 'price_in_words');
+   });
+
+  function calculateTotalSale() {
+    var sale_from =  $('#sale_close_data_from').val();
+    var sale_to = $('#sale_close_data_to').val();
+    if (sale_from && sale_to) {
+      $.ajax({
+        url: '/sale_closes/calculate_sale_expense',
+        method: 'POST',
+        data: { from: sale_from, to: sale_to, type: "credit" },
+        success: function(response) {
+          $('#sale_close_credit').val(response.amount);
+          $('#sale_close_comment').val(JSON.stringify(response.comment, null, 2));
+           $('#sale_close_credit').prop('readonly', true);
+          price_in_words(response.amount, 'price_in_words');
+        },
+        error: function(xhr, status, error) {
+          console.error(error);
+        }
+      });
+    }
+  }
+</script>

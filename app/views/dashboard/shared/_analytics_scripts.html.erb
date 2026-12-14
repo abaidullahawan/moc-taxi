@@ -1,0 +1,413 @@
+<%# Behaviour for the analytics sections: the overview chart, table sorting and
+    CSV export.
+
+    Inline rather than a precompiled asset because it needs only ApexCharts,
+    which layouts/application.html.erb already loads on both shells, and it is
+    scoped to elements this dashboard renders. No jQuery: the Tailwind shell
+    does not load it.
+
+    Guarded on window.ApexCharts so the page degrades to its server-rendered
+    figures if the CDN is unavailable — the tables, bars and waterfall are all
+    plain HTML and stay readable without any of this. %>
+<script>
+(function () {
+  'use strict';
+
+  var PALETTE = {
+    revenue:  '#2563eb',
+    expenses: '#dc2626',
+    profit:   '#059669',
+    grid:     '#e9edf5',
+    text:     '#64748b'
+  };
+
+  function parseData(el, key) {
+    try { return JSON.parse(el.getAttribute('data-' + key) || '[]'); }
+    catch (e) { return []; }
+  }
+
+  // Rs 1.9M / Rs 215.6K / Rs 940 — mirrors DashboardHelper#dza_money so axis
+  // labels and the figures above the chart use one vocabulary.
+  function money(n) {
+    var a = Math.abs(n), s = n < 0 ? '-' : '';
+    if (a >= 1e7) return s + (a / 1e6).toFixed(1) + 'M';
+    if (a >= 1e6) return s + (a / 1e6).toFixed(2) + 'M';
+    if (a >= 1e4) return s + (a / 1e3).toFixed(1) + 'K';
+    return s + Math.round(a).toLocaleString();
+  }
+
+  // The chart host ships with a placeholder plot so its reserved 268px is not
+  // blank while the ApexCharts CDN script loads.
+  //
+  // It must be removed EXPLICITLY: ApexCharts appends its SVG to the host
+  // rather than emptying it, so a placeholder left in place survives the render
+  // and sits above the finished chart, still animating. Verified in a browser —
+  // the skeleton was still present and visible after the chart had drawn.
+  //
+  // Every path out of renderOverview() therefore drops it: the two early
+  // returns, and the render itself.
+  function dropChartSkeleton(el) {
+    var sk = el && el.querySelector('.dza-chart-sk');
+    if (sk) sk.remove();
+  }
+
+  function renderOverview() {
+    var el = document.querySelector('[data-dza-chart="overview"]');
+    if (!el) return;
+
+    // No ApexCharts (CDN blocked or offline) — the figures above the chart are
+    // server-rendered and stay readable, which is the documented degraded mode.
+    if (!window.ApexCharts) { dropChartSkeleton(el); return; }
+
+    if (el.__chart) { try { el.__chart.destroy(); } catch (e) {} el.__chart = null; }
+
+    var labels = parseData(el, 'labels');
+    if (!labels.length) { dropChartSkeleton(el); return; }
+
+    dropChartSkeleton(el);
+
+    // No data-profit when the viewer is not shown profit (DashboardRole): the
+    // series is left out rather than drawn flat at zero.
+    var series = [
+      { name: 'Revenue',  type: 'area', data: parseData(el, 'revenue') },
+      { name: 'Expenses', type: 'line', data: parseData(el, 'expenses') }
+    ];
+    if (el.hasAttribute('data-profit')) {
+      series.push({ name: 'Profit', type: 'line', data: parseData(el, 'profit') });
+    }
+
+    var chart = new ApexCharts(el, {
+      chart: {
+        type: 'line', height: 268, parentHeightOffset: 0,
+        toolbar: { show: false }, animations: { enabled: false },
+        fontFamily: "'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif"
+      },
+      series: series,
+      colors: [PALETTE.revenue, PALETTE.expenses, PALETTE.profit],
+      // Revenue is the reference series and gets a light fill; the other two
+      // stay as strokes so three overlapping areas never muddy each other.
+      fill: {
+        type: ['gradient', 'solid', 'solid'],
+        gradient: { shadeIntensity: 0, opacityFrom: 0.16, opacityTo: 0.01, stops: [0, 95] }
+      },
+      stroke: { curve: 'smooth', width: [2, 1.75, 1.75], dashArray: [0, 0, 0] },
+      dataLabels: { enabled: false },
+      markers: { size: 0, hover: { size: 4 } },
+      grid: {
+        borderColor: PALETTE.grid, strokeDashArray: 4,
+        xaxis: { lines: { show: false } },
+        padding: { left: 4, right: 10, top: 0, bottom: 0 }
+      },
+      xaxis: {
+        categories: labels,
+        // hideOverlappingLabels does nothing on a category axis, so the count
+        // has to fit the width: 12 fixed ticks on a phone overprinted into one
+        // smear. ~64px per "16 Sep" label.
+        tickAmount: Math.max(2, Math.min(labels.length, 12, Math.floor(el.clientWidth / 64))),
+        axisBorder: { show: false }, axisTicks: { show: false },
+        labels: { style: { colors: PALETTE.text, fontSize: '11px' }, rotate: 0, hideOverlappingLabels: true }
+      },
+      yaxis: {
+        labels: {
+          style: { colors: PALETTE.text, fontSize: '11px' },
+          formatter: function (v) { return money(v); }
+        }
+      },
+      legend: { show: false },
+      tooltip: {
+        shared: true, intersect: false,
+        style: { fontSize: '12px' },
+        y: { formatter: function (v) { return 'Rs ' + Math.round(v).toLocaleString(); } }
+      }
+    });
+
+    chart.render();
+    el.__chart = chart;
+
+    // Legend toggles. Built here rather than using Apex's own legend so the
+    // markup matches the rest of the dashboard's controls.
+    var legend = document.querySelector('[data-dza-legend]');
+    if (legend) {
+      legend.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('[data-series]');
+        if (!btn) return;
+        chart.toggleSeries(btn.getAttribute('data-series'));
+        btn.classList.toggle('is-off');
+      });
+    }
+  }
+
+  // --- table sorting -------------------------------------------------------
+  // data-sort carries the raw numeric value, so sorting never has to parse
+  // "1.9M" or "Rs 4,200" back into a number.
+  function initSorting() {
+    document.querySelectorAll('table[data-dza-sortable]').forEach(function (table) {
+      table.querySelectorAll('th[data-dza-sort]').forEach(function (th, idx) {
+        var col = Array.prototype.indexOf.call(th.parentNode.children, th);
+        th.innerHTML = '<button type="button" class="dza-sort">' + th.innerHTML +
+                       '<svg class="dza-sort-ind" width="9" height="9" viewBox="0 0 24 24" fill="none" ' +
+                       'stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">' +
+                       '<path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg></button>';
+        var dir = 0;
+        th.querySelector('.dza-sort').addEventListener('click', function () {
+          dir = dir === 1 ? -1 : 1;
+          var tbody = table.tBodies[0];
+          var rows = Array.prototype.slice.call(tbody.rows);
+          rows.sort(function (a, b) {
+            var av = parseFloat(a.cells[col].getAttribute('data-sort'));
+            var bv = parseFloat(b.cells[col].getAttribute('data-sort'));
+            if (isNaN(av)) av = -Infinity;
+            if (isNaN(bv)) bv = -Infinity;
+            return (av - bv) * dir;
+          });
+          rows.forEach(function (r) { tbody.appendChild(r); });
+          table.querySelectorAll('.dza-sort').forEach(function (b) { b.classList.remove('is-sorted'); });
+          this.classList.add('is-sorted');
+        });
+      });
+    });
+  }
+
+  // --- export --------------------------------------------------------------
+  // Serialises the chart's own series, so the file always matches what is on
+  // screen for the selected period.
+  function initExport() {
+    document.querySelectorAll('[data-dza-export]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var el = document.querySelector('[data-dza-chart="overview"]');
+        if (!el) return;
+        var labels = parseData(el, 'labels');
+        var rev = parseData(el, 'revenue');
+        var exp = parseData(el, 'expenses');
+        var withProfit = el.hasAttribute('data-profit');
+        var pro = parseData(el, 'profit');
+        var lines = [withProfit ? 'Period,Revenue,Expenses,Profit' : 'Period,Revenue,Expenses'];
+        labels.forEach(function (l, i) {
+          var row = [l, rev[i] || 0, exp[i] || 0];
+          if (withProfit) row.push(pro[i] || 0);
+          lines.push(row.join(','));
+        });
+        var blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'financial-overview.csv';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(a.href);
+      });
+    });
+  }
+
+  // --- module search -------------------------------------------------------
+
+  // Subsequence match: "sldt" finds "Sale Details", and typing the start of any
+  // word works too. Returns the matched index positions so they can be marked,
+  // plus a score used only for ordering. null when the query does not match.
+  //
+  // Scoring favours, in order: a match starting at the very beginning of the
+  // name, matches that begin a word, and matches whose characters sit close
+  // together — so "sale" puts "Sale" above "Wholesale Report".
+  function fuzzy(text, query) {
+    var lower = text.toLowerCase();
+    var hits = [];
+    var score = 0;
+    var qi = 0;
+    var prev = -1;
+
+    for (var i = 0; i < lower.length && qi < query.length; i++) {
+      if (lower[i] !== query[qi]) continue;
+
+      var startsWord = i === 0 || /[^a-z0-9]/.test(lower[i - 1]);
+      if (i === 0) score += 12;
+      else if (startsWord) score += 6;
+      if (prev === i - 1) score += 4;
+
+      hits.push(i);
+      prev = i;
+      qi++;
+    }
+
+    if (qi < query.length) return null;
+
+    // Reject matches whose letters are scattered the length of the name: "sale"
+    // is a subsequence of "Staff Ledger" (S-a-...-l-...-e), which is a true
+    // subsequence and a useless suggestion. Allowing a span of roughly three
+    // times the query keeps the intended skips ("sldt" -> "Sale Details")
+    // while dropping the accidental ones. Short queries get a floor so the
+    // first keystroke or two is not over-filtered.
+    var span = hits[hits.length - 1] - hits[0] + 1;
+    if (span > Math.max(query.length * 2, 6)) return null;
+
+    // Shorter names win ties: an exact "Sale" should beat "Sale Return".
+    return { score: score - text.length * 0.1, hits: hits };
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+
+  // Wrap the matched characters in <mark>, consecutive hits in one tag so the
+  // markup stays small and the bolding reads as words rather than letters.
+  function highlight(text, hits) {
+    var out = '';
+    var at = 0;
+
+    for (var i = 0; i < hits.length; i++) {
+      var start = hits[i];
+      var end = start;
+      while (i + 1 < hits.length && hits[i + 1] === end + 1) { end++; i++; }
+      out += escapeHtml(text.slice(at, start)) +
+             '<mark>' + escapeHtml(text.slice(start, end + 1)) + '</mark>';
+      at = end + 1;
+    }
+
+    return out + escapeHtml(text.slice(at));
+  }
+
+  function initModuleSearch() {
+    var root = document.querySelector('[data-dza-modsearch]');
+    if (!root) return;
+
+    var input  = root.querySelector('.dza-modsearch-input');
+    var list   = root.querySelector('.dza-modsearch-list');
+    var status = root.querySelector('[data-dza-modsearch-status]');
+
+    var modules;
+    try { modules = JSON.parse(root.getAttribute('data-modules') || '[]'); }
+    catch (e) { return; }
+    if (!modules.length) return;
+
+    var matches = [];
+    var active = -1;
+
+    function close() {
+      list.hidden = true;
+      list.innerHTML = '';
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+      matches = [];
+      active = -1;
+    }
+
+    // Moves the highlight and keeps the row scrolled into view, so holding the
+    // arrow key does not run the selection off the bottom of the dropdown.
+    function setActive(next) {
+      var opts = list.querySelectorAll('.dza-modsearch-opt');
+      if (!opts.length) return;
+
+      if (active >= 0 && opts[active]) {
+        opts[active].classList.remove('is-active');
+        opts[active].setAttribute('aria-selected', 'false');
+      }
+
+      active = (next + opts.length) % opts.length;
+      opts[active].classList.add('is-active');
+      opts[active].setAttribute('aria-selected', 'true');
+      opts[active].scrollIntoView({ block: 'nearest' });
+      input.setAttribute('aria-activedescendant', opts[active].id);
+    }
+
+    function go(index) {
+      var hit = matches[index];
+      if (hit) window.location.href = hit.mod.path;
+    }
+
+    function render(query) {
+      matches = modules.map(function (mod) {
+        var m = fuzzy(mod.name, query);
+        return m ? { mod: mod, score: m.score, hits: m.hits } : null;
+      }).filter(Boolean).sort(function (a, b) {
+        return b.score - a.score;
+      // Ten is enough to be useful without turning the dropdown into the menu
+      // the launcher already was.
+      }).slice(0, 10);
+
+      if (!matches.length) {
+        list.innerHTML = '<li class="dza-modsearch-empty">No module matches ' +
+                         escapeHtml(input.value) + '</li>';
+        list.hidden = false;
+        input.setAttribute('aria-expanded', 'true');
+        status.textContent = 'No modules match.';
+        active = -1;
+        return;
+      }
+
+      list.innerHTML = matches.map(function (hit, i) {
+        return '<li class="dza-modsearch-opt" id="dza-modsearch-opt-' + i + '"' +
+               ' role="option" aria-selected="false" data-index="' + i + '">' +
+               '<span>' + highlight(hit.mod.name, hit.hits) + '</span>' +
+               '<span class="dza-modsearch-opt-group">' + escapeHtml(hit.mod.group) + '</span>' +
+               '</li>';
+      }).join('');
+
+      list.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+      status.textContent = matches.length + ' module' +
+                           (matches.length === 1 ? '' : 's') + ' found.';
+      // Preselect the best match so Enter alone is enough for the common case.
+      active = -1;
+      setActive(0);
+    }
+
+    input.addEventListener('input', function () {
+      var query = input.value.trim().toLowerCase();
+      root.classList.toggle('is-typing', query.length > 0);
+      if (!query) { close(); status.textContent = ''; return; }
+      render(query);
+    });
+
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { close(); input.blur(); return; }
+      if (list.hidden) return;
+
+      if (e.key === 'ArrowDown')      { e.preventDefault(); setActive(active + 1); }
+      else if (e.key === 'ArrowUp')   { e.preventDefault(); setActive(active - 1); }
+      else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); go(active); }
+    });
+
+    // Delegated, because the options are re-created on every keystroke.
+    // mousedown rather than click: the input's blur would close the list first.
+    list.addEventListener('mousedown', function (e) {
+      var opt = e.target.closest('.dza-modsearch-opt');
+      if (!opt) return;
+      e.preventDefault();
+      go(Number(opt.dataset.index));
+    });
+
+    list.addEventListener('mousemove', function (e) {
+      var opt = e.target.closest('.dza-modsearch-opt');
+      if (opt) setActive(Number(opt.dataset.index));
+    });
+
+    document.addEventListener('click', function (e) {
+      if (!root.contains(e.target)) close();
+    });
+
+    // "/" focuses the box from anywhere on the dashboard, matching the hint in
+    // the field — but never while the user is typing somewhere else.
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      var el = document.activeElement;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+      e.preventDefault();
+      input.focus();
+    });
+  }
+
+  function boot() {
+    renderOverview();
+    initSorting();
+    initExport();
+    initModuleSearch();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();
+</script>

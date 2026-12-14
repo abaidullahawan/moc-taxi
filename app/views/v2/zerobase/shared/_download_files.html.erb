@@ -1,0 +1,188 @@
+<!-- Trigger button -->
+<% files_count = @all_files&.size.to_i %>
+<% files_ready = files_count.positive? %>
+<% just_exported = flash[:notice].to_s.match?(/export(ed)? successfully/i) %>
+
+<%# On the Tailwind shell the Bootstrap modal plugin is not loaded — that is
+    what threw "The bootstrap modal plugin does not appear to be loaded" on
+    every one of these pages. There the trigger opens a native <dialog> via
+    data-dz-modal (app/assets/dashboard/dash_modal.js) instead, and the button
+    is docked in the toolbar rather than floating over the table. Every other
+    page in the app keeps the original Bootstrap markup untouched. %>
+<% if tailwind_shell? %>
+	<% if files_ready %>
+		<div class="crm-downloads-dock">
+			<button type="button"
+							data-dz-modal="downloadFilesSidebar"
+							class="crm-btn crm-btn--ghost crm-btn--sm crm-downloads-btn<%= ' is-fresh' if just_exported %>"
+							title="<%= files_count %> file(s) ready to download">
+				<i class="fas fa-download" aria-hidden="true"></i>
+				Downloads
+				<span class="crm-downloads-count"><%= files_count %></span>
+			</button>
+		</div>
+	<% end %>
+<% else %>
+	<nav data-bs-toggle="modal" data-bs-target="#downloadFilesSidebar" class="download-files-nav">
+		<button type="button"
+						class="crm-btn crm-btn--primary download-files-button<%= ' has-files' if files_ready %><%= ' files-ready-highlight' if just_exported %>"
+						title="<%= files_ready ? "#{files_count} file(s) ready to download" : 'Available downloads' %>"
+						aria-label="<%= files_ready ? "#{files_count} files ready to download" : 'Open downloads' %>">
+			<i class="fas fa-download"></i>
+			<% if files_ready %>
+				<span class="download-files-badge"><%= files_count %></span>
+			<% end %>
+			<% if just_exported %>
+				<span class="download-files-tooltip">File ready — click here!</span>
+			<% end %>
+		</button>
+	</nav>
+<% end %>
+
+<% if tailwind_shell? %>
+  <%# Native <dialog>: backdrop, focus trap and Escape-to-close come for free,
+      so none of the Bootstrap modal plugin is needed. %>
+  <dialog id="downloadFilesSidebar" class="crm-dialog crm-dialog--side" aria-labelledby="downloadFilesSidebarLabel">
+    <div class="crm-dialog-head">
+      <h2 class="crm-dialog-title" id="downloadFilesSidebarLabel">Available downloads</h2>
+      <button type="button" class="crm-dialog-x" data-dz-close aria-label="Close">&times;</button>
+    </div>
+    <div class="crm-dialog-body">
+      <p class="crm-dialog-hint">
+        Choose the file you need and click download.
+      </p>
+      <% @all_files&.each do |file_name| %>
+        <%# Previewed through download_file (?inline=1), which checks the
+            session: exports are no longer under public/, and when they were,
+            this /pdfs/... link opened for anyone who had it. %>
+        <% is_pdf = file_name.to_s.downcase.end_with?(".pdf")
+           is_csv = file_name.to_s.downcase.end_with?(".csv")
+           preview_url = v2_route("download_file_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+                                  file_name: file_name, inline: 1) %>
+        <div class="crm-file">
+          <div class="crm-file-top">
+            <% if is_pdf %>
+              <span class="crm-chip crm-chip--pdf">PDF</span>
+            <% elsif is_csv %>
+              <span class="crm-chip crm-chip--csv">CSV</span>
+            <% end %>
+            <span class="crm-file-name" title="<%= file_name %>"><%= file_name %></span>
+          </div>
+          <div class="crm-file-actions">
+            <%= link_to v2_route("download_file_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", file_name: file_name),
+                        target: '_blank', title: 'Download',
+                        class: "crm-btn crm-btn--primary crm-btn--sm",
+                        data: { turbo: false } do %>
+              <i class="fas fa-download" aria-hidden="true"></i>Download
+            <% end %>
+            <% if preview_url %>
+              <%= link_to preview_url, target: "_blank", rel: "noopener",
+                          class: "crm-btn crm-btn--ghost crm-btn--sm" do %>
+                <i class="fas fa-eye" aria-hidden="true"></i>Preview
+              <% end %>
+            <% end %>
+            <%= link_to v2_route("delete_file_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+                             company: @company_type, controller_name: controller_name, file_name: file_name),
+                        method: :delete,
+                        data: { confirm: "Are you sure you want to delete #{file_name}?" },
+                        class: "crm-btn crm-btn--danger-ghost crm-btn--sm" do %>
+              <i class="fas fa-trash" aria-hidden="true"></i>Remove
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+    </div>
+  </dialog>
+<% else %>
+<!-- Sidebar Modal -->
+<div class="modal fade download-files-modal" id="downloadFilesSidebar" tabindex="-1" role="dialog" aria-labelledby="downloadFilesSidebarLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-slideout modal-sm" role="document">
+    <div class="modal-content">
+
+      <!-- Header -->
+      <div class="modal-header border-bottom">
+        <h5 class="modal-title" id="downloadFilesSidebarLabel">Available Downloads</h5>
+        <button type="button" class="close" data-bs-dismiss="modal" aria-label="Close">
+          <span aria-hidden="true">&times;</span>
+        </button>
+      </div>
+
+      <!-- Body -->
+      <div class="modal-body">
+				<p class="text-muted small">
+					Choose the file you need and click the download button for quick and easy access.
+				</p>
+				<% @all_files&.each do |file_name| %>
+					<%# Through download_file (?inline=1), which checks the session. %>
+					<% preview_url = v2_route("download_file_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+					                          file_name: file_name, inline: 1) %>
+					<div class="border rounded p-3 mb-3">
+						<% if file_name.downcase.end_with?(".pdf") %>
+							<span class="badge badge-danger px-2 py-1 text-xs fw-light">PDF</span>
+						<% elsif file_name.downcase.end_with?(".csv") %>
+							<span class="badge badge-success px-2 py-1 text-xs fw-light">CSV</span>
+						<% end %>
+						<h6 class="mt-2 mb-3 text-xs"><%= file_name %></h6>
+						<div class="flex items-center justify-between">
+							<%= link_to v2_route("delete_file_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",company: @company_type, controller_name: controller_name, file_name:file_name), 
+													method: :delete,
+													data: { confirm: "Are you sure you want to delete #{file_name}?" },
+													class: "crm-btn crm-btn--danger crm-btn--sm" do %>
+								Remove
+								<svg width="14" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+									<path opacity="0.5" fill-rule="evenodd" clip-rule="evenodd" d="M10 22H14C17.7712 22 19.6569 22 20.8284 20.8284C22 19.6569 22 17.7712 22 14V13.5629C22 12.6901 22 12.0344 21.9574 11.5001H18L17.9051 11.5001C16.808 11.5002 15.8385 11.5003 15.0569 11.3952C14.2098 11.2813 13.3628 11.0198 12.6716 10.3285C11.9803 9.63726 11.7188 8.79028 11.6049 7.94316C11.4998 7.16164 11.4999 6.19207 11.5 5.09497L11.5092 2.26057C11.5095 2.17813 11.5166 2.09659 11.53 2.01666C11.1214 2 10.6358 2 10.0298 2C6.23869 2 4.34315 2 3.17157 3.17157C2 4.34315 2 6.22876 2 10V14C2 17.7712 2 19.6569 3.17157 20.8284C4.34315 22 6.22876 22 10 22Z" fill="currentColor"/>
+									<path d="M6.53033 14.4697C6.23744 14.1768 5.76256 14.1768 5.46967 14.4697C5.17678 14.7626 5.17678 15.2374 5.46967 15.5303L6.43934 16.5L5.46967 17.4697C5.17678 17.7626 5.17678 18.2374 5.46967 18.5303C5.76256 18.8232 6.23744 18.8232 6.53033 18.5303L7.5 17.5607L8.46967 18.5303C8.76256 18.8232 9.23744 18.8232 9.53033 18.5303C9.82322 18.2374 9.82322 17.7626 9.53033 17.4697L8.56066 16.5L9.53033 15.5303C9.82322 15.2374 9.82322 14.7626 9.53033 14.4697C9.23744 14.1768 8.76256 14.1768 8.46967 14.4697L7.5 15.4393L6.53033 14.4697Z" fill="currentColor"/>
+									<path d="M11.5092 2.2601L11.5 5.0945C11.4999 6.1916 11.4998 7.16117 11.6049 7.94269C11.7188 8.78981 11.9803 9.6368 12.6716 10.3281C13.3629 11.0193 14.2098 11.2808 15.057 11.3947C15.8385 11.4998 16.808 11.4997 17.9051 11.4996L21.9574 11.4996C21.9698 11.6552 21.9786 11.821 21.9848 11.9995H22C22 11.732 22 11.5983 21.9901 11.4408C21.9335 10.5463 21.5617 9.52125 21.0315 8.79853C20.9382 8.6713 20.8743 8.59493 20.7467 8.44218C19.9542 7.49359 18.911 6.31193 18 5.49953C17.1892 4.77645 16.0787 3.98536 15.1101 3.3385C14.2781 2.78275 13.862 2.50487 13.2915 2.29834C13.1403 2.24359 12.9408 2.18311 12.7846 2.14466C12.4006 2.05013 12.0268 2.01725 11.5 2.00586L11.5092 2.2601Z" fill="currentColor"/>
+								</svg>
+
+							<% end %>	
+
+							<% if preview_url %>
+							<%= link_to preview_url,
+											target: "_blank",
+											rel: "noopener",
+											class: "crm-btn crm-btn--ghost crm-btn--sm" do %>
+								Preview
+								<svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+									<path d="M9 4.45962C9.91153 4.16968 10.9104 4 12 4C16.1819 4 19.028 6.49956 20.7251 8.70433C21.575 9.80853 22 10.3606 22 12C22 13.6394 21.575 14.1915 20.7251 15.2957C19.028 17.5004 16.1819 20 12 20C7.81811 20 4.97196 17.5004 3.27489 15.2957C2.42496 14.1915 2 13.6394 2 12C2 10.3606 2.42496 9.80853 3.27489 8.70433C3.75612 8.07914 4.32973 7.43025 5 6.82137" stroke="#1C274C" stroke-width="1.5" stroke-linecap="round"/>
+									<path d="M15 12C15 13.6569 13.6569 15 12 15C10.3431 15 9 13.6569 9 12C9 10.3431 10.3431 9 12 9C13.6569 9 15 10.3431 15 12Z" stroke="#1C274C" stroke-width="1.5"/>
+								</svg>
+							<% end %>
+							<% end %>
+
+							<%= link_to v2_route("download_file_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", file_name: file_name),
+											target: '_blank',
+											title: 'Download Pdf',
+											class: "crm-btn crm-btn--primary crm-btn--sm",
+											data: { turbo: false } do %>
+								Download
+								<svg width="14" height="14" viewBox="0 0 20 20" fill="#374151" xmlns="http://www.w3.org/2000/svg">
+									<path fill-rule="evenodd" clip-rule="evenodd"
+									d="M10.0018 14.083C9.7866 14.083 9.59255 13.9924 9.45578 13.8472L5.61586 10.0097C5.32288 9.71688 5.32272 9.242 5.61552 8.94902C5.90832 8.65603 6.3832 8.65588 6.67618 8.94868L9.25182 11.5227L9.25182 3.33301C9.25182 2.91879 9.5876 2.58301 10.0018 2.58301C10.416 2.58301 10.7518 2.91879 10.7518 3.33301L10.7518 11.5193L13.3242 8.94866C13.6172 8.65587 14.0921 8.65604 14.3849 8.94903C14.6777 9.24203 14.6775 9.7169 14.3845 10.0097L10.5761 13.8154C10.4385 13.979 10.2323 14.083 10.0018 14.083ZM4.0835 13.333C4.0835 12.9188 3.74771 12.583 3.3335 12.583C2.91928 12.583 2.5835 12.9188 2.5835 13.333V15.1663C2.5835 16.409 3.59086 17.4163 4.8335 17.4163H15.1676C16.4102 17.4163 17.4176 16.409 17.4176 15.1663V13.333C17.4176 12.9188 17.0818 12.583 16.6676 12.583C16.2533 12.583 15.9176 12.9188 15.9176 13.333V15.1663C15.9176 15.5806 15.5818 15.9163 15.1676 15.9163H4.8335C4.41928 15.9163 4.0835 15.5806 4.0835 15.1663V13.333Z"
+									fill="#fff"></path>
+								</svg>
+							<% end %>
+
+						</div>
+					</div>
+				<% end %>
+      </div>
+    </div>
+  </div>
+</div>
+
+<%# jQuery is not loaded on the Tailwind shell, so this only runs where it exists. %>
+<script>
+  $(document).ready(function () {
+    var $downloadBtn = $('.download-files-button');
+
+    $('#downloadFilesSidebar').on('show.bs.modal', function () {
+      $downloadBtn.removeClass('files-ready-highlight');
+    });
+
+    $downloadBtn.on('click', function () {
+      $(this).removeClass('files-ready-highlight');
+    });
+  });
+</script>
+<% end %>

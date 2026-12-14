@@ -1,0 +1,143 @@
+<%# SECTION 01 — Pipeline.
+    Stage breakdown beside twelve months of intake.
+
+    The stages are a ranked bar list rather than a classic tapering funnel
+    shape: the stages in lead_statuses are not a strict ordered progression
+    (Power Off, Not Reachable and Dead are outcomes, not later stages), so
+    drawing them as a funnel would imply a sequence the data does not have.
+    Ranked bars make the same point — where leads accumulate — without the
+    false ordering.
+
+    The trend is an ApexCharts line, drawn by dashboard/crm/_chart_scripts.
+    ApexCharts is the one charting library present on the Tailwind shell — the
+    Bootstrap bundle's globals (Chart.js, Google Charts, jQuery) are all absent
+    here, so a chart drawn with them would render blank. A server-rendered
+    table sits under the chart and shows if the CDN never arrives. %>
+<%
+  funnel = crm[:funnel]
+  rows   = funnel[:rows]
+  max    = rows.map { |r| r[:count] }.max.to_f
+
+  trend     = crm[:trend]
+  trend_max = trend.map { |t| t[:count] }.max.to_f
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title"><%= local_assigns[:title] || 'Pipeline' %></h3>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <%# --- stages ---------------------------------------------------------- %>
+    <div class="dza-col-5">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Leads by stage</h4>
+          <span class="dza-panel-sub"><%= rows.size %> stages</span>
+        </div>
+        <div class="dza-panel-body">
+          <% if rows.any? %>
+            <div class="dza-bars">
+              <% rows.each do |r| %>
+                <%
+                  share = funnel[:total].positive? ? ((r[:count].to_f / funnel[:total]) * 100).round(1) : 0
+                  fill =
+                    if DashboardCrm::CRM_CLOSED_STAGES.include?(r[:title]) then 'dza-bar-fill--success'
+                    elsif DashboardCrm::CRM_LOST_STAGES.include?(r[:title]) then 'dza-bar-fill--danger'
+                    elsif r[:title] == 'Unassigned' then 'dza-bar-fill--muted'
+                    end
+                  # Ransack drill-down on the stage, so a bar is a route into
+                  # the list it counts. nil id (the Unassigned bucket) has no
+                  # equality predicate to offer, so it stays unlinked.
+                  path = r[:id] ? crm_path_for(:leads, q: { lead_status_id_eq: r[:id] }) : nil
+                %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name" title="<%= r[:title] %>">
+                    <% if path %>
+                      <%= link_to r[:title], path %>
+                    <% else %>
+                      <%= r[:title] %>
+                    <% end %>
+                  </span>
+                  <span class="dza-bar-value">
+                    <%= number_with_delimiter(r[:count]) %>
+                    <span class="dza-bar-share"><%= share %>%</span>
+                  </span>
+                  <span class="dza-bar-track">
+                    <span class="dza-bar-fill <%= fill %>" style="width: <%= dza_bar_width(r[:count], max) %>%"></span>
+                  </span>
+                </div>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="dza-empty">No leads yet.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <%# --- intake trend ----------------------------------------------------- %>
+    <div class="dza-col-7">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Lead intake</h4>
+          <span class="dza-panel-sub"><%= crm[:range] ? "Per #{@range.bucket}, #{@range.phrase}" : 'Last 12 months' %></span>
+        </div>
+        <%# Body grows to fill the panel, which is as tall as the 11-row stage
+            list beside it. Without this the chart sits at its fixed height and
+            leaves ~250px of empty card under it. %>
+        <div class="dza-panel-body" style="display:flex; flex-direction:column; flex:1 1 auto; min-height:0;">
+          <% if trend.any? { |t| t[:count].positive? } %>
+            <%# ApexCharts host. Data rides on data-* attributes and is drawn by
+                dashboard/crm/_chart_scripts, matching how the shared analytics
+                charts are built.
+
+                The skeleton inside is removed explicitly by the renderer:
+                ApexCharts APPENDS its SVG to the host rather than emptying it,
+                so a placeholder left in place survives the render and sits on
+                top of the finished chart. %>
+            <div class="dza-chart" id="crm-intake-chart"
+                 data-crm-chart="intake"
+                 data-labels="<%= trend.map { |t| t[:label] }.to_json %>"
+                 data-counts="<%= trend.map { |t| t[:count] }.to_json %>"
+                 style="flex:1 1 auto; min-height: 240px;">
+              <div class="dza-chart-sk" aria-hidden="true">
+                <% 12.times do %><span></span><% end %>
+              </div>
+            </div>
+
+            <%# Server-rendered fallback. The chart above needs the ApexCharts
+                CDN; if it is blocked or slow the figures still have to be
+                readable, which is the same degraded mode the shared analytics
+                charts document. Hidden once the chart draws. %>
+            <div class="dza-table-wrap" data-crm-chart-fallback style="margin-top:0.6rem;">
+              <table class="dza-table">
+                <thead>
+                  <tr>
+                    <th>Month</th>
+                    <th class="dza-num">Leads</th>
+                    <th class="dza-num">Share of peak</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% trend.reverse.first(6).each do |t| %>
+                    <tr>
+                      <td><%= crm[:range] ? t[:label] : "#{t[:month]} #{t[:year]}" %></td>
+                      <td class="dza-num"><%= number_with_delimiter(t[:count]) %></td>
+                      <td class="dza-num">
+                        <%= trend_max.positive? ? "#{((t[:count] / trend_max) * 100).round}%" : '—' %>
+                      </td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">Not enough history to chart.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

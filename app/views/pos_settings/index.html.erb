@@ -1,0 +1,187 @@
+<%#
+  SYSTEM SETTINGS — overview (pos_settings#index)
+
+  This screen used to be a seven-column bootstrap-table of a collection that
+  has exactly one row: a system has one PosSetting record. A table is the wrong
+  shape for that — it spent a full-width grid restating six fields and hid the
+  one thing the page is for (getting into the settings workspace) behind an
+  ellipsis menu.
+
+  It is now an overview of the configured system: identity at the top, then the
+  same section groups the workspace uses, each showing what it is currently set
+  to and linking straight to its pane. The multi-record case still works — if
+  more than one record ever exists they stack as separate cards.
+
+  Served through the Bootstrap-free shell (ApplicationController::TAILWIND_PAGES),
+  so no Bootstrap classes, no jQuery, no bootstrap-table. Delete keeps its
+  data-method/data-confirm link, which crm_scaffold.js's initDataLinks handles
+  natively on this shell (it builds and posts the form, after crmConfirm).
+%>
+<div class="crm-page settings-index">
+  <header class="crm-head">
+    <div class="crm-head-main">
+      <span class="crm-head-icon" aria-hidden="true"><i class="fas fa-sliders-h"></i></span>
+      <div class="crm-head-text">
+        <h1 class="crm-head-title">System Settings</h1>
+        <nav class="crm-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="<%= root_path %>">Dashboard</a></li>
+            <li aria-current="page">System Settings</li>
+          </ol>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <% if @pos_settings.blank? %>
+    <section class="crm-card">
+      <div class="crm-empty-state">
+        <span class="crm-empty-icon" aria-hidden="true"><i class="fas fa-sliders-h"></i></span>
+        <h2 class="crm-empty-title">No system settings yet</h2>
+        <p class="crm-empty-sub">
+          System settings hold your company identity, document layout and
+          communication configuration.
+        </p>
+      </div>
+    </section>
+  <% end %>
+
+  <% @pos_settings.each do |setting| %>
+    <%# Reaching a logo goes to the storage service, which raises when it is
+        unreachable or unconfigured. Same guard as the form: an overview that
+        cannot render because a thumbnail is unavailable is worse than one that
+        renders without the thumbnail. %>
+    <% logo = (setting.brand_logo rescue nil) %>
+    <% logo_tag = logo && (image_tag(logo, alt: "#{setting.name} logo") rescue nil) %>
+    <%# .urdu-font forces the Nastaleeq face at 20px !important. Applied only
+        when Multi Language is on — otherwise these names render in a fallback
+        serif at a size that does not match anything around them. %>
+    <% urdu_class = setting.multi_language? ? 'urdu-font' : nil %>
+
+    <section class="crm-card settings-overview">
+      <%# ---- Identity ---------------------------------------------------- %>
+      <div class="settings-overview-head">
+        <%# Logo, else the monogram — in the brand colour when one is set. %>
+        <% branded = !logo_tag && setting.brand_color %>
+        <div class="settings-overview-mark <%= 'is-branded' if branded %>"
+             <% if branded %>style="--brand: <%= setting.brand_color %>; --brand-on: <%= setting.brand_on_color %>;"<% end %>>
+          <% if logo_tag %>
+            <%= logo_tag %>
+          <% else %>
+            <span class="settings-overview-initial"><%= setting.brand_initials %></span>
+          <% end %>
+        </div>
+
+        <div class="settings-overview-id">
+          <h2 class="settings-overview-name <%= urdu_class %>">
+            <%= setting.display_name.presence || setting.name %>
+          </h2>
+          <% if setting.brand_tagline %>
+            <p class="settings-overview-tagline <%= urdu_class %>"><%= setting.brand_tagline %></p>
+          <% end %>
+          <p class="settings-overview-meta">
+            <% if setting.display_name.present? && setting.display_name != setting.name %>
+              <span class="<%= urdu_class %>"><%= setting.name %></span>
+              <span class="settings-overview-dot" aria-hidden="true">·</span>
+            <% end %>
+            <span><%= setting.sys_type.to_s.humanize.presence || "—" %></span>
+            <span class="settings-overview-dot" aria-hidden="true">·</span>
+            <span><%= current_user.company_type %></span>
+          </p>
+        </div>
+
+        <div class="settings-overview-actions">
+          <% if can?(:update, :all) %>
+            <%= link_to edit_pos_setting_path(setting), class: "crm-btn crm-btn--primary" do %>
+              <i class="fas fa-pen" aria-hidden="true"></i> Edit Settings
+            <% end %>
+          <% end %>
+          <% if can?(:view, :all) %>
+            <%= link_to "View", setting, class: "crm-btn crm-btn--ghost" %>
+          <% end %>
+          <% if can?(:delete, :all) %>
+            <%# No data-remote: the .js.erb it used to trigger is jQuery, which
+                this shell does not load. A plain data-method link is what
+                initDataLinks handles here. %>
+            <%= link_to setting, method: :delete, class: "crm-btn crm-btn--danger-ghost",
+                  data: { title: 'Delete settings', confirm: 'Delete these system settings? This cannot be undone.', commit: 'Delete' } do %>
+              <i class="fas fa-trash" aria-hidden="true"></i>
+              <span class="settings-overview-hide-sm">Delete</span>
+            <% end %>
+          <% end %>
+        </div>
+      </div>
+
+      <%# ---- Configuration at a glance ------------------------------------
+          The same grouping as the workspace panes, each deep-linking to the
+          pane that owns those values. %>
+      <div class="settings-overview-groups">
+        <%= render 'pos_settings/overview_group',
+              setting: setting, pane: 'company', icon: 'fa-building', title: 'Company',
+              rows: [
+                ['Account',  setting.account&.title],
+                ['Phone',    setting.phone],
+                ['Address',  setting.address],
+                ['Website',  setting.website]
+              ] %>
+
+        <%= render 'pos_settings/overview_group',
+              setting: setting, pane: 'layout', icon: 'fa-file-invoice', title: 'Invoice & PDF',
+              rows: [
+                ['Page size', setting.purchase_sale_detail_show_page_size],
+                ['Margins',   [setting.pdf_margin_top, setting.pdf_margin_right,
+                               setting.pdf_margin_bottom, setting.pdf_margin_left].join(' / ')],
+                ['Logo',      "#{setting.logo_width} × #{setting.logo_hieght}"],
+                ['GST / NTN', [setting.gst.presence, setting.ntn.presence].compact.join(' · ')]
+              ] %>
+
+        <%# Booleans read as state, not as text, so they render as chips. %>
+        <div class="settings-overview-group">
+          <div class="settings-overview-group-head">
+            <span class="settings-overview-group-title">
+              <i class="fas fa-toggle-on" aria-hidden="true"></i> Features
+            </span>
+            <% if can?(:update, :all) %>
+              <%= link_to "Edit", edit_pos_setting_path(setting, section: 'features'),
+                    class: "settings-overview-link" %>
+            <% end %>
+          </div>
+          <div class="settings-flags">
+            <% {
+                 'Header'         => setting.header,
+                 'Footer'         => setting.footer,
+                 'QR codes'       => setting.is_qr,
+                 'Multi language' => setting.multi_language,
+                 'SMS'            => setting.is_sms
+               }.each do |label, on| %>
+              <span class="settings-state <%= on ? 'is-on' : 'is-off' %>">
+                <i class="fas <%= on ? 'fa-check' : 'fa-minus' %>" aria-hidden="true"></i>
+                <%= label %>
+              </span>
+            <% end %>
+          </div>
+        </div>
+      </div>
+
+      <div class="crm-card-foot settings-overview-foot">
+        <span>
+          Created <%= setting.created_at&.strftime('%e %b %Y')&.strip || '—' %>
+        </span>
+        <% if setting.expiry_date.present? %>
+          <% days = (setting.expiry_date.to_date - Date.current).to_i %>
+          <span class="<%= 'settings-overview-warn' if days <= 30 %>">
+            Licence
+            <% if days.negative? %>
+              expired <%= setting.expiry_date.to_date.strftime('%e %b %Y').strip %>
+            <% else %>
+              until <%= setting.expiry_date.to_date.strftime('%e %b %Y').strip %>
+              (<%= pluralize(days, 'day') %> left)
+            <% end %>
+          </span>
+        <% else %>
+          <span>Licence unlimited</span>
+        <% end %>
+      </div>
+    </section>
+  <% end %>
+</div>

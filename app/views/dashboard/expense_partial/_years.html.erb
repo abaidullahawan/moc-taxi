@@ -1,0 +1,113 @@
+<div id="chart_yearly_sale_apex"></div>
+
+<%= javascript_include_tag "https://cdn.jsdelivr.net/npm/apexcharts" %>
+
+<script>
+function renderYearlySaleChart() {
+  const chartEl = document.querySelector("#chart_yearly_sale_apex");
+  if (!chartEl) return;
+
+  if (chartEl._chart) chartEl._chart.destroy();
+
+  const expensePayload = <%= raw (@expense_chart_data || { daily: [], monthly: [], yearly_labels: [], yearly_totals: [] }).to_json %>;
+  const years = Array.isArray(expensePayload.yearly_labels)
+    ? expensePayload.yearly_labels.map(String)
+    : [String(new Date().getFullYear())];
+  const expensesYearly = Array.isArray(expensePayload.yearly_totals)
+    ? expensePayload.yearly_totals.map(Number)
+    : [0];
+
+  // ApexCharts configuration
+  const options = {
+    series: [{ name: 'Total Expenses', data: expensesYearly }],
+    chart: {
+      type: 'area',
+      height: 400,
+      zoom: { enabled: false },
+      background: 'transparent',
+      toolbar: {
+        show: true,
+        tools: {
+          download: true,
+          selection: false,
+          zoom: false,
+          zoomin: false,
+          zoomout: false,
+          pan: false,
+          reset: false
+        }
+      }
+    },
+    stroke: { curve: 'smooth', width: 2.5 },
+    markers: { size: 0 },
+    dataLabels: { enabled: false },
+    xaxis: { categories: years },
+    yaxis: { 
+      min: 0,
+      labels: {
+        formatter: function(val) { return val.toLocaleString(); }
+      },
+      
+    },
+    tooltip: { 
+      y: { 
+        formatter: function(val) { return val.toLocaleString() + " units"; }
+      } 
+    },
+    title: { text: 'Years Expense ', align: 'center', style: { fontSize: '14px', fontWeight: 600, color: '#6f1b16' } },
+    grid: { borderColor: '#e7dcc2', strokeDashArray: 4 },
+    theme: { mode: 'light' }
+  };
+
+  chartEl._chart = new ApexCharts(chartEl, options);
+  chartEl._chart.render();
+}
+
+// Cleanup before page cache
+document.addEventListener("turbolinks:before-cache", function() {
+  const chartEl = document.querySelector("#chart_yearly_sale_apex");
+  if (chartEl && chartEl._chart) {
+    try {
+      chartEl._chart.destroy();
+    } catch (e) {
+      // Ignore errors if element already removed
+    }
+    chartEl._chart = null;
+  }
+});
+document.addEventListener("turbo:before-cache", function() {
+  const chartEl = document.querySelector("#chart_yearly_sale_apex");
+  if (chartEl && chartEl._chart) {
+    try {
+      chartEl._chart.destroy();
+    } catch (e) {
+      // Ignore errors if element already removed
+    }
+    chartEl._chart = null;
+  }
+});
+
+// Safe render for DOM / Turbo / Tabs
+document.addEventListener("DOMContentLoaded", renderYearlySaleChart);
+document.addEventListener("turbo:load", renderYearlySaleChart);
+document.addEventListener("turbolinks:load", renderYearlySaleChart);
+
+// Handle browser back/forward cache so chart re-renders
+window.addEventListener("pageshow", function(event) {
+  if (event.persisted || (performance.getEntriesByType("navigation")[0] || {}).type === "back_forward") {
+    renderYearlySaleChart();
+  }
+});
+
+$(document).ready(function() {
+  $('a[data-bs-toggle="pill"]').on('shown.bs.tab', function (e) {
+    if ($(e.target).attr('href') === '#pills-yearly-sale') {
+      setTimeout(renderYearlySaleChart, 100);
+    }
+  });
+
+  $('#collapseYearlySale').on('shown.bs.collapse', function() {
+    renderYearlySaleChart();
+  });
+});
+</script>

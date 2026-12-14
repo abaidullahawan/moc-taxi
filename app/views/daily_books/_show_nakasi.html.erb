@@ -1,0 +1,81 @@
+<%# Nakasi book detail: tiles + one line per unloader, a column per grade.
+    locals: book, lines, from_yard (unused) %>
+<%
+  qtys = SalaryDetailProductQuantity.where(salary_detail_id: lines.map(&:id)).to_a
+  by_line = qtys.group_by(&:salary_detail_id).transform_values { |qs| qs.group_by(&:product_id).transform_values { |v| v.sum { |q| q.quantity.to_f } } }
+  grade_totals = qtys.group_by(&:product_id).transform_values { |qs| qs.sum { |q| q.quantity.to_f } }.select { |_, v| v.positive? }
+  grade_ids = grade_totals.sort_by { |_, v| -v }.map(&:first)
+  titles = Product.with_deleted.where(id: grade_ids).pluck(:id, :title).to_h
+  good  = grade_totals.values.sum
+  rohra = book.brick_rohra.to_i + book.tile_rohra.to_i
+  wages = lines.sum { |l| l.amount.to_f }
+  top   = grade_ids.first
+%>
+<div class="crm-stats crm-stats--4up">
+  <div class="crm-stat crm-stat--static crm-stat--accent">
+    <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-boxes-stacked"></i></span>
+    <div class="crm-stat-body"><span class="crm-stat-label">Unloaded</span>
+      <span class="crm-stat-hint"><%= pluralize(lines.count { |l| by_line[l.id]&.values&.sum.to_f.positive? }, 'unloader') %></span></div>
+    <span class="crm-stat-count"><%= number_with_delimiter(good.round) %></span>
+  </div>
+  <div class="crm-stat crm-stat--static crm-stat--teal">
+    <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-award"></i></span>
+    <div class="crm-stat-body"><span class="crm-stat-label"><%= top ? titles[top] : 'Top grade' %></span>
+      <span class="crm-stat-hint">Share of what came out</span></div>
+    <span class="crm-stat-count"><%= top && good.positive? ? "#{(grade_totals[top] / good * 100).round(1)}%" : '—' %></span>
+  </div>
+  <div class="crm-stat crm-stat--static crm-stat--rose">
+    <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-heart-crack"></i></span>
+    <div class="crm-stat-body"><span class="crm-stat-label">Rohra</span>
+      <span class="crm-stat-hint"><%= (good + rohra).positive? ? "#{(rohra / (good + rohra) * 100).round(1)}% broken" : '—' %></span></div>
+    <span class="crm-stat-count"><%= number_with_delimiter(rohra) %></span>
+  </div>
+  <div class="crm-stat crm-stat--static crm-stat--amber">
+    <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-coins"></i></span>
+    <div class="crm-stat-body"><span class="crm-stat-label">Wages</span>
+      <span class="crm-stat-hint">Unloaded × rate</span></div>
+    <span class="crm-stat-count"><%= number_with_delimiter(wages.round) %></span>
+  </div>
+</div>
+
+<section class="crm-card">
+  <div class="crm-card-head"><h2 class="crm-card-title">Unloaders</h2></div>
+  <div class="crm-table-wrap">
+    <table class="crm-table">
+      <thead>
+        <tr>
+          <th scope="col">Unloader</th>
+          <% grade_ids.each do |pid| %><th class="crm-col-num" scope="col"><%= titles[pid] %></th><% end %>
+          <th class="crm-col-num" scope="col">Total</th>
+          <th class="crm-col-num" scope="col">Rate</th>
+          <th class="crm-col-num" scope="col">Wages</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% lines.each do |l| %>
+          <% g = by_line[l.id] || {} %>
+          <tr>
+            <td><span class="crm-t-strong"><%= l.staff&.name %></span><span class="crm-note-line"><%= l.staff&.code %></span></td>
+            <% grade_ids.each do |pid| %>
+              <td class="crm-col-num"><%= g[pid].to_f.positive? ? number_with_delimiter(g[pid].round) : tag.span('—', class: 'crm-muted') %></td>
+            <% end %>
+            <td class="crm-col-num crm-t-strong"><%= number_with_delimiter(g.values.sum.round) %></td>
+            <td class="crm-col-num"><%= l.wage_rate %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(l.amount.to_f.round) %></td>
+          </tr>
+        <% end %>
+      </tbody>
+      <tfoot>
+        <tr>
+          <td>Total</td>
+          <% grade_ids.each do |pid| %>
+            <td class="crm-col-num"><%= number_with_delimiter(grade_totals[pid].round) %><span class="crm-note-line"><%= good.positive? ? (grade_totals[pid] / good * 100).round(1) : 0 %>%</span></td>
+          <% end %>
+          <td class="crm-col-num"><%= number_with_delimiter(good.round) %></td>
+          <td></td>
+          <td class="crm-col-num"><%= number_with_delimiter(wages.round) %></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</section>

@@ -1,0 +1,91 @@
+<%#
+  The Serial reconciliation tab of the warranty pages (Warranties In & Out,
+  Warranties In, Warranties Out): In and Out, each a collapsible group of a
+  collapsible card per kind of voucher (SerialNumber::CARDS) whose head reads
+  like the group's -- "Purchase  bought from suppliers ... 18,077", the count
+  at the right edge so the figures line up in a column -- then
+  Remaining, the purchased serials still in stock, headed like a group. Opening a card shows a row per product -- its serials and
+  count, linking to the same rows on Records -- and the card's total
+  (warranty_serials/_card_body). Remaining's head also says how many of its
+  products tracked by serial have serials in stock other than their stock.
+
+  Locals:
+    recon        card key => { count:, products:, serials: } (warranty_cards)
+    movements    which groups to show: %w[in out], %w[in] or %w[out]
+    records_url  ->(card_key, product_id = nil, format: nil) the Records URL
+                 of a card's rows (of one product), nil for none
+    serial_cell  ->(serial) the serial as shown (matches highlighted)
+    remaining    whether Remaining closes the run
+%>
+<% groups = {
+     "in" => { title: "In", hint: "purchases, sale returns and customer damage", icon: "fa-arrow-down", tone: "info" },
+     "out" => { title: "Out", hint: "sales, purchase returns and supplier damage", icon: "fa-arrow-up", tone: "ok" }
+   } %>
+<% card_body = ->(key, cell, empty) {
+     render "warranty_serials/card_body", key: key, cell: cell, empty: empty, records_url: records_url,
+                                          serial_cell: serial_cell, stock_note: key == "remaining"
+   } %>
+
+<div class="crm-wcards">
+  <% movements.each do |movement| %>
+    <% group = groups.fetch(movement) %>
+    <% cards = SerialNumber::CARDS.fetch(movement) %>
+    <details class="crm-wgroup" open>
+      <summary>
+        <span class="crm-pill crm-pill--<%= group[:tone] %> crm-side-pill">
+          <i class="fas <%= group[:icon] %>" aria-hidden="true"></i><%= group[:title] %>
+        </span>
+        <span class="crm-wgroup-hint"><%= group[:hint] %></span>
+        <span class="crm-wgroup-title"><%= number_with_delimiter(cards.sum { |card| recon[card[:key]][:count] }) %></span>
+      </summary>
+      <div class="crm-wgroup-body">
+        <% cards.each do |card| %>
+          <% cell = recon[card[:key]] %>
+          <% next if card[:optional] && cell[:count].zero? %>
+          <details class="crm-wcard">
+            <summary>
+              <span class="crm-wcard-title"><%= card[:label] %></span>
+              <span class="crm-wcard-hint"><%= card[:hint] %></span>
+              <span class="crm-wcard-count"><%= number_with_delimiter(cell[:count]) %></span>
+            </summary>
+            <%= card_body.call(card[:key], cell, nil) %>
+          </details>
+        <% end %>
+      </div>
+    </details>
+  <% end %>
+
+  <% if recon["other"][:count].positive? %>
+    <details class="crm-wcard">
+      <summary>
+        <span class="crm-wcard-title">Other kinds</span>
+        <span class="crm-wcard-hint">serials on vouchers of a kind no card above counts</span>
+        <span class="crm-wcard-count"><%= number_with_delimiter(recon["other"][:count]) %></span>
+      </summary>
+      <%= card_body.call("other", recon["other"], "") %>
+    </details>
+  <% end %>
+
+  <% if remaining %>
+    <% off = recon["remaining"][:products].count { |p| p[:in_stock] && serial_stock_off?(p[:in_stock], p[:stock]) } %>
+    <details class="crm-wgroup crm-wgroup--total">
+      <summary>
+        <span class="crm-pill crm-pill--warn crm-side-pill">
+          <i class="fas fa-boxes-stacked" aria-hidden="true"></i>Remaining
+        </span>
+        <span class="crm-wgroup-hint">purchased and still in stock</span>
+        <% if off.positive? %>
+          <span class="crm-wgroup-alert">
+            <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+            <%= pluralize(number_with_delimiter(off), "product") %> whose serials do not match the stock
+            <% if SerialAdjustment.table_exists? %>
+              · <%= link_to "Serial stock-take", serial_adjustments_path %>
+            <% end %>
+          </span>
+        <% end %>
+        <span class="crm-wgroup-title"><%= number_with_delimiter(recon["remaining"][:count]) %></span>
+      </summary>
+      <%= card_body.call("remaining", recon["remaining"], "Every purchased serial has gone out") %>
+    </details>
+  <% end %>
+</div>

@@ -1,0 +1,67 @@
+<%#
+  Was jQuery ($("#show-analytics").html(...)) plus a Chart.js bar chart built
+  inside a $(document).ready — which, in a response injected AFTER ready has
+  already fired, never ran on a repeat load: switching period replaced the
+  markup and left the canvas blank until a full page reload.
+
+  Neither jQuery nor Chart.js is on this shell. ApexCharts is, already themed by
+  the layout, and the code below runs immediately rather than waiting for an
+  event that has been and gone.
+%>
+(function () {
+  var host = document.getElementById('show-analytics');
+  if (!host) return;
+
+  host.innerHTML = "<%= j(render partial: 'analytics') %>";
+
+  // The period tabs and the date form inside the pane are remote links/forms;
+  // they need the scaffold's handlers bound to the markup that just arrived.
+  if (typeof window.crmScaffoldInit === 'function') window.crmScaffoldInit(host);
+
+  var el = host.querySelector('#entry-analytics-chart');
+  if (!el || typeof ApexCharts === 'undefined') return;
+
+  var pairs;
+  try { pairs = JSON.parse(el.getAttribute('data-entry-analytics')) || []; }
+  catch (e) { return; }
+  if (!pairs.length) return;
+
+  // A horizontal bar: expense-type titles are long enough that a vertical axis
+  // rotated them to 45 degrees and clipped them on the old chart.
+  new ApexCharts(el, {
+    chart: { type: 'bar', height: Math.max(300, pairs.length * 38 + 90), toolbar: { show: false } },
+    plotOptions: { bar: { horizontal: true, borderRadius: 4, barHeight: '62%', distributed: true } },
+    // window.Apex sets a gradient fill that fades to opacity 0.04 — the right
+    // default for the area charts most of the app draws, and the wrong one for
+    // bars, which came out as near-white boxes with only their stroke visible.
+    // Solid, so a bar reads as its colour.
+    fill: { type: 'solid', opacity: 1 },
+    stroke: { show: false, width: 0 },
+    // distributed: true colours each bar separately, which makes the shared
+    // legend meaningless — the category axis already names every bar.
+    legend: { show: false },
+    dataLabels: {
+      enabled: true,
+      // The global theme leaves this to ApexCharts' own contrast pass, which
+      // picked light text and lost it against the faded fill above.
+      style: { colors: ['#fff'] },
+      formatter: function (v) { return Math.round(v).toLocaleString('en-US'); }
+    },
+    series: [{ name: 'Total', data: pairs.map(function (p) { return p[1]; }) }],
+    xaxis: {
+      categories: pairs.map(function (p) { return p[0]; }),
+      labels: {
+        formatter: function (v) {
+          var n = Math.abs(Number(v) || 0);
+          if (n >= 1e6) return (v / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+          if (n >= 1e3) return Math.round(v / 1e3) + 'k';
+          return String(Math.round(v || 0));
+        }
+      }
+    },
+    tooltip: {
+      y: { formatter: function (v) { return Math.round(v).toLocaleString('en-US'); } }
+    },
+    title: { text: 'Total booked per expense type', align: 'left' }
+  }).render();
+})();

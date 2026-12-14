@@ -1,0 +1,135 @@
+<%# PERSONAL DASHBOARD — the agenda.
+
+    The first thing under the KPI cards for staff and salesmen, because it is
+    the question they open the page with: who do I call now. The cards above
+    say how many; this says which, with a link straight into each lead.
+
+    Two lists, not one merged by date. "Due today" is the plan and reads in
+    time order; "Recently missed" is the backlog and reads newest-first (see
+    DashboardCrm#crm_agenda_payload for why). Merged, the backlog's size would
+    bury today's handful.
+
+    The Assignee column shows only for a team lead, whose follow-up scope
+    includes their team; for everyone else every row is their own. %>
+<%
+  agenda    = crm[:agenda]
+  fu        = crm[:follow_ups]
+  show_who  = current_user&.has_team_members?
+  list_path = crm_path_for(:follow_ups)
+
+  prio_class = { 'high' => 'dza-status--critical', 'medium' => 'dza-status--low', 'low' => 'dza-status--healthy' }
+
+  # Lead rows open the lead; any other followable has no dashboard route.
+  # A follow-up can carry followable_type 'Lead' with a NULL followable_id
+  # (seen in production); building the route with a nil id raises
+  # UrlGenerationError and 500s the whole dashboard, so those render unlinked.
+  row_path = lambda do |r|
+    next nil unless r[:followable_type] == 'Lead' && r[:followable_id].present? && respond_to?(:flattened_lead_path)
+
+    flattened_lead_path(r[:followable_id])
+  end
+
+  lists = [
+    { title: 'Due today',       rows: agenda[:due_today], count: fu[:due_today], overdue: false,
+      empty: fu[:any_visible] ? 'Nothing due today.' : 'No follow-ups are assigned to you.' },
+    { title: 'Recently missed', rows: agenda[:overdue],   count: fu[:overdue],   overdue: true,
+      empty: 'Nothing overdue — you are up to date.' }
+  ]
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Today's agenda</h3>
+    <span class="dza-section-rule"></span>
+    <% if list_path %>
+      <%= link_to 'All follow-ups', list_path, class: 'dza-btn-ghost' %>
+    <% end %>
+  </div>
+
+  <div class="dza-grid">
+    <% lists.each do |list| %>
+      <div class="dza-col-6">
+        <div class="dza-panel h-full">
+          <div class="dza-panel-head">
+            <h4 class="dza-panel-title"><%= list[:title] %></h4>
+            <span class="dza-panel-sub">
+              <% if list[:count].to_i > list[:rows].size %>
+                <%= list[:rows].size %> of <%= number_with_delimiter(list[:count]) %>
+              <% else %>
+                <%= number_with_delimiter(list[:count].to_i) %>
+              <% end %>
+            </span>
+          </div>
+          <div class="dza-panel-body dza-panel-body--flush">
+            <% if list[:rows].any? %>
+              <div class="dza-table-wrap">
+                <table class="dza-table">
+                  <thead>
+                    <tr>
+                      <th><%= list[:overdue] ? 'Was due' : 'Time' %></th>
+                      <%# subject: the role dashboards reuse this list, and
+                          off a CRM tenant a follow-up is as often on a
+                          customer as on a lead. %>
+                      <th><%= local_assigns[:subject] || 'Lead' %></th>
+                      <th>Task</th>
+                      <% if show_who %><th>Assignee</th><% end %>
+                      <th>Priority</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <% list[:rows].each do |r| %>
+                      <%
+                        date = r[:date]&.in_time_zone
+                        when_text =
+                          if date.nil? then '—'
+                          elsif list[:overdue] then date.strftime('%-d %b')
+                          # Midnight is how a date-only follow-up is stored,
+                          # not a call booked for 12:00 AM.
+                          elsif date.seconds_since_midnight.zero? then 'Any time'
+                          else date.strftime('%-l:%M %p')
+                          end
+                        late_days = list[:overdue] && date ? (Date.current - date.to_date).to_i : nil
+                        path = row_path.call(r)
+                      %>
+                      <tr>
+                        <td style="white-space:nowrap;">
+                          <%= when_text %>
+                          <% if late_days&.positive? %>
+                            <div class="dza-bar-share" style="color: var(--dz-danger);"><%= pluralize(late_days, 'day') %> late</div>
+                          <% end %>
+                        </td>
+                        <td>
+                          <% label = r[:name].presence ||
+                                     (r[:followable_id].present? ? "#{r[:followable_type]} ##{r[:followable_id]}" : 'No linked record') %>
+                          <% if path %>
+                            <%= link_to label, path, class: 'dza-strong' %>
+                          <% else %>
+                            <span class="dza-strong"><%= label %></span>
+                          <% end %>
+                          <% if r[:comment] %>
+                            <div class="dza-bar-share" title="<%= r[:comment] %>"><%= r[:comment] %></div>
+                          <% end %>
+                        </td>
+                        <td><%= r[:task] || '—' %></td>
+                        <% if show_who %><td><%= r[:assignee] || '—' %></td><% end %>
+                        <td>
+                          <% if r[:priority] %>
+                            <span class="dza-status <%= prio_class[r[:priority]] %>"><%= r[:priority].capitalize %></span>
+                          <% else %>
+                            —
+                          <% end %>
+                        </td>
+                      </tr>
+                    <% end %>
+                  </tbody>
+                </table>
+              </div>
+            <% else %>
+              <p class="dza-empty" style="padding: 1rem;"><%= list[:empty] %></p>
+            <% end %>
+          </div>
+        </div>
+      </div>
+    <% end %>
+  </div>
+</section>

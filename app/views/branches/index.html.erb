@@ -1,0 +1,119 @@
+<%#
+  Branches: each with its users and how many products and items it holds
+  stock of; the main branch holds whatever no other branch does. Archived
+  branches below, to restore. A branch's name and View open its page
+  (branches/show), for the branches the user may see.
+%>
+<% can_add = check_can_create(@module_permission) %>
+<% can_edit = check_can_update(@module_permission) %>
+<% can_archive = check_can_delete(@module_permission) %>
+
+<div class="crm-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-code-branch",
+        title: "Branches",
+        sub: "Where stock is held and sales and purchases are made, and who may use each.",
+        crumbs: [{ label: "Branches" }],
+        actions: (can_add ? [{ label: "New branch", path: new_branch_path, icon: "fa-plus", style: "primary" }] : []) %>
+
+  <section class="crm-card">
+    <div class="crm-card-body">
+      <p class="crm-field-note">
+        The main branch holds all stock no other branch holds: everything bought or made before branches existed is
+        there. A user ticked on no branch may use every branch; developers, super admins and system operators always may.
+        Branch pickers show once there are two active branches.
+      </p>
+    </div>
+    <div class="crm-card-body crm-card-body--flush">
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead>
+            <tr>
+              <th scope="col">Branch</th>
+              <th scope="col">Phone</th>
+              <th scope="col">Users</th>
+              <th class="crm-col-num" scope="col">Holds stock of</th>
+              <th scope="col">Status</th>
+              <th scope="col"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @branches.each do |branch| %>
+              <% user_ids = @branch_user_ids.fetch(branch.id, []) %>
+              <tr>
+                <td class="crm-cell-strong">
+                  <%= branch_viewable?(branch) ? link_to(branch.title, branch_path(branch)) : branch.title %>
+                  <% if branch.main? %><span class="crm-badge crm-badge--info">Main</span><% end %>
+                  <% sub = [("##{branch.id}" unless branch.main?), branch.code.presence, branch.address.presence].compact %>
+                  <% if sub.any? %><span class="crm-cell-sub"><%= sub.join(" · ") %></span><% end %>
+                </td>
+                <td><%= branch.phone.presence || "—" %></td>
+                <td>
+                  <% if user_ids.empty? %>
+                    <span class="crm-muted">Only users with every branch</span>
+                  <% else %>
+                    <%= user_ids.filter_map { |id| @users[id]&.name.presence || @users[id]&.email }.join(", ") %>
+                  <% end %>
+                </td>
+                <td class="crm-col-num">
+                  <%= branch.main? ? "The rest" : pluralize(@stock_counts.fetch(branch.id, 0), "product") %>
+                </td>
+                <td>
+                  <span class="crm-badge <%= branch.active ? 'crm-badge--success' : 'crm-badge--warning' %>">
+                    <%= branch.active ? "Active" : "Closed" %>
+                  </span>
+                </td>
+                <td class="crm-col-num">
+                  <% if branch_viewable?(branch) %>
+                    <%= link_to branch_path(branch), class: "crm-btn crm-btn--sm crm-btn--ghost" do %>
+                      <i class="fas fa-eye" aria-hidden="true"></i>View
+                    <% end %>
+                  <% end %>
+                  <% if can_edit %>
+                    <%= link_to edit_branch_path(branch), class: "crm-btn crm-btn--sm crm-btn--ghost" do %>
+                      <i class="fas fa-pen" aria-hidden="true"></i>Edit
+                    <% end %>
+                  <% end %>
+                  <% if can_archive && !branch.main? %>
+                    <%= button_to branch_path(branch), method: :delete, class: "crm-btn crm-btn--sm crm-btn--ghost", form: { class: "inline-block" },
+                          data: { confirm: "Archive #{branch.title}? It must hold no stock." } do %>
+                      <i class="fas fa-box-archive" aria-hidden="true"></i>Archive
+                    <% end %>
+                  <% end %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <% if @archived.any? %>
+    <section class="crm-card">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">Archived <span class="crm-card-note">(<%= @archived.size %>)</span></h2>
+      </div>
+      <div class="crm-card-body crm-card-body--flush">
+        <div class="crm-table-wrap">
+          <table class="crm-table">
+            <tbody>
+              <% @archived.each do |branch| %>
+                <tr>
+                  <td class="crm-cell-strong"><%= branch_viewable?(branch) ? link_to(branch.title, branch_path(branch)) : branch.title %><span class="crm-cell-sub">Archived <%= branch.deleted_at.strftime("%d %b %Y") %></span></td>
+                  <td class="crm-col-num">
+                    <% if can_edit %>
+                      <%= button_to "Restore", restore_branch_path(branch), method: :patch, class: "crm-btn crm-btn--sm crm-btn--ghost", form: { class: "inline-block" } %>
+                    <% end %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  <% end %>
+</div>

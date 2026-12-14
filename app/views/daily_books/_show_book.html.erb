@@ -1,0 +1,97 @@
+<%#
+  Detail page for one daily book, any stage. Rendered by show (Pathair) and
+  show_khakar — which the Khakar AND Nakasi lists both link to, and which
+  used to render Khakar columns whatever the book was: a Nakasi book showed
+  blank "moulder" and "moved to" cells and none of its grades.
+
+  The stage is read from the book's department by position (1st Pathair,
+  2nd Khakar, 3rd Nakasi), the rule every kiln screen uses.
+
+  What the old pages had and this drops: a Bootstrap collapse around the
+  whole page (the only card on it), and on Pathair thirteen key/value lines
+  — most of them "Kachi" figures that are blank on every current book, with
+  the K Brick / K Tile labels swapped. The figures that are real are in the
+  tiles and the table.
+
+  locals: stage (:pathair, :khakar, :nakasi)
+%>
+<%
+  book  = @daily_book
+  depts = @departments.to_a
+  lines = book.salary_details.includes(:staff, :staff_pathera, :raw_product).order(:id).to_a
+  meta = {
+    pathair: { icon: 'fa-hands',         title: depts[0]&.title || 'Pathair', list: daily_books_path },
+    khakar:  { icon: 'fa-truck',         title: depts[1]&.title || 'Khakar',  list: khakar_daily_books_path },
+    nakasi:  { icon: 'fa-boxes-stacked', title: depts[2]&.title || 'Nakasi',  list: nakasi_daily_books_path }
+  }[stage]
+  date = stage == :pathair ? book.book_date : book.created_at
+  from_yard = stage == :khakar && lines.first && lines.first.pather_salary_detail_id.nil?
+  # The Pathair book these loads came from, through the load's own link — a
+  # book saved without ?book_date= has no date of its own to show.
+  # By id, not the association: SalaryDetail declares pather_salary_detail
+  # twice, and the later has_one (the REVERSE direction) wins over the
+  # belongs_to, so `.pather_salary_detail` looks the wrong way and is nil.
+  source_id = !from_yard && stage == :khakar ? lines.find(&:pather_salary_detail_id)&.pather_salary_detail_id : nil
+  source = source_id && SalaryDetail.find_by(id: source_id)&.daily_book
+  edit_path =
+    case stage
+    when :pathair then edit_daily_book_path(book)
+    when :nakasi  then edit_nakasi_daily_book_path(book)
+    else from_yard ? stock_edit_khakar_daily_book_path(book) : edit_khakar_daily_book_path(book)
+    end
+%>
+<div class="crm-page crm-form-page dbk-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "daily_books/page_head", icon: meta[:icon],
+        title: "#{meta[:title]} book · #{date&.strftime('%-d %b %Y')}",
+        list_path: meta[:list], list_label: "#{meta[:title]} daily books",
+        crumb: date&.strftime('%-d %b %Y') || "Book",
+        actions: (can?(:update, :all) ? link_to(edit_path, class: "crm-btn crm-btn--primary") {
+                    tag.i(nil, class: "fas fa-pen", aria: { hidden: true }) + "Edit"
+                  } : nil) %>
+
+  <%= render "daily_books/show_#{stage}", book: book, lines: lines, from_yard: from_yard %>
+
+  <section class="crm-card">
+    <div class="crm-card-head"><h2 class="crm-card-title">Book</h2></div>
+    <div class="crm-card-body">
+      <dl class="crm-kv crm-kv--2col">
+        <div class="crm-kv-row">
+          <dt class="crm-kv-key"><%= stage == :nakasi ? 'Unloaded on' : (stage == :khakar ? 'Picked up on' : 'Moulded on') %></dt>
+          <dd class="crm-kv-val"><%= date&.strftime('%A, %-d %B %Y') || '—' %></dd>
+        </div>
+        <% if stage == :khakar %>
+          <div class="crm-kv-row">
+            <dt class="crm-kv-key">Collected from</dt>
+            <dd class="crm-kv-val">
+              <% if from_yard %>
+                The yard (drying stock)
+              <% elsif source %>
+                <%= link_to "#{depts[0]&.title || 'Pathair'} book of #{(source.book_date || book.book_date)&.strftime('%-d %b %Y')}", daily_book_path(source) %>
+              <% else %>
+                <%= depts[0]&.title || 'Pathair' %> book of <%= book.book_date&.strftime('%-d %b %Y') || '—' %>
+              <% end %>
+            </dd>
+          </div>
+        <% end %>
+        <% if stage == :nakasi %>
+          <div class="crm-kv-row">
+            <dt class="crm-kv-key">Rohra</dt>
+            <dd class="crm-kv-val">Brick <%= number_with_delimiter(book.brick_rohra.to_i) %> · Tile <%= number_with_delimiter(book.tile_rohra.to_i) %></dd>
+          </div>
+        <% end %>
+        <div class="crm-kv-row">
+          <%# Not created_at: the Khakar and Nakasi forms write their business
+              date INTO created_at, so it read "entered 00:00". %>
+          <dt class="crm-kv-key">Last saved</dt>
+          <dd class="crm-kv-val"><%= book.updated_at&.strftime('%-d %b %Y, %H:%M') %></dd>
+        </div>
+        <div class="crm-kv-row">
+          <dt class="crm-kv-key">Comment</dt>
+          <dd class="crm-kv-val urdu-font"><%= book.comment.presence || tag.span('—', class: 'crm-muted') %></dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+</div>

@@ -1,0 +1,88 @@
+<%#
+  Log rows.
+
+  Was a bootstrap-table (data-toggle="table" / .content-table); that plugin is
+  not loaded on this shell, so it rendered as a bare unstyled table. Uses the
+  crm-table components now, and the changeset is a compact field list rather
+  than a bullet per attribute, which is what made every row several hundred
+  pixels tall.
+%>
+<div class="crm-table-wrap">
+  <table class="crm-table crm-table--logs" id="logs_table">
+    <thead>
+      <tr>
+        <th class="crm-col-id">Log</th>
+        <th>Event</th>
+        <th>Who done it</th>
+        <th>Date</th>
+        <th>Record</th>
+        <th>Changes</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @logs.each do |log| %>
+        <%# See LogsHelper#log_changeset - PaperTrail's own #changeset returns {}
+            here, because Psych 4 refuses the Time objects in the stored YAML. %>
+        <% changes = log_changeset(log) %>
+        <tr>
+          <td class="crm-col-id"><%= log&.id %></td>
+          <td>
+            <% if log&.event.present? %>
+              <span class="crm-pill crm-pill--<%= { "create" => "success", "destroy" => "danger",
+                                                   "update" => "warning" }.fetch(log.event.to_s, "muted") %>">
+                <%= log.event %>
+              </span>
+            <% end %>
+          </td>
+          <td><%= @user_list[log&.whodunnit.to_i].presence || content_tag(:span, "—", class: "crm-muted") %></td>
+          <td class="crm-t-nowrap"><%= log&.created_at&.strftime("%d %b %y at %I:%M %p") %></td>
+          <td class="crm-t-nowrap">
+            <% if log&.item_id.present? %>
+              <span class="crm-code">#<%= log.item_id %></span>
+              <span class="crm-muted"><%= log.item_type %></span>
+            <% end %>
+          </td>
+          <td>
+            <% if changes.present? %>
+              <details class="crm-changeset" <%= "open" if changes.size <= 4 %>>
+                <summary><%= pluralize(changes.size, "field") %> changed</summary>
+                <dl class="crm-changeset-list">
+                  <% changes.each do |key, (before, after)| %>
+                    <div class="crm-changeset-row">
+                      <dt><%= key %></dt>
+                      <dd>
+                        <% if before.present? %>
+                          <span class="crm-changeset-was"><%= truncate(before.to_s, length: 60) %></span>
+                          <span class="crm-changeset-arrow" aria-hidden="true">&rarr;</span>
+                        <% end %>
+                        <span class="crm-changeset-now"><%= truncate(after.to_s, length: 60).presence || "—" %></span>
+                      </dd>
+                    </div>
+                  <% end %>
+                </dl>
+              </details>
+            <% else %>
+              <span class="crm-muted">No changes</span>
+            <% end %>
+          </td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+
+  <% if @logs.blank? %>
+    <%= render "v2/zerobase/shared/crm_empty",
+          icon: "fa-clock-rotate-left",
+          title: "No history yet",
+          subtitle: "Changes to these records will show up here." %>
+  <% end %>
+</div>
+
+<div class="crm-pagefoot">
+  <p class="crm-pagefoot-info">
+    <%= page_entries_info @logs, entry_name: t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.title") %>
+  </p>
+  <div class="crm-pagefoot-nav">
+    <%= paginate @logs, container: false, remote: true, outer_window: 0, window: 1 %>
+  </div>
+</div>

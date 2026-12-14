@@ -1,0 +1,255 @@
+<%#
+  New / edit form for products, on the Tailwind shell.
+
+  Was a five-step Alpine wizard over a Bootstrap .row/.col-md-* grid, an Alpine
+  file widget and an inline jQuery required-field pass — none of which this
+  shell loads. Same fields, same names, same required flags, same endpoint;
+  what changed is how they are drawn and what drives them:
+
+    Alpine x-data/x-show  -> data-crm-tabs, variant "form" (crm_scaffold.js).
+                             The old step markers were already clickable, so
+                             the five steps are now simply the five tabs;
+                             Previous / Next are data-crm-step buttons over the
+                             same panes.
+    .row / .col-md-*      -> crm-form-grid
+    the Alpine file input -> shared/crm_upload_field (initFileField)
+    the jQuery validator  -> data-crm-validate (initRequiredGuard), which keeps
+                             what mattered: it blocks the submit, marks the
+                             empty fields, flags the tabs holding them and opens
+                             the first one
+    .modal-footer         -> crm-form-foot
+%>
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      # novalidate hands validation to initRequiredGuard: the browser cannot
+      # focus a required field sitting on a hidden pane, so native constraint
+      # validation blocks the submit and reports it only to the console, with
+      # nothing shown on screen. The guard opens the pane first, which is what
+      # the jQuery pass it replaces did too.
+      html: { class: "crm-form", novalidate: true, data: { crm_validate: true } }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prohibited this
+        <%= t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.title") %>
+        from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div data-crm-tabs data-active-tab="basic">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: "basic",
+          variant: "form",
+          tabs: [
+            { key: 'basic',     label: 'Basic information' },
+            { key: 'pricing',   label: 'Pricing & purchase' },
+            { key: 'inventory', label: 'Inventory settings' },
+            { key: 'taxes',     label: 'Taxes' },
+            { key: 'serial',    label: 'Serial & image' }
+          ] %>
+
+    <%# ---------------- Basic information ---------------- %>
+    <section data-crm-pane="basic" role="tabpanel">
+      <div class="crm-form-grid">
+        <%= f.select :item_type_id,
+              options_from_collection_for_select(@item_types, 'id', 'title', f.object.item_type_id),
+              { include_blank: "Please Select Line Item" },
+              { data: { crm_single: true } } %>
+        <%= f.text_field :code, required: true,
+              value: (f.object.code.presence ||
+                      format("AGC-%04d", (Product.maximum(:id) || 0) + 1)) %>
+        <%# Checked as it is typed (initUniqueCheck -> ProductsController
+            #title_check): a dropdown of existing products holding the text,
+            and a taken title is said on the spot rather than only after
+            Create bounces off validates_uniqueness_of. %>
+        <%= f.text_field :title, placeholder: "Enter Title", required: true, class: "urdu-font",
+              autocomplete: "off", role: "combobox", "aria-autocomplete": "list", "aria-expanded": "false",
+              data: { crm_unique_url: (public_send("title_check_v2_#{@pos_setting_sys_type_downcase}_products_path") rescue nil),
+                      crm_unique_param: "title",
+                      crm_unique_suggest: true,
+                      crm_unique_id: model_object.id } %>
+        <%# A product tracked by serial keeps its stock from its invoices
+            (ProductSerialStock): shown, not typed over. %>
+        <%# With two or more branches, one field per branch (Stock by branch):
+            the product's stock is their total. %>
+        <% if branches_enabled? %>
+          <%= render "v2/zerobase/products/partials/branch_stock_fields", model_object: model_object %>
+        <% elsif model_object.persisted? && model_object.with_serial_in_database %>
+          <%= f.text_field :stock, readonly: true,
+                help: "Tracked by serial: the stock changes with invoices. Serial stock-take matches its serials to the shelf." %>
+        <% else %>
+          <%= f.text_field :stock, placeholder: "Enter stock" %>
+        <% end %>
+        <%= f.select :product_category_id,
+              options_from_collection_for_select(@product_categories, 'id', 'title', f.object.product_category_id),
+              { prompt: "Select the Category" },
+              { data: { crm_single: true } } %>
+        <%= f.select :product_sub_category_id,
+              options_from_collection_for_select(@product_sub_categories, 'id', 'title', f.object.product_sub_category_id),
+              { prompt: "Select the Sub Category" },
+              { data: { crm_single: true } } %>
+      </div>
+    </section>
+
+    <%# ---------------- Pricing & purchase ---------------- %>
+    <section data-crm-pane="pricing" role="tabpanel" hidden>
+      <div class="crm-form-grid">
+        <%= f.select :acquire_type,
+              Product.acquire_types.map { |k, _| [k.humanize, k] },
+              { include_blank: "Please Select Type" },
+              { data: { crm_single: true } } %>
+        <%# float columns: without step: "any" the browser's step=1 rejects 0.44 %>
+        <%= f.number_field :cost, required: true, step: "any" %>
+        <%= f.number_field :sale, required: true, step: "any" %>
+        <%= f.select :currency,
+              Product.currencies.map { |k, _| [k.humanize, k] },
+              {},
+              { data: { crm_single: true } } %>
+        <%= f.number_field :purchase_factor %>
+      </div>
+    </section>
+
+    <%# ---------------- Inventory settings ---------------- %>
+    <section data-crm-pane="inventory" role="tabpanel" hidden>
+      <div class="crm-form-grid">
+        <%= f.select :quantity_type,
+              Item.quantity_type_options_for_product,
+              { prompt: "Select the Quantity Type" },
+              { data: { crm_single: true } } %>
+        <%= f.select :weight_type,
+              Item.weight_type_options_for_product,
+              { prompt: "Select the Weight Type" },
+              { data: { crm_single: true } } %>
+      </div>
+
+      <div class="crm-form-section">
+        <div class="crm-form-section-head">
+          <h3 class="crm-form-section-title">Stock warning</h3>
+          <p class="crm-form-section-note">Thresholds used to flag a product as under- or over-stocked.</p>
+        </div>
+        <div class="crm-form-grid">
+          <%= f.number_field :minimum, placeholder: "Minimum Stock" %>
+          <%= f.number_field :optimal, placeholder: "Optimal Stock" %>
+          <%= f.number_field :maximum, placeholder: "Maximum Stock" %>
+        </div>
+      </div>
+    </section>
+
+    <%# ---------------- Taxes ---------------- %>
+    <section data-crm-pane="taxes" role="tabpanel" hidden>
+      <div class="crm-form-grid">
+        <%= f.number_field :gst, placeholder: "GST" %>
+        <%= f.number_field :vat, placeholder: "VAT" %>
+        <%= f.number_field :hst, placeholder: "HST" %>
+        <%= f.number_field :pst, placeholder: "PST" %>
+        <%= f.number_field :qst, placeholder: "QST" %>
+      </div>
+    </section>
+
+    <%# ---------------- Serial & image ----------------
+        Nothing here is required — a product need not be serial-tracked — but
+        a NEW product is not created until this tab has been opened, so
+        "Tracked by serial number" is a decision, not a default nobody saw
+        (data-crm-must-visit, held by initRequiredGuard). %>
+    <section data-crm-pane="serial" role="tabpanel" hidden
+             <%= tag.attributes(data: { crm_must_visit: "Check the Serial & image tab before creating: tick \"Tracked by serial number\" if each unit has its own serial, or leave it clear." }) if model_object.new_record? %>>
+      <p class="crm-form-section-note">Tick <strong>Tracked by serial number</strong> only if each unit of this product has its own serial number. Leave it clear otherwise.</p>
+      <div class="crm-checkrow">
+        <label class="crm-toggle crm-toggle--chip" for="products_with_serial">
+          <%# The hidden "0" is why this is written out by hand: the old bare
+              check_box_tag sent no param when cleared, so with_serial could be
+              switched on but never off. Named under the form's own key
+              (product[...]): as products[with_serial] the controller's
+              params.require(:product) never saw it, so the box changed
+              nothing. %>
+          <%= hidden_field_tag "#{f.object_name}[with_serial]", "0", id: nil %>
+          <%= check_box_tag "#{f.object_name}[with_serial]", "true", model_object.with_serial,
+                id: "products_with_serial", "aria-label": "Tracked by serial number" %>
+          <span>Tracked by serial number</span>
+        </label>
+      </div>
+
+      <%# What each unit's number is. IMEI is for phones: purchases check each
+          one is a real IMEI (15 digits, check digit) and take an optional IMEI
+          2, serial number and EID per phone; any of them then finds the phone
+          on a sale or a return. Only matters with "Tracked by serial number" ticked. Hidden on
+          a tenant whose products table has no serial_kind yet, and on every
+          company that is not a MobileShop (phones are only sold there). With the
+          radios absent no serial_kind is posted, so an existing value is kept. %>
+      <% imei_shop = @pos_setting_sys_type_downcase == 'mobileshop' %>
+      <% if imei_shop && model_object.has_attribute?(:serial_kind) %>
+        <fieldset class="crm-field" style="border: 0; padding: 0; margin: 0.75rem 0 0;">
+          <legend class="crm-label">Each unit is identified by</legend>
+          <div class="crm-checkrow">
+            <% Product::SERIAL_KINDS.each do |kind, label| %>
+              <label class="crm-toggle crm-toggle--chip" for="products_serial_kind_<%= kind %>">
+                <%= radio_button_tag "#{f.object_name}[serial_kind]", kind,
+                      (model_object.serial_kind.presence || 'serial') == kind,
+                      id: "products_serial_kind_#{kind}" %>
+                <span><%= label %></span>
+              </label>
+            <% end %>
+          </div>
+          <span class="crm-field-note">Phones: pick IMEI. Each unit is then entered by its IMEI 1; its IMEI 2, serial number and EID can be added on the purchase, and any of them finds the phone later.</span>
+        </fieldset>
+      <% end %>
+
+      <%# Stock given with no invoice needs its serials once the product is
+          tracked (ProductSerialStock): on a new product, or one switched to
+          tracked. A product already tracked uses Serial stock-take. %>
+      <% unless model_object.persisted? && model_object.with_serial_in_database %>
+        <div class="crm-form-grid">
+          <div class="crm-field crm-form-full">
+            <label class="crm-label" for="product_opening_serials"><%= imei_shop ? "Serials (or IMEI 1 for phones)" : "Serials" %> of the units in stock, one per line</label>
+            <%= text_area_tag "#{f.object_name}[opening_serials]", model_object.opening_serials, id: "product_opening_serials",
+                  rows: 4, class: "crm-input crm-serials-input", autocomplete: "off", spellcheck: false,
+                  placeholder: "Only when tracked by serial and the stock is more than 0: scan each unit in stock" %>
+            <span class="crm-field-note">With "Tracked by serial number" ticked, the stock above needs one serial per unit here — stock with no invoice has no serials otherwise.</span>
+          </div>
+        </div>
+      <% end %>
+
+      <div class="crm-form-grid">
+        <%# Each serial's warranty runs this long from its voucher date, on the
+            Warranties In and Warranties Out pages. Blank: no expiry shown. %>
+        <%= f.number_field :warranty_months, label: "Warranty (months)", min: 0, step: 1, placeholder: "e.g. 12" %>
+        <div class="crm-form-full">
+          <%= f.text_area :warranty_list, placeholder: "Enter Warranty" %>
+        </div>
+      </div>
+
+      <div class="crm-form-section">
+        <h3 class="crm-form-section-title">Product image</h3>
+        <%= render "v2/zerobase/shared/crm_upload_field",
+              f: f, attr: :profile_image, attachment: model_object.profile_image,
+              accept: "image/*", hint: "PNG, JPG or JPEG" %>
+        <%= f.hidden_field :table_name, value: @model_name %>
+      </div>
+    </section>
+  </div>
+
+  <div class="crm-form-foot">
+    <button type="button" class="crm-btn crm-btn--ghost" data-crm-step="prev" hidden>
+      <i class="fas fa-arrow-left" aria-hidden="true"></i>Previous
+    </button>
+    <button type="button" class="crm-btn crm-btn--ghost" data-crm-step="next" hidden>
+      Next<i class="fas fa-arrow-right" aria-hidden="true"></i>
+    </button>
+    <%= link_to "Cancel", v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

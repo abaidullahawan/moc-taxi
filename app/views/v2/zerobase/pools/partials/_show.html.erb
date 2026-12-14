@@ -1,0 +1,121 @@
+<%#
+  Pool detail body: the record's fields, its current members, and the form that
+  adds more.
+
+  Same data and same endpoints as before. The Bootstrap markup it was drawn in
+  (.row/.col-md-6 with an <h6> label per field, .table-bordered for the members,
+  .badge for the status) is replaced by the crm components the other record
+  pages use, and the Chosen picker by data-crm-multi — Chosen is a jQuery plugin
+  and is not loaded on this shell.
+
+  locals:
+    model_object: the pool being shown
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+<% current_member_ids = model_object.member_ids %>
+<% addable_members = (@available_members || []).reject { |m| current_member_ids.include?(m.id) } %>
+
+<div class="crm-kv" id="show_model">
+  <div class="crm-kv-row">
+    <span class="crm-kv-key">Name</span>
+    <span class="crm-kv-val"><%= model_object.name %></span>
+  </div>
+  <div class="crm-kv-row">
+    <span class="crm-kv-key">Project</span>
+    <span class="crm-kv-val">
+      <%= model_object.lead_project&.title.presence || content_tag(:span, "—", class: "crm-muted") %>
+    </span>
+  </div>
+  <div class="crm-kv-row">
+    <span class="crm-kv-key">Assignment Rule</span>
+    <span class="crm-kv-val">
+      <%= model_object.rule&.titleize.presence || content_tag(:span, "—", class: "crm-muted") %>
+      <% if model_object.rule_description.present? %>
+        <span class="crm-note-line"><%= model_object.rule_description %></span>
+      <% end %>
+    </span>
+  </div>
+  <div class="crm-kv-row">
+    <span class="crm-kv-key">Status</span>
+    <span class="crm-kv-val">
+      <span class="crm-pill <%= model_object.active? ? 'crm-pill--ok' : 'crm-pill--off' %>">
+        <%= model_object.status&.titleize %>
+      </span>
+    </span>
+  </div>
+  <% if model_object.code.present? %>
+    <div class="crm-kv-row">
+      <span class="crm-kv-key">Code</span>
+      <span class="crm-kv-val"><span class="crm-code"><%= model_object.code %></span></span>
+    </div>
+  <% end %>
+  <% if model_object.comment.present? %>
+    <div class="crm-kv-row">
+      <span class="crm-kv-key">Comment</span>
+      <span class="crm-kv-val"><%= model_object.comment %></span>
+    </div>
+  <% end %>
+</div>
+
+<div class="crm-form-section">
+  <h3 class="crm-form-section-title">Members (<%= model_object.members_count %>)</h3>
+
+  <% if model_object.members.any? %>
+    <div class="crm-table-wrap">
+      <table class="crm-table">
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            <th scope="col">Email</th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% model_object.members.order(:name).each do |member| %>
+            <tr>
+              <td class="crm-cell-strong"><%= member.name %></td>
+              <td><%= member.email.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td class="crm-col-action">
+                <% if check_can_update(@module_permission) %>
+                  <%= link_to v2_route("remove_member_v2_#{sys}_#{@object_name}_path", model_object, user_id: member.id),
+                        method: :delete,
+                        data: { confirm: "Remove #{member.name} from this pool?", turbo: false },
+                        class: "crm-btn crm-btn--danger-ghost crm-btn--sm" do %>
+                    <i class="fas fa-user-minus" aria-hidden="true"></i>Remove
+                  <% end %>
+                <% end %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  <% else %>
+    <p class="crm-muted">No members yet.</p>
+  <% end %>
+</div>
+
+<% if check_can_update(@module_permission) %>
+  <div class="crm-form-section">
+    <% if addable_members.any? %>
+      <h3 class="crm-form-section-title">Add team members</h3>
+      <%= form_with url: v2_route("add_members_v2_#{sys}_#{@object_name}_path", model_object),
+            method: :post, local: true, html: { class: "crm-form" } do %>
+        <div class="crm-form-grid crm-form-grid--single">
+          <%= select_tag "user_ids[]",
+                options_from_collection_for_select(addable_members, 'id', 'name'),
+                multiple: true, class: "crm-select", include_blank: false,
+                data: { crm_multi: true, placeholder: "Select team members" } %>
+        </div>
+        <div class="crm-form-foot">
+          <%= submit_tag "Add to Pool", class: "create-btn",
+                data: { disable_with: "Adding..." } %>
+        </div>
+      <% end %>
+    <% elsif (@available_members || []).empty? %>
+      <p class="crm-muted">No team members found. Add team members on the Team Members page first.</p>
+    <% else %>
+      <p class="crm-muted">All available team members are already in this pool.</p>
+    <% end %>
+  </div>
+<% end %>

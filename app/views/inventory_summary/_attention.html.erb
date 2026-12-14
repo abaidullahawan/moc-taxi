@@ -1,0 +1,133 @@
+<%# The two action lists, side by side. This is the point of the screen.
+
+    They are opposites and belong together: the left says "buy this", the right
+    says "stop buying this". A stock screen that only shows totals tells you
+    what you own; these tell you what to do about it.
+
+    Cover, not a fixed reorder level: a shop selling 4 bags of salt a day and
+    2 tins of cardamom a month cannot share one threshold. Days of cover is
+    computed against each product's own trailing demand. %>
+<div class="ss-grid-2">
+  <section class="ss-panel">
+    <div class="ss-panel-head">
+      <div>
+        <h3 class="ss-panel-title">Needs Ordering</h3>
+        <p class="ss-panel-sub">Under <%= InventorySummaryAnalytics::LOW_STOCK_DAYS %> days of cover, soonest first</p>
+      </div>
+      <div class="ss-panel-tools">
+        <%= link_to inventory_summary_index_path(period: params[:period], tab: 'reports', view: 'reorder'),
+                    class: 'ss-btn' do %>
+          Open in Reports
+        <% end %>
+      </div>
+    </div>
+
+    <div class="ss-panel-body ss-panel-body--flush">
+      <% if @reorder.empty? %>
+        <p class="ss-empty">Nothing is running short. Every product has more than
+          <%= InventorySummaryAnalytics::LOW_STOCK_DAYS %> days of cover.</p>
+      <% else %>
+        <div class="ss-tablewrap">
+          <table class="ss-table">
+            <thead>
+              <tr>
+                <th class="ss-t-rank">#</th>
+                <th>Product</th>
+                <th class="ss-t-num">On hand</th>
+                <th class="ss-t-num">Per day</th>
+                <th class="ss-t-num">Cover</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @reorder.each_with_index do |p, i| %>
+                <tr>
+                  <td class="ss-t-rank"><%= format('%02d', i + 1) %></td>
+                  <td>
+                    <span class="ss-t-name"><%= p[:name] %></span>
+                    <span class="ss-t-sub"><%= p[:code] %> · <%= p[:category] %></span>
+                  </td>
+                  <td class="ss-t-num ss-t-strong"><%= sales_number(p[:on_hand]) %></td>
+                  <td class="ss-t-num"><%= number_with_precision(p[:daily_demand], precision: 1) %></td>
+                  <td class="ss-t-num">
+                    <% if p[:status] == :out %>
+                      <span class="ss-delta ss-delta--down">Out</span>
+                    <% else %>
+                      <span class="ss-delta ss-delta--down">
+                        <%= number_with_precision(p[:cover_days], precision: 0) %>d
+                      </span>
+                    <% end %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </div>
+  </section>
+
+  <section class="ss-panel">
+    <div class="ss-panel-head">
+      <div>
+        <h3 class="ss-panel-title">Not Moving</h3>
+        <p class="ss-panel-sub">Over a year of cover, or no recent sales</p>
+      </div>
+      <div class="ss-panel-tools">
+        <%= link_to inventory_summary_index_path(period: params[:period], tab: 'reports', view: 'dead'),
+                    class: 'ss-btn' do %>
+          Open in Reports
+        <% end %>
+      </div>
+    </div>
+
+    <div class="ss-panel-body ss-panel-body--flush">
+      <% if @dead.empty? %>
+        <p class="ss-empty">Nothing is stalled. Every product with stock on hand
+          has sold within the last <%= InventorySummaryAnalytics::DEMAND_WINDOW_DAYS %> days.</p>
+      <% else %>
+        <div class="ss-tablewrap">
+          <table class="ss-table">
+            <thead>
+              <tr>
+                <th class="ss-t-rank">#</th>
+                <th>Product</th>
+                <th class="ss-t-num">On hand</th>
+                <th class="ss-t-num">Capital</th>
+                <th class="ss-t-num">Cover</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @dead.each_with_index do |p, i| %>
+                <tr>
+                  <td class="ss-t-rank"><%= format('%02d', i + 1) %></td>
+                  <td>
+                    <span class="ss-t-name"><%= p[:name] %></span>
+                    <span class="ss-t-sub"><%= p[:code] %> · <%= p[:category] %></span>
+                  </td>
+                  <td class="ss-t-num"><%= sales_number(p[:on_hand]) %></td>
+                  <td class="ss-t-num ss-t-strong"><%= sales_money(p[:cost_value]) %></td>
+                  <td class="ss-t-num">
+                    <% if p[:cover_days].nil? %>
+                      <span class="ss-delta ss-delta--flat">No sales</span>
+                    <% else %>
+                      <span class="ss-t-muted"><%= number_with_precision(p[:cover_days] / 365, precision: 1) %>y</span>
+                    <% end %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </div>
+
+    <% if @dead.any? %>
+      <div class="ss-panel-foot">
+        <div class="ss-panel-foot-end">
+          <span class="ss-f-label">Capital not moving</span>
+          <span class="ss-f-value"><%= sales_money(@position[:slow_value]) %></span>
+        </div>
+      </div>
+    <% end %>
+  </section>
+</div>

@@ -1,0 +1,110 @@
+<%# SECTION — Stock by stage.
+
+    Where the product physically is right now. These are running balances
+    (see DashboardBatha#batha_stock_payload), so the period selector above
+    does not apply and the section says so.
+
+    Columns run in the order product moves: moulded but not collected, on the
+    drying yard, at the chapa, set down at the kiln for loading, fired and
+    waiting to be unloaded. "In process" totals them — the kiln's work in
+    progress, which is money spent on wages that has not yet become anything
+    sellable. %>
+<%
+  stock    = batha[:stock]
+  rows     = stock[:rows]
+  finished = stock[:finished]
+  fin_max  = finished.map { |f| f[:stock].abs }.max.to_f
+
+  cols = [
+    [:ground, 'On ground', 'Moulded, not yet collected by Khakar'],
+    [:yard,   'Yard',      'Carried to the drying yard'],
+    [:chapa,  'Chapa',     'Carried to the chapa'],
+    [:kiln,   'At kiln',   'Set down at the kiln for Bharai'],
+    [:fired,  'Fired',     'Fired, waiting for Nakasi']
+  ]
+  in_process = ->(r) { cols.sum { |k, _, _| r[k].to_i } }
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Stock by stage</h3>
+    <span class="dza-section-sub">As of now</span>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-8">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Work in progress</h4>
+          <span class="dza-panel-sub">Bricks and tiles between moulding and sale</span>
+        </div>
+        <div class="dza-panel-body dza-panel-body--flush">
+          <% if rows.any? %>
+            <div class="dza-table-wrap">
+              <table class="dza-table">
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <% cols.each do |_, label, hint| %>
+                      <th class="dza-num" title="<%= hint %>"><%= label %></th>
+                    <% end %>
+                    <th class="dza-num">In process</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% rows.each do |r| %>
+                    <tr>
+                      <td class="dza-strong"><%= r[:title] %></td>
+                      <% cols.each do |key, _, _| %>
+                        <%# A negative running balance means more was drawn
+                            than was ever booked in — a data problem, not
+                            stock. Shown in danger colour rather than hidden,
+                            so it gets corrected. %>
+                        <td class="dza-num <%= 'dzk-neg' if r[key].negative? %> <%= 'dzk-zero' if r[key].zero? %>">
+                          <%= number_with_delimiter(r[key]) %>
+                        </td>
+                      <% end %>
+                      <td class="dza-num dza-strong"><%= number_with_delimiter(in_process.(r)) %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">No raw products set up yet (bricks, tiles).</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <%# Saleable stock: the graded products Nakasi books fired bricks into. %>
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Ready to sell</h4>
+          <span class="dza-panel-tools">
+            <%= link_to 'All products', products_path, class: 'dza-btn-ghost' %>
+          </span>
+        </div>
+        <div class="dza-panel-body">
+          <% if finished.any? { |f| f[:stock].nonzero? } %>
+            <div class="dza-bars">
+              <% finished.each do |f| %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name" title="<%= f[:title] %>"><%= f[:title] %></span>
+                  <span class="dza-bar-value <%= 'dzk-neg' if f[:stock].negative? %>"><%= number_with_delimiter(f[:stock]) %></span>
+                  <span class="dza-bar-track">
+                    <span class="dza-bar-fill <%= 'dza-bar-fill--danger' if f[:stock].negative? %>" style="width: <%= dza_bar_width(f[:stock], fin_max) %>%"></span>
+                  </span>
+                </div>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="dza-empty">No fired stock on hand.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

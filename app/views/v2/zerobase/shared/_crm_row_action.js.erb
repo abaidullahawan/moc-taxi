@@ -1,0 +1,99 @@
+<%#
+  Response for the row-level Delete / Restore / Delete-permanently actions.
+
+  Every converted module shipped its own byte-identical destroy.js.erb,
+  restore.js.erb and really_destroy.js.erb — 39 files of the same jQuery, which
+  is NOT loaded on the Tailwind shell (see ApplicationController#tailwind_shell?).
+  Rewritten as plain DOM code and rendered from all three, on both shells: the
+  legacy pages still have jQuery, they just no longer need it here.
+
+  crm_scaffold.js fetches and evals this the way rails-ujs used to, so the row
+  disappears in place instead of the whole list reloading.
+
+  locals:
+    action: :delete, :restore or :destroy — which tab counts to move
+%>
+(function () {
+  var id      = "<%= @model_object&.id %>";
+  var message = "<%= j(flash[:notice] || flash[:alert] || '') %>";
+  var ok      = <%= flash[:alert].present? ? 'false' : 'true' %>;
+  var action  = "<%= local_assigns[:action] || :delete %>";
+
+  // --- the row ------------------------------------------------------------
+  var row = id ? document.getElementById('row_' + id) : null;
+  if (row) {
+    row.style.transition = 'opacity .25s';
+    row.style.opacity = '0';
+    window.setTimeout(function () {
+      var body = row.parentNode;
+      row.remove();
+      // Last row gone: the empty state lives server-side, so say so rather than
+      // leaving a table with a header and nothing under it.
+      if (body && body.querySelectorAll('tr').length === 0) {
+        var table = body.closest('table');
+        var wrap = table && table.closest('.crm-table-wrap');
+        if (wrap) {
+          var note = document.createElement('div');
+          note.className = 'crm-nofilter';
+          note.textContent = 'Nothing left here — reload to refresh the view.';
+          wrap.appendChild(note);
+          table.hidden = true;
+        }
+      }
+    }, 250);
+  }
+
+  // --- the tab counts -----------------------------------------------------
+  // Without this the "All records" / "Archived" pills keep the numbers the page
+  // was rendered with, which is the giveaway that nothing reloaded.
+  function bump(key, by) {
+    var tab = document.querySelector('[data-crm-tab="' + key + '"] .crm-tab-count');
+    if (!tab) return;
+    var n = parseInt(tab.textContent.replace(/[^\d-]/g, ''), 10);
+    if (isNaN(n)) return;
+    tab.textContent = Math.max(0, n + by);
+  }
+  if (ok) {
+    if (action === 'delete')       { bump('records', -1); bump('archived', 1); }
+    else if (action === 'restore') { bump('archived', -1); bump('records', 1); }
+    else if (action === 'destroy') { bump('archived', -1); }
+
+    // The row moved to the OTHER pane, whose table was rendered server-side at
+    // page load and therefore does not contain it. Without this the tab count
+    // said "Archived 1" while the archived table stayed empty until a manual
+    // refresh. Flagged rather than reloaded now, so the current pane keeps its
+    // place; the reload happens when that tab is opened.
+    if (typeof window.crmMarkPaneStale === 'function') {
+      if (action === 'delete')       { window.crmMarkPaneStale('archived'); }
+      else if (action === 'restore') { window.crmMarkPaneStale('records'); }
+    }
+  }
+
+  // --- the message --------------------------------------------------------
+  // The toast is the SAME one the layout raises for server flashes (see
+  // crm_scaffold.js), so a delete done from the row menu and a redirect after a
+  // create now look alike. This used to write the static <p id="crm-flash">
+  // banner, which pushed the page down and stayed until the next navigation.
+  if (message) {
+    if (typeof window.crmToast === 'function') {
+      window.crmToast(message, ok ? 'ok' : 'bad');
+    } else {
+      // Fallbacks, in order: the static banner (Tailwind pages that still carry
+      // one, if this script somehow runs before crm_scaffold.js), then the
+      // Bootstrap shell's alert bar.
+      var box = document.getElementById('crm-flash');
+      if (box) {
+        box.textContent = message;
+        box.className = 'crm-flash ' + (ok ? 'crm-flash--ok' : 'crm-flash--bad');
+        box.hidden = false;
+      } else {
+        var legacy = document.getElementById('custom-alert');
+        var text = document.querySelector('.custom-alert-text');
+        if (legacy && text) {
+          text.textContent = message;
+          legacy.classList.remove('d-none');
+        }
+      }
+    }
+  }
+})();

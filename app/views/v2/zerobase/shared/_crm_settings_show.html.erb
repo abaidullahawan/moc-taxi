@@ -1,0 +1,87 @@
+<%#
+  Detail page for the six simple CRM settings modules (deal_types, task_types,
+  lead_statuses, lead_sources, lead_projects, client_statuses).
+
+  Those six carried a byte-identical ~160-line Bootstrap copy of this page, the
+  same way their index templates did before crm_settings_index; they now differ
+  only by the header icon passed below, which is the same icon their index uses.
+
+  Everything is driven off @model_object / @model_name / @table_name exactly as
+  before, so no controller changes were needed.
+
+  locals:
+    icon: font-awesome class for the header badge
+    after_details: optional partial rendered under the Details card (products
+                   pass their Stock history card), with after_details_locals
+    extra_actions: optional header buttons ({ label:, path:, icon:, style: })
+                   before Edit (products pass Duplicate)
+%>
+<%# Two spellings, same reason as _crm_settings_index: most locale keys are
+    written run-together ("accounttype") and a couple snake_case
+    ("keepr_account"), so both are tried before the humanized fallback. %>
+<% i18n_scope = "system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}" %>
+<% i18n_alt   = "system_type.#{@pos_setting_sys_type_downcase}.#{@object_name}" %>
+<% label_text = t("#{i18n_scope}.title",
+                  default: [:"#{i18n_alt}.title", @model_name.underscore.humanize.pluralize]) %>
+<% crumb      = t("#{i18n_scope}.breadcrumb", default: [:"#{i18n_alt}.breadcrumb", label_text]) %>
+<% index_path = v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>
+<% can_edit   = check_can_update(@module_permission) %>
+<% edit_path  = v2_route("edit_v2_#{@pos_setting_sys_type_downcase}_#{@model_name.underscore}_path", @model_object) if can_edit %>
+<%# Settings modules name the record `title`; contract_types names its `name`
+    and call_logs its `caller_name`. Falling back to the code, then the id,
+    keeps the header and breadcrumb from rendering blank on a record whose
+    display attribute is empty. %>
+<%# product_title comes before code: a stock row has a code, but the product it
+    belongs to is what identifies it to a reader. %>
+<% record_name = @model_object.try(:title).presence ||
+                 @model_object.try(:name).presence ||
+                 @model_object.try(:caller_name).presence ||
+                 @model_object.try(:product_title).presence ||
+                 @model_object.try(:code).presence ||
+                 "##{@model_object.id}" %>
+
+<div class="crm-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: local_assigns[:icon] || "fa-folder-open",
+        title: record_name,
+        badge: "##{@model_object.id}",
+        crumbs: [{ label: crumb, path: index_path }, { label: record_name }],
+        actions: [
+          *Array(local_assigns[:extra_actions]).compact,
+          ({ label: "Edit", path: edit_path, icon: "fa-edit" } if can_edit),
+          { label: "Back to list", path: index_path, icon: "fa-arrow-left", style: "ghost" }
+        ].compact %>
+
+  <div class="crm-cols">
+    <div class="crm-col">
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title"><%= t("#{i18n_scope}.show.detail", default: "Details") %></h2>
+          <% if can_edit %>
+            <div class="crm-card-actions">
+              <%= link_to edit_path, class: "crm-iconbtn", title: "Edit", "aria-label": "Edit" do %>
+                <i class="fas fa-edit" aria-hidden="true"></i>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+        <div class="crm-card-body">
+          <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/show",
+                locals: { model_object: @model_object, model_name: @model_name.downcase } %>
+        </div>
+      </section>
+
+      <% if local_assigns[:after_details] %>
+        <%= render partial: after_details, locals: local_assigns[:after_details_locals] || {} %>
+      <% end %>
+    </div>
+
+    <div class="crm-col">
+      <%= render "v2/zerobase/shared/crm_activity_log",
+            versions: @versions,
+            user_list: @user_list,
+            view_all_path: v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+                                q: { item_id_eq: params[:id] }, tab: "logs") %>
+    </div>
+  </div>
+</div>

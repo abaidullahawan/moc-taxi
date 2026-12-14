@@ -1,0 +1,53 @@
+<%#
+  Status breakdown.
+
+  Was a fixed demo pie - labels Active/Passive/Deleted with series [60, 25, 15]
+  on every model, including ones with no status column at all. Now it groups the
+  report's own scope, and renders nothing when the model has no status to group
+  by (Deal Types, Lead Sources, ...) rather than showing invented numbers.
+%>
+<% status_counts =
+     begin
+       if @model.respond_to?(:column_names) && @model.column_names.include?("status")
+         @q.result.group(:status).count
+           .transform_keys { |k| k.to_s.presence || "Unknown" }
+           .reject { |_, v| v.to_i.zero? }
+       else
+         {}
+       end
+     rescue StandardError
+       {}
+     end %>
+
+<% if status_counts.any? %>
+  <div class="crm-chart-card">
+    <h3 class="crm-card-title">Status</h3>
+    <div id="userStatusChart"
+         data-series="<%= { labels: status_counts.keys, values: status_counts.values }.to_json %>"></div>
+  </div>
+  <script>
+    function initUserStatusChart() {
+      var el = document.querySelector("#userStatusChart");
+      if (!el || el.dataset.initialized === "true") return;
+      if (typeof ApexCharts === "undefined") return;
+      if (el.offsetParent === null) return;      // hidden: no width to measure
+
+      var data;
+      try { data = JSON.parse(el.dataset.series || "{}"); } catch (e) { return; }
+      if (!data.labels || !data.labels.length) return;
+
+      el.dataset.initialized = "true";
+      new ApexCharts(el, {
+        chart: { type: "donut", height: 280 },
+        labels: data.labels,
+        series: data.values,
+        stroke: { width: 0 },
+        fill: { type: "solid", opacity: 1 },
+        legend: { position: "bottom" },
+        dataLabels: { enabled: data.labels.length <= 8 }
+      }).render();
+    }
+    window.initUserStatusChart = initUserStatusChart;
+    initUserStatusChart();
+  </script>
+<% end %>

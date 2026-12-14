@@ -1,0 +1,61 @@
+# Evolution API — the WhatsApp gateway behind "Send PDF on WhatsApp".
+# Setup and env vars: doc/whatsapp_evolution_api.md
+#
+#   cp doc/evolution-api.docker-compose.yml ~/evolution/docker-compose.yml
+#   cd ~/evolution && echo "EVOLUTION_API_KEY=$(openssl rand -hex 32)" > .env
+#   docker compose up -d
+#
+# The API is bound to 127.0.0.1 only: it holds every company's WhatsApp
+# session, and anyone with the key can send as them. Put it behind nginx with
+# HTTPS if the Rails app runs on another machine.
+services:
+  evolution-api:
+    image: evoapicloud/evolution-api:v2.3.7
+    restart: unless-stopped
+    depends_on:
+      - evolution-postgres
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      SERVER_URL: http://127.0.0.1:8080
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:?set EVOLUTION_API_KEY in .env}
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:evolution@evolution-postgres:5432/evolution?schema=public
+      DATABASE_CONNECTION_CLIENT_NAME: mocpos
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      # Messages, chats and contacts are kept for the WhatsApp chat dock on the
+      # leads page (WhatsappChatsController), which reads them back with
+      # findChats / findMessages. HISTORIC stores the recent history the phone
+      # sends when it is linked; MESSAGE_UPDATE gives sent messages their ticks.
+      # Sending PDFs alone needs none of these.
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "true"
+      DATABASE_SAVE_MESSAGE_UPDATE: "true"
+      DATABASE_SAVE_DATA_CONTACTS: "true"
+      DATABASE_SAVE_DATA_CHATS: "true"
+      DATABASE_SAVE_DATA_HISTORIC: "true"
+      # Remembers which phone each private LID ("1800…@lid") belongs to, as
+      # messages carrying both arrive, so the dock can show the real number
+      # (EvolutionApi#lid_phones). Kept for ten years instead of the default 7 days.
+      DATABASE_SAVE_IS_ON_WHATSAPP: "true"
+      DATABASE_SAVE_IS_ON_WHATSAPP_DAYS: "3650"
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+      # Keep a company's instance when its phone goes offline; it reconnects.
+      DEL_INSTANCE: "false"
+    volumes:
+      - evolution_instances:/evolution/instances
+
+  evolution-postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: evolution
+      POSTGRES_DB: evolution
+    volumes:
+      - evolution_postgres:/var/lib/postgresql/data
+
+volumes:
+  evolution_instances:
+  evolution_postgres:

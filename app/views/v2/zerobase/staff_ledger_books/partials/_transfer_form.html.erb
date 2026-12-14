@@ -1,0 +1,146 @@
+<%#
+  Transfer form: move money from one staff ledger to another.
+
+  Same fields, same names, same endpoint (staff_ledger_books#create). What
+  changed and what drives it now:
+
+    Chosen                    -> data-crm-single (crm_scaffold.js)
+    the Alpine file widget    -> shared/crm_gallery_field (initFileField)
+    .row / .col-*             -> crm-form-grid and crm-form-split
+    .modal-footer             -> crm-form-foot
+    the inline <style> block  -> dropped; it styled .metric-card / .icon-box,
+                                 which this page no longer emits
+    set_staff_balance,        -> two data-crm-balance cards (initBalancePreview),
+      newBalancePayment and      one per side, calling the same
+      price_in_words in          /v2/<sys>/staffs/staff_balance endpoint. The
+      common.js                  FROM card carries sign="-1" and the TO card "1",
+                                 which is the same arithmetic newBalancePayment
+                                 did.
+
+  As in ledger_books, `status` is the FROM staff and `staff_id` the TO: the
+  controller debits the `status` staff and credits the `staff_id` one. This
+  form had them the other way round, so a transfer moved the money backwards.
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+
+<%= bootstrap_form_for(
+      model_object,
+      url: v2_route("v2_#{sys}_#{@table_name}_path", via: :post),
+      method: :post,
+      html: { class: "crm-form", novalidate: true, data: { crm_validate: true } }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prohibited this
+        <%= t("system_type.#{sys}.#{@model_name.downcase}.title") %> from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="crm-form-split">
+    <div class="crm-form-main">
+      <div class="crm-form-grid">
+        <%= render "v2/zerobase/shared/crm_voucher_code_field", f: f, document: "staff_ledger_book",
+              default: format("AGC-%04d", (@model_name.constantize.maximum(:id) || 0) + 1),
+              options: { placeholder: "Enter the code", required: true } %>
+
+        <%= f.select :status,
+              options_from_collection_for_select(@sys_users, "id",
+                ->(st) { "#{arrow_label(st.name, st.code)}" }, f.object.status),
+              { include_blank: "Select Name/Code", label: "From" },
+              { required: true, autocomplete: "off",
+                data: { crm_single: true, crm_balance_account: "from" } } %>
+
+        <%= f.select :staff_id,
+              options_from_collection_for_select(@sys_users, "id",
+                ->(st) { "#{arrow_label(st.name, st.code)}" }, f.object.staff_id),
+              { include_blank: "Select Name/Code", label: "To" },
+              { required: true, autocomplete: "off",
+                data: { crm_single: true, crm_balance_account: "to" } } %>
+
+        <%= f.select :account_id,
+              options_from_collection_for_select(@accounts, 'id', 'title', f.object.account_id),
+              { prompt: "Select the Acount", label: "Transfer By" },
+              { required: true, data: { crm_single: true } } %>
+
+        <div class="crm-amount-field">
+          <%= f.number_field :credit, step: :any, label: "Amount", required: true,
+                autocomplete: "off", class: "credit", data: { crm_balance_credit: true } %>
+          <%= render "v2/zerobase/shared/crm_amount_words", f: f, attr: :credit, label: "Amount" %>
+        </div>
+
+        <%= crm_comment_history(StaffLedgerBook.where(salary_id: nil, salary_detail_id: nil), class: "crm-form-full") do %>
+          <%= f.text_area :comment, required: true, class: "urdu-font",
+                data: { crm_history_target: true } %>
+        <% end %>
+      </div>
+
+      <div class="crm-form-section">
+        <div class="crm-form-section-head">
+          <h3 class="crm-form-section-title">Images</h3>
+          <p class="crm-form-section-note">Slips or receipts to file against this transfer.</p>
+        </div>
+        <%= render "v2/zerobase/shared/crm_gallery_field",
+              f: f, attr: :images, attachments: model_object.images,
+              accept: "image/*", hint: "PNG, JPG or JPEG",
+              remove_url: ->(img) { delete_image_attachment_application_path(img.signed_id) } %>
+        <%= f.hidden_field :table_name, value: @model_name %>
+      </div>
+    </div>
+
+    <aside class="crm-form-aside">
+      <%# Money leaves this ledger, so its new balance goes DOWN by the amount. %>
+      <div class="crm-total-card"
+           data-crm-balance
+           data-crm-balance-for="from"
+           data-crm-balance-sign="-1"
+           data-crm-balance-param="staff_id"
+           data-crm-balance-url="<%= v2_route("staff_balance_v2_#{sys}_staffs_path") %>"
+           data-crm-balance-old=".crm-balance-old"
+           data-crm-balance-new=".crm-balance-new">
+        <span class="crm-total-label">From — old balance</span>
+        <span class="crm-total-value crm-balance-old">0.0</span>
+        <div class="crm-total-split">
+          <span class="crm-total-label">From — new balance</span>
+          <span class="crm-total-value crm-balance-new">0.00</span>
+        </div>
+      </div>
+
+      <%# and lands in this one, so its new balance goes UP. %>
+      <div class="crm-total-card"
+           data-crm-balance
+           data-crm-balance-for="to"
+           data-crm-balance-sign="1"
+           data-crm-balance-param="staff_id"
+           data-crm-balance-url="<%= v2_route("staff_balance_v2_#{sys}_staffs_path") %>"
+           data-crm-balance-old=".crm-balance-old"
+           data-crm-balance-new=".crm-balance-new"
+           data-crm-balance-words=".crm-total-words">
+        <span class="crm-total-label">To — old balance</span>
+        <span class="crm-total-value crm-balance-old">0.0</span>
+        <div class="crm-total-split">
+          <span class="crm-total-label">To — new balance</span>
+          <span class="crm-total-value crm-balance-new">0.00</span>
+        </div>
+        <div class="crm-total-split">
+          <span class="crm-total-label">Payment in words</span>
+          <span class="crm-total-words"></span>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", v2_route("v2_#{sys}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

@@ -1,0 +1,201 @@
+<%# Meta message templates of the company's official numbers
+    (WhatsappCloudTemplatesController): one card per WhatsApp Business Account,
+    since numbers in an account share its templates. The list is read from
+    Meta when the page opens (it can take a moment), and "New template" sends
+    one for review. Approved ones appear in the chat dock's template bar.
+
+    Not the "Reply templates" card: those are the company's own saved replies. %>
+<% accounts = @numbers.select(&:cloud?).uniq(&:waba_id) %>
+<% accounts.each do |number| %>
+  <section class="crm-card" id="<%= accounts.first == number ? 'wa-meta-templates' : "wa-meta-templates-#{number.id}" %>"
+           data-wa-mt data-url="<%= whatsapp_number_meta_templates_path(number) %>">
+    <header class="crm-card-head wa-num-head">
+      <span class="wa-num-icon is-linked" aria-hidden="true"><i class="fas fa-file-signature"></i></span>
+      <span class="wa-num-title">
+        <h2 class="crm-card-title">Message templates<%= " · #{number.label}" if accounts.size > 1 %></h2>
+        <span class="wa-num-phone">Approved by Meta; the only messages that reach a customer who has not written in 24 hours</span>
+      </span>
+      <span class="wa-num-badges"><span class="crm-badge" data-wa-mt-count>…</span></span>
+    </header>
+    <div class="crm-card-body wa-tpl-card">
+      <div class="wa-tpl-actions">
+        <button type="button" class="crm-btn crm-btn--primary crm-btn--sm" data-wa-dialog-open="wa-mt-new-<%= number.id %>">
+          <i class="fas fa-plus" aria-hidden="true"></i> New template
+        </button>
+        <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-wa-mt-reload>
+          <i class="fas fa-rotate" aria-hidden="true"></i> Refresh
+        </button>
+      </div>
+      <p class="wa-num-muted" data-wa-mt-status style="margin:0">Loading templates from Meta…</p>
+      <ul class="wa-tpl-rows" data-wa-mt-rows hidden></ul>
+      <p class="wa-num-muted" style="margin:0">
+        Meta reviews each new template, usually within minutes. Write it the way you would send it, with
+        <code>{{1}}</code>, <code>{{2}}</code> where the customer’s name, an amount or a date goes; the chat asks for
+        those when you send it.
+      </p>
+    </div>
+  </section>
+
+  <dialog class="crm-dialog wa-num-dialog" id="wa-mt-new-<%= number.id %>" aria-labelledby="wa-mt-new-<%= number.id %>-title">
+    <%= form_with scope: :template, url: whatsapp_number_meta_templates_path(number), method: :post, local: true,
+                  html: { 'data-wa-mt-form': true, id: "wa-mt-form-#{number.id}" } do |f| %>
+      <div class="crm-dialog-head">
+        <h2 class="crm-dialog-title" id="wa-mt-new-<%= number.id %>-title">New message template</h2>
+        <button type="button" class="crm-dialog-x" data-wa-dialog-close aria-label="Close">&times;</button>
+      </div>
+      <div class="crm-dialog-body">
+        <div class="crm-field">
+          <%= f.label :name, 'Name', class: 'crm-label', for: "wa-mt-name-#{number.id}" %>
+          <%= f.text_field :name, class: 'crm-input', id: "wa-mt-name-#{number.id}", required: true, maxlength: 100,
+                                  autocomplete: 'off', placeholder: 'e.g. payment_reminder' %>
+        </div>
+        <div class="wa-mt-grid">
+          <div class="crm-field">
+            <%= f.label :category, 'Category', class: 'crm-label', for: "wa-mt-category-#{number.id}" %>
+            <%= f.select :category, WhatsappCloudTemplate::CATEGORIES.map { |k, v| [v, k] }, {},
+                         class: 'crm-input', id: "wa-mt-category-#{number.id}" %>
+          </div>
+          <div class="crm-field">
+            <%= f.label :language, 'Language', class: 'crm-label', for: "wa-mt-language-#{number.id}" %>
+            <%= f.select :language, WhatsappCloudTemplate::LANGUAGES.map { |k, v| [v, k] }, { selected: 'en' },
+                         class: 'crm-input', id: "wa-mt-language-#{number.id}" %>
+          </div>
+        </div>
+        <div class="crm-field">
+          <%= f.label :body, 'Message', class: 'crm-label', for: "wa-mt-body-#{number.id}" %>
+          <%= f.text_area :body, class: 'crm-input wa-tpl-textarea', id: "wa-mt-body-#{number.id}", rows: 6, required: true,
+                                 maxlength: WhatsappCloudTemplate::MAX_BODY, 'data-wa-mt-body': true,
+                                 placeholder: "e.g. Hi {{1}}, your payment of Rs {{2}} is due on {{3}}. Reply to this message if you have any questions." %>
+        </div>
+        <div class="wa-mt-samples" data-wa-mt-samples hidden>
+          <p class="crm-label" style="margin:0">Sample values (Meta’s reviewers read them)</p>
+        </div>
+        <div class="crm-field">
+          <%= f.label :footer, 'Footer (optional)', class: 'crm-label', for: "wa-mt-footer-#{number.id}" %>
+          <%= f.text_field :footer, class: 'crm-input', id: "wa-mt-footer-#{number.id}",
+                                    maxlength: WhatsappCloudTemplate::MAX_FOOTER, placeholder: 'e.g. Aaz Estate · Lahore' %>
+        </div>
+        <p class="crm-dialog-hint">
+          Lowercase name with underscores. A blank cannot be the first or last thing in the message. Utility templates
+          (payment, order and booking updates) are cheaper and approved more readily than marketing ones.
+        </p>
+      </div>
+      <div class="crm-dialog-foot">
+        <button type="button" class="crm-btn crm-btn--ghost" data-wa-dialog-close>Cancel</button>
+        <button type="submit" class="crm-btn crm-btn--primary">Send to Meta for review</button>
+      </div>
+    <% end %>
+  </dialog>
+<% end %>
+
+<script>
+  (function () {
+    var token = (document.querySelector('meta[name="csrf-token"]') || {}).content;
+    var STATUS = { APPROVED: 'crm-badge--success', REJECTED: 'crm-badge--danger', DISABLED: 'crm-badge--danger', PAUSED: 'crm-badge--danger' };
+
+    function el(tag, cls, text) {
+      var node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text != null) node.textContent = text;
+      return node;
+    }
+
+    document.querySelectorAll('[data-wa-mt]').forEach(function (card) {
+      if (card.dataset.bound) return;
+      card.dataset.bound = '1';
+      var rows = card.querySelector('[data-wa-mt-rows]');
+      var status = card.querySelector('[data-wa-mt-status]');
+      var count = card.querySelector('[data-wa-mt-count]');
+
+      function show(list) {
+        rows.innerHTML = '';
+        count.textContent = list.length + (list.length === 1 ? ' template' : ' templates');
+        count.classList.toggle('crm-badge--success', list.some(function (t) { return t.status === 'APPROVED'; }));
+        status.hidden = list.length > 0;
+        status.textContent = 'No templates yet. Add one with “New template”.';
+        rows.hidden = list.length === 0;
+        list.forEach(function (t) {
+          var li = el('li', 'wa-tpl-row');
+          var text = el('span', 'wa-tpl-row-text');
+          var head = el('strong', null, t.name + ' ');
+          head.appendChild(el('small', 'crm-badge ' + (STATUS[t.status] || ''), t.status.charAt(0) + t.status.slice(1).toLowerCase()));
+          head.appendChild(el('small', 'crm-badge', t.language));
+          head.appendChild(el('small', 'crm-badge', t.category.charAt(0) + t.category.slice(1).toLowerCase()));
+          text.appendChild(head);
+          text.appendChild(el('span', null, t.body + (t.footer ? '  — ' + t.footer : '')));
+          if (t.rejected_reason) text.appendChild(el('span', 'wa-num-error', 'Rejected: ' + t.rejected_reason.replace(/_/g, ' ').toLowerCase()));
+          li.appendChild(text);
+          var actions = el('span', 'wa-tpl-row-actions');
+          var del = el('button', 'crm-btn crm-btn--danger-ghost crm-btn--sm');
+          del.type = 'button';
+          del.setAttribute('aria-label', 'Delete ' + t.name);
+          del.innerHTML = '<i class="fas fa-trash" aria-hidden="true"></i>';
+          del.addEventListener('click', function () {
+            if (!window.confirm('Delete the template “' + t.name + '” on Meta (every language)? The name cannot be reused for 30 days.')) return;
+            del.disabled = true;
+            fetch(card.dataset.url + '?name=' + encodeURIComponent(t.name), {
+              method: 'DELETE', credentials: 'same-origin', headers: { 'Accept': 'application/json', 'X-CSRF-Token': token }
+            })
+              .then(function (res) { return res.json(); })
+              .then(function (data) { if (data.error) { window.alert(data.error); del.disabled = false; } else { load(); } })
+              .catch(function () { window.alert('Could not reach the server.'); del.disabled = false; });
+          });
+          actions.appendChild(del);
+          li.appendChild(actions);
+          rows.appendChild(li);
+        });
+      }
+
+      function load() {
+        status.hidden = false;
+        status.textContent = 'Loading templates from Meta…';
+        fetch(card.dataset.url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+          .then(function (res) { return res.json(); })
+          .then(function (data) {
+            if (data.error) { status.textContent = data.error; count.textContent = '–'; return; }
+            show(data.templates || []);
+          })
+          .catch(function () { status.textContent = 'Could not load the templates. Try Refresh.'; });
+      }
+
+      card.querySelector('[data-wa-mt-reload]').addEventListener('click', load);
+      load();
+    });
+
+    // One sample field per {{n}} in the message, kept as the message changes.
+    document.querySelectorAll('form[data-wa-mt-form]').forEach(function (form) {
+      if (form.dataset.bound) return;
+      form.dataset.bound = '1';
+      var body = form.querySelector('[data-wa-mt-body]');
+      var box = form.querySelector('[data-wa-mt-samples]');
+      function sync() {
+        var seen = {};
+        (body.value.match(/\{\{\s*\d+\s*\}\}/g) || []).forEach(function (m) { seen[m.replace(/\D/g, '')] = true; });
+        var numbers = Object.keys(seen).map(Number).sort(function (a, b) { return a - b; });
+        var fields = box.querySelectorAll('[data-wa-mt-sample]');
+        var kept = {};
+        fields.forEach(function (f) { kept[f.dataset.waMtSample] = f.querySelector('input').value; f.remove(); });
+        numbers.forEach(function (n) {
+          var wrap = el('div', 'wa-mt-sample');
+          wrap.dataset.waMtSample = n;
+          var id = form.id + '-sample-' + n;
+          var label = el('label', 'crm-label', '{{' + n + '}}');
+          label.htmlFor = id;
+          wrap.appendChild(label);
+          var input = el('input', 'crm-input');
+          input.id = id;
+          input.name = 'template[examples][]';
+          input.required = true;
+          input.maxLength = 200;
+          input.placeholder = n === 1 ? 'e.g. Ali' : 'Sample for {{' + n + '}}';
+          input.value = kept[n] || '';
+          wrap.appendChild(input);
+          box.appendChild(wrap);
+        });
+        box.hidden = numbers.length === 0;
+      }
+      body.addEventListener('input', sync);
+      sync();
+    });
+  })();
+</script>

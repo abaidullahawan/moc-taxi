@@ -1,0 +1,81 @@
+<%
+  # Reusable report table for the Reports tab.
+  #
+  # locals:
+  #   id      – element id for the pane (the period switcher toggles .d-none on these)
+  #   cols    – [{ key:, label:, align: (:left/:right), width: }]
+  #   rows    – [{ key => value }], plus optional :_share (0..100) for the inline bar
+  #   total   – optional { key => value } rendered in <tfoot>
+  #   hidden  – render the pane collapsed (period switcher shows it later)
+  #
+  # Numeric columns are right-aligned and tabular-figure aligned so magnitudes
+  # line up vertically — the single biggest readability win for a report table.
+  id     = local_assigns[:id]
+  cols   = local_assigns[:cols] || []
+  rows   = local_assigns[:rows] || []
+  total  = local_assigns[:total]
+  hidden = local_assigns[:hidden]
+%>
+<div id="<%= id %>" class="ss-rep-pane<%= ' d-none' if hidden %>">
+  <div class="ss-rep-scroll">
+    <table class="ss-rep-table">
+      <thead>
+        <tr>
+          <% cols.each do |c| %>
+            <th class="ss-rep-<%= c[:align] || :left %>"
+                <%= "style=width:#{c[:width]}".html_safe if c[:width] %>><%= c[:label] %></th>
+          <% end %>
+        </tr>
+      </thead>
+      <tbody>
+        <% rows.each do |row| %>
+          <tr>
+            <% cols.each do |c| %>
+              <% value = row[c[:key]] %>
+              <%# data-label drives the stacked mobile layout, where <thead> is hidden. %>
+              <td class="ss-rep-<%= c[:align] || :left %> ss-rep-cell-<%= c[:key] %>"
+                  data-label="<%= c[:label] %>">
+                <% if c[:key] == :rank %>
+                  <span class="ss-rep-rank"><%= value %></span>
+                <% elsif c[:key] == :name %>
+                  <%# Rank badge repeats here for the stacked mobile layout, which
+                      hides the rank column; CSS hides this copy on desktop. %>
+                  <% if row[:rank].present? %>
+                    <span class="ss-rep-rank ss-rep-rank-inline"><%= row[:rank] %></span>
+                  <% end %><%= value %>
+                <% elsif c[:bar] && row[:_share] %>
+                  <span class="ss-rep-cellbar">
+                    <span class="ss-rep-cellbar-fill" style="width: <%= row[:_share].round(1) %>%"></span>
+                  </span>
+                  <span class="ss-rep-num"><%= value %></span>
+                <% elsif c[:align] == :right %>
+                  <span class="ss-rep-num"><%= value %></span>
+                <% else %>
+                  <%= value %>
+                <% end %>
+              </td>
+            <% end %>
+          </tr>
+        <% end %>
+      </tbody>
+      <% if total %>
+        <tfoot>
+          <tr>
+            <% cols.each do |c| %>
+              <% tvalue = total[c[:key]] %>
+              <td class="ss-rep-<%= c[:align] || :left %> ss-rep-cell-<%= c[:key] %><%= ' ss-rep-empty' if tvalue.blank? %>"
+                  data-label="<%= c[:label] %>">
+                <% if c[:align] == :right %>
+                  <span class="ss-rep-tfoot-label"><%= c[:label] %></span>
+                  <span class="ss-rep-num"><%= tvalue %></span>
+                <% else %>
+                  <%= tvalue %>
+                <% end %>
+              </td>
+            <% end %>
+          </tr>
+        </tfoot>
+      <% end %>
+    </table>
+  </div>
+</div>

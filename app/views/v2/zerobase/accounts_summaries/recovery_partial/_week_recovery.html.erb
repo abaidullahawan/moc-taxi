@@ -1,0 +1,102 @@
+<% today = Time.zone.today %>
+<% week_of_month = ((today.day - 1) / 7) + 1 %>
+<% week_start = today.beginning_of_week %>
+<% week_end = today.end_of_week %>
+<div class="card p-2 h-100">
+  <h6 class="mb-0">Week Recovery (<%= Time.zone.today.strftime('%B %Y') %>)</h6>
+  <small class="text-muted d-block font-weight-normal mt-1">
+    Week <%= week_of_month %> of <%= today.strftime('%B') %> · <%= week_start.strftime('%d %b') %>–<%= week_end.strftime('%d %b') %>
+  </small>
+  <div id="weekRecoveryChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initWeekRecoveryChart(payload) {
+    var el = document.querySelector("#weekRecoveryChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+
+    var categories = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    var credit = [120, 150, 100, 170, 200, 90, 130];
+    var debit = [150, 180, 120, 200, 220, 100, 160];
+    if (payload && payload.recovery && payload.recovery.week) {
+      var w = payload.recovery.week;
+      if (w.categories) categories = w.categories;
+      if (w.credit) credit = w.credit;
+      if (w.debit) debit = w.debit;
+    } else if (typeof AccountsPageV2 !== "undefined" && AccountsPageV2.isV2 && AccountsPageV2.isV2()) {
+      credit = [0, 0, 0, 0, 0, 0, 0];
+      debit = [0, 0, 0, 0, 0, 0, 0];
+    }
+    var balance = credit.map(function (v, i) { return v - debit[i]; });
+    var periodKey = "week";
+    window.RecoverySummaryData = window.RecoverySummaryData || {};
+    window.RecoverySummaryData[periodKey] = { categories: categories, credit: credit, debit: debit, balance: balance };
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 260,
+        stacked: false,
+        toolbar: { show: false },
+        zoom: { enabled: false },
+        events: {
+          dataPointSelection: function (_event, _chartContext, config) {
+            if (!window.SalesSummary) return;
+            var i = config.dataPointIndex;
+            if (i < 0) return;
+            window.SalesSummary.set("recovery-summary", {
+              label: categories[i],
+              metrics: { credit: credit[i], debit: debit[i], balance: balance[i] }
+            });
+          }
+        }
+      },
+      series: [
+        { name: "Credit", data: credit },
+        { name: "Debit", data: debit },
+        { name: "Balance", data: balance }
+      ],
+      colors: ["#28a745", "#17a2b8", "#465fff"],
+      stroke: { curve: "smooth", width: 3 },
+      xaxis: { categories: categories },
+      markers: { size: 0 },
+      dataLabels: { enabled: false },
+      fill: {
+        type: "gradient",
+        gradient: { shadeIntensity: 0.4, opacityFrom: 0.5, opacityTo: 0.1, stops: [0, 90, 100] }
+      },
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val, ctx) {
+            var seriesIndex = ctx.seriesIndex;
+            var i = ctx.dataPointIndex;
+            var c = credit[i] || 0;
+            var d = debit[i] || 0;
+            var b = balance[i] || 0;
+            var percent = c > 0 ? ((d / c) * 100).toFixed(1) : "0.0";
+            var balancePercent = c > 0 ? ((b / c) * 100).toFixed(1) : "0.0";
+            if (seriesIndex === 0) return val + " (100%)";
+            if (seriesIndex === 1) return val + " (" + percent + "%)";
+            if (seriesIndex === 2) return val + " (" + balancePercent + "%)";
+            return val;
+          }
+        }
+      }
+    };
+    new ApexCharts(el, options).render();
+    if (window.setRecoverySummaryByPeriod) window.setRecoverySummaryByPeriod(periodKey);
+  }
+  (function () {
+    if (typeof AccountsPageV2 !== "undefined" && AccountsPageV2.onReady) {
+      AccountsPageV2.onReady(function (p) { initWeekRecoveryChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initWeekRecoveryChart(null); });
+      document.addEventListener("turbolinks:load", function () { initWeekRecoveryChart(null); });
+    }
+  })();
+</script>

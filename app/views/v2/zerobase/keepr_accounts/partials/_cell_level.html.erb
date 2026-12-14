@@ -1,0 +1,28 @@
+<%# How deep in the chart of accounts this row sits — 0 for a root.
+
+    This model carries BOTH a `parent_id` column and has_ancestry's `ancestry`
+    string, and the data lives in parent_id: every row has ancestry NULL. Three
+    things follow, and all three have to be worked around here:
+
+      - `depth` and `ancestors.count` (what the legacy column called) read
+        ancestry, so both return 0 for every account, root or not.
+      - has_ancestry defines a `parent_id` METHOD that derives from ancestry and
+        so returns nil, shadowing the real column. `read_attribute(:parent_id)`
+        is the only accessor that sees the stored value.
+      - the `parent` association reader resolves one level (it is a real
+        belongs_to) but its own parent then comes back nil, so walking `.parent`
+        stops after one hop.
+
+    Hence the walk below reads the column explicitly at every step. It is capped
+    because a cycle in the data would otherwise loop forever inside a table
+    cell; this chart is 2-3 levels deep, so 10 cannot truncate a real hierarchy.
+
+    One query per level per row. Fine for a chart of accounts, which is small
+    and paginated; worth preloading if it ever grows. %>
+<% depth = 0 %>
+<% pid = record.read_attribute(:parent_id) %>
+<% while pid.present? && depth < 10 %>
+  <% depth += 1 %>
+  <% pid = KeeprAccount.where(id: pid).pick(:parent_id) %>
+<% end %>
+<span class="crm-id"><%= depth %></span>

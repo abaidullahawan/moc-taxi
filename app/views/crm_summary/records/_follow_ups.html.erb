@@ -1,0 +1,41 @@
+<%# Follow-ups table for CRM drill-downs. Follow-ups have no page of their
+    own, so the "For" column links to the lead instead.
+
+    locals:
+      records     the page of follow-ups (assigned_user, task_type, followable
+                  preloaded)
+      days_label  optional heading for a days column ("Overdue")
+      days        optional { follow_up_id => Integer } for that column %>
+<% days_label = local_assigns[:days_label] %>
+<% days = local_assigns[:days] || {} %>
+<table class="dza-table ctp-table">
+  <thead>
+    <tr>
+      <th>Date</th><th>For</th><th>Assigned to</th><th>Task</th><th>Priority</th>
+      <% if days_label %><th class="dza-num"><%= days_label %></th><% end %>
+      <th>Status</th><th>Created</th>
+    </tr>
+  </thead>
+  <tbody>
+    <% records.each do |f| %>
+      <% lead = f.followable if f.followable_type == 'Lead' %>
+      <tr>
+        <td><%= f.date&.strftime('%-d %b %Y') || '—' %></td>
+        <td>
+          <% if lead %>
+            <%= link_to lead.name.presence || lead.code, send("v2_#{@pos_setting_sys_type_downcase}_lead_path", lead), class: 'ctp-member-link' %>
+          <% else %>
+            <%= f.followable_type %> #<%= f.followable_id %>
+          <% end %>
+        </td>
+        <td><%= f.assigned_user&.name || '—' %></td>
+        <%# The association shadows the legacy free-text task_type column. %>
+        <td><%= f.task_type&.title || f.read_attribute(:task_type).presence || '—' %></td>
+        <td><%= f.priority.to_s.capitalize.presence || '—' %></td>
+        <% if days_label %><td class="dza-num"><%= days[f.id] ? "#{number_with_delimiter(days[f.id])} d" : '—' %></td><% end %>
+        <td><%= f.is_complete ? content_tag(:span, 'Done', class: 'dza-status dza-status--healthy') : content_tag(:span, 'Open', class: 'dza-status ctp-status--none') %></td>
+        <td><%= f.created_at.strftime('%-d %b %Y') %></td>
+      </tr>
+    <% end %>
+  </tbody>
+</table>

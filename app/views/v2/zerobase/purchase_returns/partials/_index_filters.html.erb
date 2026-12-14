@@ -1,0 +1,187 @@
+<%#
+  Server-side (Ransack) filter bar for purchase returns.
+
+  One bar for both listing tabs. The search and archived partials each carried
+  their own copy of the same twelve fields — identical apart from the Ransack
+  key (q / d) and the two date-field ids — so a filter added to one silently
+  went missing from the other. They now render this with a different `as:`.
+
+  Chosen is a jQuery plugin and is not loaded on this shell, so the selects
+  carry data-crm-single instead. The real <select> stays in the DOM, so the
+  params submitted are unchanged.
+
+  The two loose date text inputs ("Date From (YYYY-MM-DD)") are now the shared
+  crm_date_range control: native date pickers plus the preset list, writing the
+  same two hidden Ransack fields in the same format. Typing a date by hand was
+  the only way to use the old pair, and an unparseable string simply returned
+  everything with no indication why.
+
+  locals:
+    tab:    'search' or 'archived'
+    search: the Ransack object for that tab
+    as:     nil, or :d on archived
+
+  The purchases and sales invoices indexes reuse this bar; the wording that
+  differs between them (Supplier vs Customer, …) comes from voucher_index_labels.
+%>
+<% as       = local_assigns[:as] %>
+<% archived = (tab == 'archived') %>
+<% key      = as ? :d : :q %>
+<% items_assoc    = "#{@param_key}_items" %>
+<% product_id_key = "#{items_assoc}_product_id_eq" %>
+<% item_id_key    = "#{items_assoc}_item_id_eq" %>
+<%# The two line filters are read back from params: the controller applies them
+    itself (LineSearch), so the Ransack object does not hold them. %>
+<% line_value     = ->(name) { params[key].respond_to?(:[]) ? params[key][name] : nil } %>
+<% labels = voucher_index_labels %>
+
+<%= search_form_for search,
+      **( as ? { as: as } : {} ),
+      url: v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"),
+      class: "crm-filters",
+      id: "search-form-#{tab}",
+      method: "get" do |f| %>
+
+  <% if archived %><%= hidden_field_tag :tab, 'archived' %><% end %>
+
+  <div class="crm-filter-grid">
+    <%# One of the user's branches (two or more); q[branch_key_eq] reads the main
+        branch's documents made before branches existed too (VoucherBranch). %>
+    <% if branches_enabled? && branch_choices.size > 1 %>
+      <div class="crm-field">
+        <label class="crm-label">Branch</label>
+        <%= f.select :branch_key_eq,
+              options_for_select(branch_choices.map { |b| [b.title, b.id] }, f.object.branch_key_eq),
+              { include_blank: "All branches" },
+              { class: "crm-select", data: { crm_single: true, placeholder: "All branches" } } %>
+      </div>
+    <% end %>
+    <div class="crm-field">
+      <label class="crm-label"><%= labels[:party] %></label>
+      <%= f.select :sys_user_id_eq,
+            options_from_collection_for_select(@customers, 'id', 'name', f.object.sys_user_id_eq),
+            { include_blank: labels[:party_all] },
+            { class: "crm-select", data: { crm_single: true, placeholder: labels[:party_all] } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Product</label>
+      <%= f.select product_id_key,
+            options_from_collection_for_select(@products, 'id', ->(p) { arrow_label(p.title, p.code) }, line_value.call(product_id_key)),
+            { include_blank: "All products" },
+            { class: "crm-select", data: { crm_single: true, placeholder: "All products" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Item</label>
+      <%= f.select item_id_key,
+            options_from_collection_for_select(@items, 'id', 'title', line_value.call(item_id_key)),
+            { include_blank: "All items" },
+            { class: "crm-select", data: { crm_single: true, placeholder: "All items" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Account</label>
+      <%= f.select :account_id_eq,
+            options_from_collection_for_select(@accounts, 'id', 'title', f.object.account_id_eq),
+            { include_blank: "All accounts" },
+            { class: "crm-select", data: { crm_single: true, placeholder: "All accounts" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Loader</label>
+      <%= f.select :staff_id_eq,
+            options_from_collection_for_select(@staffs, 'id', 'name', f.object.staff_id_eq),
+            { include_blank: "All loaders" },
+            { class: "crm-select", data: { crm_single: true, placeholder: "All loaders" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Created by</label>
+      <%= f.select :user_name_eq,
+            options_for_select(@users.to_a, f.object.user_name_eq),
+            { include_blank: "Anyone" },
+            { class: "crm-select", data: { crm_single: true, placeholder: "Anyone" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Kind</label>
+      <%= f.select :kind_eq,
+            options_for_select(@options_for_kind_select.keys.map { |k| [k.titleize, k] }, f.object.kind_eq),
+            { include_blank: "All kinds" },
+            { class: "crm-select", data: { crm_single: true, placeholder: "All kinds" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Voucher number</label>
+      <%= f.search_field :id_eq, class: "crm-input", placeholder: "e.g. 1042" %>
+    </div>
+
+    <% if search.klass.codes_in_use? %>
+      <div class="crm-field">
+        <label class="crm-label">Code</label>
+        <%= f.search_field :code_cont, class: "crm-input", placeholder: "e.g. SI-0001" %>
+      </div>
+    <% end %>
+
+    <%# Vouchers moved over from the legacy list keep their old number in
+        legacy_psd_id (VoucherSplit::Backfill); it is what is on paper. %>
+    <% if search.klass.column_names.include?('legacy_psd_id') %>
+      <div class="crm-field">
+        <label class="crm-label">Old voucher number</label>
+        <%= f.search_field :legacy_psd_id_eq, class: "crm-input", placeholder: "Number on a pre-move invoice" %>
+      </div>
+    <% end %>
+
+    <div class="crm-field">
+      <label class="crm-label">Bill / PO number</label>
+      <%= f.search_field :bill_no_cont, class: "crm-input", placeholder: "Bill or PO number" %>
+    </div>
+
+    <%# The hidden pair the range control writes. Ransack reads these; the two
+        visible date inputs above them are display only. %>
+    <%= f.hidden_field :created_at_gteq, id: "#{key}_created_at_gteq",
+          value: params.dig(key, :created_at_gteq) %>
+    <%= f.hidden_field :created_at_lteq, id: "#{key}_created_at_lteq",
+          value: params.dig(key, :created_at_lteq) %>
+    <%= render "v2/zerobase/shared/crm_date_range",
+          label: labels[:date_range],
+          gteq_id: "#{key}_created_at_gteq",
+          lteq_id: "#{key}_created_at_lteq",
+          from_value: params.dig(key, :created_at_gteq).to_s[0, 10],
+          to_value: params.dig(key, :created_at_lteq).to_s[0, 10],
+          id_prefix: "#{tab}_returned" %>
+
+    <%# The free-text search, also driven by the table toolbar's search box
+        (initTables in crm_scaffold.js), so it covers every record and not just
+        the page on screen. The party (customer / supplier) name is part of it:
+        it is the first thing anyone types, and it used to find nothing. %>
+    <div class="crm-field">
+      <label class="crm-label">Search</label>
+      <%= f.search_field :sys_user_name_or_bill_no_or_user_name_or_comment_or_id_cont,
+            class: "crm-input",
+            placeholder: "#{labels[:party]}, ID, bill, user or comment" %>
+    </div>
+
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit-<%= tab %>">Per page</label>
+      <%= select_tag :limit,
+            options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+            class: "crm-input crm-input--select", id: "pagination-limit-#{tab}" %>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+      <%= link_to "Reset", v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+                                **(archived ? { tab: 'archived' } : {})),
+            class: "crm-btn crm-btn--ghost" %>
+      <%# The export proxy that initDownloadButtons clicks. It is found with a
+          single querySelector, so exactly one may exist on the page. %>
+      <% unless archived %>
+        <button type="submit" class="dynamic-submit-btn crm-hidden" formtarget="_blank"></button>
+      <% end %>
+    </div>
+  </div>
+<% end %>

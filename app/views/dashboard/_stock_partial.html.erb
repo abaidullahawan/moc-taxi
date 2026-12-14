@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Stock Chart</title>
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<style>
+  .btn {
+    padding: 8px 16px;
+    margin: 5px;
+    border: none;
+    cursor: pointer;
+    font-weight: bold;
+    border-radius: 5px;
+    transition: background 0.3s;
+  }
+  .btn-active { background-color: #d63031; color: white; }
+  .btn-inactive { background-color: #b2bec3; color: white; }
+</style>
+</head>
+<body>
+
+<div>
+  <button id="btnHigh" class="btn btn-active">High Stock</button>
+  <button id="btnLow" class="btn btn-inactive">Low Stock</button>
+</div>
+
+<div id="stockChart" style="height: 450px; margin-top: 20px;"></div>
+
+<script>
+let chart; // global chart reference
+let activeProducts = [];
+
+function truncateLabel(text, maxLen) {
+  maxLen = maxLen || 18;
+  if (!text) return '';
+  var str = String(text);
+  return str.length <= maxLen ? str : str.slice(0, maxLen) + '\u2026';
+}
+
+function fullProductName(index, opts) {
+  if (activeProducts[index] && activeProducts[index].name) {
+    return activeProducts[index].name;
+  }
+  if (opts && opts.w && opts.w.config.xaxis.categories) {
+    return opts.w.config.xaxis.categories[index] || '';
+  }
+  return '';
+}
+
+function stockChartXaxisLabels() {
+  return {
+    rotate: -45,
+    formatter: function(val) { return truncateLabel(val); },
+    tooltip: {
+      enabled: true,
+      formatter: function(val, opts) {
+        var idx = opts.labelIndex != null ? opts.labelIndex : opts.i;
+        return fullProductName(idx, opts) || val;
+      }
+    }
+  };
+}
+
+function stockChartTooltip() {
+  return {
+    x: {
+      formatter: function(val, opts) {
+        return fullProductName(opts.dataPointIndex, opts) || val;
+      }
+    }
+  };
+}
+
+function initStockChart() {
+  const chartEl = document.querySelector("#stockChart");
+  if (!chartEl) return; // exit if element doesn't exist
+
+  // Destroy previous chart if exists
+  if (chartEl._apexChart) chartEl._apexChart.destroy();
+
+  const stockReportData = <%= raw @stock_chart_data.to_json %>;
+
+  const topProducts = stockReportData.high;
+  const bottomProducts = stockReportData.low;
+  activeProducts = topProducts;
+
+  function generateColors(data){
+    const maxStock = Math.max(...data.map(d=>d.stock));
+    const minStock = Math.min(...data.map(d=>d.stock));
+    return data.map(p=>{
+      const percent = (p.stock-minStock)/(maxStock-minStock || 1);
+      const r = Math.round(214 + percent*(0-214));
+      const g = Math.round(48 + percent*(184-48));
+      const b = Math.round(49 + percent*(148-49));
+      return `rgb(${r},${g},${b})`;
+    });
+  }
+
+  // -----------------------------
+  // Render ApexChart
+  // -----------------------------
+  chart = new ApexCharts(chartEl, {
+    chart: { type: 'bar', height: 450 },
+    plotOptions: { bar:{ distributed:true, columnWidth:'50%', borderRadius: 5, borderRadiusApplication: 'end' } },
+    fill: { type: 'solid', opacity: 1 }, // override the global gradient fill (meant for area charts)
+    stroke: { show: false },
+    states: { hover:{ filter:{ type:'none' } } },
+    series: [{ name:'Stock', data: topProducts.map(p=>p.stock) }],
+    legend: { show: false },
+    xaxis: { categories: topProducts.map(p=>p.name), labels: stockChartXaxisLabels() },
+    title: { text:'Top 25 Products by Stock' },
+    dataLabels: { enabled:false },
+    tooltip: stockChartTooltip(),
+    colors: generateColors(topProducts)
+  });
+
+  chart.render();
+  chartEl._apexChart = chart; // store reference for destroy
+
+  // -----------------------------
+  // Button Handlers
+  // -----------------------------
+  const btnHigh = document.getElementById('btnHigh');
+  const btnLow = document.getElementById('btnLow');
+
+  btnHigh.onclick = ()=>{
+    activeProducts = topProducts;
+    chart.updateOptions({
+      series:[{ data: topProducts.map(p=>p.stock) }],
+      xaxis:{ categories: topProducts.map(p=>p.name), labels: stockChartXaxisLabels() },
+      tooltip: stockChartTooltip(),
+      colors: generateColors(topProducts),
+      title:{ text:'Top 25 Products by Stock' }
+    });
+    btnHigh.classList.add('btn-active'); btnHigh.classList.remove('btn-inactive');
+    btnLow.classList.add('btn-inactive'); btnLow.classList.remove('btn-active');
+  };
+
+  btnLow.onclick = ()=>{
+    activeProducts = bottomProducts;
+    chart.updateOptions({
+      series:[{ data: bottomProducts.map(p=>p.stock) }],
+      xaxis:{ categories: bottomProducts.map(p=>p.name), labels: stockChartXaxisLabels() },
+      tooltip: stockChartTooltip(),
+      colors: generateColors(bottomProducts),
+      title:{ text:'Bottom 25 Products by Stock' }
+    });
+    btnLow.classList.add('btn-active'); btnLow.classList.remove('btn-inactive');
+    btnHigh.classList.add('btn-inactive'); btnHigh.classList.remove('btn-active');
+  };
+}
+
+document.addEventListener("turbolinks:before-cache", function() {
+  const chartEl = document.querySelector("#stockChart");
+  if (chartEl && chartEl._apexChart) {
+    try {
+      chartEl._apexChart.destroy();
+    } catch (e) {
+    }
+    chartEl._apexChart = null;
+  }
+  if (chart) {
+    try {
+      chart.destroy();
+    } catch (e) {
+    }
+    chart = null;
+  }
+});
+document.addEventListener("turbo:before-cache", function() {
+  const chartEl = document.querySelector("#stockChart");
+  if (chartEl && chartEl._apexChart) {
+    try {
+      chartEl._apexChart.destroy();
+    } catch (e) {
+    }
+    chartEl._apexChart = null;
+  }
+  if (chart) {
+    try {
+      chart.destroy();
+    } catch (e) {
+    }
+    chart = null;
+  }
+});
+
+document.addEventListener("DOMContentLoaded", initStockChart);
+document.addEventListener("turbo:load", initStockChart);
+document.addEventListener("turbolinks:load", initStockChart);
+
+window.addEventListener("pageshow", function(event) {
+  if (event.persisted || (performance.getEntriesByType("navigation")[0] || {}).type === "back_forward") {
+    initStockChart();
+  }
+});
+</script>
+
+</body>
+</html>

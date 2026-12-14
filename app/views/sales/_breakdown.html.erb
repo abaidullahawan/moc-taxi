@@ -1,0 +1,97 @@
+<%# Category ranking + revenue composition. One hue at descending opacity, not a
+    different colour per category: the categories are not different *kinds* of
+    thing, they are the same measure ranked, and rank is what the design should
+    encode. Clicking either drills into Reports filtered to that category. %>
+<%
+  total = @categories.sum { |c| c[:revenue] }
+  max   = @categories.map { |c| c[:revenue] }.max.to_f
+  opacities = [1, 0.82, 0.64, 0.5, 0.38, 0.28, 0.22, 0.18]
+  top_two = @categories.first(2).sum { |c| c[:revenue] }
+%>
+
+<div class="ss-grid-2">
+  <section class="ss-panel">
+    <div class="ss-panel-head">
+      <div>
+        <h3 class="ss-panel-title">Sales by Category</h3>
+        <p class="ss-panel-sub">Ranked by revenue · select to filter reports</p>
+      </div>
+    </div>
+
+    <div class="ss-panel-body">
+      <% if @categories.empty? %>
+        <p class="ss-empty">No categorised sales in this period.</p>
+      <% else %>
+        <div class="ss-bars">
+          <% @categories.each_with_index do |cat, i| %>
+            <%= link_to sales_path(period: params[:period], from: params[:from], to: params[:to],
+                                   view: 'product', category: cat[:name]),
+                        class: 'ss-bar' do %>
+              <span class="ss-bar-name"><%= cat[:name] %></span>
+              <span class="ss-bar-figs">
+                <span class="ss-bar-value"><%= sales_money(cat[:revenue]) %></span>
+                <span class="ss-bar-share"><%= number_with_precision(cat[:share], precision: 1) %>%</span>
+                <%= sales_change_tag(cat[:previous], cat[:revenue]) %>
+              </span>
+              <span class="ss-bar-track">
+                <i class="ss-bar-fill"
+                   style="width: <%= max.positive? ? (cat[:revenue] / max * 100).round(1) : 0 %>%;
+                          opacity: <%= opacities[i] || 0.18 %>"></i>
+              </span>
+            <% end %>
+          <% end %>
+        </div>
+      <% end %>
+    </div>
+  </section>
+
+  <section class="ss-panel">
+    <div class="ss-panel-head">
+      <div>
+        <h3 class="ss-panel-title">Revenue Composition</h3>
+        <p class="ss-panel-sub">Share of line-item revenue</p>
+      </div>
+    </div>
+
+    <div class="ss-panel-body">
+      <% if @categories.any? %>
+        <div class="ss-comp" role="img"
+             aria-label="Revenue composition: <%= @categories.map { |c| "#{c[:name]} #{c[:share].round(1)} percent" }.join(', ') %>">
+          <% @categories.each_with_index do |cat, i| %>
+            <span class="ss-comp-seg"
+                  style="flex: 0 0 <%= number_with_precision(cat[:share], precision: 2) %>%;
+                         opacity: <%= opacities[i] || 0.18 %>"></span>
+          <% end %>
+        </div>
+
+        <div class="ss-comp-key">
+          <% @categories.each_with_index do |cat, i| %>
+            <div class="ss-comp-row">
+              <i class="ss-comp-sw" style="opacity: <%= opacities[i] || 0.18 %>"></i>
+              <span class="ss-comp-name"><%= cat[:name] %></span>
+              <span class="ss-comp-val"><%= sales_money(cat[:revenue]) %></span>
+              <span class="ss-comp-share"><%= number_with_precision(cat[:share], precision: 1) %>%</span>
+            </div>
+          <% end %>
+        </div>
+      <% end %>
+    </div>
+
+    <div class="ss-panel-foot">
+      <div>
+        <span class="ss-f-label">Top 2 categories</span>
+        <span class="ss-f-value ss-f-value--sm">
+          <%= total.positive? ? number_with_precision(top_two / total * 100, precision: 1) : '0.0' %><i>%</i>
+        </span>
+      </div>
+      <div>
+        <span class="ss-f-label">Categories</span>
+        <span class="ss-f-value ss-f-value--sm"><%= @categories.size %></span>
+      </div>
+      <div>
+        <span class="ss-f-label">Line-item revenue</span>
+        <span class="ss-f-value ss-f-value--sm"><%= sales_money(total) %></span>
+      </div>
+    </div>
+  </section>
+</div>

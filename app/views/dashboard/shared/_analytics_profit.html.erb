@@ -1,0 +1,117 @@
+<%# SECTIONS 03 + 04 — Expense analytics and profitability.
+    Paired on one row because they answer the two halves of the same question:
+    what did we spend, and what was left.
+
+    The waterfall is a labelled ladder rather than a floating-bar chart —
+    revenue down to net profit is read top-to-bottom in accounting, and the
+    running total has to stay legible next to each step. %>
+<%
+  e     = @financial_overview[:expenses]
+  p     = @financial_overview[:profitability]
+  rows  = e[:breakdown]
+  emax  = rows.map { |r| r[:value] }.max.to_f
+  steps = p[:steps]
+  smax  = steps.map { |s| s[:value].abs }.max.to_f
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Expenses &amp; profitability</h3>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <%# --- expense breakdown --------------------------------------------- %>
+    <div class="dza-col-6">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Expense breakdown</h4>
+          <span class="dza-panel-sub" title="<%= number_with_delimiter(e[:total].round) %>">
+            Rs <%= dza_money(e[:total]) %> total
+          </span>
+        </div>
+        <div class="dza-panel-body">
+          <% if rows.any? %>
+            <div class="dza-bars">
+              <% rows.first(8).each do |r| %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name" title="<%= r[:name] %>"><%= r[:name] %></span>
+                  <span class="dza-bar-value" title="<%= number_with_delimiter(r[:value].round) %>">
+                    <%= dza_money(r[:value]) %>
+                    <span class="dza-bar-share"><%= r[:share] %>%</span>
+                  </span>
+                  <span class="dza-bar-track">
+                    <span class="dza-bar-fill dza-bar-fill--muted"
+                          style="width: <%= dza_bar_width(r[:value], emax) %>%"></span>
+                  </span>
+                </div>
+              <% end %>
+            </div>
+
+            <% if e[:movers].any? %>
+              <%# Largest movements against the previous period. Listed, not
+                  badged: four coloured pills would out-shout the figures
+                  above them. %>
+              <div class="dza-margin-row" style="flex-wrap: wrap; gap: 1.1rem;">
+                <% e[:movers].each do |m| %>
+                  <div class="dza-figure">
+                    <span class="dza-figure-label"><%= m[:name] %></span>
+                    <span class="dza-figure-meta" style="margin-top: 0;">
+                      <%= dza_delta(m[:change], invert: true) %>
+                    </span>
+                  </div>
+                <% end %>
+              </div>
+            <% end %>
+          <% else %>
+            <p class="dza-empty">No expenses recorded in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <%# --- profitability waterfall --------------------------------------- %>
+    <div class="dza-col-6">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Profitability</h4>
+          <span class="dza-panel-sub">revenue to net profit</span>
+        </div>
+        <div class="dza-panel-body">
+          <div class="dza-fall">
+            <% steps.each do |s| %>
+              <div class="dza-fall-row <%= 'dza-fall-row--total' if s[:kind] == 'total' %>">
+                <span class="dza-fall-label"><%= s[:label] %></span>
+                <span class="dza-fall-track">
+                  <span class="dza-fall-fill dza-fall-fill--<%= s[:kind] %>"
+                        style="width: <%= dza_bar_width(s[:value], smax) %>%"></span>
+                </span>
+                <span class="dza-fall-amt <%= 'dza-fall-amt--neg' if s[:value].negative? %>"
+                      title="<%= number_with_delimiter(s[:value].round) %>">
+                  <%= s[:value].negative? ? '−' : '' %>Rs <%= dza_money(s[:value].abs) %>
+                </span>
+              </div>
+            <% end %>
+          </div>
+
+          <div class="dza-margin-row">
+            <div class="dza-figure">
+              <span class="dza-figure-label">Gross margin</span>
+              <span class="dza-figure-value"><%= p[:gross_margin] %><i>%</i></span>
+            </div>
+            <div class="dza-figure">
+              <span class="dza-figure-label">Net margin</span>
+              <span class="dza-figure-value"><%= p[:net_margin] %><i>%</i></span>
+            </div>
+            <div class="dza-figure">
+              <span class="dza-figure-label">Profit growth</span>
+              <span class="dza-figure-meta" style="margin-top: 0.3rem;">
+                <%= dza_delta(p[:profit_change]) %>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,141 @@
+<%#
+  Complaints filter bar + records table.
+
+  Same Ransack predicates (title_cont, priority_eq, category_eq, status_eq) and
+  the same pagination limit as before, on the crm filter grid. The table drops
+  data-toggle="table" with the rest of bootstrap-table — it was the source of
+  the duplicate search box — and the row's hover-tooltip icon stack is now the
+  native <details> row menu the other CRM lists use.
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+
+<%= search_form_for @q, url: v2_route("v2_#{sys}_complaints_path"),
+      class: "crm-filters", id: "search-form", method: "get" do |f| %>
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label" for="q_title_cont">Search</label>
+      <%= f.search_field :title_cont, placeholder: "Search by title", class: "crm-input" %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="q_priority_eq">Priority</label>
+      <%= f.select :priority_eq, Complaint::PRIORITIES.map { |p| [p.humanize, p] },
+            { include_blank: "Any priority" }, { class: "crm-input crm-input--select" } %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="q_category_eq">Category</label>
+      <%= f.select :category_eq, Complaint::CATEGORIES.map { |c| [c.humanize, c] },
+            { include_blank: "Any category" }, { class: "crm-input crm-input--select" } %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="q_status_eq">Status</label>
+      <%= f.select :status_eq, Complaint::STATUSES.map { |s| [s.humanize, s] },
+            { include_blank: "Any status" }, { class: "crm-input crm-input--select" } %>
+    </div>
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit">Per page</label>
+      <%= select_tag :limit, options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+            class: "crm-input crm-input--select", id: "pagination-limit" %>
+    </div>
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+    </div>
+  </div>
+<% end %>
+
+<% if @complaints.any? %>
+  <div class="crm-toolbar">
+    <div class="crm-toolbar-actions"></div>
+    <label class="crm-filter">
+      <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+      <input type="search" placeholder="Filter these results" data-crm-filter aria-label="Filter these results">
+    </label>
+  </div>
+
+  <div class="crm-table-wrap">
+    <table class="crm-table" data-crm-table>
+      <thead>
+        <tr>
+          <th class="crm-col-id" scope="col"><%= sort_link(@q, :id, '#', {}, { class: 'crm-sort' }) %></th>
+          <th scope="col"><%= sort_link(@q, :title, 'Title', {}, { class: 'crm-sort' }) %></th>
+          <% if complaint_manager? %>
+            <th scope="col">Submitted by</th>
+            <th scope="col">Company</th>
+          <% end %>
+          <th scope="col"><%= sort_link(@q, :category, 'Category', {}, { class: 'crm-sort' }) %></th>
+          <th scope="col"><%= sort_link(@q, :priority, 'Priority', {}, { class: 'crm-sort' }) %></th>
+          <th scope="col"><%= sort_link(@q, :status, 'Status', {}, { class: 'crm-sort' }) %></th>
+          <th scope="col"><%= sort_link(@q, :created_at, 'Created', {}, { class: 'crm-sort' }) %></th>
+          <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% @complaints.each do |complaint| %>
+          <tr id="row_<%= complaint.id %>">
+            <td class="crm-col-id"><span class="crm-id"><%= complaint.id %></span></td>
+            <td class="crm-cell-strong">
+              <%= link_to complaint.title, v2_route("v2_#{sys}_complaint_path", complaint), class: "crm-link" %>
+            </td>
+            <% if complaint_manager? %>
+              <td><%= complaint.user&.name.presence || complaint.user&.email.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td><%= complaint_company_name(complaint.company_type) %></td>
+            <% end %>
+            <td><span class="crm-code"><%= complaint.category.humanize %></span></td>
+            <td><%= complaint_priority_badge(complaint.priority) %></td>
+            <td><%= complaint_status_badge(complaint.status) %></td>
+            <td class="crm-t-nowrap">
+              <%= complaint.created_at.strftime("%d %b %Y") %>
+              <span class="crm-days"><%= complaint.created_at.strftime("%I:%M %p") %></span>
+            </td>
+            <td class="crm-col-action">
+              <details class="crm-row-menu dash-row-menu">
+                <summary class="crm-row-menu-btn" aria-label="Actions for <%= complaint.title %>">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path fill-rule="evenodd" clip-rule="evenodd"
+                      d="M6 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S4.25 12.972 4.25 12v-.01c0-.967.783-1.745 1.75-1.745Zm12 0c.967 0 1.75.783 1.75 1.75v.01c0 .967-.783 1.75-1.75 1.75S16.25 12.972 16.25 12v-.01c0-.967.783-1.745 1.75-1.745ZM12 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S10.25 12.972 10.25 12v-.01c0-.967.783-1.745 1.75-1.745Z"
+                      fill="currentColor"/>
+                  </svg>
+                </summary>
+                <div class="crm-menu crm-menu--right">
+                  <%= link_to v2_route("v2_#{sys}_complaint_path", complaint), class: "crm-menu-item" do %>
+                    <i class="fas fa-eye" aria-hidden="true"></i>View details
+                  <% end %>
+                  <% if complaint_developer? %>
+                    <%= link_to v2_route("edit_v2_#{sys}_complaint_path", complaint), class: "crm-menu-item" do %>
+                      <i class="fas fa-pen" aria-hidden="true"></i>Manage
+                    <% end %>
+                    <% if @module_permission.present? && check_can_delete(@module_permission) %>
+                      <%= link_to v2_route("v2_#{sys}_complaint_path", complaint),
+                            method: :delete,
+                            data: { title: 'Confirmation',
+                                    confirm: "Are you sure you want to delete #{complaint.title}?",
+                                    commit: 'Confirm', turbo: false },
+                            class: "crm-menu-item crm-menu-item--danger delete" do %>
+                        <i class="fas fa-trash" aria-hidden="true"></i>Delete
+                      <% end %>
+                    <% end %>
+                  <% end %>
+                </div>
+              </details>
+            </td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+
+    <div class="crm-nofilter" data-crm-empty hidden>
+      <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+      No rows match that filter.
+    </div>
+  </div>
+
+  <%= render "v2/zerobase/shared/crm_pagination", collection: @complaints, entry_name: "Complaint" %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-face-smile",
+        title: "No complaints",
+        subtitle: "Nothing matches these filters — which, for a complaints list, is good news.",
+        new_path: ((@module_permission.present? && check_can_create(@module_permission)) ? v2_route("new_v2_#{sys}_complaint_path") : nil),
+        new_label: "New Complaint" %>
+<% end %>

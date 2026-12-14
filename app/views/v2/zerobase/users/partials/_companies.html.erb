@@ -1,0 +1,89 @@
+<%#
+  Companies pane on the users index: one row per company, each opening onto the
+  users filed under it.
+
+  Native <details>, not Alpine or Bootstrap collapse — neither runs on this
+  shell. Every company on the user's company_list is listed, so one with no
+  users yet still has a row, and its "Add user" is the way to create its first.
+
+  locals:
+    companies: [{ value:, label:, users: [User] }] from
+               UsersController#company_groups
+  A user with no company of their own is filed under their creator's company;
+  @company_creators (set by company_groups) names the creator in each row.
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+<% creators = @company_creators || {} %>
+<% dealer_roles = { "staff" => "Manager", "salesman" => "Agent" } %>
+<% can_create = check_can_create(@module_permission) %>
+
+<div class="crm-company-list">
+  <% companies.each do |company| %>
+    <% users = company[:users] %>
+    <details class="crm-company">
+      <summary class="crm-company-head">
+        <span class="crm-company-icon" aria-hidden="true"><i class="fas fa-building"></i></span>
+        <span class="crm-company-name"><%= company[:label] %></span>
+        <span class="crm-company-count"><%= pluralize(users.size, "user") %></span>
+        <i class="fas fa-chevron-down crm-company-caret" aria-hidden="true"></i>
+      </summary>
+
+      <div class="crm-company-body">
+        <% if users.any? %>
+          <div class="crm-table-wrap">
+            <table class="crm-table">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Username</th>
+                  <th scope="col">System email</th>
+                  <th scope="col">Created by</th>
+                  <th scope="col">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% users.each do |user| %>
+                  <% role = user.roles&.first.to_s %>
+                  <tr>
+                    <td class="crm-cell-strong urdu-font">
+                      <%= link_to user.name, v2_route("v2_#{sys}_#{@object_name}_path", user), class: "crm-link" %>
+                    </td>
+                    <td>
+                      <span class="crm-pill crm-pill--info">
+                        <%= @pos_setting&.sys_type == 'Dealer' ? (dealer_roles[role] || "Admin") : role.humanize %>
+                      </span>
+                    </td>
+                    <td><%= user.user_name.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+                    <td><%= user.email.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+                    <td class="urdu-font"><%= creators[user.created_by_id]&.name.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+                    <td>
+                      <% if user.respond_to?(:access_locked?) && user.access_locked? %>
+                        <span class="crm-pill crm-pill--danger">Locked</span>
+                      <% elsif user.sign_in_count.to_i.zero? %>
+                        <span class="crm-pill crm-pill--off">Never signed in</span>
+                      <% else %>
+                        <span class="crm-pill crm-pill--ok">Active</span>
+                      <% end %>
+                    </td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        <% else %>
+          <p class="crm-company-empty crm-muted">No users in this company yet.</p>
+        <% end %>
+
+        <% if can_create && company[:value] != V2::Zerobase::UsersController::UNASSIGNED_COMPANY %>
+          <div class="crm-company-foot">
+            <%= link_to v2_route("new_v2_#{sys}_#{@object_name}_path", company: company[:value]),
+                  class: "crm-btn crm-btn--ghost crm-btn--sm" do %>
+              <i class="fas fa-plus" aria-hidden="true"></i>Add user to <%= company[:label] %>
+            <% end %>
+          </div>
+        <% end %>
+      </div>
+    </details>
+  <% end %>
+</div>

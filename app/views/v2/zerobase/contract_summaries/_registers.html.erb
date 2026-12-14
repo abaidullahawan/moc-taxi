@@ -1,0 +1,123 @@
+<%# Intake (7 col) + recently signed (5 col).
+
+    The old page drew two near-identical hourly area charts ("Today Contracts"
+    and "Today Active Contracts") with gradient fills. On a register that gains
+    a contract or two a week, an hour-by-hour axis is almost always a flat line
+    at zero — a large empty chart communicating nothing. This is one 30-day
+    intake line instead, which is the shortest window over which this data has
+    a shape worth drawing.
+
+    Solid stroke, no gradient fill: a filled area under a count implies a
+    cumulative quantity, which this is not. %>
+<div class="ss-grid-2 ss-grid-2--7-5">
+  <section class="ss-panel" aria-labelledby="v2cs-intake-title">
+    <header class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2cs-intake-title">Intake</h2>
+        <p class="ss-panel-sub">Contracts signed per day, trailing 30 days.</p>
+      </div>
+      <% if @intake_peak.positive? %>
+        <span class="ss-chip">peak <%= @intake_peak %>/day</span>
+      <% end %>
+    </header>
+
+    <div class="ss-panel-body">
+      <% if @signed_30.positive? %>
+        <div id="v2cs-intake-chart"
+             data-series="<%= @intake_series.to_json %>"
+             style="min-height: 220px"></div>
+      <% else %>
+        <p class="ss-empty">
+          No contracts were signed in the last 30 days<%= @total_contracts.positive? ? ', though the register holds earlier ones' : '' %>.
+        </p>
+      <% end %>
+    </div>
+  </section>
+
+<script>
+  // ApexCharts is loaded once by the shell, so this partial does not pull its
+  // own copy the way the old chart partials each did.
+  (function () {
+    function renderContractIntake() {
+      var host = document.getElementById('v2cs-intake-chart');
+      if (!host || typeof ApexCharts === 'undefined') return;
+
+      if (host._apex) { try { host._apex.destroy(); } catch (e) {} host._apex = null; }
+      host.innerHTML = '';
+
+      var series;
+      try { series = JSON.parse(host.getAttribute('data-series') || '[]'); } catch (e) { return; }
+      if (!series.length) return;
+
+      var chart = new ApexCharts(host, {
+        chart: { type: 'line', height: 220, toolbar: { show: false }, zoom: { enabled: false } },
+        series: [{ name: 'Signed', data: series }],
+        colors: ['#2563eb'],
+        stroke: { curve: 'smooth', width: 2.5 },
+        // MUST be solid. The shell sets a global gradient fill, and on a line
+        // chart Apex resolves that to a gradient-referencing stroke that washes
+        // the series out to grey.
+        fill: { type: 'solid' },
+        markers: { size: 0, hover: { size: 4 } },
+        dataLabels: { enabled: false },
+        // Counts are whole contracts: a "1.5 signed" gridline would be a lie.
+        yaxis: { min: 0, forceNiceScale: true, labels: { formatter: function (v) { return Math.round(v); } } },
+        xaxis: { type: 'category', tickAmount: 6, tooltip: { enabled: false } },
+        grid: { borderColor: '#e9edf5', strokeDashArray: 4 },
+        tooltip: { y: { formatter: function (v) { return Math.round(v) + (Math.round(v) === 1 ? ' contract' : ' contracts'); } } }
+      });
+      host._apex = chart;
+      chart.render();
+    }
+
+    window.renderContractIntake = renderContractIntake;
+    document.addEventListener('turbolinks:load', renderContractIntake);
+    if (document.readyState !== 'loading') renderContractIntake();
+    else document.addEventListener('DOMContentLoaded', renderContractIntake);
+  })();
+</script>
+
+  <section class="ss-panel" aria-labelledby="v2cs-recent-title">
+    <header class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2cs-recent-title">Recently signed</h2>
+        <p class="ss-panel-sub">Newest additions to the register.</p>
+      </div>
+    </header>
+
+    <div class="ss-panel-body ss-panel-body--flush">
+      <% if @recent_contracts.any? %>
+        <div class="ss-tablewrap ss-scroll">
+          <table class="ss-table">
+            <thead>
+              <tr>
+                <th>Contract</th>
+                <th>Type</th>
+                <th class="ss-t-num">Signed</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @recent_contracts.each do |contract| %>
+                <tr>
+                  <td class="ss-t-name">
+                    <%= contract.title.presence || contract.reference_code.presence || "Contract ##{contract.id}" %>
+                  </td>
+                  <td class="ss-t-muted"><%= contract.contract_type&.name || '—' %></td>
+                  <td class="ss-t-num ss-nums"><%= contract.created_at.strftime('%d %b %Y') %></td>
+                  <td>
+                    <span class="ss-status ss-status--<%= contract.status %>"><%= contract.status.titleize %></span>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% else %>
+        <p class="ss-empty">
+          Nothing has been added to the register yet.
+        </p>
+      <% end %>
+    </div>
+  </section>
+</div>

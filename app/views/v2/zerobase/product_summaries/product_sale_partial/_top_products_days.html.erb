@@ -1,0 +1,208 @@
+<% today = Time.zone.today %>
+<% week_of_month = ((today.day - 1) / 7) + 1 %>
+<% week_start = today.beginning_of_week %>
+<% week_end = today.end_of_week %>
+<div class="card p-3">
+  <h6>Top 10 Products (<%= today.strftime('%B %d, %Y') %>)</h6>
+  <small class="text-muted d-block font-weight-normal">
+    Week <%= week_of_month %> of <%= today.strftime('%B') %> · <%= week_start.strftime('%d %b') %>–<%= week_end.strftime('%d %b') %>
+  </small>
+  <div id="topProductsDaysChart" style="min-height: 420px;"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initTopProductsDaysChart(payload) {
+    var el = document.querySelector("#topProductsDaysChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+
+    var TOP_N = 10;
+    var monthDays = [];
+    var categories = [];
+    var meta = [];
+    var series = [];
+    var hasV2Data = false;
+
+    function fmtNum(n) {
+      return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+    }
+
+    function truncateLabel(text, maxLen) {
+      maxLen = maxLen || 14;
+      if (!text) return "";
+      var str = String(text);
+      return str.length <= maxLen ? str : str.slice(0, maxLen) + "\u2026";
+    }
+
+    if (payload && payload.top_products && payload.top_products.month_by_day && payload.top_products.month_by_day.length) {
+      monthDays = payload.top_products.month_by_day;
+      hasV2Data = true;
+    } else if (typeof SalesPageV2 !== "undefined" && SalesPageV2.isV2 && SalesPageV2.isV2()) {
+      monthDays = [];
+    }
+
+    if (monthDays.length) {
+      categories = monthDays.map(function (d) { return String(d.day); });
+
+      for (var rank = 0; rank < TOP_N; rank++) {
+        var data = [];
+
+        monthDays.forEach(function (dayRow, dayIdx) {
+          var prods = dayRow.products || [];
+          var p = prods[rank];
+
+          if (!meta[dayIdx]) meta[dayIdx] = [];
+          meta[dayIdx][rank] = p || null;
+
+          data.push(p && p.value ? p.value : 0);
+        });
+
+        series.push({
+          name: "Product " + (rank + 1),
+          data: data
+        });
+      }
+    } else if (!hasV2Data) {
+      categories = [];
+
+      for (var d = 1; d <= 30; d++) {
+        categories.push(String(d));
+      }
+
+      for (var r = 0; r < TOP_N; r++) {
+        var demoData = [];
+
+        for (var di = 0; di < categories.length; di++) {
+          demoData.push(Math.max(0, 50 - r * 4 - (di % 5)));
+        }
+
+        series.push({
+          name: "Product " + (r + 1),
+          data: demoData
+        });
+      }
+    } else {
+      categories = ["—"];
+      series = [{ name: "Sales", data: [0] }];
+    }
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 420,
+        toolbar: { show: false },
+        zoom: { enabled: false }
+      },
+
+      series: series.length ? series : [{ name: "Sales", data: [0] }],
+
+      stroke: {
+        curve: "smooth",
+        width: 2
+      },
+
+      fill: {
+        type: "gradient",
+        gradient: {
+          shadeIntensity: 1,
+          opacityFrom: 0.45,
+          opacityTo: 0.05,
+          stops: [0, 90, 100]
+        }
+      },
+
+      xaxis: {
+        categories: categories.length ? categories : ["—"],
+        title: { text: "Day" },
+        labels: { rotate: 0 }
+      },
+
+      yaxis: {
+        labels: {
+          formatter: function (val) {
+            return fmtNum(val);
+          }
+        }
+      },
+
+      dataLabels: {
+        enabled: true,
+        offsetY: -8,
+        formatter: function (val, opts) {
+          if (!val) return "";
+
+          var dayIdx = opts.dataPointIndex;
+          var rank = opts.seriesIndex;
+          var p = meta[dayIdx] && meta[dayIdx][rank];
+
+          return p && p.name ? truncateLabel(p.name) : "";
+        },
+        style: {
+          fontSize: "9px",
+          colors: ["#333"]
+        }
+      },
+
+      colors: [
+        "#31572c",
+        "#4361ee",
+        "#ff7d00",
+        "#6a040f",
+        "#dc2f02",
+        "#7f5539",
+        "#002855",
+        "#0466c8",
+        "#403d39",
+        "#3c096c"
+      ],
+
+      legend: { show: false },
+
+      grid: {
+        padding: { top: 28 }
+      },
+
+      tooltip: {
+        shared: true,
+        intersect: false,
+        custom: function (ctx) {
+          var dayIdx = ctx.dataPointIndex;
+          var rank = ctx.seriesIndex;
+          var p = meta[dayIdx] && meta[dayIdx][rank];
+
+          if (!p || !p.name) return "";
+
+          return (
+            '<div class="px-2 py-2" style="min-width:180px;">' +
+            '<div class="font-weight-bold mb-1">' + p.name + "</div>" +
+            "<div>Total Sales: " + fmtNum(p.value) + "</div>" +
+            "<div>Total Cost: " + fmtNum(p.cost) + "</div>" +
+            "<div>Total Stock: " + fmtNum(p.stock) + "</div>" +
+            "<div>Sold Units: " + fmtNum(p.quantity) + "</div>" +
+            "</div>"
+          );
+        }
+      }
+    };
+
+    new ApexCharts(el, options).render();
+  }
+
+  (function () {
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.onReady) {
+      SalesPageV2.onReady(function (p) {
+        initTopProductsDaysChart(p);
+      });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () {
+        initTopProductsDaysChart(null);
+      });
+
+      document.addEventListener("turbolinks:load", function () {
+        initTopProductsDaysChart(null);
+      });
+    }
+  })();
+</script>

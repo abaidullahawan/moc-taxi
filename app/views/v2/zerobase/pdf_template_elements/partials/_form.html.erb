@@ -1,0 +1,114 @@
+<%#
+  New / edit form for a PDF template element, on the Tailwind shell.
+
+  Same fields, same names, same required flags, same endpoint. What changed:
+
+    .row / .col-lg-*  -> crm-form-grid + crm-form-full
+    .modal-footer     -> crm-form-foot (this is a page, not a modal)
+    the template
+      select          -> data-crm-single, since Chosen/select2 are jQuery
+                         plugins and neither loads on this shell
+
+  Two things changed beyond the styling:
+
+  * The "Load default" button says "Reset to saved". PdfTemplateElement has no
+    `default_content` column -- only csv_templates and pdf_templates write one
+    -- so there is no creation-time snapshot here to load, and the .js.erb
+    behind the button read `@model_object.header`, a column this model does not
+    have, so every click raised NoMethodError and rails-ujs swallowed it. It
+    works now, and the label says what it actually does.
+
+  * PdfTemplate.all as the select's collection. PdfTemplate is acts_as_paranoid,
+    so an archived parent is not in it -- opening an element filed under one and
+    saving any other field silently reset the select to the prompt, and
+    `belongs_to :pdf_template` then failed with "must exist" on a link the user
+    never touched. The current template is now always an option, marked when it
+    is archived.
+
+  locals:
+    model_object: the record being created or edited
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+<% templates = PdfTemplate.order(:title).pluck(:id, :title).map { |id, title| [title.presence || "##{id}", id] } %>
+<% current_id = model_object.pdf_template_id %>
+<% if current_id.present? && templates.none? { |_label, id| id == current_id } %>
+  <% archived = PdfTemplate.with_deleted.find_by(id: current_id) %>
+  <% templates << ["#{archived&.title.presence || "##{current_id}"} (archived)", current_id] %>
+<% end %>
+
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{sys}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{sys}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      html: { class: "crm-form" }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prohibited this
+        <%= t("system_type.#{sys}.#{@model_name.downcase}.title") %> from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <% unless model_object.new_record? %>
+    <div class="crm-callout">
+      <i class="fas fa-rotate-left" aria-hidden="true"></i>
+      <span>
+        <strong>Reset to saved</strong> discards the edits on this form and puts
+        the fields back to what is stored. Nothing changes until you press Update.
+        <%= link_to v2_route("load_defaults_v2_#{sys}_#{@object_name}_path", model_object),
+              class: "crm-btn crm-btn--ghost crm-btn--sm",
+              id: "load-default-button",
+              data: { crm_remote: true, turbo: false } do %>
+          <i class="fas fa-rotate-left" aria-hidden="true"></i>Reset to saved
+        <% end %>
+      </span>
+    </div>
+  <% end %>
+
+  <div class="crm-form-section">
+    <h3 class="crm-form-section-title">Identity</h3>
+    <div class="crm-form-grid">
+      <%= f.text_field :code, placeholder: "Enter the code",
+            required: true,
+            value: (f.object.code.presence ||
+                    format("PEL-%04d", (@model_name.constantize.maximum(:id) || 0) + 1)) %>
+      <%= f.text_field :title, required: true, placeholder: "Enter Title", class: "urdu-font" %>
+      <%= f.select :pdf_template_id, templates,
+            { label: "PDF template", include_blank: "Select PDF Template" },
+            { required: true, data: { crm_single: true } } %>
+      <%= crm_comment_history(f.object.class, class: "crm-form-full") do %>
+        <%= f.text_area :comment, placeholder: "Enter Comment", data: { crm_history_target: true } %>
+      <% end %>
+    </div>
+  </div>
+
+  <div class="crm-form-section">
+    <div class="crm-form-section-head">
+      <h3 class="crm-form-section-title">Element body</h3>
+      <p class="crm-form-section-note">
+        The fragment this element contributes to its template.
+      </p>
+    </div>
+    <div class="crm-form-grid crm-form-grid--single">
+      <%= f.text_area :content, label: "Content (HTML/ERB/text)",
+            placeholder: "Enter Element Content (HTML/ERB/Text)", rows: 14, class: "crm-mono" %>
+    </div>
+  </div>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", v2_route("v2_#{sys}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

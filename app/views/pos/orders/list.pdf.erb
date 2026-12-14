@@ -1,0 +1,112 @@
+<%#
+  The order list as a PDF: the Download report menu's "Orders list (PDF)" on
+  the sale and purchase order lists (Pos::OrdersController#index, ?list_pdf=).
+  The same rows and figures as the list on screen, over the search's filtered
+  result: discount and paid include the deliveries made against each order,
+  and remaining is what is left after both (OrderHeader#remaining). Total bill
+  is before GST and Bill incl. GST is the order's total_bill, which includes
+  it; GST is its lines' (0 on an order without), so a list mixing both reads
+  the same as each order's invoice.
+
+  A page of its own on the invoice styles (partials/_invoice_styles,
+  _report_head), without the pdf.html layout, as the Export PDF beside it.
+
+  With a Product / Line Item search, Items counts the searched lines
+  (LineSearch, "1 of 4" where an order has others); the money stays the
+  order's whole.
+%>
+<% sale    = sale_view? %>
+<% search  = @order_line_search || LineSearch.new(nil, :order_items) %>
+<% figures = @orders.map do |order|
+     discount = order.discount_price.to_f + order.delivered_discount
+     paid     = order.amount.to_f + order.delivered_amount
+     [order, discount, paid, order.remaining, order.gst_total, search.lines(order.order_items).size]
+   end %>
+<% money = ->(v) { number_with_precision(v.to_f, precision: 2, delimiter: ',') } %>
+<% cancelled = params.dig(:q, :status_eq) == 'Cancel' %>
+<% noun  = "#{sale ? 'Sale' : 'Purchase'} orders" %>
+<% edge  = [@pos_setting&.pdf_margin_left.to_f, @pos_setting&.pdf_margin_right.to_f].max < 4 %>
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title><%= @pdf_document_title.presence || check_display_name(@pos_setting) %></title>
+  <%= render partial: "v2/zerobase/purchases/partials/invoice_styles" %>
+  <style type="text/css">body { margin: 0; }</style>
+</head>
+<body>
+<div class="inv<%= ' inv-padded' if edge %>">
+  <%= render partial: "v2/zerobase/purchases/partials/report_head",
+             locals: { title: cancelled ? "Cancelled #{noun.downcase}" : noun,
+                       label: params[:ids].present? ? 'Ticked orders' : 'Period',
+                       main: pluralize(figures.size, 'order'),
+                       sub: report_period(params.dig(:q, :created_at_gteq), params.dig(:q, :created_at_lteq)),
+                       facts: ([['Search', search.label]] if search.any?) } %>
+
+  <table class="inv-items inv-list">
+    <tr>
+      <th style="width: 7%;">#</th>
+      <th style="width: 15%;"><%= sale ? 'Customer' : 'Supplier' %></th>
+      <th class="num" style="width: 5%;">Items</th>
+      <th class="num" style="width: 9%;">Total bill</th>
+      <th class="num" style="width: 7%;">GST</th>
+      <th class="num" style="width: 9%;">Bill incl. GST</th>
+      <th class="num" style="width: 8%;">Discount</th>
+      <th class="num" style="width: 9%;">Paid</th>
+      <th class="num" style="width: 9%;">Remaining</th>
+      <th style="width: 10%;">Date</th>
+      <th>Comment</th>
+    </tr>
+    <% if figures.empty? %>
+      <tr><td colspan="11" class="inv-empty">No orders match this report.</td></tr>
+    <% end %>
+    <% figures.each do |order, discount, paid, remaining, gst, items| %>
+      <tr>
+        <td>
+          <span class="inv-item"><%= order.try(:code).presence || "#{order.voucher_id}##{order.id}" %></span>
+          <% if order.code.present? %><div class="inv-note"><%= order.code %></div><% end %>
+        </td>
+        <td><%= order.sys_user&.name.presence || '—' %></td>
+        <td class="num">
+          <%= items %>
+          <% if items != order.order_items.size %><div class="inv-note">of <%= order.order_items.size %></div><% end %>
+        </td>
+        <td class="num"><%= money.(order.total_bill.to_f - gst) %></td>
+        <td class="num"><%= money.(gst) %></td>
+        <td class="num"><%= money.(order.total_bill) %></td>
+        <td class="num"><%= money.(discount) %></td>
+        <td class="num"><%= money.(paid) %></td>
+        <td class="num"><b><%= money.(remaining) %></b></td>
+        <td><%= order.created_at&.strftime('%d %b %Y') %><div class="inv-note"><%= order.created_at&.strftime('%I:%M %p') %></div></td>
+        <td class="inv-wrap"><%= order.comment %></td>
+      </tr>
+    <% end %>
+    <tr class="sum">
+      <td colspan="2"><%= pluralize(figures.size, 'order') %></td>
+      <td class="num"><%= figures.sum { |f| f[5] } %></td>
+      <td class="num"><%= money.(figures.sum { |f| f[0].total_bill.to_f - f[4] }) %></td>
+      <td class="num"><%= money.(figures.sum { |f| f[4] }) %></td>
+      <td class="num"><%= money.(figures.sum { |f| f[0].total_bill.to_f }) %></td>
+      <td class="num"><%= money.(figures.sum { |f| f[1] }) %></td>
+      <td class="num"><%= money.(figures.sum { |f| f[2] }) %></td>
+      <td class="num"><b><%= money.(figures.sum { |f| f[3] }) %></b></td>
+      <td colspan="2"></td>
+    </tr>
+  </table>
+
+  <table class="inv-foot">
+    <tr>
+      <td class="inv-side" style="width: 60%;"></td>
+      <td style="width: 40%;">
+        <table class="inv-totals">
+          <tr><td class="k">Bill incl. GST</td><td class="v"><%= money.(figures.sum { |f| f[0].total_bill.to_f }) %></td></tr>
+          <tr><td class="k">Discount</td><td class="v"><%= '−' if figures.sum { |f| f[1] }.round(2).nonzero? %><%= money.(figures.sum { |f| f[1] }) %></td></tr>
+          <tr><td class="k">Paid</td><td class="v"><%= money.(figures.sum { |f| f[2] }) %></td></tr>
+        </table>
+        <div class="inv-due"><span class="v"><%= money.(figures.sum { |f| f[3] }) %></span><span class="k">Remaining</span></div>
+      </td>
+    </tr>
+  </table>
+</div>
+</body>
+</html>

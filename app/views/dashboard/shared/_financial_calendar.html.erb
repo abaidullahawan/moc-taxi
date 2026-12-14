@@ -1,0 +1,222 @@
+<%# FINANCIAL CALENDAR — a month of business activity as a visual ledger.
+
+    Replaces the previous calendar widget. Same data source (GET
+    dashboard/calendar, DashboardAnalytics#dashboard_calendar_payload), which
+    now also returns per-day transaction counts and, for the selected day, the
+    individual entries the ledger lists.
+
+    Accounting vocabulary is the app's own and is not renamed for display:
+
+      CREDIT IN   Sale · Ledger Credit · Staff Ledger Credit
+      DEBIT OUT   Expense · Salary · Purchase · Ledger Debit · Staff Ledger Debit
+
+    Entries for a day always sum to the totals that day's cell shows, because
+    both come from the same six tables.
+
+    The markup is deliberately flat: the calendar grid and the inspector share
+    one hairline instead of each being a bordered card, so the page reads as a
+    single instrument. See app/assets/tailwind/dashboard_calendar.css. %>
+<div class="fc" id="financial-calendar"
+     data-calendar-url="<%= dashboard_calendar_path(format: :json) %>">
+
+  <%# ── header ───────────────────────────────────────────────────────── %>
+  <div class="fc-head">
+    <div>
+      <h2 class="fc-title">
+        <%= (respond_to?(:dashboard_crm?) && dashboard_crm?) ? 'Activity Calendar' : 'Financial Calendar' %>
+      </h2>
+      <p class="fc-period" data-fc-period>—</p>
+      <%# A CRM tenant has no invoices, payments or ledger — those tables are
+          empty by design — so the money wording describes nothing it can show.
+          The calendar itself is shell- and tenant-agnostic; only the lede
+          changes. %>
+      <p class="fc-lede">
+        <% if respond_to?(:dashboard_crm?) && dashboard_crm? %>
+          Track daily lead intake and follow-up activity.
+        <% else %>
+          Track daily business activity, cash movement, and transaction flow.
+        <% end %>
+      </p>
+    </div>
+
+    <div class="fc-head-tools">
+      <div class="fc-stepper">
+        <button type="button" class="fc-step" data-fc-nav="-1" aria-label="Previous month">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+               stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+        </button>
+        <span class="fc-step-label" data-fc-period-short>—</span>
+        <button type="button" class="fc-step" data-fc-nav="1" aria-label="Next month">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+               stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+      </div>
+
+      <button type="button" class="fc-btn" data-fc-today>Today</button>
+
+      <select class="fc-select" data-fc-month aria-label="Month">
+        <% Date::MONTHNAMES.compact.each_with_index do |name, i| %>
+          <option value="<%= i + 1 %>"><%= name %></option>
+        <% end %>
+      </select>
+
+      <select class="fc-select" data-fc-year aria-label="Year">
+        <% ((Date.current.year - 4)..(Date.current.year + 1)).each do |y| %>
+          <option value="<%= y %>"><%= y %></option>
+        <% end %>
+      </select>
+
+      <button type="button" class="fc-btn" data-fc-export>Export</button>
+    </div>
+  </div>
+
+  <%# ── summary strip ────────────────────────────────────────────────── %>
+  <%# One continuous row, hairline-divided. Net movement is the only figure
+      given size; everything else stays restrained. %>
+  <%# The figures start as skeletons rather than em-dashes: "—" is how this
+      calendar renders a day with genuinely no movement, so using it for "not
+      fetched yet" made an empty month and an unloaded one look identical.
+      renderStrip() overwrites each span's contents, which clears the skeleton
+      with it. %>
+  <div class="fc-strip" data-fc-busy aria-busy="true">
+    <div class="fc-strip-item">
+      <span class="fc-strip-label">Credit In</span>
+      <span class="fc-strip-value fc-pos" data-fc-sum-credit><i class="fc-sk fc-sk-val"></i></span>
+    </div>
+    <div class="fc-strip-item">
+      <span class="fc-strip-label">Debit Out</span>
+      <span class="fc-strip-value fc-neg" data-fc-sum-debit><i class="fc-sk fc-sk-val"></i></span>
+    </div>
+    <div class="fc-strip-item fc-strip-item--net">
+      <span class="fc-strip-label">Net Movement</span>
+      <span class="fc-strip-value" data-fc-sum-net><i class="fc-sk fc-sk-val"></i></span>
+    </div>
+    <div class="fc-strip-item">
+      <span class="fc-strip-label">Transactions</span>
+      <span class="fc-strip-value" data-fc-sum-count><i class="fc-sk fc-sk-val fc-sk-val--sm"></i></span>
+      <span class="fc-strip-sub" data-fc-sum-active><i class="fc-sk fc-sk-val fc-sk-val--sm"></i></span>
+    </div>
+    <div class="fc-strip-item">
+      <span class="fc-strip-label">Average / Active Day</span>
+      <span class="fc-strip-value" data-fc-sum-avg><i class="fc-sk fc-sk-val"></i></span>
+    </div>
+  </div>
+
+  <%# ── filters ──────────────────────────────────────────────────────── %>
+  <div class="fc-filters">
+    <div class="fc-seg" role="group" aria-label="Activity filter">
+      <button type="button" class="fc-seg-btn is-active" data-fc-filter="all">All Activity</button>
+      <button type="button" class="fc-seg-btn" data-fc-filter="credit">Credit</button>
+      <button type="button" class="fc-seg-btn" data-fc-filter="debit">Debit</button>
+    </div>
+
+    <span class="fc-filter-rule"></span>
+
+    <select class="fc-select" data-fc-type aria-label="Transaction type">
+      <option value="">All types</option>
+      <optgroup label="Credit In">
+        <option value="Sale">Sale</option>
+        <option value="Ledger Credit">Ledger Credit</option>
+        <%# Wage types: DashboardController#calendar sends them to the owner only. %>
+        <% if dashboard_shows_profit? %><option value="Staff Ledger Credit">Staff Ledger Credit</option><% end %>
+      </optgroup>
+      <optgroup label="Debit Out">
+        <option value="Expense">Expense</option>
+        <% if dashboard_shows_profit? %><option value="Salary">Salary</option><% end %>
+        <option value="Purchase">Purchase</option>
+        <option value="Ledger Debit">Ledger Debit</option>
+        <% if dashboard_shows_profit? %><option value="Staff Ledger Debit">Staff Ledger Debit</option><% end %>
+      </optgroup>
+    </select>
+
+    <input type="search" class="fc-search" data-fc-search
+           placeholder="Search entries" aria-label="Search entries">
+  </div>
+
+  <%# ── calendar + inspector ─────────────────────────────────────────── %>
+  <div class="fc-body">
+    <div class="fc-cal">
+      <div class="fc-dow" aria-hidden="true">
+        <% %w[Sun Mon Tue Wed Thu Fri Sat].each do |d| %><span><%= d %></span><% end %>
+      </div>
+      <div class="fc-grid" data-fc-grid role="grid" aria-label="Financial calendar"></div>
+
+      <%# Placeholder month, shown until dashboard/calendar.json returns and
+          renderGrid() draws the real one. Server-rendered so it is present in
+          the first paint rather than waiting on the same JS whose fetch it is
+          covering; the script removes it on the first successful render.
+
+          Laid out for the CURRENT month so the cell count and the leading pad
+          match what replaces it — the grid does not reflow when data lands.
+          The month the calendar opens on is always today's (see `state` in
+          _financial_calendar_scripts). %>
+      <% sk_first = Date.current.beginning_of_month %>
+      <div class="fc-grid-sk" data-fc-grid-skeleton aria-hidden="true">
+        <% sk_first.wday.times do %>
+          <div class="is-pad">
+            <span class="fc-sk fc-sk-num"></span>
+          </div>
+        <% end %>
+        <% sk_first.end_of_month.day.times do %>
+          <div>
+            <span class="fc-sk fc-sk-num"></span>
+            <span class="fc-sk fc-sk-fig fc-sk-fig--a"></span>
+            <span class="fc-sk fc-sk-fig fc-sk-fig--b"></span>
+          </div>
+        <% end %>
+      </div>
+    </div>
+
+    <aside class="fc-side" aria-live="polite">
+      <div class="fc-side-head">
+        <p class="fc-side-date" data-fc-sel-date>—</p>
+        <p class="fc-side-dow" data-fc-sel-dow>Select a day</p>
+      </div>
+
+      <div class="fc-net">
+        <span class="fc-net-label">Net Movement</span>
+        <div class="fc-net-value" data-fc-sel-net><i class="fc-sk fc-sk-val fc-sk-val--lg"></i></div>
+        <div class="fc-net-split">
+          <div class="fc-net-part">
+            <span class="fc-net-part-label">Credit In</span>
+            <span class="fc-net-part-value fc-pos" data-fc-sel-credit><i class="fc-sk fc-sk-val"></i></span>
+          </div>
+          <div class="fc-net-part">
+            <span class="fc-net-part-label">Debit Out</span>
+            <span class="fc-net-part-value fc-neg" data-fc-sel-debit><i class="fc-sk fc-sk-val"></i></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="fc-sec-label">Transaction Activity<span class="r"></span></div>
+      <%# renderSide() replaces the ledger's innerHTML wholesale, so these rows
+          need no explicit teardown — they are gone the moment real entries (or
+          the genuine "no transactions" empty state) are written. %>
+      <div class="fc-ledger" data-fc-ledger>
+        <% 4.times do %>
+          <div class="fc-sk-row">
+            <i class="fc-sk"></i>
+            <i class="fc-sk"></i>
+          </div>
+        <% end %>
+      </div>
+
+      <div class="fc-sec-label">Transaction Mix<span class="r"></span></div>
+      <div class="fc-mix" data-fc-mix>
+        <% 3.times do %>
+          <div class="fc-sk-row" style="padding-inline: 0; border-bottom: 0;">
+            <i class="fc-sk"></i>
+            <i class="fc-sk"></i>
+          </div>
+        <% end %>
+      </div>
+    </aside>
+  </div>
+
+  <%# The month line chart was removed: the calendar grid already plots the same
+      series against the same 31 days, with more precision and the day labels
+      already in place. A second view of one month of daily totals restated the
+      grid rather than adding to it, and on a month with few active days it
+      degenerated into a spike and a flat line. Per-day volume is carried by the
+      activity rule inside each cell instead. %>
+</div>

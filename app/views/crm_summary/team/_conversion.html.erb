@@ -1,0 +1,146 @@
+<%# Conversion: how the period's leads move from intake to sale.
+
+    Three views of the same cohort (leads taken in the period):
+      * ratios   — step-to-step and end-to-end rates, against the previous
+                   period (delta in percentage points, since these are rates)
+      * funnel   — the volume at each step, one hue, bar width = share of the
+                   largest step
+      * outcome  — where those leads stand now, as one stacked bar
+
+    The funnel is a single hue on purpose: the steps are magnitudes of one
+    process, not categories, so colouring each step differently would suggest
+    a distinction the data does not have. %>
+<%
+  c = t[:totals]
+  p = t[:previous]
+
+  ratios = [
+    ['Lead → Visit set',       :visit_set,  :raw_leads,  false],
+    ['Visit set → Visit done', :visit_done, :visit_set,  false],
+    ['Visit done → Sale',      :sale,       :visit_done, false],
+    ['Lead → Sale',            :sale,       :raw_leads,  false],
+    ['Lead → Dead',            :dead_leads, :raw_leads,  true]
+  ]
+
+  steps = [
+    ['Raw leads',       :raw_leads],
+    ['Furnished',       :furnished_leads],
+    ['Dialled',         :dialled],
+    ['Connected',       :connected],
+    ['Qualified calls', :qualified_calls],
+    ['Visit set',       :visit_set],
+    ['Visit done',      :visit_done],
+    ['Token',           :token],
+    ['Sale',            :sale]
+  ]
+  # In this company's stage words, without the KPIs it does not use (a
+  # company with no token stage has no Token step).
+  ratios = ctp_used(ratios, at: [1, 2]).map { |label, *rest| [ctp_words(label), *rest] }
+  steps  = ctp_used(steps, at: 1).map { |label, key| [ctp_words(label), key] }
+  step_max = steps.map { |_, k| c[k] }.max.to_f
+
+  outcome = t[:outcome]
+  # User Performance renders this for one person.
+  funnel_title = local_assigns.fetch(:funnel_title, 'Team lead funnel')
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Conversion</h3>
+    <span class="dza-section-sub">Leads taken <%= ctp_range_label(t[:range]) %></span>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <%# --- ratios ---------------------------------------------------------- %>
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Conversion ratios</h4>
+          <span class="dza-panel-sub">vs previous <%= t[:days] %>d</span>
+        </div>
+        <div class="dza-panel-body ctp-ratios">
+          <% ratios.each do |label, num, den, invert| %>
+            <% now_r = ctp_ratio(c[num], c[den]) %>
+            <% was_r = ctp_ratio(p[num], p[den]) %>
+            <div class="ctp-ratio">
+              <span class="ctp-ratio-label"><%= label %></span>
+              <span class="ctp-ratio-value"><%= ctp_pct_label(now_r) %></span>
+              <span class="ctp-ratio-delta">
+                <% if now_r && was_r %>
+                  <%= ctp_delta(now_r, was_r, invert: invert, unit: 'pp') %>
+                <% else %>
+                  <span class="dza-delta dza-delta--flat">—</span>
+                <% end %>
+              </span>
+            </div>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <%# --- funnel ---------------------------------------------------------- %>
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title"><%= funnel_title %></h4>
+          <span class="dza-panel-sub">% of previous step</span>
+        </div>
+        <div class="dza-panel-body">
+          <% if step_max.positive? %>
+            <ol class="ctp-funnel">
+              <% prev_val = nil %>
+              <% steps.each do |label, key| %>
+                <% v = c[key] %>
+                <% width = step_max.positive? ? [(v / step_max * 100).round(1), v.positive? ? 2 : 0].max : 0 %>
+                <li class="ctp-funnel-step" title="<%= label %>: <%= number_with_delimiter(v) %>">
+                  <span class="ctp-funnel-label"><%= label %></span>
+                  <span class="ctp-funnel-track"><span class="ctp-funnel-bar" style="width: <%= width %>%"></span></span>
+                  <span class="ctp-funnel-value"><%= number_with_delimiter(v) %></span>
+                  <span class="ctp-funnel-step-rate"><%= prev_val.nil? ? '' : ctp_pct_label(ctp_ratio(v, prev_val)&.round) %></span>
+                </li>
+                <% prev_val = v %>
+              <% end %>
+            </ol>
+          <% else %>
+            <p class="dza-empty">No funnel activity in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <%# --- outcome --------------------------------------------------------- %>
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Lead outcome</h4>
+          <span class="dza-panel-sub"><%= number_with_delimiter(outcome[:total]) %> leads</span>
+        </div>
+        <div class="dza-panel-body">
+          <% if outcome[:total].positive? %>
+            <div class="ctp-outcome-bar" role="img"
+                 aria-label="<%= outcome[:rows].map { |r| "#{ctp_words(r[:label])} #{r[:share]}%" }.join(', ') %>">
+              <% outcome[:rows].each do |r| %>
+                <% next unless r[:count].positive? %>
+                <span class="ctp-outcome-seg ctp-outcome--<%= r[:key] %>" style="flex-grow: <%= r[:count] %>"
+                      title="<%= ctp_words(r[:label]) %>: <%= number_with_delimiter(r[:count]) %> (<%= r[:share] %>%)"></span>
+              <% end %>
+            </div>
+            <ul class="ctp-outcome-list">
+              <% outcome[:rows].each do |r| %>
+                <li>
+                  <span class="ctp-swatch ctp-outcome--<%= r[:key] %>" aria-hidden="true"></span>
+                  <span class="ctp-outcome-label"><%= ctp_words(r[:label]) %></span>
+                  <span class="ctp-outcome-count"><%= number_with_delimiter(r[:count]) %></span>
+                  <span class="ctp-outcome-share"><%= r[:share] %>%</span>
+                </li>
+              <% end %>
+            </ul>
+          <% else %>
+            <p class="dza-empty">No leads were taken in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

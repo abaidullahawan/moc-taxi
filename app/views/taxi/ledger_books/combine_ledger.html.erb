@@ -1,0 +1,197 @@
+<div id="custom-alert" class="alert alert-danger d-none">
+  <span class="custom-alert-text"></span>
+  <button type="button" class="close" data-bs-dismiss="alert" aria-label="Close">
+    <span aria-hidden="true">×</span>
+  </button>
+</div>
+<div class="m-4">
+  <div class="row-lg-12 ">
+    <div class="float-left">
+      <h3 class="ml-2 logo-back"><i class="fa fa-clone mr-2"></i>Combine Ledger Book</h3>
+      <ol class="breadcrumb">
+        <li class="breadcrumb-item">
+          <a href="<%= root_path %>">Dashboard</a>
+        </li>
+        <li class="breadcrumb-item active">
+          <a href="<%= combine_taxi_ledger_books_path %>"> Combine Ledger Book</a>
+        </li>
+      </ol>
+    </div>
+  </div>
+  <div class="clearfix"></div>
+  <div class="float-right">
+    <div class="dropdown ml-auto ">
+      <span class="btn btn-outline-info btn-sm mt-4" title= "About This page"><i class="fa fa-question-circle mr-1"></i>Help</span>
+      <div class="dropdown-content">
+        <% if @help.present? %>
+        <% @help&.help_links.each do |link| %>
+        <a type="button" class="" target="_blank" href="<%= link[1] %>" >Help in <%= link[0] %></a>
+        <% end %>
+        <% end %>
+      </div>
+    </div>
+  </div>
+  <div class="row">
+    <ul class="nav nav-tabs mb-2 mt-2" role="tablist">
+      <li class="nav-item">
+        <a class="nav-link tab-label ledger-search-exp-tab active" data-bs-toggle="tab" href="#search" role="tab"><i class="fa fa-search mr-2"></i>Search</a>
+      </li>
+    </ul>
+  </div>
+	<div class="tab-content mb-2">
+    <div class="tab-pane active mb-4 card shadow mt-2 p-4 " id="search" role="tabpanel">
+      <%= search_form_for @q, url: combine_taxi_ledger_books_path, class: "admin-controls mt-3", method: "get" do |f| %>
+        <div class="row d-flex">
+          <div class="col-lg-3 form-group float-left">
+            <%= f.select :sys_user_id_eq, options_from_collection_for_select(@sys_users, "id", ->(st){"#{st.name} \u{27F6} \u{27F6} #{st.code} "}, f.object.sys_user_id_eq), {:include_blank => "Select Name/Code"},{:class=>"form-control chosen-select", :data => {:placeholder => "Select Name/Code"} } %>
+          </div>
+          <% if @pos_setting.try(:extra_settings).try(:[], 'old_date_format').present? %>              
+            <div class="ml-1">
+              <p>From:</p>
+            </div>
+            <div class="col-lg-2 form-group float-left">
+              <%= f.search_field :created_at_gteq, value: @start_date, class: 'form-control input-sm datepicker', 'datepicker' => true, placeholder: "YYYY-MM-DD" %>
+            </div>
+            <div class="ml-1">
+              <p>To:</p>
+            </div>
+            <div class="col-lg-2 form-group float-left">
+              <%= f.search_field :created_at_lteq, value: @end_date, class: 'form-control input-sm datepicker', 'datepicker' => true, placeholder: "YYYY-MM-DD" %>
+            </div>
+          <% else %>
+            <div class="col-lg-3 form-group float-left d-flex">
+              <%= f.search_field :created_at, id: "reportrange", class: 'form-control' %>
+            </div>
+            <div class="d-none">
+              <%= f.search_field :created_at_gteq, value: @start_date, class: 'form-control input-sm datepicker',placeholder: "YYYY-MM-DD" %>
+              <%= f.search_field :created_at_lteq, value: @end_date, class: 'form-control input-sm datepicker' ,placeholder: "YYYY-MM-DD"%>
+            </div>
+          <% end %>
+          <div class="col-lg-1 form-group float-left">
+            <button class="form-control btn btn-primary" name="search_submit" type="submit" value="Search" style="width:100px"><i class="fa fa-search"></i></button>
+            <button type='submit' class='dynamic-submit-btn d-none' formtarget='_blank'></button>
+          </div>
+        </div>
+      <% end %>
+    </div>
+	</div>
+  <%if params.dig(:q, :sys_user_id_eq).present?%>
+	  <div class="card shadow p-4">
+	    <div class="mt-3">
+        <div class="row d-flex" style="position: absolute;">
+          <div class="mt-2 ml-3">
+            <button class="form-control btn btn-danger file-btn-color files-download-btn" style="width: 80px;" name="pdf" type="submit" value="pdf" formtarget="_blank">PDF</button>
+          </div>
+        </div>
+        <table  data-search="true" >
+	    	  <thead>
+	    		 <tr class="text-center">
+	    		 <th>Date</th>
+           <th class="text-center">Products Info</th>
+           <th>In Qty</th>
+	    		 <th>Out Qty</th>
+	    		 <th>Balance Qty</th>
+	    		 </tr>
+	    	  </thead>
+	    		<tbody>
+            <% @total_quntity = 0%>
+            <% @purchase_sale_details.each do |psd| %>
+	    		    <tr class="text-center">
+	    		      <td>
+                  <%= psd.created_at.strftime("%d%b%y, %H:%M %p") %>
+                </td>
+                <td>
+                  <% psd.purchase_sale_items&.each do |psi| %>
+                    <b><%= psi.product&.title%></b> : <%= psi.quantity.to_f %> <br>
+                  <% end %>
+                </td>
+                <td>
+                  <% if psd.transaction_type.downcase.eql?('inward') %>
+                    <%= @grouped_quantities[psd.id] %>
+                  <% end %>
+                </td>
+                <td>
+                  <% if psd.transaction_type.downcase.eql?('outward') %>
+                    <%= @grouped_quantities[psd.id] %>
+                  <%end%>
+                </td>
+                <td>   
+                  <% if psd.transaction_type.downcase.eql?('inward') %>
+                      <%= @total_quntity = (@total_quntity.to_i + @grouped_quantities[psd.id].to_i).abs %>
+                    <% elsif psd.transaction_type.downcase.eql?('outward') %>
+                      <%= @total_quntity = (@total_quntity.to_i - @grouped_quantities[psd.id].to_i).abs %>
+                  <% end %>
+                </td>
+	    		    </tr>
+            <% end %>
+            <tr class="text-center">
+             <th><h4>Total</h4></th>
+             <td></td>
+             <td></td>
+             <td><h4><%= number_with_delimiter(@total_quntity) %></h4></td>
+            </tr>
+	    		</tbody>
+	    	</table>
+      </table>
+    </div>
+  <%else%>
+  <p class="text-danger ml-2" >Please select a customer to view the combined ledger book</p>  <%end%>
+</div>
+<script>
+ $('.files-download-btn').on('click', function(){
+      var name_btn = $(this).attr('name')
+      $('.dynamic-submit-btn').attr('name', name_btn)
+      $('.dynamic-submit-btn').val($(this).val())
+      $('.dynamic-submit-btn').click()
+  })
+ $(function() {
+
+    var start = moment();
+    var end = moment();
+
+    function cb(start, end) {
+      $('#reportrange span').html(start.format('YYYY-MM-DD') + ' - ' + end.format('YYYY-MM-DD'));
+    }
+
+    var gteq = $('#q_created_at_gteq').val()
+    var lteq = $('#q_created_at_lteq').val()
+    if (gteq !== ''){
+      start = moment(new Date(gteq))
+    }
+    if(lteq !== ''){
+      end = moment(new Date(lteq))
+    }
+
+    $('#reportrange').daterangepicker({
+        startDate: start,
+        endDate: end,
+      ranges: {
+          'Select Date Range':[],
+           'Today': [moment(), moment()],
+           'Yesterday': [moment().subtract(1, 'days'), moment().subtract(1, 'days')],
+           'Last 7 Days': [moment().subtract(6, 'days'), moment()],
+           'Last 30 Days': [moment().subtract(29, 'days'), moment()],
+           '1 Year': [moment().subtract(1, 'years')],
+           '5 Year': [moment().subtract(5, 'years')],
+           'This Month': [moment().startOf('month'), moment().endOf('month')],
+           'Last Month': [moment().subtract(1, 'month').startOf('month'), moment().subtract(1, 'month').endOf('month')],
+           'This Month Last Year': [moment().subtract(1, 'years').startOf('month'), moment().subtract(1, 'years').endOf('month')],
+           'This Year': [moment().startOf('year'), moment().endOf('year')],
+           'Last Year': [moment().subtract(1, 'year').startOf('year'), moment().subtract(1, 'year').endOf('year')]
+        },
+        locale: {
+          format: 'YYYY-MM-DD'
+        }
+    }, cb);
+    cb(start, end);
+
+    $('#reportrange').on('change', function(){
+      var value = $(this).val()
+      var greater_eq = value.split(' - ')[0]
+      var less_eq = value.split(' - ')[1]
+      $('#q_created_at_gteq').val(greater_eq)
+      $('#q_created_at_lteq').val(less_eq)
+    })
+
+  });
+</script>

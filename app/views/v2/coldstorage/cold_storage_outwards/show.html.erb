@@ -1,0 +1,19 @@
+<%# Outward with Racking — detail. See shared/_crm_show. %>
+<% sys = @pos_setting_sys_type_downcase %>
+<% items = @model_object.cold_storage_outward_items.to_a %>
+<% due = @model_object.total_bill.to_f - @model_object.discount_price.to_f - @model_object.amount.to_f %>
+<%= render "v2/coldstorage/shared/crm_show",
+      title: "Storage issue", list_label: "Storage issues", icon: "fa-dolly",
+      items: "v2/coldstorage/cold_storage_outwards/partials/crm_items",
+      tiles: [
+        { label: "Stock out", value: cs_qty(items.sum { |i| i.stock_qty.to_f }), hint: pluralize(items.size, 'lot'), icon: "fa-dolly" },
+        { label: "Rent billed", value: cs_qty(items.sum { |i| i.total_pandri_bill.to_f }), hint: "On these lots", icon: "fa-coins", tone: "teal" },
+        { label: "Received", value: cs_qty(@model_object.amount), hint: "Paid at issue", icon: "fa-hand-holding-dollar", tone: "amber" },
+        { label: "Remaining", value: cs_qty([due, 0].max), hint: (due > 0.005 ? "Still owed" : "Settled"), icon: "fa-scale-unbalanced", tone: "rose" }
+      ],
+      actions: [{ label: "Gate pass (Nakasi)", icon: "fa-print", opts: { target: "_blank" },
+                  path: v2_route("nakasi_v2_#{sys}_cold_storage_outward_path", @model_object) }] +
+               (check_can_update(@module_permission) ? [{ label: "Recalculate rent", icon: "fa-calculator",
+                  opts: { method: :patch, data: { turbo: false, confirm: "Re-price rent on every line of this issue?" } },
+                  path: v2_route("reprice_v2_#{sys}_cold_storage_outward_path", @model_object) }] : []),
+      links: (@model_object.order_outward_id ? [{ label: "Gate pass", value: link_to("##{@model_object.order_outward_id}", v2_route("v2_#{sys}_order_outward_path", @model_object.order_outward_id)) }] : []) %>

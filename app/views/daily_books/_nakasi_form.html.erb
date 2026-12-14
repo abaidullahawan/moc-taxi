@@ -1,0 +1,122 @@
+<%#
+  Nakasi (unloading) book form — new_nakasi and edit_nakasi, which were two
+  copies of the same markup.
+
+  Gone with the Bootstrap shell: two "Debit Rate" / "Credit Rate" inputs
+  that were readonly (so their onchange never fired) and posted stray
+  salary_details_* params; a department text field showing the raw id; a
+  buildTable() script that turned the table into bootstrap-table; and the
+  "Brick = 72,584 / 72,584" readout, which only ever subtracted rohra. The
+  stock readout now shows fired stock left after everything this book takes
+  out — graded bricks and rohra — which is what DailyBooksController#create
+  actually deducts.
+
+  Rohra: brick_rohra comes out of the first raw product's fired stock and
+  tile_rohra out of the last one's, the pairing create uses.
+
+  locals: daily_book
+%>
+<% nakasi_d = @departments.third %>
+<%= form_for(daily_book, html: { class: "crm-form", data: { kiln_form: "nakasi" } }) do |f| %>
+  <%= render "daily_books/form_errors", daily_book: daily_book %>
+  <%= f.hidden_field :department_id, value: nakasi_d&.id %>
+
+  <section class="crm-form-section crm-form-section--first">
+    <h2 class="crm-form-section-title">Book</h2>
+    <div class="crm-form-grid">
+      <div class="crm-field">
+        <%= f.label :created_at, "Unloading date", class: "crm-label" %>
+        <%= f.date_field :created_at, value: (daily_book.created_at || Time.current).to_date,
+              required: true, class: "crm-input" %>
+      </div>
+      <div class="crm-field">
+        <%= f.label :brick_rohra, "Brick rohra", class: "crm-label" %>
+        <%= f.number_field :brick_rohra, min: 0, placeholder: "0", class: "crm-input crm-input--num",
+              data: { kiln_rohra: true, rp: @raw_products.first&.id } %>
+      </div>
+      <div class="crm-field">
+        <%= f.label :tile_rohra, "Tile rohra", class: "crm-label" %>
+        <%= f.number_field :tile_rohra, min: 0, placeholder: "0", class: "crm-input crm-input--num",
+              data: { kiln_rohra: true, rp: @raw_products.last&.id } %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="kiln_rate_all">Rate for everyone</label>
+        <input class="crm-input crm-input--num" type="number" step="any" min="0" id="kiln_rate_all"
+               placeholder="Per piece" data-kiln-apply="rate">
+      </div>
+      <%= crm_comment_history(DailyBook, class: "crm-field crm-form-full") do %>
+        <%= f.label :comment, class: "crm-label" %>
+        <%= f.text_area :comment, rows: 2, class: "crm-input urdu-font", placeholder: "Optional note for this book",
+              data: { crm_history_target: true } %>
+      <% end %>
+    </div>
+
+    <div class="dbk-stockline">
+      <span class="crm-label">Fired stock after this book</span>
+      <% @raw_products.each do |rp| %>
+        <span class="dbk-stockline-item">
+          <%= rp.title %>
+          <b data-kiln-stock data-rp="<%= rp.id %>" data-stock="<%= rp.nakasi_stock.to_i %>"><%= number_with_delimiter(rp.nakasi_stock.to_i) %></b>
+        </span>
+      <% end %>
+    </div>
+  </section>
+
+  <section class="crm-form-section">
+    <div class="crm-form-section-head">
+      <h2 class="crm-form-section-title">Unloaders</h2>
+      <span class="crm-form-section-note">Count per grade; leave a grade blank if none</span>
+    </div>
+
+    <% if daily_book.salary_details.any? && @products.any? %>
+      <div class="crm-table-wrap">
+        <table class="crm-table dbk-entry">
+          <thead>
+            <tr>
+              <th scope="col">Unloader</th>
+              <% @products.each do |product| %>
+                <th class="crm-col-num" scope="col"><%= product.title %></th>
+              <% end %>
+              <th class="crm-col-num" scope="col">Total</th>
+              <th class="crm-col-num" scope="col">Rate</th>
+              <th class="crm-col-num" scope="col">Wages</th>
+            </tr>
+          </thead>
+          <tbody>
+            <%= f.fields_for :salary_details do |d| %>
+              <%= render "daily_books/nakasi_salary_details_fields", f: d %>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td>Total</td>
+              <% @products.each do |product| %>
+                <td class="crm-col-num" data-kiln-total="grade-<%= product.id %>">0</td>
+              <% end %>
+              <td class="crm-col-num" data-kiln-total="qty">0</td>
+              <td></td>
+              <td class="crm-col-num" data-kiln-total="amount">0</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    <% elsif @products.empty? %>
+      <p class="crm-form-callout crm-form-callout--warn">
+        No graded products to unload into. Link products to a raw product (brick or tile) to use them as Nakasi grades.
+        <%= link_to "Open products", products_path %>
+      </p>
+    <% else %>
+      <p class="crm-form-callout crm-form-callout--warn">
+        No unloaders to book. Add active staff to the <%= nakasi_d&.title || 'Nakasi' %> department.
+        <%= link_to "Open staff", staffs_path %>
+      </p>
+    <% end %>
+  </section>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", nakasi_daily_books_path, class: "crm-btn crm-btn--ghost" %>
+    <%= f.button type: :submit, class: "crm-btn crm-btn--primary" do %>
+      <i class="fas fa-check" aria-hidden="true"></i><%= daily_book.persisted? ? "Save changes" : "Save book" %>
+    <% end %>
+  </div>
+<% end %>

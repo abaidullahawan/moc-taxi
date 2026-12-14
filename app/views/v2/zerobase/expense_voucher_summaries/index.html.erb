@@ -1,0 +1,288 @@
+<%#
+  Expense Voucher Summary.
+
+  The sidebar's existing "Summary" is the BILL side — ExpenseEntry rows, driven
+  by ExpenseDashboardPayload. The voucher ledger (ExpenseVoucher headers with
+  ExpenseEntryVoucher credit/debit lines) had no summary of its own, so this is
+  the other half of that pair.
+
+  Kept deliberately smaller than the bill dashboard. That screen's paid/unpaid
+  split and account breakdown have no counterpart on this side — a voucher entry
+  is a credit or a debit, not paid or unpaid — so rather than copy panels that
+  would render as a single 100% bar, this shows what the voucher ledger actually
+  distinguishes: the credit/debit totals, where they sit by expense type, the
+  trend, and the vouchers raised most recently.
+
+  Everything is for the one date range picked in the hero (@range, a
+  V2::Analytics::SummaryRange), as on every other summary page.
+
+  All of it is server-rendered on the crm-* components, so there is no chart
+  library on this page: the type split is a bar per row and the trend is a
+  column per month, both drawn with CSS widths/heights from the figures.
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+<% peak_month = @monthly.map { |m| m[:credit] + m[:debit] }.max.to_f %>
+
+<div class="crm-page crm-index-page">
+  <%# CRM Summary's hero, shared with the other summaries. This is the voucher
+      side of the one Expense Summary: the Ledger pills switch back to the bill
+      side.
+
+      The date range is the page's one filter (shared/_summary_range_menu), a
+      server-side one: each choice reloads with ?range= (or from/to), so the
+      figures below always say which window they cover. %>
+  <%= render layout: "v2/zerobase/shared/summary_hero",
+             locals: { title: "Expense Summary",
+                       tab_groups: [
+                         { label: "Ledger", tabs: [
+                           { label: "Bills", href: v2_namespaced_expense_summaries_path, active: false },
+                           { label: "Vouchers", href: v2_namespaced_expense_voucher_summaries_path, active: true }
+                         ] }
+                       ],
+                       extra: summary_range_menu(@range, v2_namespaced_expense_voucher_summaries_path) } do %>
+    <%= dz_icon(:receipt, size: 22) %>
+  <% end %>
+
+  <%# --- Totals -------------------------------------------------------------
+      CRM Summary's own KPI cards (.dz-kpi-grid / .dz-kpi-card). Directly after
+      the hero, so they float over its edge as they do there. Each figure has
+      its own line under the label, so a currency figure never squeezes it. %>
+  <% turnover = @total_credit + @total_debit %>
+  <% credit_share = turnover.positive? ? (@total_credit / turnover * 100).round : 0 %>
+  <div class="dz-kpi-grid">
+    <div class="dz-kpi-card dz-kpi-card--ink">
+      <div class="dz-kpi-top">
+        <span class="dz-kpi-label">Vouchers</span>
+        <%= summary_kpi_icon(:receipt, :ink) %>
+      </div>
+      <div class="dz-kpi-value"><%= number_with_delimiter(@voucher_count) %></div>
+      <div class="dz-kpi-meta"><%= number_with_delimiter(@entry_count) %> <%= 'entry'.pluralize(@entry_count) %> booked <%= @range.phrase %></div>
+    </div>
+
+    <div class="dz-kpi-card dz-kpi-card--success">
+      <div class="dz-kpi-top">
+        <span class="dz-kpi-label">Credit</span>
+        <%= summary_kpi_icon(:arrow_up, :success) %>
+      </div>
+      <div class="dz-kpi-value"><%= crm_money_figure(@total_credit) %></div>
+      <div class="dz-kpi-meta">
+        <%= summary_delta(@total_credit, @prev_credit, @range) %>
+        <span class="ss-range-note"><%= turnover.positive? ? "#{credit_share}% of turnover" : "Nothing credited" %></span>
+      </div>
+    </div>
+
+    <div class="dz-kpi-card dz-kpi-card--danger">
+      <div class="dz-kpi-top">
+        <span class="dz-kpi-label">Debit</span>
+        <%= summary_kpi_icon(:arrow_down, :danger) %>
+      </div>
+      <div class="dz-kpi-value"><%= crm_money_figure(@total_debit) %></div>
+      <div class="dz-kpi-meta">
+        <%= summary_delta(@total_debit, @prev_debit, @range, invert: true) %>
+        <span class="ss-range-note"><%= turnover.positive? ? "#{100 - credit_share}% of turnover" : "Nothing debited" %></span>
+      </div>
+    </div>
+
+    <div class="dz-kpi-card">
+      <div class="dz-kpi-top">
+        <span class="dz-kpi-label">Net balance</span>
+        <%= summary_kpi_icon(:scale, :warning) %>
+      </div>
+      <div class="dz-kpi-value"><%= crm_money_figure(@net_balance.abs) %></div>
+      <%# Which way the ledger leans is the point of this card, so it is said in
+          the colour of the side that is ahead rather than in neutral grey. %>
+      <div class="dz-kpi-meta">
+        <% if @net_balance.zero? %>
+          Credit and debit are level
+        <% elsif @net_balance.negative? %>
+          <span class="dz-delta dz-delta--down"><%= dz_icon(:arrow_down, size: 12) %> Debit-heavy</span>
+        <% else %>
+          <span class="dz-delta dz-delta--up"><%= dz_icon(:arrow_up, size: 12) %> Credit-heavy</span>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <div class="crm-summary-split">
+    <%# --- By expense type -------------------------------------------------- %>
+    <div class="crm-panel">
+      <div class="crm-panel-section">
+        <div class="crm-section-head">
+          <div>
+            <h2 class="crm-form-section-title">By expense type</h2>
+            <p class="crm-section-sub">Where the voucher ledger sits <%= @range.phrase %>, largest turnover first.</p>
+          </div>
+        </div>
+
+        <% if @by_type.present? %>
+          <div class="crm-table-wrap">
+            <table class="crm-table">
+              <thead>
+                <tr>
+                  <th>Expense type</th>
+                  <th class="crm-col-num">Entries</th>
+                  <th class="crm-col-num">Credit</th>
+                  <th class="crm-col-num">Debit</th>
+                  <th class="crm-vsum-barcol">Share</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% @by_type.each do |row| %>
+                  <% turnover = row[:credit] + row[:debit] %>
+                  <% pct = @by_type_peak.positive? ? (turnover / @by_type_peak * 100).round : 0 %>
+                  <tr>
+                    <td><%= row[:title] %></td>
+                    <td class="crm-col-num"><%= number_with_delimiter(row[:count]) %></td>
+                    <td class="crm-col-num"><%= number_with_precision(row[:credit], precision: 2, delimiter: ',') %></td>
+                    <td class="crm-col-num"><%= number_with_precision(row[:debit], precision: 2, delimiter: ',') %></td>
+                    <td class="crm-vsum-barcol">
+                      <%# The bar is scaled against the biggest row rather than
+                          the grand total, so the widest is always full and the
+                          rest read against it. %>
+                      <span class="crm-vsum-bar" role="img"
+                            aria-label="<%= pct %>% of the largest expense type">
+                        <span class="crm-vsum-bar-fill" style="width: <%= pct %>%"></span>
+                      </span>
+                    </td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        <% else %>
+          <%= render "v2/zerobase/shared/crm_empty",
+                icon: "fa-chart-simple", title: "Nothing booked in this period",
+                subtitle: "Pick a wider period, or raise a voucher to see it here." %>
+        <% end %>
+      </div>
+    </div>
+
+    <%# --- Recent vouchers -------------------------------------------------- %>
+    <div class="crm-panel">
+      <div class="crm-panel-section">
+        <div class="crm-section-head">
+          <div>
+            <h2 class="crm-form-section-title">Recently raised</h2>
+            <p class="crm-section-sub">The latest eight raised <%= @range.phrase %>, newest first.</p>
+          </div>
+        </div>
+
+        <% if @recent_vouchers.present? %>
+          <ul class="crm-vsum-list">
+            <% @recent_vouchers.each do |voucher| %>
+              <li>
+                <%= link_to v2_route("v2_#{sys}_expense_voucher_path", voucher), class: "crm-vsum-item" do %>
+                  <span class="crm-vsum-item-main">
+                    <span class="crm-vsum-item-code"><%= voucher.code.presence || "Voucher ##{voucher.id}" %></span>
+                    <span class="crm-vsum-item-meta">
+                      <%= voucher.comment.presence || "No narration" %>
+                    </span>
+                  </span>
+                  <span class="crm-vsum-item-figs">
+                    <span class="crm-vsum-item-amt">
+                      <%= number_with_precision(voucher.amount.to_f, precision: 2, delimiter: ',') %>
+                    </span>
+                    <span class="crm-vsum-item-date">
+                      <%= voucher.created_at.present? ? l(voucher.created_at.to_date, format: :long) : "—" %>
+                    </span>
+                  </span>
+                <% end %>
+              </li>
+            <% end %>
+          </ul>
+        <% else %>
+          <%= render "v2/zerobase/shared/crm_empty",
+                icon: "fa-file-lines", title: "No vouchers raised #{@range.phrase}",
+                subtitle: "Pick a wider date range above to see earlier ones." %>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <%# --- Trend ----------------------------------------------------------------
+      The date range, one column per bucket of it (hours for Today, days for a
+      week or month, weeks for a quarter, months for a year). %>
+  <div class="crm-panel">
+    <div class="crm-panel-section">
+      <div class="crm-section-head">
+        <div>
+          <h2 class="crm-form-section-title">Trend</h2>
+          <p class="crm-section-sub">Credit and debit booked per <%= @range.bucket %>, <%= @range.phrase %>.</p>
+        </div>
+        <div class="crm-vsum-legend">
+          <span><i class="crm-vsum-key crm-vsum-key--credit"></i>Credit</span>
+          <span><i class="crm-vsum-key crm-vsum-key--debit"></i>Debit</span>
+        </div>
+      </div>
+
+      <% if peak_month.positive? %>
+        <%# The hover detail is rendered into each column rather than fetched or
+            drawn by JS: the figures are already here, so a card per
+            column costs nothing and works before any script runs. The native
+            `title` this replaced took about a second to appear, could not be
+            styled, and showed one unbroken line of text. %>
+        <div class="crm-vsum-chart" role="group" aria-label="Credit and debit per <%= @range.bucket %>, <%= @range.phrase %>">
+          <% @monthly.each do |month| %>
+            <% total = month[:credit] + month[:debit] %>
+            <%# Each month is one column of two stacked bars, sized as a share
+                of the busiest month in the window. %>
+            <div class="crm-vsum-col<%= ' is-empty' if total.zero? %>" tabindex="0"
+                 aria-label="<%= month[:full] %>: credit <%= number_with_precision(month[:credit], precision: 2, delimiter: ',') %>, debit <%= number_with_precision(month[:debit], precision: 2, delimiter: ',') %>">
+              <div class="crm-vsum-stack">
+                <%# A faint full-height track: it gives the column a hover
+                    target the whole way up, so a near-zero month is reachable
+                    without aiming at a 2px bar. %>
+                <span class="crm-vsum-track" aria-hidden="true"></span>
+                <span class="crm-vsum-seg crm-vsum-seg--credit"
+                      style="height: <%= (month[:credit] / peak_month * 100).round %>%"></span>
+                <span class="crm-vsum-seg crm-vsum-seg--debit"
+                      style="height: <%= (month[:debit] / peak_month * 100).round %>%"></span>
+              </div>
+              <span class="crm-vsum-col-label"><%= month[:label] %></span>
+
+              <div class="crm-vsum-tip" role="tooltip">
+                <span class="crm-vsum-tip-head">
+                  <%= month[:full] %>
+                  <% if month[:count].positive? %>
+                    <span class="crm-vsum-tip-count">
+                      <%= number_with_delimiter(month[:count]) %> <%= 'entry'.pluralize(month[:count]) %>
+                    </span>
+                  <% end %>
+                </span>
+                <% if total.zero? %>
+                  <span class="crm-vsum-tip-empty">Nothing booked this month</span>
+                <% else %>
+                  <span class="crm-vsum-tip-row">
+                    <i class="crm-vsum-key crm-vsum-key--credit" aria-hidden="true"></i>
+                    <span class="crm-vsum-tip-name">Credit</span>
+                    <span class="crm-vsum-tip-val"><%= number_with_precision(month[:credit], precision: 2, delimiter: ',') %></span>
+                  </span>
+                  <span class="crm-vsum-tip-row">
+                    <i class="crm-vsum-key crm-vsum-key--debit" aria-hidden="true"></i>
+                    <span class="crm-vsum-tip-name">Debit</span>
+                    <span class="crm-vsum-tip-val"><%= number_with_precision(month[:debit], precision: 2, delimiter: ',') %></span>
+                  </span>
+                  <span class="crm-vsum-tip-row crm-vsum-tip-row--net">
+                    <span class="crm-vsum-tip-name">Net</span>
+                    <span class="crm-vsum-tip-val">
+                      <%= month[:credit] >= month[:debit] ? '+' : '−' %><%= number_with_precision((month[:credit] - month[:debit]).abs, precision: 2, delimiter: ',') %>
+                    </span>
+                  </span>
+                  <%# How this month compares with the tallest one, which is the
+                      question the bar heights are actually asking. %>
+                  <span class="crm-vsum-tip-foot">
+                    <%= (total / peak_month * 100).round %>% of the busiest month
+                  </span>
+                <% end %>
+              </div>
+            </div>
+          <% end %>
+        </div>
+      <% else %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-chart-column", title: "No voucher activity #{@range.phrase}",
+              subtitle: "Pick a wider date range above, or book a voucher." %>
+      <% end %>
+    </div>
+  </div>
+</div>

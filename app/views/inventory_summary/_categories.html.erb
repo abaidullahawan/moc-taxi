@@ -1,0 +1,104 @@
+<%# Where the capital is concentrated, by category.
+
+    Value at cost rather than units: 200 bags of salt and 200 tins of cardamom
+    are the same number and wildly different amounts of money. The At-risk
+    column carries the count of products short or out, so concentration and
+    exposure read together. %>
+<%
+  max_value = @categories.map { |c| c[:cost_value] }.max.to_f
+  total     = @categories.sum { |c| c[:cost_value] }
+  top_two   = @categories.first(2).sum { |c| c[:cost_value] }
+%>
+
+<section class="ss-panel">
+  <div class="ss-panel-head">
+    <div>
+      <h3 class="ss-panel-title">Stock by Category</h3>
+      <p class="ss-panel-sub">Capital at cost, on hand now</p>
+    </div>
+    <div class="ss-panel-tools">
+      <%= link_to inventory_summary_index_path(period: params[:period], tab: 'reports', view: 'category'),
+                  class: 'ss-btn' do %>
+        Open in Reports
+      <% end %>
+    </div>
+  </div>
+
+  <div class="ss-panel-body ss-panel-body--flush">
+    <% if @categories.empty? %>
+      <p class="ss-empty">No stock on hand.</p>
+    <% else %>
+      <div class="ss-tablewrap">
+        <table class="ss-table">
+          <thead>
+            <tr>
+              <th class="ss-t-rank">#</th>
+              <th>Category</th>
+              <th class="ss-t-num">SKUs</th>
+              <th class="ss-t-num">Units</th>
+              <th class="ss-t-num">At cost</th>
+              <th class="ss-t-num">At retail</th>
+              <th class="ss-t-num">Short</th>
+              <th class="ss-t-num ss-t-share">Share</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @categories.each_with_index do |c, i| %>
+              <tr>
+                <td class="ss-t-rank"><%= format('%02d', i + 1) %></td>
+                <td><span class="ss-t-name"><%= c[:name] %></span></td>
+                <td class="ss-t-num"><%= sales_number(c[:skus]) %></td>
+                <td class="ss-t-num"><%= sales_number(c[:units]) %></td>
+                <td class="ss-t-num ss-t-strong"><%= sales_money(c[:cost_value]) %></td>
+                <td class="ss-t-num ss-t-muted"><%= sales_money(c[:retail_value]) %></td>
+                <td class="ss-t-num">
+                  <% if c[:at_risk].positive? %>
+                    <span class="ss-delta ss-delta--down"><%= c[:at_risk] %></span>
+                  <% else %>
+                    <span class="ss-t-muted">—</span>
+                  <% end %>
+                </td>
+                <td class="ss-t-num">
+                  <span class="ss-ibar">
+                    <i style="width: <%= max_value.positive? ? (c[:cost_value] / max_value * 100).round : 0 %>%"></i>
+                  </span><%= number_with_precision(c[:share], precision: 1) %>%
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td></td>
+              <td class="ss-t-lab"><%= pluralize(@categories.size, 'category') %></td>
+              <td class="ss-t-num"><%= sales_number(@categories.sum { |c| c[:skus] }) %></td>
+              <td class="ss-t-num"><%= sales_number(@categories.sum { |c| c[:units] }) %></td>
+              <td class="ss-t-num"><%= sales_money(total) %></td>
+              <td class="ss-t-num"><%= sales_money(@categories.sum { |c| c[:retail_value] }) %></td>
+              <td class="ss-t-num"><%= @categories.sum { |c| c[:at_risk] } %></td>
+              <td class="ss-t-num">100.0%</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    <% end %>
+  </div>
+
+  <% if @categories.any? && total.positive? %>
+    <div class="ss-panel-foot">
+      <div>
+        <span class="ss-f-label">Largest</span>
+        <span class="ss-f-value ss-f-value--sm"><%= @categories.first[:name] %></span>
+      </div>
+      <div>
+        <span class="ss-f-label">Top 2 share</span>
+        <span class="ss-f-value ss-f-value--sm">
+          <%= number_with_precision(top_two / total * 100, precision: 1) %><span class="ss-f-suffix">%</span>
+        </span>
+      </div>
+      <div class="ss-panel-foot-end">
+        <span class="ss-f-label">Unrealised margin</span>
+        <span class="ss-f-value"><%= sales_money(@position[:potential_margin]) %></span>
+      </div>
+    </div>
+  <% end %>
+</section>

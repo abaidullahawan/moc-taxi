@@ -1,0 +1,128 @@
+<!-- Current Month Daily Sales & Expenses Charts -->
+<div id="dailySaleChart"></div>
+<div id="dailyExpensesChart"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+// Use window object to avoid redeclaration issues
+if (typeof window.dailySalesChart === 'undefined') {
+  window.dailySalesChart = null;
+}
+if (typeof window.dailyExpensesChart === 'undefined') {
+  window.dailyExpensesChart = null;
+}
+
+function renderDailyCharts() {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const demoDays = Array.from({length: daysInMonth}, (_, i) => (i + 1).toString());
+
+  const expensePayload = <%= raw (@expense_chart_data || { daily: [], monthly: [], yearly_labels: [], yearly_totals: [] }).to_json %>;
+  const dailyExpenses = Array.isArray(expensePayload.daily) ? expensePayload.daily.map(Number) : [];
+  const dayCategories = dailyExpenses.map((_, i) => String(i + 1));
+  
+
+  // ==============================
+  // 2️⃣ Daily Expenses Chart
+  // ==============================
+  const expensesOptions = {
+    series: [{ name: 'Daily Expenses', data: dailyExpenses }],
+    chart: { type: 'area', height: 400, zoom: { enabled: false }, background: 'transparent' },
+    xaxis: {
+      categories: dayCategories,
+      title: { text: 'Day of month' }
+    },
+    stroke: { curve: 'smooth', width: 2.5 },
+    markers: { size: 0 },
+    dataLabels: { enabled: false },
+    tooltip: {
+      y: {
+        formatter: (val) =>
+          Number(val).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+      }
+    },
+    title: { text: 'Current Month Daily Expenses', align: 'center', style: { fontSize: '14px', fontWeight: 600, color: '#6f1b16' } },
+    grid: { borderColor: '#e7dcc2', strokeDashArray: 4, row: { colors: ['#faf4e2', 'transparent'], opacity: 0.4 } },
+    theme: { mode: 'light' }
+  };
+
+  const expensesChartEl = document.querySelector("#dailyExpensesChart");
+  if (expensesChartEl) {
+    if (window.dailyExpensesChart) {
+      try {
+        window.dailyExpensesChart.destroy();
+      } catch (e) {
+        // Chart already destroyed or element removed
+      }
+    }
+    window.dailyExpensesChart = new ApexCharts(expensesChartEl, expensesOptions);
+    window.dailyExpensesChart.render();
+  }
+}
+
+// ==============================
+// Run charts on SPA and normal page load
+// ==============================
+document.addEventListener("DOMContentLoaded", renderDailyCharts);
+document.addEventListener("turbo:load", renderDailyCharts);
+document.addEventListener("turbolinks:load", renderDailyCharts);
+
+// Handle browser back/forward cache so charts re-render
+window.addEventListener("pageshow", function(event) {
+  if (event.persisted || (performance.getEntriesByType("navigation")[0] || {}).type === "back_forward") {
+    renderDailyCharts();
+  }
+});
+
+// Cleanup before page cache
+document.addEventListener("turbolinks:before-cache", function() {
+  if (window.dailySalesChart) {
+    try {
+      window.dailySalesChart.destroy();
+    } catch (e) {
+      // Ignore errors if element already removed
+    }
+    window.dailySalesChart = null;
+  }
+  if (window.dailyExpensesChart) {
+    try {
+      window.dailyExpensesChart.destroy();
+    } catch (e) {
+      // Ignore errors if element already removed
+    }
+    window.dailyExpensesChart = null;
+  }
+});
+document.addEventListener("turbo:before-cache", function() {
+  if (window.dailySalesChart) {
+    try {
+      window.dailySalesChart.destroy();
+    } catch (e) {
+      // Ignore errors if element already removed
+    }
+    window.dailySalesChart = null;
+  }
+  if (window.dailyExpensesChart) {
+    try {
+      window.dailyExpensesChart.destroy();
+    } catch (e) {
+      
+    }
+    window.dailyExpensesChart = null;
+  }
+});
+
+$(document).ready(function() {
+  $('a[data-bs-toggle="pill"]').on('shown.bs.tab', function (e) {
+    const href = $(e.target).attr('href');
+    if (href === '#pills-daily-sale' || href === '#pills-daily-expenses') {
+      setTimeout(renderDailyCharts, 100);
+    }
+  });
+  $('#collapseDailySale, #collapseMonthlyExpenses').on('shown.bs.collapse', function() {
+    renderDailyCharts();
+  });
+});
+</script>

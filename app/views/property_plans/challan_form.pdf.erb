@@ -1,0 +1,314 @@
+<%= wicked_pdf_stylesheet_link_tag "pdf" %>
+
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; padding: 0; }
+  body {
+    font-family: Arial, Helvetica, sans-serif;
+    color: #17323f;
+    -webkit-print-color-adjust: exact;
+  }
+
+  table.challan-wrap {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 6px 0;
+    table-layout: fixed;
+  }
+  table.challan-wrap > tr > td {
+    width: 33.33%;
+    vertical-align: top;
+  }
+
+  /* ---- Card ---- */
+  table.copy {
+    width: 100%;
+    border-collapse: collapse;
+    border: 1px solid #dfe1e2;
+    background: #ffffff;
+  }
+  table.copy > tr > td { padding: 0; vertical-align: top; }
+  tr.details-cell > td { vertical-align: top; }
+  tr.sign-cell > td { vertical-align: top; }
+
+  /* ---- Header (pos_setting) ---- */
+  .copy-head {
+    padding: 12px 10px 10px;
+    min-height: 75px;
+    border-bottom: 1px solid #e6e8e9;
+  }
+  .copy-header {
+    overflow: hidden;
+    min-height: 60px;
+    text-align: center;
+  }
+  .copy-header h1 { margin: 0; font-size: 14px; line-height: 1.2; }
+  .copy-header p { margin: 2px 0 0; font-size: 9px; line-height: 1.3; }
+  .copy-header img {
+    display: block;
+    margin: 0 auto 6px;
+    max-width: 100%;
+    max-height: 55px;
+    height: auto;
+  }
+  .copy-header .header-logo { text-align: center; margin-bottom: 4px; }
+
+  .copy-band {
+    background: #1c1f21; color: #ffffff; text-align: center;
+    font-weight: bold; font-size: 11px; letter-spacing: 1px;
+    padding: 12px 10px; margin: 6px 10px 0; border-radius: 2px;
+    text-transform: capitalize;
+  }
+  .head-band-pad { padding-bottom: 0; }
+
+  /* ---- Pink info block ---- */
+  .info-block {
+    background: #fdecec;
+    padding: 10px 12px;
+    border-bottom: 1px solid #e6e8e9;
+    margin-top: 6px;
+  }
+  table.info-top { width: 100%; border-collapse: collapse; }
+  table.info-top td { vertical-align: top; padding: 4px 0; }
+  .info-label { font-size: 10px; letter-spacing: 1px; color: #9a5b5b; text-transform: uppercase; }
+  .info-value { font-size: 14px; font-weight: bold; color: #17323f; margin-top: 3px; }
+  .info-right { text-align: right; }
+  .info-acc {
+    margin-top: 8px; padding-top: 8px; border-top: 1px solid #f0d2d2;
+    font-size: 11px; color: #7a4a4a; line-height: 1.5;
+  }
+
+  /* ---- Key / Value rows ---- */
+  table.kv { width: 100%; border-collapse: collapse; }
+  table.kv tr { border-bottom: 1px solid #dfe1e2; }
+  table.kv td {
+    padding: 26px 14px;
+    font-size: 13px;
+    vertical-align: middle;
+    border: none;
+  }
+  table.kv td.k {
+    width: 40%; font-size: 11px; letter-spacing: 1px;
+     text-transform: uppercase;
+  }
+  table.kv td.v { width: 60%; color: #17323f; font-weight: bold; font-size: 13px; }
+
+  td.k-amount { font-weight: bold; font-size: 11px !important; }
+  tr.amount-row td {
+    background: #fbf4e2;
+    padding-top: 30px;
+    padding-bottom: 30px;
+  }
+  .amount-value { font-size: 20px; font-weight: 800; color: #17323f; }
+
+  tr.words-row td {
+    padding-top: 26px;
+    padding-bottom: 26px;
+    border-bottom: none;
+  }
+  .words-label { font-size: 12px; letter-spacing: 1px; text-transform: uppercase; }
+  .words-text { font-size: 14px; font-style: italic; font-weight: 600; margin-top: 4px; line-height: 1.5; }
+
+  /* ---- Signatures ---- */
+  .sign-wrap {
+    padding: 35px 14px 18px;
+    min-height: 90px;
+    background: #fbfbfb;
+  }
+  table.sign { width: 100%; border-collapse: collapse; margin-top: 28px; }
+  table.sign td { width: 50%; padding: 0 3px; text-align: center; vertical-align: bottom; height: 50px; }
+  .sign-line { border-top: 1px solid #9aa0a3; padding-top: 8px; }
+  .sign-cap { font-size: 10px; letter-spacing: 1px; color: #6b7276; text-transform: uppercase; }
+
+  /* ---- Bottom notes ---- */
+  .notes-wrap {
+    padding: 18px 14px 22px;
+    min-height: 70px;
+    background: #fbfbfb;
+    border-top: 1px solid #e6e8e9;
+    font-size: 13px;
+    color: #6b7276;
+    line-height: 1.6;
+  }
+  .notes-label {
+    font-size: 12px;
+    letter-spacing: 1px;
+    color: black;
+    text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+  .notes-wrap p { margin: 0 0 6px; }
+</style>
+
+<%
+  order       = @property_plan&.order
+  sys_user    = order&.sys_user
+  items       = order&.order_items_names_and_quantity
+  plot        = (items.present? && items != 0) ? items.first : nil
+  extra       = @pos_setting&.extra_settings.presence || {}
+  prefix      = extra['challan_prefix'].presence || 'DM-DSA'
+  challan_no  = "#{prefix}-#{format('%04d', @property_installment&.id.to_i)}"
+  bank1_lbl   = extra['challan_bank1_label'].presence || 'FBL-A/C#'
+  bank1_no    = extra['challan_bank1_no'].presence || extra['challan_account_no']
+  bank2_lbl   = extra['challan_bank2_label'].presence || 'MBL-A/C#'
+  bank2_no    = extra['challan_bank2_no'].presence || extra['challan_account_iban']
+  amount      = @property_installment&.installment_price.to_f
+  words       = amount.positive? ? "#{number_to_words(amount.to_i).to_s.split.map(&:capitalize).join(' ')} Rupees Only" : ''
+  copies      = ['Customer Copy', 'Bank Copy', 'Office Copy']
+  header_h    = [@pos_setting&.header_hieght.to_i, 75].max
+%>
+
+<table width="100%" style="border-collapse:collapse;">
+  <tr>
+    <td valign="top" align="center" style="vertical-align:top;text-align:center;padding:14mm 0 0 0;">
+<table class="challan-wrap">
+  <tr>
+    <% copies.each do |copy_label| %>
+      <td>
+        <table class="copy">
+          <!-- Header -->
+          <tr>
+            <td>
+              <div class="copy-head head-band-pad">
+                <% if @pos_setting&.header.present? %>
+                  <div class="header copy-header" style="min-height: <%= header_h %>px; height: <%= header_h %>px; <%= @pos_setting.header_style %>">
+                    <% if @pos_setting.present? && @pos_setting.persisted? && @pos_setting.logo_images.present? && @pos_setting.header_logo_placement != 'logo_disable_text_center' %>
+                      <div class="header-logo <%= @pos_setting.header_logo_placement %>">
+                        <% @pos_setting.logo_images.each do |image| %>
+                          <%= image_tag image.service_url, width: @pos_setting.logo_width, hight: @pos_setting.logo_hieght %>
+                        <% end %>
+                      </div>
+                    <% end %>
+                    <div class="<%= @pos_setting.header_logo_placement %>_text">
+                      <h1 style="padding-top: <%= @pos_setting.title_padding %>px; <%= @pos_setting.title_style %>">
+                        <%= admin_name_on_nav if admin_name_on_nav.present? %>
+                      </h1>
+                      <% if extra['office_address'].present? %>
+                        <p><%= extra['office_address'] %></p>
+                      <% elsif @pos_setting&.address.present? %>
+                        <p><%= @pos_setting.address %></p>
+                      <% end %>
+                    </div>
+                  </div>
+                <% elsif admin_name_on_nav.present? %>
+                  <div class="copy-header" style="min-height: <%= header_h %>px;">
+                    <% if @pos_setting.present? && @pos_setting.persisted? && @pos_setting.logo_images.present? %>
+                      <div class="header-logo">
+                        <% @pos_setting.logo_images.each do |image| %>
+                          <%= image_tag image.service_url, width: @pos_setting.logo_width, hight: @pos_setting.logo_hieght %>
+                        <% end %>
+                      </div>
+                    <% end %>
+                    <h1 style="padding-top: <%= @pos_setting&.title_padding %>px; <%= @pos_setting&.title_style %> text-align: center;">
+                      <%= admin_name_on_nav %>
+                    </h1>
+                  </div>
+                <% end %>
+              </div>
+              <div class="copy-band">Bank Challan (<%= copy_label %>)</div>
+            </td>
+          </tr>
+
+          <!-- Challan / File info -->
+          <tr>
+            <td>
+              <div class="info-block">
+                <table class="info-top">
+                  <tr>
+                    <td>
+                      <div class="info-label">Challan No.</div>
+                      <div class="info-value"><%= challan_no %></div>
+                    </td>
+                    <td class="info-right">
+                      <div class="info-label">File #</div>
+                      <div class="info-value"><%= sys_user&.code %></div>
+                    </td>
+                  </tr>
+                </table>
+                <div class="info-acc">
+                  <div><%= "#{bank1_lbl} #{bank1_no}" %></div>
+                  <div><%= "#{bank2_lbl} #{bank2_no}" %></div>
+                </div>
+              </div>
+            </td>
+          </tr>
+
+          <!-- Details -->
+          <tr class="details-cell">
+            <td>
+              <table class="kv">
+                <tr>
+                  <td class="k">Registration#</td>
+                  <td class="v"><%= plot&.first %></td>
+                </tr>
+                <tr>
+                  <td class="k">Name</td>
+                  <td class="v"><%= sys_user&.name %></td>
+                </tr>
+                <tr class="alt">
+                  <td class="k">Pay Head</td>
+                  <td class="v"><%= @property_installment&.installment_type %></td>
+                </tr>
+                <tr>
+                  <td class="k">Instrument</td>
+                  <td class="v"><%= @property_installment&.payment_method.presence || 'Online Transfer' %></td>
+                </tr>
+                <tr>
+                  <td class="k">Date</td>
+                  <td class="v"><%= @property_installment&.due_date&.strftime('%d-%b-%Y') %></td>
+                </tr>
+                <tr class="amount-row">
+                  <td class="k k-amount">Amount</td>
+                  <td class="v"><span class="amount-value">PKR <%= number_with_delimiter(amount.round) %></span></td>
+                </tr>
+                <tr class="words-row">
+                  <td colspan="2">
+                    <div class="words-label">Amount in Words</div>
+                    <div class="words-text"><%= words %></div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Signatures -->
+          <tr class="sign-cell">
+            <td>
+              <div class="sign-wrap">
+                <table class="sign">
+                  <tr>
+                    <td>
+                      <div class="sign-line">
+                        <div class="sign-cap">Stamp &amp; Date</div>
+                      </div>
+                    </td>
+                    <td>
+                      <div class="sign-line">
+                        <div class="sign-cap">Customer Signature</div>
+                      </div>
+                    </td>
+                  </tr>
+                </table>
+              </div>
+            </td>
+          </tr>
+
+          <tr>
+            <td>
+              <div class="notes-wrap">
+                <div class="notes-label">Notes</div>
+                <p>1. Please deposit the above amount in the mentioned account.</p>
+                <p>2. Submit the bank-stamped copy to the office.</p>
+                <p>3. Mention Challan No. and File # on the deposit slip.</p>
+                <p>4. Payment must be made on or before the due date.</p>
+              </div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    <% end %>
+  </tr>
+</table>
+    </td>
+  </tr>
+</table>

@@ -1,0 +1,188 @@
+<%
+  # ---------------------------------------------------------------------------
+  # Reports tab.
+  #
+  # Rebuilt from 595 lines of copy-pasted Bootstrap markup. Bugs fixed along
+  # the way, all of them visible on the page:
+  #
+  #   * "Purchase by Category"/"Subcategory" repeated Electronics + Clothing
+  #     four times each, with ranks running 1,2,1,2,1,2,1,2,3,4,5 — duplicated
+  #     <li> blocks, not real data.
+  #   * The Months table had its columns shifted: "$3,500 Purchase" sat in the
+  #     Product column, and a currency symbol appeared in that one table only.
+  #   * Quantities were suffixed inconsistently ("120 Purchase" vs "45,000 Qty").
+  #     They are plain numbers now, with the unit in the column header.
+  #
+  # Figures are the static placeholders that were already here — this page has
+  # no data source wired up.
+  # ---------------------------------------------------------------------------
+
+  fmt = ->(n) { number_with_delimiter(n) }
+
+  category_rows = [
+    { name: "Electronics", value: 120 },
+    { name: "Clothing",    value: 95 },
+    { name: "Books",       value: 70 },
+    { name: "Toys",        value: 55 },
+    { name: "Groceries",   value: 40 }
+  ]
+  subcategory_rows = [
+    { name: "Subcategory 1", value: 120 },
+    { name: "Subcategory 2", value: 95 },
+    { name: "Subcategory 3", value: 70 },
+    { name: "Clothing",      value: 55 },
+    { name: "Groceries",     value: 40 }
+  ]
+
+  product_periods = {
+    "dayTable"   => { label: "Day",   rows: [
+      { name: "Product A", qty: 120,    price: 100 },
+      { name: "Product B", qty: 95,     price: 100 },
+      { name: "Product C", qty: 70,     price: 100 } ] },
+    "monthTable" => { label: "Month", rows: [
+      { name: "Product A", qty: 3_500,  price: 100 },
+      { name: "Product B", qty: 4_200,  price: 100 },
+      { name: "Product C", qty: 2_800,  price: 100 } ] },
+    "yearTable"  => { label: "Years", rows: [
+      { name: "Product A", qty: 45_000, price: 100 },
+      { name: "Product B", qty: 50_000, price: 100 },
+      { name: "Product C", qty: 38_000, price: 100 } ] }
+  }
+
+  overview_periods = {
+    "currentMonthTable" => { label: "Day",    unit: "Day",   rows: [
+      { period: "1 March", name: "Product A", qty: 120, price: 100 },
+      { period: "2 March", name: "Product B", qty: 200, price: 100 } ] },
+    "yearlyTable"       => { label: "Months", unit: "Month", rows: [
+      { period: "January",  name: "Product A", qty: 3_500, price: 100 },
+      { period: "February", name: "Product B", qty: 4_200, price: 100 } ] },
+    "pastYearsTable"    => { label: "Years",  unit: "Year",  rows: [
+      { period: "2020", name: "Product A", qty: 45_000, price: 100 },
+      { period: "2021", name: "Product B", qty: 50_000, price: 100 } ] }
+  }
+%>
+
+<%# --- Summary bar ---------------------------------------------------------- %>
+<%= render partial: "purchase_summaries/kpis" %>
+
+<%# --- Category breakdown pair --------------------------------------------- %>
+<div class="ss-grid-2">
+  <%= render partial: "sales/rank_list", locals: {
+    title: "Purchase by Category", period: "This Month", rows: category_rows } %>
+  <%= render partial: "sales/rank_list", locals: {
+    title: "Purchase by Subcategory", period: "This Month", rows: subcategory_rows } %>
+</div>
+
+<%# --- Top purchasing products --------------------------------------------- %>
+<div class="card ss-rep-card">
+  <div class="ss-chart-head">
+    <div>
+      <h6 class="ss-chart-title">Top Purchasing Products</h6>
+      <span class="ss-rep-sub">Ranked by quantity purchased</span>
+    </div>
+    <div class="ss-seg">
+      <% product_periods.each_with_index do |(pane_id, cfg), i| %>
+        <button class="btn ss-seg-btn custom-btn report-filter-btn<%= ' active' if i.zero? %>"
+                data-target="<%= pane_id %>"><%= cfg[:label] %></button>
+      <% end %>
+    </div>
+  </div>
+
+  <% product_periods.each_with_index do |(pane_id, cfg), i| %>
+    <%
+      total_qty = cfg[:rows].sum { |r| r[:qty] }
+      rows = cfg[:rows].each_with_index.map do |r, idx|
+        share = total_qty.positive? ? (r[:qty].to_f / total_qty * 100) : 0
+        { rank: idx + 1, name: r[:name], qty: fmt.(r[:qty]), price: fmt.(r[:price]),
+          value: fmt.(r[:qty] * r[:price]), share: "#{share.round}%", _share: share }
+      end
+      total_value = cfg[:rows].sum { |r| r[:qty] * r[:price] }
+    %>
+    <%= render partial: "sales/report_table", locals: {
+      id: pane_id, hidden: !i.zero?,
+      cols: [
+        { key: :rank,  label: "#",       align: :left,  width: "48px" },
+        { key: :name,  label: "Product", align: :left },
+        { key: :qty,   label: "Qty",     align: :right, bar: true, width: "22%" },
+        { key: :price, label: "Price",   align: :right, width: "12%" },
+        { key: :value, label: "Value",   align: :right, width: "14%" },
+        { key: :share, label: "Share",   align: :right, width: "10%" }
+      ],
+      rows: rows,
+      total: { rank: "", name: "Total", qty: fmt.(total_qty), price: "",
+               value: fmt.(total_value), share: "100%" }
+    } %>
+  <% end %>
+</div>
+
+<%# --- Purchase overview --------------------------------------------------- %>
+<div class="card ss-rep-card">
+  <div class="ss-chart-head">
+    <div>
+      <h6 class="ss-chart-title">Purchase Overview</h6>
+      <span class="ss-rep-sub">Quantity and value by period</span>
+    </div>
+    <div class="ss-seg">
+      <% overview_periods.each_with_index do |(pane_id, cfg), i| %>
+        <button class="btn ss-seg-btn custom-btn report-filter-btn<%= ' active' if i.zero? %>"
+                data-target="<%= pane_id %>"><%= cfg[:label] %></button>
+      <% end %>
+    </div>
+  </div>
+
+  <% overview_periods.each_with_index do |(pane_id, cfg), i| %>
+    <%
+      total_qty = cfg[:rows].sum { |r| r[:qty] }
+      rows = cfg[:rows].each_with_index.map do |r, idx|
+        share = total_qty.positive? ? (r[:qty].to_f / total_qty * 100) : 0
+        { rank: idx + 1, period: r[:period], name: r[:name], qty: fmt.(r[:qty]),
+          price: fmt.(r[:price]), value: fmt.(r[:qty] * r[:price]),
+          share: "#{share.round}%", _share: share }
+      end
+      total_value = cfg[:rows].sum { |r| r[:qty] * r[:price] }
+    %>
+    <%= render partial: "sales/report_table", locals: {
+      id: pane_id, hidden: !i.zero?,
+      cols: [
+        { key: :rank,   label: "#",          align: :left,  width: "48px" },
+        { key: :period, label: cfg[:unit],   align: :left,  width: "14%" },
+        { key: :name,   label: "Product",    align: :left },
+        { key: :qty,    label: "Qty",        align: :right, bar: true, width: "20%" },
+        { key: :price,  label: "Price",      align: :right, width: "11%" },
+        { key: :value,  label: "Value",      align: :right, width: "13%" },
+        { key: :share,  label: "Share",      align: :right, width: "9%" }
+      ],
+      rows: rows,
+      total: { rank: "", period: "Total", name: "", qty: fmt.(total_qty), price: "",
+               value: fmt.(total_value), share: "100%" }
+    } %>
+  <% end %>
+</div>
+
+<script>
+  // Period switchers, scoped per-card so the two cards don't fight over ids.
+  function initPurchaseReportSwitchers() {
+    document.querySelectorAll('#sale_reports .ss-rep-card').forEach(function (card) {
+      if (card.dataset.repInit === 'true') return;   // avoid duplicate listeners
+      card.dataset.repInit = 'true';
+
+      var buttons = card.querySelectorAll('.report-filter-btn');
+      var panes   = card.querySelectorAll('.ss-rep-pane');
+
+      buttons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          panes.forEach(function (p) { p.classList.add('d-none'); });
+          var target = card.querySelector('#' + btn.getAttribute('data-target'));
+          if (target) target.classList.remove('d-none');
+
+          buttons.forEach(function (b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+        });
+      });
+    });
+  }
+  document.addEventListener('DOMContentLoaded', initPurchaseReportSwitchers);
+  document.addEventListener('turbolinks:load', initPurchaseReportSwitchers);
+  document.addEventListener('turbo:load', initPurchaseReportSwitchers);
+  initPurchaseReportSwitchers();
+</script>

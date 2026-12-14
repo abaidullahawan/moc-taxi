@@ -1,0 +1,461 @@
+<%@purchase_raw = 0%>
+<%@remaning_stock_total = 0%>
+<% @purchase_price_total = 0%>
+<div class="hidden m-3" id="products_list">
+  <div class="main-content-header">
+    <div class="float-left">
+      <h2 class="ml-2 logo-back"><i class="fas fa-chart-line mr-2"></i>Profit Report</h2>
+      <ol class="breadcrumb">
+        <li class="breadcrumb-item">
+          <a href="<%= root_path %>">Dashboard</a>
+        </li>
+        <li class="breadcrumb-item active">
+          <a href="<%= reports_product_report_path  %>">Profit Report</a>
+        </li>
+      </ol>
+    </div>
+  </div>
+  <div class="clearfix"></div>
+  <div class="float-right">
+    <div class="dropdown mr-1 ">
+     <span class="btn btn-outline-info btn-sm mt-2" title= "About This page"><i class="fa fa-question-circle mr-1"></i>Help</span>
+      <div class="dropdown-content">
+        <% if @help.present? %>
+        <% @help&.help_links.each do |link| %>
+        <a type="button" class="" target="_blank" href="<%= link[1] %>" >Help in <%= link[0] %></a>
+         <% end %>
+        <% end %>
+      </div>
+    </div>
+  </div>
+  <div class="row">
+    <ul class="nav nav-tabs ml-2" role="tablist">
+      <li class="nav-item">
+        <a class="nav-link tab-label active " data-bs-toggle="tab" href="#search" role="tab"><i class="fa fa-search mr-2"></i>Search</a>
+      </li>
+      <li class="nav-item">
+       <a class="nav-link tab-label " data-bs-toggle="tab" href="#analytics" role="tab"><i class="fa fa-signal mr-2"></i>Analytics</a>
+      </li>
+	  </ul>
+  </div>
+  <div class="tab-content">
+    <div class="tab-pane no-tab-border active" id="search" style="border: none;" role="tabpanel">
+      <%= search_form_for @q, url: reports_product_report_path, class: "admin-controls mt-2", method: "get" do |f| %>
+       <div class="row card p-3 shadow m-1 mb-2">
+         <div class="col-lg-12 col-sm-12">
+            <div class="col-lg-3 form-group float-left">
+              <%= select_tag 'product_id[]', options_from_collection_for_select(@products, 'id', ->(st){arrow_label(st.title, st.code)},@products_list),hide_label: true,prompt: "Select the Product",:multiple => true, class: "chosen-select product"%>
+            </div>
+            <div class="col-lg-6 form-group float-left d-flex">
+              <% if @pos_setting.try(:extra_settings).try(:[], 'old_date_format').present? %>              
+                <div class="ml-1">
+                  <p>From:</p>
+                </div>
+                <div class="col-lg-5 form-group float-left">
+                  <%= f.search_field :created_at_gteq, value: @created_at_gteq, class: 'form-control input-sm datepicker', 'datepicker' => true, placeholder: "YYYY-MM-DD" %>
+                </div>
+                <div class="ml-1">
+                  <p>To:</p>
+                </div>
+                <div class="col-lg-5 form-group float-left">
+                  <%= f.search_field :created_at_lteq, value: @created_at_lteq, class: 'form-control input-sm datepicker', 'datepicker' => true, placeholder: "YYYY-MM-DD" %>
+                </div>
+              <% else %>
+                <div class="col-lg-6 form-group float-left d-flex">
+                  <%= f.search_field :created_at, id: "reportrange", class: 'form-control' %>
+                </div>
+                <div class="d-none">
+                  <%= f.search_field :created_at_gteq, class: 'form-control input-sm datepicker',placeholder: "YYYY-MM-DD" %>
+                  <%= f.search_field :created_at_lteq, class: 'form-control input-sm datepicker' ,placeholder: "YYYY-MM-DD"%>
+                </div>
+              <% end %>
+              <div class="col-lg-2 form-group float-left">
+                <button class="form-control btn btn-primary" name="search_submit" type="submit" value="Search" style="width:100px"><i class="fa fa-search"></i></button>
+              </div>
+            </div>
+         </div>
+       </div>
+       <div class="card  shadow p-3 m-1">
+       <a href="#collapseCardExample" class="d-block card-header py-3" data-bs-toggle="collapse" role="button" aria-expanded="true" aria-controls="collapseCardExample">
+       <h6 class="m-0 font-weight-bold text-primary"><h1 style= "text-align : center">Sale - Total</h1></h6>
+     </a>
+   <div class="row d-flex" style="position: absolute;">
+            <button class="form-control btn btn-danger file-btn-color mt-2 ml-3" style="width: 80px;" name="submit_pdf_staff_with" type="submit" value="Profit Report PDF A4" formtarget="_blank">PDF</button> 
+          </div>
+          <table data-toggle="table" data-search="true">
+            <thead>
+              <tr>
+                <th>Product</th>
+                <th>Sale Quantity</th>
+                <th>Purchase</th>
+                <th>Sale</th>
+                <th>Sale Return</th>
+                <th>Discount</th>
+                <th>Net Sale</th>
+                <th>Profit</th>
+                <th>GST</th>
+              </tr>
+            </thead>
+            <tbody>
+              <%@purchase_item.each do |purchase|%>
+              <tr>
+                <td><%= purchase.first %></td>
+                <td>
+                  <%= number_with_delimiter((purchase.second).round(2)) if purchase.second%>
+                </td>
+                <td>
+                  <%= number_with_delimiter((purchase.third).round(2)) if purchase.third%>
+                </td>
+                <td>
+                  <%= number_with_delimiter((purchase.fourth).round(2))  if purchase.fourth%>
+                </td>
+                <%# Discount under Discount, not Sale Return, as the return rows below have it. %>
+                <td>0.0</td>
+                <td>
+                  <%= number_with_delimiter((purchase.fifth).round(2))  if purchase.fifth%>
+                </td>
+                <td>
+                  <%= number_with_delimiter(net_sale=(purchase.fourth.to_f-purchase.fifth.to_f).round(2)) %>
+                </td>
+                <td>
+                  <%= number_with_delimiter((net_sale-purchase.third.to_f).round(2))%>
+                </td>
+                <td>
+                  <%= number_with_delimiter((purchase[5].to_f).round(2))%>
+                </td>
+              </tr>
+              <%end%>
+              
+              <%@return_items.each do |item|%>
+              <tr>
+                <td><%= item.first %></td>
+                <td>
+                  <%= number_with_delimiter((item.second).round(2)) if item.second%>
+                </td>
+                <td>
+                  <%= number_with_delimiter((item.third).round(2)) if item.third%>
+                </td>
+                <td>0.0</td>
+                <td>
+                  <%= number_with_delimiter((item.fourth).round(2))  if item.fourth%>
+                </td>
+                <td>
+                  <%= number_with_delimiter((item.fifth).round(2))  if item.fifth%>
+                </td>
+                <td>
+                  <%= number_with_delimiter(net_sale=(item.fourth.to_f-item.fifth.to_f).round(2)) %>
+                </td>
+                <td>
+                  <%= number_with_delimiter((item.third.to_f-net_sale).round(2))%>
+                </td>
+                <td>
+                  <%= number_with_delimiter((item[5].to_f).round(2))%>
+                </td>
+              </tr>
+              <%end%>
+              <tr class="thead-light">
+                <td><h5>Total</h5></td>
+                <td><h5><%= number_with_delimiter((@total_all.first.first.to_f - @total_return&.first&.first.to_f).round(2)) %></h5></td>
+                <td><h5><%=number_with_delimiter((@total_all.first.second.to_f + @total_return.first.second.to_f).round(2)) %></h5></td>
+                <td><h5><%= number_with_delimiter((@total_all.first.third.to_f).round(2)) %></h5></td>
+                <td><h5><%= number_with_delimiter((@total_return.first.third.to_f).round(2)) %></h5></td>
+                <%# The discount sum already holds the bill discounts (BillDiscountShare). %>
+                <td><h5><%= number_with_delimiter((@total_all.first.fourth.to_f).round(2)) %></h5></td>
+                <td><h5><%= number_with_delimiter(total_net_sale=(@total_all.first.third.to_f-@total_all.first.fourth.to_f - @total_return.first.third.to_f).round(2)) %></h5></td>
+                <td><h5><%= number_with_delimiter(@total_profit=(total_net_sale-@total_all.first.second.to_f + @total_return.first.second.to_f).round(2)) %></h5></td>
+                <td><h5><%= number_with_delimiter(@total_all.first.fifth.to_f) %></h5></td>
+              </tr>
+              <tr>
+                <th><b>Product</b></th>
+                <th><b>Quantity</b></th>
+                <th><b>Purchase</b></th>
+                <th><b></b></th>
+                <th><b>Purchase Return</b></th>
+                <th><b>Discount</b></th>
+                <th><b>Net Purchase</b></th>
+                <th></th>
+                <th><b>GST</b></th>
+              </tr>
+              <%@purchase_raw_item.each do |purchase|%>
+                <tr>
+                  <td><%= purchase.first %></td>
+                  <td>
+                    <%= number_with_delimiter((purchase.second).round(2)) if purchase.second%>
+                  </td>
+                  <td>
+                    <%= number_with_delimiter((purchase.third).round(2)) if purchase.third%>
+                  </td>
+                  <td>
+                    <%= number_with_delimiter((purchase.fourth).round(2))  if purchase.fourth%>
+                  </td>
+                  <td>
+                    
+                  </td>
+                  <td></td>
+                  <td>
+                    <%= number_with_delimiter((@purchase_raw = @purchase_raw + purchase.third.to_f).round(2))%>
+                  </td>
+                  <td></td>
+                  <td>
+                    <%= number_with_delimiter((purchase[5].to_f).round(2))%>
+                  </td>
+                </tr>
+              <%end%>
+              <tr class="thead-light">
+                <td><h5>Total</h5></td>
+                <td><h5></h5></td>
+                <td><h5></h5></td>
+                <td><h5></h5></td>
+                <td><h5></h5></td>
+                <td><h5></h5></td>
+                <td><h5></h5></td>
+                <td><h5></h5></td>
+                <td><h5></h5></td>
+              </tr>
+              <tr>
+                <th><b>Product</b></th>
+                <th><b>Remaining Stock</b></th>
+                <th><b>Cost Price</b></th>
+                <th></th>
+                <th></th>
+                <th></th>
+                <th></th>
+                <th></th>
+                <th></th>
+              </tr>
+              <%@purchase_raw_item.each do |purchase|%>
+                <tr>
+                  <td><%= purchase.first %></td>
+                  <td>
+                    <%if purchase.first%>
+
+                      <% @product_stock.assoc(purchase.first).present? ? @product_remaning_stocks = @product_stock.assoc(purchase.first).last : @product_remaning_stocks = 0%>
+                      <% @remaning_stock = purchase.second+@product_remaning_stocks %>
+                      <%= number_with_delimiter((@remaning_stock).round(2)) %>
+                    <%else%>
+                      <% @remaning_stock = purchase.second%>
+                      <%= number_with_delimiter((purchase.second).round(2)) if purchase.second%>
+                    <%end%>
+                    <% @remaning_stock_total = @remaning_stock + @remaning_stock_total%>
+                  </td>
+                  <td>
+                    <% if purchase.third%>
+                      <%= number_with_delimiter(( (@remaning_stock*(purchase.third/purchase.second)).round(2)))%>
+                      <% @purchase_price_total = @remaning_stock*(purchase.third/purchase.second)%>
+                    <%end%>
+                  </td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td>
+                    <%= number_with_delimiter((purchase[5].to_f).round(2))%>
+                  </td>
+                </tr>
+              <%end%>
+              <tr class="thead-light">
+                <td><h5>Total</h5></td>
+                <td><h5><%=@remaning_stock_total.to_f.round(2)%></h5></td>
+                <td><h5><%=@purchase_price_total.to_f.round(2)%></h5></td>
+                <td><h5></h5></td>
+                <td><h5></h5></td>
+                <td><h5></h5></td>
+                <td><h5></h5></td>
+                <td><h5></h5></td>
+                <td><h5></h5></td>
+              </tr>
+
+              <tr>
+                <td><h6>Investment</h6></td>
+                <td></td>
+                <td></td>
+                <td></td>
+                <td></td>
+                <td></td>
+                <td><%=number_with_delimiter((@investment).round(2))%></td>
+              </tr>
+              <tr>
+                <td><h6>Expense</h6></td>
+                <td></td>
+                <td></td>
+                <td></td>
+                <td></td>
+                <td></td>
+                <td><%= number_with_delimiter((@expense).round(2)) %></td>
+              </tr>
+              <tr>
+                <td><h6>Salary</h6></td>
+                <td></td>
+                <td></td>
+                <td></td>
+                <td></td>
+                <td></td>
+                <td><%= number_with_delimiter((@salary+@advance).round(2))%></td>
+              </tr>
+              <tr class="thead-light">
+                <td><h5>Total</h5></td>
+                <td></td>
+                <td></td>
+                <td></td>
+                <td></td>
+                <td></td>
+                <td><h5>
+                  <%if pos_setting_sys_type=='OilStation'%>
+                  <%= number_with_delimiter(total_profit=(@total_profit-(@salary.to_f+@advance.to_f+@expense.to_f+@investment.to_f + @purchase_raw.to_f)).round(2))%>
+                  <%else%>
+                  <%= number_with_delimiter(total_profit=(@total_profit-(@salary.to_f+@advance.to_f+@expense.to_f+@investment.to_f)).round(2))%>
+                  <%end%>
+                  <%if @pos_setting&.extra_settings&.try(:[], 'profit_percentages').present? %>
+                    <% @pos_setting&.extra_settings&.try(:[], 'profit_percentages').each do |p| %>
+                      | <%= number_with_delimiter((total_profit.to_f*p.to_f).round(2))%>
+                    <% end %>
+                  <%end%>
+                </h5></td>
+                <td><h5><%= number_with_delimiter(total_profit+@total_all.first.fifth.to_f) %></h5></td>
+              </tr>
+            </tbody>
+          </table>
+       </div>
+     <% end %>
+    </div>
+    <div class="tab-pane card shadow-sm m-2 p-3" id="analytics" role="tabpanel">
+      <div class="row d-flex justify-content-center">
+        <script type="text/javascript" src="https://www.gstatic.com/charts/loader.js"></script>
+        <script type="text/javascript">
+          google.charts.load("current", {packages:["corechart"]});
+          google.charts.setOnLoadCallback(drawChart);
+          function drawChart() {
+            var data = google.visualization.arrayToDataTable([
+            ['Task', 'Hours per Day'],
+            <%@purchase_item.each do |purchase|%>
+             ['<%=purchase.first%>',<%=(purchase.second).round(2) if purchase.second%>],
+            <% end %>
+          ]);
+          var options = {
+            title: 'Stock Quantity',
+            is3D: true,
+            width:800,
+            height:500,
+          };
+          var chart = new google.visualization.PieChart(document.getElementById('piechart_3d'));
+          chart.draw(data, options);
+        }
+        </script>
+        <div id="piechart_3d"></div>
+      </div>
+      <div class="row d-flex justify-content-center">
+        <script type="text/javascript" src="https://www.gstatic.com/charts/loader.js"></script>
+        <script type="text/javascript">
+          google.charts.load("current", {packages:["corechart"]});
+          google.charts.setOnLoadCallback(drawChart);
+          function drawChart() {
+            var data = google.visualization.arrayToDataTable([
+            ['Task', 'Hours per Day'],
+            <%@purchase_item.each do |purchase|%>
+            ['<%=purchase.first%>',<%=(purchase&.fourth)&.round(2) if purchase.second%>],
+            <% end %>
+            ]);
+            var options = {
+              title: 'Product sold',
+              is3D: true,
+              width:800,
+              height:500,
+            };
+            var chart = new google.visualization.PieChart(document.getElementById('piechart_3d2'));
+            chart.draw(data, options);
+          }
+        </script>
+        <div id="piechart_3d2"></div>
+      </div>
+      <div class="row d-flex justify-content-center">
+        <script type="text/javascript" src="https://www.gstatic.com/charts/loader.js"></script>
+        <script type="text/javascript">
+          google.charts.load("current", {packages:["corechart"]});
+          google.charts.setOnLoadCallback(drawChart);
+          function drawChart() {
+            var data = google.visualization.arrayToDataTable([
+            ['Task', 'Hours per Day'],
+            <%@purchase_item.each do |purchase|%>
+            <%net_sale=(purchase.fourth.to_f-purchase.fifth.to_f).round(2)%>
+            ['<%=purchase.first%>',<%=(net_sale-purchase.third.to_f).round(2)%>],
+            <% end %>
+            ]);
+            var options = {
+              title: 'PROFIT ACCORDING TO PRODUCT',
+              is3D: true,
+              width:800,
+              height:500,
+            };
+            var chart = new google.visualization.PieChart(document.getElementById('piechart_3d3'));
+            chart.draw(data, options);
+          }
+        </script>
+        <div id="piechart_3d3"></div>
+      </div>     
+    </div>
+  </div>    
+</div>
+
+
+<script>
+  $(document).ready(function() {
+    if ($(".bootstrap-table").length == 0){
+      $("table").bootstrapTable();
+    }
+    $("#products_list").removeClass('hidden');
+  });
+
+
+  $(function() {
+
+    var start = moment();
+    var end = moment();
+
+    function cb(start, end) {
+        $('#reportrange span').html(start.format('YYYY/MM/DD') + ' - ' + end.format('YYYY/MM/DD'));
+    }
+
+    var gteq = $('#q_created_at_gteq').val()
+    var lteq = $('#q_created_at_lteq').val()
+    if (gteq !== ''){
+      start = moment(new Date(gteq))
+    }
+    if(lteq !== ''){
+      end = moment(new Date(lteq))
+    }
+
+    $('#reportrange').daterangepicker({
+        startDate: start,
+        endDate: end,
+      ranges: {
+          'Select Date Range':[],
+           'Today': [moment(), moment()],
+           'Yesterday': [moment().subtract(1, 'days'), moment().subtract(1, 'days')],
+           'Last 7 Days': [moment().subtract(6, 'days'), moment()],
+           'Last 30 Days': [moment().subtract(29, 'days'), moment()],
+           '1 Year': [moment().subtract(1, 'years')],
+           '5 Year': [moment().subtract(5, 'years')],
+           'This Month': [moment().startOf('month'), moment().endOf('month')],
+           'Last Month': [moment().subtract(1, 'month').startOf('month'), moment().subtract(1, 'month').endOf('month')],
+           'This Month Last Year': [moment().subtract(1, 'years').startOf('month'), moment().subtract(1, 'years').endOf('month')],
+           'This Year': [moment().startOf('year'), moment().endOf('year')],
+           'Last Year': [moment().subtract(1, 'year').startOf('year'), moment().subtract(1, 'year').endOf('year')]
+        },
+        locale: {
+          format: 'YYYY/MM/DD'
+        }
+    }, cb);
+
+    cb(start, end);
+
+    $('#reportrange').on('change', function(){
+      var value = $(this).val()
+      var greater_eq = value.split(' - ')[0]
+      var less_eq = value.split(' - ')[1]
+      $('#q_created_at_gteq').val(greater_eq)
+      $('#q_created_at_lteq').val(less_eq)
+    })
+
+  });
+</script>

@@ -1,0 +1,146 @@
+<%# Scorecard: how this person compares with the people the viewer can see.
+
+    Ring: the peer index — the share of colleagues this person beats, averaged
+    over the core KPIs (CrmUserPerformancePayload#peers). When targets are set,
+    the target score sits under it; the two answer different questions
+    ("better than the team?" and "where the plan says?").
+
+    Comparison: one row per KPI, this person's bar against a scale set by the
+    team's best figure, with the team average as a tick. %>
+<%
+  me     = p[:me]
+  peers  = p[:peers]
+  index  = p[:peer_index]
+  rank   = p[:rank]
+  group  = p[:group]
+  # Nobody outside the selection to compare with.
+  solo   = rank[:of] <= @members.size
+  ring_r = 52
+  circ   = (2 * Math::PI * ring_r).round(2)
+  tone   =
+    if index.nil? then 'none'
+    elsif index >= 66 then 'good'
+    elsif index >= 33 then 'mid'
+    else 'low'
+    end
+%>
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Scorecard</h3>
+    <span class="dza-section-sub">
+      <% others = rank[:of] - (group ? @members.size : 1) %>
+      <%= solo ? 'No colleagues in view to compare with' : "Against #{others} #{'colleague'.pluralize(others)} in view#{' · figures per person' if group}" %>
+    </span>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Performance index</h4>
+          <span class="dza-panel-sub"><%= group ? 'Average of the selection' : 'vs team, this period' %></span>
+        </div>
+        <div class="dza-panel-body cup-score">
+          <div class="cup-ring cup-ring--<%= tone %>" role="img"
+               aria-label="<%= index ? "Ahead of #{index}% of colleagues" : 'No comparison available' %>">
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+              <circle class="cup-ring-track" cx="60" cy="60" r="<%= ring_r %>"/>
+              <% if index %>
+                <circle class="cup-ring-fill" cx="60" cy="60" r="<%= ring_r %>"
+                        stroke-dasharray="<%= circ %>"
+                        stroke-dashoffset="<%= (circ * (1 - index / 100.0)).round(2) %>"/>
+              <% end %>
+            </svg>
+            <span class="cup-ring-value">
+              <strong><%= index ? index : '—' %></strong>
+              <small><%= index ? 'percentile' : 'no peers' %></small>
+            </span>
+          </div>
+          <dl class="cup-score-facts">
+            <div>
+              <dt><%= group ? 'Best rank' : 'Rank' %></dt>
+              <dd><%= rank[:position] && rank[:of] > 1 ? "##{rank[:position]} of #{rank[:of]}" : '—' %></dd>
+            </div>
+            <div>
+              <dt><%= group ? 'Avg target score' : 'Target score' %></dt>
+              <dd>
+                <% if me && me[:score] %>
+                  <%= me[:score] %>% <%= ctp_status(me[:status]) %>
+                <% else %>
+                  <span class="cup-faint">No targets</span>
+                <% end %>
+              </dd>
+            </div>
+            <div>
+              <dt>Lead → Sale</dt>
+              <dd><%= ctp_pct_label(ctp_ratio(p[:kpis][:totals][:sale], p[:kpis][:totals][:raw_leads])) %></dd>
+            </div>
+          </dl>
+          <p class="ctp-foot-note">Rank follows the Team Performance list (<%= rank[:basis] %>).</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-8">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Compared with the team</h4>
+          <span class="dza-panel-sub">Leads taken this period, by their stage now</span>
+          <div class="dza-panel-tools cup-legend" aria-hidden="true">
+            <span><i class="cup-legend-bar"></i><%= group ? 'Selection, per person' : 'This person' %></span>
+            <span><i class="cup-legend-tick"></i>Team average</span>
+          </div>
+        </div>
+        <div class="dza-panel-body">
+          <%# One row per deal status this company has (CrmUserPerformancePayload
+              #stage_peers), not a fixed real-estate list. Only statuses whose
+              meaning is known from the stage mapping get a good/bad verdict. %>
+          <% stage_rows = p[:stage_peers] || [] %>
+          <% if stage_rows.empty? %>
+            <p class="dza-empty">No deal statuses are set up for this company yet.</p>
+          <% end %>
+          <ul class="cup-compare">
+            <% stage_rows.each do |r| %>
+              <%
+                scale = [r[:best], r[:mine], 1].max.to_f
+                width = (r[:mine] / scale * 100).round(1)
+                avg_at = (r[:avg] / scale * 100).round(1)
+                above = r[:mine] >= r[:avg]
+              %>
+              <li class="cup-compare-row">
+                <span class="cup-compare-label" title="<%= r[:label] %><%= ' — fewer is better' if r[:tone] == :bad %>"><%= r[:label] %></span>
+                <span class="cup-compare-track" title="Team average <%= ctp_number(r[:avg]) %> · best <%= ctp_number(r[:best]) %>">
+                  <span class="cup-compare-fill <%= above ? 'is-above' : 'is-below' %>" style="width: <%= [width, r[:mine].positive? ? 1.5 : 0].max %>%"></span>
+                  <% unless solo %>
+                    <span class="cup-compare-avg" style="left: <%= avg_at %>%"></span>
+                  <% end %>
+                </span>
+                <span class="cup-compare-value"><%= ctp_number(r[:mine]) %></span>
+                <span class="cup-compare-meta">
+                  <% if solo %>
+                    <%= "#{ctp_number(r[:total])} in total" if group %>
+                  <% elsif r[:team_total].zero? %>
+                    <span class="cup-faint">none on team</span>
+                  <% elsif r[:percentile].nil? %>
+                    avg <%= ctp_number(r[:avg]) %> · best <%= ctp_number(r[:best]) %>
+                  <% else %>
+                    avg <%= ctp_number(r[:avg]) %> ·
+                    <strong class="<%= r[:percentile] >= 50 ? 'cup-good' : 'cup-low' %>">
+                      <%= case r[:percentile]
+                          when 100 then 'best on team'
+                          when 0 then 'lowest on team'
+                          when 50.. then "top #{100 - r[:percentile]}%"
+                          else "bottom #{r[:percentile]}%"
+                          end %>
+                    </strong>
+                  <% end %>
+                </span>
+              </li>
+            <% end %>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,161 @@
+<%# Orders analytics — the same ss-* composition as the Sales tab, on the
+    Orders payload (V2::Analytics::OrdersDashboardPayload).
+
+    It is deliberately NOT a copy of the sales layout. Orders answer a
+    different question: sales ask "what did we bill", orders ask "what have we
+    committed to and how much of it is still open". So the status panel sits
+    where Sales puts customers, and there is no recovery chart — payments
+    settle invoices, not orders.
+
+    Every panel paints from window.ordersDashboardPayload via
+    v2_sales_analytics.js (mode: 'orders') and reveals a written empty state
+    rather than an empty axis when the period has no data. %>
+<div id="order_analytics_v2">
+  <%# For the Sales page's one date range (@range), like everything else on
+      the page. Labels are rendered here; oRenderStrip() fills the figures and
+      their change against the previous period when the payload lands. %>
+  <section class="ss-strip" aria-label="Orders summary for <%= @range.phrase %>">
+    <div class="ss-strip-cell ss-strip-cell--lead">
+      <%= summary_kpi_icon(:coins, :ink) %>
+      <span class="ss-f-label">Orders value <b class="ss-unit">PKR</b></span>
+      <div class="ss-f-value ss-f-value--lead ss-nums" id="v2oa-value">—</div>
+      <div class="ss-f-meta" id="v2oa-value-delta"></div>
+    </div>
+
+    <div class="ss-strip-cell">
+      <%= summary_kpi_icon(:receipt, :success) %>
+      <span class="ss-f-label">Orders placed</span>
+      <div class="ss-f-value ss-nums" id="v2oa-count">—</div>
+      <div class="ss-f-meta" id="v2oa-count-delta"></div>
+    </div>
+
+    <div class="ss-strip-cell">
+      <%= summary_kpi_icon(:box) %>
+      <span class="ss-f-label">Units ordered</span>
+      <div class="ss-f-value ss-nums" id="v2oa-units">—</div>
+      <div class="ss-f-meta" id="v2oa-units-delta"></div>
+    </div>
+
+    <%# The figure only this view can show: value committed but not yet
+        cleared. A standing figure — what is open now, whatever the range. %>
+    <div class="ss-strip-cell">
+      <%= summary_kpi_icon(:clock, :warning) %>
+      <span class="ss-f-label">Open orders</span>
+      <div class="ss-f-value ss-nums" id="v2oa-open">—</div>
+      <div class="ss-f-meta"><span class="ss-f-vs">awaiting clearance, as of today</span></div>
+    </div>
+  </section>
+
+  <div class="ss-grid-2 ss-grid-2--8-4">
+    <section class="ss-panel" aria-labelledby="v2oa-perf-title">
+      <header class="ss-panel-head">
+        <div>
+          <h2 class="ss-panel-title" id="v2oa-perf-title">Order Performance</h2>
+          <p class="ss-panel-sub">Order value per <%= @range.bucket %>, <%= @range.phrase %><%= " against #{@range.previous_label}" if @range.previous %>.</p>
+        </div>
+      </header>
+
+      <div class="ss-panel-body ss-panel-body--flush">
+        <div class="ss-chart" id="v2oa-performance-chart" role="img"
+             aria-label="Order value for the current period against the previous period"></div>
+        <p class="ss-empty d-none" id="v2oa-performance-empty">No orders recorded <%= @range.phrase %>.</p>
+      </div>
+
+      <footer class="ss-panel-foot">
+        <span class="ss-legend">
+          <span class="ss-legend-item"><i class="ss-legend-sw"></i>Current period</span>
+          <span class="ss-legend-item"><i class="ss-legend-sw ss-legend-sw--dash"></i>Previous period</span>
+        </span>
+        <span class="ss-panel-foot-end">
+          <span class="ss-f-label">Total</span>
+          <b class="ss-nums" id="v2oa-perf-total">—</b>
+          <span class="ss-f-label">Change</span>
+          <span id="v2oa-perf-change"><span class="ss-delta ss-delta--flat">—</span></span>
+        </span>
+      </footer>
+    </section>
+
+    <%# Status is the orders equivalent of customer composition: where the
+        committed value currently sits. A ranked bar rather than a donut, for
+        the same reason — the question is "how much", answered by length. %>
+    <section class="ss-panel" aria-labelledby="v2oa-status-title">
+      <header class="ss-panel-head">
+        <div>
+          <h2 class="ss-panel-title" id="v2oa-status-title">Order Status</h2>
+          <p class="ss-panel-sub">Value by stage of orders placed <%= @range.phrase %>.</p>
+        </div>
+      </header>
+      <div class="ss-panel-body">
+        <div class="ss-bars" id="v2oa-status-bars"></div>
+        <p class="ss-empty d-none" id="v2oa-status-empty">No orders to break down.</p>
+      </div>
+    </section>
+  </div>
+
+  <div class="ss-grid-2 ss-grid-2--7-5">
+    <section class="ss-panel" aria-labelledby="v2oa-cat-title">
+      <header class="ss-panel-head">
+        <div>
+          <h2 class="ss-panel-title" id="v2oa-cat-title">Orders by Category</h2>
+          <p class="ss-panel-sub">Ordered value by product category, <%= @range.phrase %>.</p>
+        </div>
+        <span class="ss-chip" id="v2oa-cat-count"></span>
+      </header>
+      <div class="ss-panel-body">
+        <div class="ss-bars" id="v2oa-category-bars"></div>
+        <p class="ss-empty d-none" id="v2oa-category-empty">No categorised orders <%= @range.phrase %>.</p>
+      </div>
+    </section>
+
+    <section class="ss-panel" aria-labelledby="v2oa-sub-title">
+      <header class="ss-panel-head">
+        <div>
+          <h2 class="ss-panel-title" id="v2oa-sub-title">Orders by Subcategory</h2>
+          <p class="ss-panel-sub">Ordered value by subcategory, <%= @range.phrase %>.</p>
+        </div>
+      </header>
+      <div class="ss-panel-body">
+        <div class="ss-bars d-none" id="v2oa-subcategory-bars"></div>
+        <div class="ss-unassigned d-none" id="v2oa-subcategory-concentrated">
+          <span class="ss-f-label" id="v2oa-sub-lead-name">—</span>
+          <div class="ss-f-value ss-nums" id="v2oa-sub-lead-value">—</div>
+          <p class="ss-period-note" id="v2oa-sub-lead-note"></p>
+        </div>
+        <p class="ss-empty d-none" id="v2oa-subcategory-empty">
+          Ordered products are not broken down by subcategory.
+        </p>
+      </div>
+    </section>
+  </div>
+
+  <section class="ss-panel" aria-labelledby="v2oa-tp-title">
+    <header class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2oa-tp-title">Most Ordered Products</h2>
+        <p class="ss-panel-sub">Products accounting for the most ordered value, <%= @range.phrase %>.</p>
+      </div>
+    </header>
+
+    <div class="ss-panel-body ss-panel-body--flush">
+      <div class="ss-tablewrap ss-scroll">
+        <table class="ss-table" id="v2oa-top-products">
+          <thead>
+            <tr>
+              <th class="ss-t-rank" scope="col">#</th>
+              <th class="ss-t-name" scope="col">Product</th>
+              <th class="ss-t-num" scope="col">Units</th>
+              <th class="ss-t-num" scope="col">Value</th>
+              <th class="ss-t-num" scope="col">Avg price</th>
+              <th class="ss-t-share" scope="col">Share</th>
+            </tr>
+          </thead>
+          <tbody id="v2oa-top-products-body"></tbody>
+        </table>
+      </div>
+      <p class="ss-empty d-none" id="v2oa-top-products-empty">No orders recorded <%= @range.phrase %>.</p>
+    </div>
+  </section>
+
+  <%= render "v2/zerobase/shared/ai_summary_panel",
+             key: "orders", title_id: "v2oa-notes-title", phrase: @range.phrase %>
+</div>

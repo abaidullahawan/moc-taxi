@@ -1,0 +1,100 @@
+<%# Composition — 5/7 split.
+
+    Replaces the donut chart. A donut of two slices ("Active" / "Expired") was
+    both decorative and incomplete: the model defines four statuses and the
+    chart silently omitted draft and terminated, so part of the register was
+    invisible. A stacked bar plus a keyed table shows all four, states the
+    counts as numbers rather than making the eye estimate arc lengths, and
+    needs no legend lookup because the key IS the table.
+
+    Contract types are ranked bars in one accent family — share is computed
+    over the whole register, not the rows on screen. %>
+<div class="ss-grid-2 ss-grid-2--5-7">
+  <section class="ss-panel" aria-labelledby="v2cs-status-title">
+    <header class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2cs-status-title">Status mix</h2>
+        <p class="ss-panel-sub">Every contract on file, by status.</p>
+      </div>
+    </header>
+
+    <div class="ss-panel-body">
+      <% if @status_total.positive? %>
+        <%# One bar, four segments, ordered as the lifecycle runs:
+            draft -> active -> expired -> terminated. %>
+        <div class="ss-comp" role="img"
+             aria-label="<%= @status_mix.map { |r| "#{r[:label]} #{r[:count]}" }.join(', ') %>">
+          <% @status_mix.each do |row| %>
+            <% next if row[:count].zero? %>
+            <span class="ss-comp-seg ss-comp-seg--<%= row[:key] %>"
+                  style="width: <%= (row[:count].to_f / @status_total * 100).round(2) %>%"></span>
+          <% end %>
+        </div>
+
+        <div class="ss-comp-key">
+          <% @status_mix.each do |row| %>
+            <div class="ss-comp-row">
+              <span class="ss-comp-sw ss-comp-sw--<%= row[:key] %>"></span>
+              <span class="ss-comp-name"><%= row[:label] %></span>
+              <span class="ss-comp-val ss-nums"><%= number_with_delimiter(row[:count]) %></span>
+              <span class="ss-comp-share">
+                <%= number_to_percentage(row[:count].to_f / @status_total * 100, precision: 0) %>
+              </span>
+            </div>
+          <% end %>
+        </div>
+      <% else %>
+        <p class="ss-empty">
+          No contracts on file, so there is no status mix to show yet.
+        </p>
+      <% end %>
+    </div>
+  </section>
+
+  <section class="ss-panel" aria-labelledby="v2cs-type-title">
+    <header class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2cs-type-title">Contracts by type</h2>
+        <p class="ss-panel-sub">Which agreements the register is made of.</p>
+      </div>
+      <% if @by_type.any? %>
+        <span class="ss-chip"><%= pluralize(@by_type.size, 'type') %></span>
+      <% end %>
+    </header>
+
+    <div class="ss-panel-body">
+      <% if @by_type.any? %>
+        <%# Share of the register, so the bar and the percentage beside it are
+            the same measurement. Peak-scaling would draw a 22% leader at full
+            width and put it visually alongside its own "22%" label. %>
+        <div class="ss-bars">
+          <% @by_type.first(10).each do |row| %>
+            <div class="ss-bar ss-bar--static">
+              <span class="ss-bar-name"><%= row[:name] %></span>
+              <span class="ss-bar-figs">
+                <span class="ss-bar-value ss-nums"><%= number_with_delimiter(row[:count]) %></span>
+                <span class="ss-bar-share"><%= number_to_percentage(row[:share], precision: 0) %></span>
+              </span>
+              <span class="ss-bar-track">
+                <span class="ss-bar-fill" style="width: <%= row[:share].round(1) %>%"></span>
+              </span>
+            </div>
+          <% end %>
+        </div>
+        <% if @by_type.size > 10 %>
+          <p class="ss-period-note">
+            Showing the 10 largest of <%= @by_type.size %> types.
+          </p>
+        <% end %>
+      <% else %>
+        <p class="ss-empty">
+          <% if @total_contracts.zero? %>
+            No contracts on file yet.
+          <% else %>
+            No contract is linked to a contract type, so there is no breakdown to rank.
+          <% end %>
+        </p>
+      <% end %>
+    </div>
+  </section>
+</div>

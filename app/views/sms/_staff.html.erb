@@ -1,0 +1,112 @@
+<%#
+  "SMS to staff" pane. See index.html.erb for what changed and why.
+
+  Note the row link: this pane used to link each staff row to
+  edit_sys_user_path(staff), resolving a Staff id against the SysUser table —
+  so it opened an unrelated customer, or 404'd. It points at the staff record.
+%>
+<%= search_form_for @p, url: sms_index_path, class: "crm-filters", method: "get" do |f| %>
+  <%= hidden_field_tag 'from_tabe', 'pills-staff-tab' %>
+
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label" for="p_id_eq">Staff member</label>
+      <%= f.select :id_eq,
+            options_from_collection_for_select(@staff, 'id', 'name', f.object.id_eq),
+            { include_blank: "Any staff member" },
+            class: "crm-input crm-input--select", data: { crm_single: true } %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="p_department_id_eq">Department</label>
+      <%= f.select :department_id_eq,
+            options_from_collection_for_select(@departments, 'id', 'title', f.object.department_id_eq),
+            { include_blank: "Any department" },
+            class: "crm-input crm-input--select", data: { crm_single: true } %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="p_staff_type_eq">Type</label>
+      <%# `required: true` was set on this filter, which would have blocked the
+          form until a type was picked — on a SEARCH field, where blank means
+          "any". Dropped; include_blank is what it wants. %>
+      <%= f.select :staff_type_eq,
+            Staff.staff_types.map { |key, value| [key.humanize, value] },
+            { include_blank: "Any type" },
+            class: "crm-input crm-input--select", data: { crm_single: true } %>
+    </div>
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--ghost" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+    </div>
+  </div>
+
+  <div class="crm-panel-section sms-compose">
+    <div class="crm-field">
+      <label class="crm-label" for="sms_staff_matched">
+        Matched numbers
+        <span class="crm-label-hint"><%= @staff_phone.to_s.split(',').reject(&:blank?).size %> found</span>
+      </label>
+      <textarea id="sms_staff_matched" class="crm-input sms-recipients" rows="2" readonly
+                data-sms-recipients><%= @staff_phone %></textarea>
+      <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm sms-use-btn" data-sms-use>
+        <i class="fas fa-arrow-down" aria-hidden="true"></i>Use these numbers
+      </button>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="sms_staff_to">Send to</label>
+      <textarea name="sms_to" id="sms_staff_to" class="crm-input" rows="2"
+                placeholder="923xxxxxxxxx,923xxxxxxxxx — up to 100 numbers per request"></textarea>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="sms_staff_msg">Message</label>
+      <textarea name="sms_msg" id="sms_staff_msg" class="crm-input" rows="3"
+                placeholder="SMS text — one message is 160 characters"></textarea>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="sms_submit" type="submit" value="SMS">
+        <i class="fas fa-comment-alt" aria-hidden="true"></i>Send English
+      </button>
+      <button class="crm-btn crm-btn--primary" name="sms_submit_urdu" type="submit" value="SMS">
+        <i class="fas fa-comment-alt" aria-hidden="true"></i>Send Urdu
+      </button>
+    </div>
+  </div>
+<% end %>
+
+<% if @staffs.any? %>
+  <div class="crm-table-wrap">
+    <table class="crm-table" data-crm-table>
+      <thead>
+        <tr>
+          <th scope="col"><%= sort_link(@p, :name, 'Name') %></th>
+          <th scope="col">Department</th>
+          <th scope="col"><%= sort_link(@p, :phone, 'Phone') %></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% @staffs.each do |staff| %>
+          <tr>
+            <td class="crm-cell-strong urdu-font">
+              <%= link_to staff.name.presence || "##{staff.id}",
+                    edit_staff_path(staff), class: "crm-link" %>
+            </td>
+            <td><%= staff.department&.title.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+            <td class="crm-cell-muted"><%= staff.phone.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+
+  <%= render "v2/zerobase/shared/crm_pagination",
+        collection: @staffs, entry_name: "staff member",
+        page_params: { from_tabe: 'pills-staff-tab' } %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-user-slash",
+        title: "No staff match",
+        subtitle: "Widen the filters to pick recipients." %>
+<% end %>

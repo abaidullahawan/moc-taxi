@@ -1,0 +1,31 @@
+---
+:verbose: false
+:concurrency: 10
+:pidfile: /home/deploy/erp/shared/tmp/pids/sidekiq.pid
+:queues:
+# PdfExportJob: someone is watching a progress bar. Its own queue, so it is
+# neither behind the ledger jobs on `default` nor behind `critical`'s
+# one-at-a-time limit (config/initializers/sidekiq.rb).
+- [pdf, 4]
+# CsvExportJob and TenantProvisionJob: also watched, but they read a tenant
+# database, so they wait for ActiveJobTenantLock. On `pdf` they took its slots
+# while they waited, and an invoice queued behind them.
+- [exports, 3]
+- [critical, 2]
+- default
+- low
+# Per Sidekiq process (sidekiq-limit_fetch). Every job but PdfExportJob and
+# WhatsappDocumentJob runs under ActiveJobTenantLock, one at a time per
+# process, and waits for it on a Sidekiq thread. Unlimited, a backlog of
+# `default` jobs behind one long job took every thread, each waiting on the
+# lock, and a PDF someone was watching sat unpicked for minutes. Only one of
+# them can run at a time anyway, so these cost no throughput and leave the
+# other threads free for `pdf`. Set here, not with process_limit= in the
+# initializer: limit_fetch resets process limits from this file at startup.
+:process_limits:
+  default: 2
+  exports: 1
+production:
+:concurrency: 25
+staging:
+:concurrency: 15

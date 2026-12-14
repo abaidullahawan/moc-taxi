@@ -1,0 +1,261 @@
+<%# Order form body. Restyled onto .crm-* (doc/design.md); the Bootstrap
+    card/float-grid wrappers became .crm-card + .crm-form-grid.
+
+    EVERY field keeps its name, id, class and inline handler. The ones that are
+    load-bearing, and why:
+      * .chosen-select          — Chosen is initialised on it by the page script
+      * remaingUpdateAmountOrder / discountCalOder in onchange+onkeyup — these
+        recompute the invoice; they must stay on BOTH events
+      * #order_detail_discount_price_per and its name — read by discountCalOder
+      * f.hidden_field :total_bill — written by costUpdateReturnOrder
+    Labels are now real <label class="crm-label"> tied to the field instead of a
+    separate header row of <div>s that only lined up by column width. %>
+<%# crm-flash--bad is the component layer's error style (crm-callout is an
+    informational flex row with no danger variant, so it would render this in
+    muted grey). #error_explanation is kept as the id: it is the conventional
+    Rails scaffold hook and some styling elsewhere still targets it. %>
+<% if order.errors.any? %>
+  <div class="crm-flash crm-flash--bad" id="error_explanation" role="alert">
+    <strong><%= pluralize(order.errors.count, "error") %> prohibited this order from being saved:</strong>
+    <ul>
+      <% order.errors.full_messages.each do |message| %>
+        <li><%= message %></li>
+      <% end %>
+    </ul>
+  </div>
+<% end %>
+
+<div class="crm-card">
+  <div class="crm-card-head">
+    <h2 class="crm-card-title"><%= sale_view? ? "Customer and payment" : "Supplier and payment" %></h2>
+  </div>
+
+  <div class="crm-card-body crm-form-grid">
+    <%# Status, transaction_type and total_bill are set by the server or by the
+        billing JS, not the operator — hidden, but still submitted.
+
+        #order_total_bill lives HERE, inside .crm-hidden, and not as a bare
+        child of .crm-form-grid. A display:none element is still a child of the
+        grid container, and this grid auto-places its cells: left loose between
+        Account and Paid it consumed a placement slot, so "Paid" was pushed into
+        the next column away from its own label and the row read as a label with
+        no input under it. Its id and name are unchanged, so costUpdateReturnOrder()
+        still finds it. %>
+    <div class="crm-hidden">
+      <%= f.hidden_field :total_bill %>
+      <% if sale_view? %>
+        <%= f.hidden_field :transaction_type, value: "Sale" %>
+      <% else %>
+        <%= f.hidden_field :transaction_type, value: 'Purchase' %>
+      <% end %>
+      <%# Not required: hidden and blank, it silently blocked every Save on this shell (the Bootstrap page posted it blank, as nil). %>
+      <%= f.select :status, @order.class.statuses.map { |key, value| [key.humanize, key] }, { hide_label: true, include_blank: true }, class: "form-control" %>
+    </div>
+
+    <%# A purchase order needs its supplier as much as a sale needs its customer
+        (OrderHeader belongs_to :sys_user is required): without this select a
+        purchase order could not be saved at all. Same as _form_with_gst. %>
+    <div class="crm-field">
+      <label class="crm-label" for="order_sys_user_id"><%= sale_view? ? "Customer" : "Supplier" %></label>
+      <% if sale_view? %>
+        <%= f.select :sys_user_id, options_from_collection_for_select(@customers, 'id', 'name', f.object.sys_user_id), { hide_label: true, prompt: "Select the Customer" }, class: "form-control crm-input chosen-select", required: true %>
+      <% else %>
+        <%= f.select :sys_user_id, options_from_collection_for_select(@suppliers, 'id', 'name', f.object.sys_user_id), { hide_label: true, prompt: "Select the Supplier" }, class: "form-control crm-input chosen-select", required: true %>
+      <% end %>
+    </div>
+
+    <%# The branch the order is for; its deliveries open in it (two or more branches only). %>
+    <% if branches_enabled? && f.object.has_attribute?(:branch_id) %>
+      <%= render "v2/zerobase/shared/branch_field", f: f, id: "order_branch_id" %>
+    <% end %>
+
+    <div class="crm-field">
+      <label class="crm-label" for="order_account_id">Account</label>
+      <%= f.select :account_id, options_from_collection_for_select(@accounts, 'id', 'title', (f.object.account_id.present? ? f.object.account_id : @account)), { hide_label: true }, class: "form-control crm-input" %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="order_amount">Paid</label>
+      <%= f.number_field :amount, step: :any, hide_label: true, class: "form-control crm-input crm-t-num", onchange: "remaingUpdateAmountOrder()", onkeyup: "remaingUpdateAmountOrder()", required: true %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="order_discount_price">Discount</label>
+      <%= f.number_field :discount_price, step: :any, hide_label: true, class: "form-control crm-input crm-t-num", onchange: "remaingUpdateAmountOrder()", onkeyup: "remaingUpdateAmountOrder()" %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="order_detail_discount_price_per">Discount %</label>
+      <input step="any" onchange="discountCalOder()" onkeyup="discountCalOder()" value="<%= params[:discount_price].to_f %>" class="form-control crm-input crm-t-num" type="number" name="order_detail_discount_price_per" id="order_detail_discount_price_per">
+      <%# crm-field-note, not crm-hint: .crm-hint is the tooltip affordance
+          (dotted underline + cursor:help) and pairs with a title= attribute.
+          This is plain helper text with nothing to reveal on hover. %>
+      <span class="crm-field-note">Fills the Discount amount from a percentage.</span>
+    </div>
+  </div>
+</div>
+<div class="crm-card">
+  <div class="crm-card-head">
+    <h2 class="crm-card-title">Line items</h2>
+  </div>
+
+  <div class="crm-card-body crm-lineitems">
+    <%# Column captions for the repeated rows below. They are a header strip, not
+        a table — each row is a Cocoon-inserted .nested-fields div — so the widths
+        here and in _order_items_fields_new must stay in step. Hidden on narrow
+        screens, where the rows stack and each field shows its own placeholder.
+        The stray `"` that used to close the wrapper class attribute twice
+        (class="…text-uppercase"") is gone. %>
+    <% if sale_view? %>
+      <div class="crm-lineitem-row crm-lineitem-head">
+        <div class="crm-lineitem-cell crm-lineitem-cell--product"><%= params[:product].present? ? "Product" : "Item" %></div>
+        <div class="crm-lineitem-cell crm-lineitem-cell--stock">Stock</div>
+        <div class="crm-lineitem-cell">Qty</div>
+        <div class="crm-lineitem-cell">Rate</div>
+        <div class="crm-lineitem-cell">Total</div>
+        <div class="crm-lineitem-cell hidden">%</div>
+        <div class="crm-lineitem-cell crm-lineitem-cell--actions"></div>
+      </div>
+    <% else %>
+      <%# The purchase row carries two more columns than the sale row (cost vs
+          sale price, plus a comment) and no stock readout, so it needs its own
+          caption strip rather than sharing the one above. Cells are in the same
+          order as _order_items_fields_new's purchase branch. %>
+      <div class="crm-lineitem-row crm-lineitem-head">
+        <div class="crm-lineitem-cell crm-lineitem-cell--product"><%= params[:product].present? ? "Product" : "Item" %></div>
+        <div class="crm-lineitem-cell">Qty</div>
+        <div class="crm-lineitem-cell">Cost</div>
+        <div class="crm-lineitem-cell">Total cost</div>
+        <div class="crm-lineitem-cell">Sale price</div>
+        <div class="crm-lineitem-cell">Discount</div>
+        <div class="crm-lineitem-cell crm-lineitem-cell--comment">Comment</div>
+        <div class="crm-lineitem-cell crm-lineitem-cell--actions"></div>
+      </div>
+    <% end %>
+
+    <% if @order.order_items.present? %>
+      <%= f.fields_for :order_items do |order_item| %>
+        <%= render 'order_items_fields_new', f: order_item %>
+      <% end %>
+    <% end %>
+
+    <%# .links is Cocoon's own insertion anchor — the new row is added before
+        this element, so it must stay wrapping the add link. %>
+    <div class="links crm-lineitem-add">
+      <%# #total_product_quantity keeps its id — the row partial's script writes
+          into it — but only the Sale branch has the .product.chosen-select that
+          script counts, so on a purchase the span stays empty and the literal
+          parentheses rendered as a stray "( )". They are emitted only where a
+          number will actually appear. %>
+      <%= link_to_add_association f, :order_items, partial: 'order_items_fields_new', class: "crm-btn crm-btn--ghost crm-btn--sm" do %>
+        <% if sale_view? %>
+          <i class="fa fa-plus" aria-hidden="true"></i> Add more items (<span id="total_product_quantity"></span>)
+        <% else %>
+          <i class="fa fa-plus" aria-hidden="true"></i> Add more items<span id="total_product_quantity" class="crm-hidden"></span>
+        <% end %>
+      <% end %>
+    </div>
+
+    <% if order.status.present? %>
+      <div id="return_links" class="crm-lineitem-add">
+        <div class="return_links">
+          <%= link_to_add_association 'Return', f, :order_items, partial: 'order_items_fields_new_return', class: "crm-btn crm-btn--ghost crm-btn--sm" %>
+        </div>
+      </div>
+    <% end %>
+  </div><%# /.crm-lineitems %>
+</div><%# /.crm-card — line items %>
+
+<%# Follow-ups. #new_links is Cocoon's anchor and the .follow-ups class on the
+    add link is what set_sale_order() excludes when it auto-clicks
+    "a.add_fields:not(.follow-ups)" — remove either and adding a product would
+    start appending follow-up rows instead of item rows. %>
+<div class="crm-card">
+  <div class="crm-card-head">
+    <h2 class="crm-card-title">Follow up</h2>
+  </div>
+  <div class="crm-card-body">
+  <div class="crm-nested-rows">
+    <%= f.fields_for :follow_ups do |follow_up| %>
+      <%= render 'follow_ups_new', f: follow_up %>
+    <% end %>
+  </div>
+  <div id="new_links">
+    <div class="links crm-lineitem-add">
+      <%= link_to_add_association 'Add more', f, :follow_ups, partial: 'follow_ups_new', class: "crm-btn crm-btn--ghost crm-btn--sm follow-ups" %>
+    </div>
+  </div>
+  </div>
+</div>
+
+<div class="crm-card">
+  <div class="crm-card-head">
+    <h2 class="crm-card-title">Attachments and notes</h2>
+  </div>
+  <div class="crm-card-body">
+
+  <% if f.object.persisted? && f.object.order_images.present? %>
+    <div class="crm-kv-inline crm-attachments">
+      <% f.object.order_images.each do |image| %>
+        <%= image_tag image, width: 160 %>
+      <% end %>
+    </div>
+  <% end %>
+
+  <div class="crm-form-grid">
+    <div class="crm-field crm-form-full">
+      <label class="crm-label" for="order_order_images">Images</label>
+      <%= f.file_field :order_images, multiple: true, 'Filelimit' => 10, accept: 'image/*,.png', placeholder: '100 MB', hide_label: true, class: "cursor-pointer upload_field crm-input" %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Order date</label>
+      <div class="crm-datetime-parts">
+        <%= f.datetime_select :created_at, {}, class: "crm-input crm-input--sm" %>
+      </div>
+    </div>
+
+    <%# Each with the comments last written on this side's orders under it. %>
+    <%= crm_comment_history(f.object.class, class: "crm-field") do %>
+      <label class="crm-label" for="order_comment">Internal comment</label>
+      <%= f.text_area :comment, placeholder: "Enter internal comment", hide_label: true, rows: 3, class: "form-control crm-input",
+                      data: { crm_history_target: true } %>
+    <% end %>
+
+    <%= crm_comment_history(f.object.class, column: :external_comments, class: "crm-field") do %>
+      <label class="crm-label" for="order_external_comments">External comment</label>
+      <%= f.text_area :external_comments, placeholder: "Enter external comment", hide_label: true, rows: 3, class: "form-control crm-input",
+                      data: { crm_history_target: true } %>
+      <span class="crm-field-note">Shown to the customer on the printed invoice.</span>
+    <% end %>
+
+    <%# Carriage and loading are readonly and driven by costUpdateReturnOrder();
+        hidden from the operator but still submitted, exactly as before. %>
+    <div class="crm-hidden">
+      <%= f.number_field :carriage, value: 0.0, hide_label: true, onchange: "costUpdateReturnOrder()", onkeyup: "costUpdateReturnOrder()", required: true, readonly: true %>
+      <%= f.number_field :loading, value: 0.0, hide_label: true, onchange: "costUpdateReturnOrder()", onkeyup: "costUpdateReturnOrder()", required: true, readonly: true %>
+    </div>
+  </div>
+  </div>
+</div>
+
+<%# .actions and .submit-btn are both bound (save_sale_order + the submit guard),
+    and "Save with Print" keeps formtarget="_blank" so the invoice opens in a new
+    tab while the form itself posts normally. current_user is safe here: unlike
+    #show, new/edit both run behind authenticate_user!. %>
+<div class="actions crm-form-foot">
+  <% if sale_view? %>
+    <% if current_user.super_admin? %>
+      <%= link_to 'Daily sale', orders_list_path(sale: true), class: "crm-btn crm-btn--ghost" %>
+    <% end %>
+    <%= f.submit "Save with Print", class: "crm-btn crm-btn--ghost submit-btn", onclick: "save_sale_order()", formtarget: "_blank" %>
+    <%= f.submit "Save", class: "crm-btn crm-btn--primary submit-btn", onclick: "save_sale_order()" %>
+  <% else %>
+    <%# The purchase side had no buttons at all (since the original form), so a
+        purchase order could not be saved from here. %>
+    <%= f.submit "Save with Print", class: "crm-btn crm-btn--ghost submit-btn", onclick: "save_sale_order()", formtarget: "_blank" %>
+    <%= f.submit "Save", class: "crm-btn crm-btn--primary submit-btn", onclick: "save_sale_order()" %>
+  <% end %>
+</div>
+
+<%= javascript_include_tag 'hover', 'data-turbolinks-track': 'reload' %>

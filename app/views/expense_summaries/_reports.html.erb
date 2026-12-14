@@ -1,0 +1,222 @@
+<%# Reports — the investigation surface. Same window as Analytics, different
+    question: not "where is overhead going" but "which entries, exactly". %>
+<%
+  h = @headline
+  view = @report_view
+  views = [
+    ['Entries',    'entries',  @transactions[:total]],
+    ['By Day',     'day',      @daily.count { |d| d[:value].positive? }],
+    ['By Category','category', @categories.size],
+    ['Largest',    'largest',  @largest.size]
+  ]
+  base = { period: params[:period], from: params[:from], to: params[:to], tab: 'reports' }
+
+  tiles = [
+    { label: 'Total Expense', hint: pluralize(h[:entries], 'entry'),
+      count: sales_money(h[:spend]), icon: :coins, tone: 'indigo',
+      path: expense_summaries_path(base.merge(view: 'day')) },
+
+    { label: 'Categories', hint: 'Used this period',
+      count: sales_number(h[:categories]), icon: :tag, tone: 'teal',
+      path: expense_summaries_path(base.merge(view: 'category')) },
+
+    { label: 'Avg Entry', hint: 'PKR per entry',
+      count: sales_money(h[:average_entry]), icon: :receipt, tone: 'blue',
+      path: expense_summaries_path(base.merge(view: 'entries')) },
+
+    { label: 'Largest', hint: @largest.any? ? @largest.first[:category] : 'No entries',
+      count: sales_money(@largest.any? ? @largest.first[:amount] : 0),
+      icon: :chart, tone: 'slate',
+      path: expense_summaries_path(base.merge(view: 'largest')) },
+
+    { label: 'Expense Ratio', hint: "Of #{sales_money(h[:revenue])} sales",
+      count: "#{number_with_precision(h[:expense_ratio], precision: 1)}%",
+      icon: :undo, tone: h[:expense_ratio] > 100 ? 'amber' : 'green',
+      path: expense_summaries_path(base.merge(view: 'category')) }
+  ]
+%>
+
+<%= render 'shared/summary_tiles', tiles: tiles %>
+
+<section class="ss-panel">
+  <div class="ss-viewtabs-row" role="tablist" aria-label="Report view">
+    <% views.each do |label, key, count| %>
+      <%= link_to expense_summaries_path(base.merge(view: key)),
+                  class: "ss-viewtab-sm #{'is-active' if view == key}",
+                  role: 'tab', 'aria-selected': (view == key).to_s do %>
+        <%= label %><i><%= sales_number(count) %></i>
+      <% end %>
+    <% end %>
+  </div>
+
+  <div class="ss-tablewrap ss-scroll">
+    <% case view
+       when 'day' %>
+      <table class="ss-table">
+        <thead>
+          <tr>
+            <th class="ss-t-rank">#</th>
+            <th>Date</th>
+            <th>Weekday</th>
+            <th class="ss-t-num">Expense</th>
+            <th class="ss-t-num">Share</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% active = @daily.select { |d| d[:value].positive? } %>
+          <% day_total = active.sum { |d| d[:value] } %>
+          <% active.each_with_index do |day, i| %>
+            <tr>
+              <td class="ss-t-rank"><%= format('%02d', i + 1) %></td>
+              <td><span class="ss-t-name"><%= day[:date].strftime('%-d %b %Y') %></span></td>
+              <td class="ss-t-muted"><%= day[:date].strftime('%A') %></td>
+              <td class="ss-t-num ss-t-strong"><%= sales_money(day[:value]) %></td>
+              <td class="ss-t-num">
+                <%= day_total.positive? ? number_with_precision(day[:value] / day_total * 100, precision: 1) : '0.0' %>%
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+        <tfoot>
+          <tr>
+            <td></td>
+            <td class="ss-t-lab"><%= pluralize(active.size, 'day') %> with expense</td>
+            <td></td>
+            <td class="ss-t-num"><%= sales_money(day_total) %></td>
+            <td class="ss-t-num">100.0%</td>
+          </tr>
+        </tfoot>
+      </table>
+
+    <% when 'category' %>
+      <table class="ss-table">
+        <thead>
+          <tr>
+            <th class="ss-t-rank">#</th>
+            <th>Category</th>
+            <th class="ss-t-num">Entries</th>
+            <th class="ss-t-num">Spend</th>
+            <th class="ss-t-num">Previous</th>
+            <th class="ss-t-num">Change</th>
+            <th class="ss-t-num">Share</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @categories.each_with_index do |c, i| %>
+            <tr>
+              <td class="ss-t-rank"><%= format('%02d', i + 1) %></td>
+              <td><span class="ss-t-name"><%= c[:name] %></span></td>
+              <td class="ss-t-num"><%= sales_number(c[:entries]) %></td>
+              <td class="ss-t-num ss-t-strong"><%= sales_money(c[:spend]) %></td>
+              <td class="ss-t-num ss-t-muted"><%= sales_money(c[:spend_prev]) %></td>
+              <td class="ss-t-num">
+                <% change = sales_growth(c[:spend_prev], c[:spend]) %>
+                <% if change.nil? %>
+                  <span class="ss-delta ss-delta--flat">new</span>
+                <% else %>
+                  <span class="ss-delta ss-delta--<%= change > 0 ? 'down' : 'up' %>">
+                    <%= change >= 0 ? '+' : '−' %><%= number_with_precision(change.abs, precision: 1) %>%
+                  </span>
+                <% end %>
+              </td>
+              <td class="ss-t-num"><%= number_with_precision(c[:share], precision: 1) %>%</td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+
+    <% when 'largest' %>
+      <table class="ss-table">
+        <thead>
+          <tr>
+            <th class="ss-t-rank">#</th>
+            <th>Date</th>
+            <th>Category</th>
+            <th>Note</th>
+            <th class="ss-t-num">Amount</th>
+            <th class="ss-t-num">Share</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @largest.each_with_index do |e, i| %>
+            <tr>
+              <td class="ss-t-rank"><%= format('%02d', i + 1) %></td>
+              <td><%= e[:date].strftime('%-d %b %Y') %></td>
+              <td><span class="ss-t-name"><%= e[:category] %></span></td>
+              <td class="ss-t-muted"><%= e[:comment] || '—' %></td>
+              <td class="ss-t-num ss-t-strong"><%= sales_money(e[:amount]) %></td>
+              <td class="ss-t-num"><%= number_with_precision(e[:share], precision: 1) %>%</td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+
+    <% else %>
+      <table class="ss-table">
+        <thead>
+          <tr>
+            <th class="ss-t-rank">#</th>
+            <th>Date</th>
+            <th>Ref</th>
+            <th>Category</th>
+            <th>Note</th>
+            <th class="ss-t-num">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% offset = (@transactions[:page] - 1) * @transactions[:per] %>
+          <% @transactions[:records].each_with_index do |row, i| %>
+            <tr>
+              <td class="ss-t-rank"><%= offset + i + 1 %></td>
+              <td><%= row[:date].strftime('%-d %b %Y') %></td>
+              <td><span class="ss-t-name"><%= row[:code] %></span></td>
+              <td><%= row[:category] %></td>
+              <td class="ss-t-muted"><%= row[:comment] || '—' %></td>
+              <td class="ss-t-num ss-t-strong"><%= sales_money(row[:amount]) %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    <% end %>
+  </div>
+
+  <% if view == 'entries' && @transactions[:pages] > 1 %>
+    <div class="ss-pagefoot">
+      <span>
+        Showing
+        <%= (@transactions[:page] - 1) * @transactions[:per] + 1 %>–<%=
+          [@transactions[:page] * @transactions[:per], @transactions[:total]].min %>
+        of <%= sales_number(@transactions[:total]) %> entries
+      </span>
+      <div class="ss-pager">
+        <% if @transactions[:page] > 1 %>
+          <%= link_to '‹', expense_summaries_path(base.merge(view: view, page: @transactions[:page] - 1)), class: 'ss-pg' %>
+        <% end %>
+        <span class="ss-pg is-active"><%= @transactions[:page] %></span>
+        <% if @transactions[:page] < @transactions[:pages] %>
+          <%= link_to '›', expense_summaries_path(base.merge(view: view, page: @transactions[:page] + 1)), class: 'ss-pg' %>
+        <% end %>
+        <span class="ss-pg-total">of <%= @transactions[:pages] %></span>
+      </div>
+    </div>
+  <% end %>
+
+  <div class="ss-panel-foot">
+    <div>
+      <span class="ss-f-label">Entries</span>
+      <span class="ss-f-value ss-f-value--sm"><%= sales_number(h[:entries]) %></span>
+    </div>
+    <div>
+      <span class="ss-f-label">Categories</span>
+      <span class="ss-f-value ss-f-value--sm"><%= sales_number(h[:categories]) %></span>
+    </div>
+    <div>
+      <span class="ss-f-label">Average</span>
+      <span class="ss-f-value ss-f-value--sm"><%= sales_money(h[:average_entry]) %></span>
+    </div>
+    <div class="ss-panel-foot-end">
+      <span class="ss-f-label">Total expense</span>
+      <span class="ss-f-value"><%= sales_money(h[:spend]) %></span>
+    </div>
+  </div>
+</section>

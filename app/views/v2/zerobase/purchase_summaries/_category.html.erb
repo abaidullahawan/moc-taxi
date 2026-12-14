@@ -1,0 +1,61 @@
+<div class="card p-3">
+  <h6 class="mb-0">Purchase by Category</h6>
+  <div id="categoryPurchaseChart"></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  function v2CategoryBarSeries(payload) {
+    if (!document.getElementById("v2purchase-api-root")) {
+      return {
+        categories: ["Electronics", "Clothing", "Books", "Toys", "Groceries"],
+        purchase: [500, 300, 200, 150, 400]
+      };
+    }
+    if (payload == null) return { categories: ["—"], purchase: [0] };
+    var rows = payload.purchases_by_category;
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return { categories: ["No purchases (this month)"], purchase: [0] };
+    }
+    return {
+      categories: rows.map(function (r) { return r.name; }),
+      purchase: rows.map(function (r) { return r.value; })
+    };
+  }
+  var CATEGORY_CHART_COLORS = ["#bf0603", "#001427", "#414833", "#f85e00", "#3a5a40", "#005f73", "#669bbc", "#33415c", "#5e6472", "#780116"];
+  function initCategoryPurchaseChart(payload) {
+    var el = document.querySelector("#categoryPurchaseChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+
+    var series = v2CategoryBarSeries(payload);
+    var barColors = [];
+    for (var i = 0; i < series.purchase.length; i++) {
+      barColors.push(CATEGORY_CHART_COLORS[i % CATEGORY_CHART_COLORS.length]);
+    }
+
+    var options = {
+      chart: { type: "bar", height: 400, toolbar: { show: false } },
+      series: [{ name: "Purchase", data: series.purchase }],
+      xaxis: { categories: series.categories, title: { text: "Categories" } },
+      colors: barColors,
+      plotOptions: {
+        bar: { distributed: true, columnWidth: "10%", dataLabels: { position: "top" } }
+      },
+      dataLabels: {
+        enabled: true,
+        formatter: function (val) { return val; },
+        offsetY: -17,
+        style: { fontSize: "12px", colors: ["#000"] }
+      }
+    };
+    new ApexCharts(el, options).render();
+  }
+  (function () {
+    if (typeof PurchasePageV2 !== "undefined" && PurchasePageV2.onReady) {
+      PurchasePageV2.onReady(function (p) { initCategoryPurchaseChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initCategoryPurchaseChart(null); });
+      document.addEventListener("turbolinks:load", function () { initCategoryPurchaseChart(null); });
+    }
+  })();
+</script>

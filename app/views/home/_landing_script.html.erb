@@ -1,0 +1,552 @@
+<%#
+  Page interactions shared by every landing page. Everything scroll- or
+  entrance-driven lives in landing_motion.js; this is the UI state the page
+  needs to work. Each block guards its own elements, so a page that leaves a
+  section out (no pricing, no testimonials) simply skips that block.
+
+  Params:
+    stages — the Stage list the workflow section rendered
+    plans  — the Plan list the pricing section rendered ([] when there is none)
+%>
+<%
+  stages = local_assigns.fetch(:stages, [])
+  plans  = local_assigns.fetch(:plans, [])
+%>
+    <script>
+      // Page interactions. Everything scroll- or entrance-driven lives in
+      // landing_motion.js; this file is the UI state the page needs to work.
+      //
+      // Each block is independent and guards its own elements, so a section
+      // that is not on the page simply skips.
+      (function () {
+        'use strict';
+
+        var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        // --- Nav: solid once scrolled off the hero ------------------------
+        (function () {
+          var nav = document.getElementById('site-nav');
+          if (!nav) return;
+          // The page's one glass surface. Applied on scroll rather than always,
+          // so the nav is invisible over the hero backdrop at rest.
+          var solid = ['bg-white/80', 'backdrop-blur-md', 'border-line', 'shadow-sm'];
+          function onScroll() {
+            var on = window.scrollY > 12;
+            solid.forEach(function (c) { nav.classList.toggle(c, on); });
+            nav.classList.toggle('border-transparent', !on);
+          }
+          onScroll();
+          window.addEventListener('scroll', onScroll, { passive: true });
+        })();
+
+        // --- Mobile menu --------------------------------------------------
+        (function () {
+          var burger = document.getElementById('nav-burger');
+          var menu = document.getElementById('nav-mobile');
+          if (!burger || !menu) return;
+          burger.addEventListener('click', function () {
+            var closed = menu.classList.toggle('hidden');
+            burger.setAttribute('aria-expanded', String(!closed));
+          });
+          menu.addEventListener('click', function (e) {
+            if (e.target.tagName === 'A') {
+              menu.classList.add('hidden');
+              burger.setAttribute('aria-expanded', 'false');
+            }
+          });
+        })();
+
+        // --- Hero: rotating word ------------------------------------------
+        //
+        // Crossfades one word of the headline. The full sentence is rendered
+        // as sr-only text in the markup and this whole subtree is aria-hidden,
+        // so a screen reader never sees a half-finished sentence.
+        (function () {
+          var rotator = document.getElementById('hero-rotator');
+          var slot = document.getElementById('hero-slot');
+          if (!rotator || !slot) return;
+          var words = Array.prototype.slice.call(rotator.querySelectorAll('[data-rotator-word]'));
+          if (!words.length) return;
+
+          // The words are absolutely positioned, so the slot has no width of
+          // its own — it has to be told each word's. Measured rather than
+          // guessed from character count: these are proportional glyphs, so
+          // "Your books" and "Your stock" are not the same width despite
+          // having the same length.
+          function widthOf(el) {
+            return Math.ceil(el.getBoundingClientRect().width);
+          }
+
+          function fit(el) {
+            slot.style.width = widthOf(el) + 'px';
+          }
+
+          var at = 0;
+
+          // Size to the first word before anything animates, so the line is
+          // correct on first paint and does not visibly settle.
+          fit(words[at]);
+
+          // Measure again once the webfont is actually in use. Plus Jakarta
+          // Sans loads async, so a measurement taken before it arrives is the
+          // fallback face's width — close, but wrong by enough to leave a gap
+          // at display size.
+          if (document.fonts && document.fonts.ready) {
+            document.fonts.ready.then(function () { fit(words[at]); });
+          }
+
+          // Re-measure on resize: the headline is fluidly sized, so every word
+          // is a different number of pixels at a different viewport width. A
+          // width pinned at load would be wrong after any resize or an
+          // orientation change.
+          var resizeTimer = null;
+          window.addEventListener('resize', function () {
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(function () { fit(words[at]); }, 120);
+          }, { passive: true });
+
+          // Reduced motion: the first word holds, but it still has to be
+          // measured (above) or the slot collapses and the line reads
+          // "Bill in seconds. updates itself."
+          if (reduced || words.length < 2) return;
+
+          // Staged crossfade. The outgoing word fades out over OUT ms, and only
+          // then does the incoming one fade in — overlapping the two means both
+          // are ~50% opaque midway through, which at this size renders as a
+          // single illegible smear of two superimposed words.
+          //
+          // The slot resizes during the gap, while nothing is visible, so the
+          // line closes up without the reader watching letters slide.
+          var OUT = 260, IN = 320;
+
+          words.forEach(function (w) {
+            w.style.transition = 'opacity ' + OUT + 'ms ease';
+          });
+
+          setInterval(function () {
+            var leaving = words[at];
+            leaving.style.transition = 'opacity ' + OUT + 'ms ease';
+            leaving.classList.replace('opacity-100', 'opacity-0');
+
+            at = (at + 1) % words.length;
+            var arriving = words[at];
+
+            setTimeout(function () {
+              fit(arriving);
+              arriving.style.transition = 'opacity ' + IN + 'ms ease';
+              arriving.classList.replace('opacity-0', 'opacity-100');
+            }, OUT);
+          }, 2600);
+        })();
+
+        // --- CTA band: ambient background --------------------------------
+        //
+        // Pauses the band's CSS loops while it is off screen, and on fine
+        // pointers moves a soft spotlight under the cursor. The pointer write
+        // is batched to one per frame; the glow itself is a CSS gradient that
+        // reads --cta-x / --cta-y, so nothing here touches layout.
+        (function () {
+          var band = document.querySelector('[data-cta-ambient]');
+          if (!band) return;
+
+          if ('IntersectionObserver' in window) {
+            new IntersectionObserver(function (entries) {
+              entries.forEach(function (e) { band.classList.toggle('is-paused', !e.isIntersecting); });
+            }).observe(band);
+          }
+
+          if (reduced || !window.matchMedia('(pointer: fine)').matches) return;
+
+          var frame = null, x = 0, y = 0;
+          band.addEventListener('pointermove', function (e) {
+            var r = band.getBoundingClientRect();
+            x = e.clientX - r.left;
+            y = e.clientY - r.top;
+            if (frame) return;
+            frame = requestAnimationFrame(function () {
+              frame = null;
+              band.style.setProperty('--cta-x', x + 'px');
+              band.style.setProperty('--cta-y', y + 'px');
+            });
+          });
+          band.addEventListener('pointerenter', function () { band.setAttribute('data-pointer', ''); });
+          band.addEventListener('pointerleave', function () { band.removeAttribute('data-pointer'); });
+        })();
+
+        // --- FAQ: one answer open at a time -------------------------------
+        (function () {
+          var items = document.querySelectorAll('.faq-item');
+          items.forEach(function (item) {
+            item.addEventListener('toggle', function () {
+              if (!item.open) return;
+              items.forEach(function (other) { if (other !== item) other.open = false; });
+            });
+          });
+        })();
+
+        // --- Workflow diagram ---------------------------------------------
+        //
+        // Cycles the four stages. Per stage: its tools light up, their spokes
+        // start flowing, and a packet runs down each into the hub, which
+        // pulses as they land. The tab pill slides and the panel crossfades.
+        //
+        // State is a data-active attribute; the look and the transitions live
+        // in CSS (.wf-seat, .wf-flow, .wf-body, .wf-pill). GSAP runs only the
+        // packets and the hub pulse — the seats' idle drift is a CSS keyframe,
+        // because six more scripted tweens for a 4px wobble buy nothing.
+        (function () {
+          var diagram = document.querySelector('[data-diagram]');
+          var panel = document.getElementById('stage-panel');
+          if (!diagram || !panel) return;
+
+          var tabs = Array.prototype.slice.call(document.querySelectorAll('[data-stage-tab]'));
+          var bodies = Array.prototype.slice.call(document.querySelectorAll('[data-stage-body]'));
+          var rail = document.querySelector('[data-stage-rail]');
+          var pill = document.querySelector('[data-stage-pill]');
+          var progress = document.querySelector('[data-stage-progress]');
+          var hub = diagram.querySelector('[data-hub]');
+          if (!tabs.length) return;
+
+          // Which tools belong to which stage, read off the helper rather than
+          // duplicated here.
+          var stageTools = <%= raw stages.map(&:tools).to_json %>;
+
+          var DWELL = 4600;          // ms each stage holds before advancing
+          var at = 0;
+          var timer = null;
+          var auto = !reduced;       // false once the reader picks a stage
+          // Checked per call, not once up front: GSAP is a deferred script and
+          // this inline block runs before it loads, so a one-time check here
+          // always saw it missing and the packets never moved.
+          function gs() { return !reduced && typeof gsap !== 'undefined'; }
+
+          function setActive(el, on) {
+            if (on) el.setAttribute('data-active', ''); else el.removeAttribute('data-active');
+          }
+
+          // Pill sits under the active tab. Measured from offsets, so it also
+          // follows a tab onto the second line when the rail wraps on phones.
+          function placePill() {
+            if (!pill) return;
+            var tab = tabs[at];
+            pill.style.width = tab.offsetWidth + 'px';
+            pill.style.height = tab.offsetHeight + 'px';
+            pill.style.transform = 'translate(' + tab.offsetLeft + 'px,' + tab.offsetTop + 'px)';
+          }
+
+          // Restart the progress bar from empty and let it run for one dwell.
+          // The transition is dropped, the reset forced with a reflow, then
+          // the timed transition put back — otherwise the browser coalesces
+          // "empty" and "full" and the bar never visibly restarts.
+          function runProgress() {
+            if (!progress) return;
+            progress.style.transition = 'none';
+            progress.style.transform = 'scaleX(0)';
+            progress.parentNode.style.opacity = auto ? '1' : '0';
+            if (!auto) return;
+            void progress.offsetWidth;
+            progress.style.transition = 'transform ' + DWELL + 'ms linear';
+            progress.style.transform = 'scaleX(1)';
+          }
+
+          function sendPackets(active) {
+            if (!gs()) return;
+            active.forEach(function (key, i) {
+              var packet = diagram.querySelector('[data-packet="' + key + '"]');
+              if (!packet) return;
+              gsap.killTweensOf(packet);
+              gsap.set(packet, { x: +packet.dataset.x1, y: +packet.dataset.y1, opacity: 0, scale: 0.6, transformOrigin: '50% 50%' });
+
+              // Appears quickly at the seat, then travels on the slower
+              // in-out curve — fading in on the travel curve left the packet
+              // invisible until it was nearly at the hub.
+              gsap.timeline({ delay: 0.25 + i * 0.22 })
+                .to(packet, { opacity: 1, scale: 1, duration: 0.3, ease: 'power2.out' }, 0)
+                .to(packet, { x: 50, y: 50, duration: 1.2, ease: 'power2.inOut' }, 0)
+                // Absorbed, not snapped off: it shrinks into the hub as the hub
+                // gives a small pulse to say it arrived.
+                .to(packet, { opacity: 0, scale: 0.3, duration: 0.3, ease: 'power2.out' })
+                .add(function () {
+                  if (hub) gsap.fromTo(hub, { scale: 1 }, { scale: 1.06, duration: 0.18, ease: 'power2.out', yoyo: true, repeat: 1 });
+                }, 1.2);
+            });
+          }
+
+          function show(index) {
+            at = index;
+
+            tabs.forEach(function (tab, i) {
+              var on = i === index;
+              tab.setAttribute('aria-selected', String(on));
+              tab.classList.toggle('text-white', on);
+              tab.classList.toggle('text-slate-body', !on);
+              tab.classList.toggle('hover:text-brand-600', !on);
+            });
+            placePill();
+
+            bodies.forEach(function (body, i) { setActive(body, i === index); });
+
+            // Never hide a seat: the ring must stay a complete ring, or the
+            // diagram appears to lose nodes as stages change.
+            var active = stageTools[index] || [];
+            diagram.querySelectorAll('[data-seat]').forEach(function (seat) {
+              setActive(seat, active.indexOf(seat.dataset.seat) !== -1);
+            });
+            diagram.querySelectorAll('[data-spoke]').forEach(function (spoke) {
+              setActive(spoke, active.indexOf(spoke.dataset.spoke) !== -1);
+            });
+
+            sendPackets(active);
+            runProgress();
+          }
+
+          function schedule() {
+            stop();
+            if (!auto) return;
+            timer = setTimeout(function () {
+              show((at + 1) % tabs.length);
+              schedule();
+            }, DWELL);
+          }
+          function stop() { if (timer) { clearTimeout(timer); timer = null; } }
+
+          tabs.forEach(function (tab, i) {
+            tab.addEventListener('click', function () {
+              auto = false;
+              stop();
+              show(i);
+            });
+          });
+
+          // Arrow keys move along the rail, as a tablist should.
+          if (rail) {
+            rail.addEventListener('keydown', function (e) {
+              var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+              if (!step) return;
+              e.preventDefault();
+              var next = (at + step + tabs.length) % tabs.length;
+              tabs[next].focus();
+              tabs[next].click();
+            });
+          }
+
+          window.addEventListener('resize', placePill);
+          if (document.fonts && document.fonts.ready) document.fonts.ready.then(placePill);
+
+          show(0);
+
+          // Only cycle while the diagram is on screen: a timer firing tweens
+          // at an off-screen SVG for the whole page is wasted battery. Coming
+          // back into view restarts the current stage, bar and packets
+          // included, so the reader never lands mid-way through one.
+          if ('IntersectionObserver' in window) {
+            new IntersectionObserver(function (entries) {
+              entries.forEach(function (e) {
+                if (e.isIntersecting) { if (auto) { show(at); schedule(); } }
+                else stop();
+              });
+            }, { threshold: 0.25 }).observe(diagram);
+          } else {
+            schedule();
+          }
+        })();
+
+        // --- Pricing configurator -----------------------------------------
+        //
+        // Pricing is additive: base + every checked option. The per-option
+        // amounts come off data-monthly attributes the helper rendered, so the
+        // numbers live in LandingContentHelper and nowhere else.
+        (function () {
+          var root = document.querySelector('[data-pricing]');
+          if (!root) return;
+
+          var plans = <%= raw plans.map { |p|
+            {
+              key: p.key,
+              name: p.name,
+              base: p.base,
+              floor: landing_plan_floor(p),
+              ceiling: landing_plan_ceiling(p)
+            }
+          }.to_json %>;
+
+          // From the helper, so the figures this script paints carry the same
+          // currency as the ones rendered server-side and as the Offer schema.
+          var CURRENCY = <%= raw landing_currency_symbol.to_json %>;
+
+          var annualMonths = parseInt(root.dataset.annualMonths, 10) || 12;
+          var totalEl = root.querySelector('[data-total]');
+          var billing = root.querySelector('[data-billing]');
+          var knob = root.querySelector('[data-billing-knob]');
+          var note = root.querySelector('[data-billing-note]');
+          var floorEl = root.querySelector('[data-floor]');
+          var ceilingEl = root.querySelector('[data-ceiling]');
+          var gaugeBar = root.querySelector('[data-gauge-bar]');
+          var gaugeLabel = root.querySelector('[data-gauge-label]');
+
+          // Business is the default selection — the middle plan, opened on its
+          // floor configuration.
+          var current = plans[1];
+          var shown = 0;   // the figure currently painted, for the count animation
+
+          function activeBody() {
+            return root.querySelector('[data-plan-body="' + current.key + '"]');
+          }
+
+          function monthlyTotal() {
+            var sum = current.base;
+            activeBody().querySelectorAll('[data-option]').forEach(function (input) {
+              if (input.checked) sum += parseInt(input.dataset.monthly, 10) || 0;
+            });
+            return sum;
+          }
+
+          // Annual bills `annualMonths` months for 12, so the monthly-equivalent
+          // figure is the one shown — comparing an annual lump sum against a
+          // monthly price would be the dishonest version of this toggle.
+          function displayed(monthly) {
+            return billing.checked ? Math.round(monthly * annualMonths / 12) : monthly;
+          }
+
+          function paint(value) {
+            totalEl.textContent = Math.round(value).toLocaleString();
+          }
+
+          function animateTo(target) {
+            if (reduced || typeof gsap === 'undefined') { shown = target; paint(target); return; }
+            var obj = { v: shown };
+            gsap.to(obj, {
+              v: target,
+              duration: 0.5,
+              ease: 'power2.out',
+              onUpdate: function () { paint(obj.v); },
+              onComplete: function () { shown = target; }
+            });
+          }
+
+          // The gauge moves on the two options that actually change delivery
+          // time: onboarding and the automation tier. Everything else is a
+          // same-day switch, so pretending it moves the needle would be a lie.
+          function updateGauge() {
+            var labels = activeBody().querySelectorAll('[data-option]');
+            var onboarding = labels[4] && labels[4].checked;
+            var automation = labels[2] && labels[2].checked;
+
+            var days = 1;
+            if (automation) days += 2;
+            if (onboarding) days += 4;
+
+            gaugeLabel.textContent = days === 1 ? 'Tomorrow' : 'About ' + days + ' business days';
+            // Longer setup = a fuller bar: the gauge reads as "how much we are
+            // doing for you", not as a penalty.
+            gaugeBar.style.width = Math.min(100, 25 + days * 11) + '%';
+          }
+
+          function update() {
+            var monthly = monthlyTotal();
+            animateTo(displayed(monthly));
+
+            floorEl.textContent = CURRENCY + ' ' + displayed(current.floor).toLocaleString() + '/mo';
+            ceilingEl.textContent = CURRENCY + ' ' + displayed(current.ceiling).toLocaleString() + '/mo';
+
+            if (billing.checked) {
+              var saved = (monthly * 12) - (monthly * annualMonths);
+              note.textContent = 'Billed annually. Saves ' + CURRENCY + ' ' + Math.round(saved).toLocaleString() + ' a year.';
+            } else {
+              note.textContent = 'Billed monthly. Cancel any time.';
+            }
+
+            updateGauge();
+          }
+
+          root.querySelectorAll('[data-plan-tab]').forEach(function (tab) {
+            tab.addEventListener('click', function () {
+              current = plans.filter(function (p) { return p.key === tab.dataset.planTab; })[0];
+
+              root.querySelectorAll('[data-plan-tab]').forEach(function (other) {
+                var on = other === tab;
+                other.setAttribute('aria-checked', String(on));
+                other.classList.toggle('border-brand-500', on);
+                other.classList.toggle('bg-brand-500', on);
+                other.classList.toggle('text-white', on);
+                other.classList.toggle('border-line', !on);
+                other.classList.toggle('bg-white', !on);
+                other.classList.toggle('text-slate-body', !on);
+              });
+
+              root.querySelectorAll('[data-plan-body]').forEach(function (body) {
+                body.classList.toggle('hidden', body.dataset.planBody !== current.key);
+              });
+
+              update();
+            });
+          });
+
+          root.addEventListener('change', function (e) {
+            if (e.target.matches('[data-option]')) update();
+          });
+
+          billing.addEventListener('change', function () {
+            // The knob is a sibling of the input's own peer, so peer-checked
+            // cannot reach it — moved here instead.
+            knob.classList.toggle('translate-x-5', billing.checked);
+            update();
+          });
+
+          update();
+        })();
+
+        // --- Testimonials -------------------------------------------------
+        (function () {
+          var carousel = document.querySelector('[data-carousel]');
+          if (!carousel) return;
+
+          var slides = Array.prototype.slice.call(carousel.querySelectorAll('[data-slide]'));
+          var dots = Array.prototype.slice.call(document.querySelectorAll('[data-dot]'));
+          if (slides.length < 2) return;
+
+          var at = 0;
+          var timer = null;
+
+          function show(index) {
+            at = index;
+            slides.forEach(function (slide, i) {
+              var on = i === index;
+              slide.classList.toggle('opacity-100', on);
+              slide.classList.toggle('opacity-0', !on);
+              // Hidden slides are stacked in the same grid cell, so they must
+              // not be clickable or reachable by the keyboard.
+              slide.classList.toggle('pointer-events-none', !on);
+              slide.toggleAttribute('aria-hidden', !on);
+            });
+            dots.forEach(function (dot, i) {
+              var on = i === index;
+              dot.setAttribute('aria-current', String(on));
+              dot.classList.toggle('w-7', on);
+              dot.classList.toggle('bg-brand-500', on);
+              dot.classList.toggle('w-2.5', !on);
+              dot.classList.toggle('bg-sky-300', !on);
+            });
+          }
+
+          function start() {
+            stop();
+            if (reduced) return;
+            timer = setInterval(function () { show((at + 1) % slides.length); }, 6000);
+          }
+          function stop() { if (timer) { clearInterval(timer); timer = null; } }
+
+          dots.forEach(function (dot, i) {
+            dot.addEventListener('click', function () { stop(); show(i); });
+          });
+
+          // Pausable, as required of any auto-advancing content: hovering to
+          // read a quote must not have it swapped out mid-sentence.
+          carousel.addEventListener('mouseenter', stop);
+          carousel.addEventListener('mouseleave', start);
+          carousel.addEventListener('focusin', stop);
+
+          start();
+        })();
+      })();
+    </script>

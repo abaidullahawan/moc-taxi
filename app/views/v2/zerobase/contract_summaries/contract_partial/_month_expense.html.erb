@@ -1,0 +1,85 @@
+<% today = Time.zone.today %>
+<% qty_lookup = (@contracts_overview_by_month || []).each_with_object({}) { |row, h| h[row[:month]] = row[:total_qty] } %>
+<% month_categories = (1..12).map { |m| Date.new(today.year, m, 1).strftime('%b') } %>
+<% chart_data = (1..12).map { |m| qty_lookup[Date.new(today.year, m, 1).strftime("%B %Y")] || 0 } %>
+<div class="card p-3">
+  <h6>Current year (<%= today.year %>)</h6>
+  <div id="contractMonthsChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  function initContractMonthsChart() {
+    var el = document.querySelector("#contractMonthsChart");
+    if (!el) return;
+
+    if (el._v2ContractMonthsApex) {
+      try { el._v2ContractMonthsApex.destroy(); } catch (e) {}
+      el._v2ContractMonthsApex = null;
+    }
+    el.innerHTML = "";
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 360,
+        toolbar: { show: false },
+        zoom: { enabled: false }
+      },
+      series: [
+        {
+          name: "Total Contracts",
+          data: <%= raw chart_data.to_json %>
+        }
+      ],
+      xaxis: {
+        categories: <%= raw month_categories.to_json %>,
+        title: { text: "Month" }
+      },
+     
+      colors: ["#6366f1", "#06b6d4"],
+      stroke: { curve: "smooth", width: 2 },
+      fill: {
+        type: "gradient",
+        gradient: {
+          shadeIntensity: 1,
+          opacityFrom: 0.45,
+          opacityTo: 0.05,
+          stops: [50, 100]
+        }
+      },
+      dataLabels: { enabled: false },
+      legend: {
+        position: "top",
+        horizontalAlign: "left",
+        fontSize: "12px"
+      },
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val) { return Math.round(val) + " contracts"; }
+        }
+      },
+      noData: {
+        text: "No contract data for this year",
+        align: "center",
+        verticalAlign: "middle"
+      }
+    };
+
+    var chart = new ApexCharts(el, options);
+    el._v2ContractMonthsApex = chart;
+    chart.render();
+  }
+
+  (function () {
+    var run = function () { initContractMonthsChart(); };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", run);
+    } else {
+      run();
+    }
+    document.addEventListener("turbolinks:load", run);
+  })();
+</script>

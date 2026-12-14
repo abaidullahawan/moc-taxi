@@ -1,0 +1,75 @@
+<div class="card ss-card ss-kpi-card h-full">
+  <div class="ss-card-head">
+    <h6 class="ss-card-title">Units Sold Today</h6>
+    <span class="ss-pill ss-pill-success" id="unitsSaleTrend">&nbsp;</span>
+  </div>
+  <div class="ss-kpi">
+    <span class="ss-kpi-value" id="unitsSaleTotal">&mdash;</span>
+    <span class="ss-kpi-label">units today</span>
+  </div>
+  <div id="unitsSaleChart" class="ss-chart ss-chart-spark"></div>
+</div>
+
+<script>
+  function initUnitsSaleChart() {
+    var chartContainer = document.querySelector("#unitsSaleChart");
+    // Guard against double-render: this runs both inline and on turbolinks:load.
+    if (!chartContainer || chartContainer.dataset.initialized === "true") return;
+    chartContainer.dataset.initialized = "true";
+    chartContainer.innerHTML = '';
+
+    var data = [
+      { x: '09:00', y: 120 }, { x: '10:00', y: 200 },
+      { x: '11:00', y: 150 }, { x: '12:00', y: 220 },
+      { x: '13:00', y: 180 }, { x: '14:00', y: 250 },
+      { x: '15:00', y: 210 }, { x: '16:00', y: 300 }
+    ];
+
+    var total = data.reduce(function (a, d) { return a + d.y; }, 0);
+    var first = data[0].y, last = data[data.length - 1].y;
+    var delta = first ? ((last - first) / first) * 100 : 0;
+
+    var totalEl = document.getElementById('unitsSaleTotal');
+    if (totalEl) totalEl.textContent = total.toLocaleString();
+    var trendEl = document.getElementById('unitsSaleTrend');
+    if (trendEl) {
+      var up = delta >= 0;
+      trendEl.textContent = (up ? '▲ ' : '▼ ') + Math.abs(delta).toFixed(1) + '%';
+      trendEl.className = 'ss-pill ' + (up ? 'ss-pill-success' : 'ss-pill-danger');
+    }
+
+    setTimeout(function () {
+      var options = {
+        chart: { type: 'area', height: 150, toolbar: { show: false }, zoom: { enabled: false }, parentHeightOffset: 0 },
+        series: [{ name: 'Units', data: data }],
+        xaxis: {
+          type: 'category',
+          labels: { style: { fontSize: '11px', colors: '#94a3b8' } },
+          axisBorder: { show: false }, axisTicks: { show: false }
+        },
+        yaxis: { labels: { show: false }, min: 0 },
+        grid: { borderColor: '#eef1f8', strokeDashArray: 4, padding: { left: 6, right: 6, top: 0 } },
+        colors: ['#2563eb'],
+        stroke: { curve: 'smooth', width: 2.5 },
+        fill: {
+          type: 'gradient',
+          gradient: { shadeIntensity: 1, opacityFrom: 0.34, opacityTo: 0.03, stops: [0, 92, 100] }
+        },
+        markers: { size: 0, hover: { size: 5 } },
+        dataLabels: { enabled: false },
+        tooltip: {
+          y: {
+            formatter: function (val) {
+              var pct = total ? ((val / total) * 100).toFixed(1) : 0;
+              return val.toLocaleString() + " units (" + pct + "%)";
+            }
+          }
+        }
+      };
+      new ApexCharts(chartContainer, options).render();
+    }, 100);
+  }
+
+  document.addEventListener("turbolinks:load", initUnitsSaleChart);
+  initUnitsSaleChart();
+</script>

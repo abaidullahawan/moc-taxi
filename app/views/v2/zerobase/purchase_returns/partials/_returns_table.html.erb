@@ -1,0 +1,445 @@
+<%#
+  Records table for purchase returns, on the Tailwind shell.
+
+  One table for both listing tabs. They used to share the row partial but carry
+  their own <thead> — and the archived one dropped every sort link except ID,
+  so the same rows sorted on one tab and not the other for no stated reason.
+
+  data-toggle="table" is gone: bootstrap-table is not loaded on this shell, and
+  it was what produced the second search box above the table. Sorting is the
+  same server-side Ransack links; the in-page filter is the toolbar's, wired to
+  crm_scaffold.js.
+
+  Each voucher's items open from a chevron at the start of its row, into a
+  collapsed row below it — the same arrangement as the sale order list
+  (pos/orders#index), so the lists read alike. The chevron's
+  data-bs-toggle="collapse" is handled by dashboard_compat.js; the panel is
+  _items_detail. The detail row carries data-crm-row-detail so the filter and
+  the sort keep it with the voucher it belongs to.
+
+  The purchases and sales invoices indexes render this table too. Their wording
+  comes from voucher_index_labels, and the sale side's items show rate, amount,
+  profit and GST instead of cost price.
+
+  locals:
+    collection: paginated records
+    search:     Ransack object, for the sort links
+    tab:        'search' or 'archived'
+%>
+<% archived = (tab == 'archived') %>
+<% labels   = voucher_index_labels %>
+<% sys      = @pos_setting_sys_type_downcase %>
+<%# The legacy list's columns (purchase_sale_details/_index): #, party, Items,
+    Total Bill, Discount, Paid, Remaining, Status, Time, EDate/Bill/PO,
+    Comment. As there, MobileShop goes without the last two. %>
+<% show_ref  = pos_setting_sys_type != 'MobileShop' %>
+<%# The two return lists say which invoice each return was made from
+    (new?return_id= sets sale_id / purchase_id): "Invoice no", the sale's or
+    purchase's code, else its id (#54397), linking to the sales / purchases list filtered to
+    it by id — its Archived tab for an archived one. Loaded in one query,
+    archived ones too. Returns made without an invoice, and those copied from
+    the legacy screens (which never recorded one), show a dash. %>
+<%# The Damage / Settlement lists do the same with the invoice a settlement
+    was made against. %>
+<% return_side = case @table_name.to_s
+                 when 'sale_returns', 'purchase_returns' then ReturnLimit.side(@model_name)
+                 when 'sale_settlements', 'purchase_settlements'
+                   ReturnLimit.side('Settlement', @table_name.to_s.delete_suffix('_settlements'))
+                 end %>
+<% sources     = if return_side
+                   ids = collection.map { |r| r.public_send(return_side.source_key) }.compact.uniq
+                   ids.any? ? return_side.invoice.constantize.with_deleted.where(id: ids).index_by(&:id) : {}
+                 else
+                   {}
+                 end %>
+<%# The other way round on the sales / purchases lists: which invoices on the
+    page have a return made from them (sale_returns.sale_id /
+    purchase_returns.purchase_id), counted in one query, for the Return
+    badge beside the invoice number. Archived returns are not counted. %>
+<% returned_counts = if %w[sales_invoices purchases].include?(@table_name.to_s)
+                       inv_side = ReturnLimit.side("#{@model_name}Return")
+                       inv_side.returns_class.where(inv_side.source_key => collection.map(&:id))
+                               .group(inv_side.source_key).count
+                     else
+                       {}
+                     end %>
+<%# Once codes are in use (VoucherCode) the voucher's code takes the place of
+    its number in the first column, linking to it the same way; a voucher saved
+    before its prefix was set still shows its number there. %>
+<% show_code  = @model_name.constantize.codes_in_use? %>
+<% extra_cols = return_side ? 1 : 0 %>
+<% col_count  = (show_ref ? 14 : 12) + extra_cols %>
+<%# Sales invoices and purchases: payments made after the voucher ("Add
+    Deposit" / "Add payment", set by DepositsForVoucher; empty on every other
+    list) count towards Paid and come off the Balance, as they did on the
+    legacy sale list. %>
+<%# A Product / Item search shows only the lines searched for under each
+    voucher, as the legacy list did (LineSearch); the Items column then reads
+    "matching of all". %>
+<% line_search    = LineSearch.new(params[archived ? :d : :q], "#{@param_key}_items") %>
+<% deposit_by_id  = @deposit_sum_by_id || {} %>
+<% total_deposits = @total_deposits.to_f %>
+<%# How each voucher was paid, shown under its items (VoucherIndexHelper). %>
+<% histories      = voucher_payment_histories(collection) %>
+<%# Export the ticked vouchers: Export PDF prints their invoices one after
+    another, Export CSV is the list spreadsheet — the Print list menu's "All
+    invoices" and "Spreadsheet (CSV)" (VoucherListReports), over the ticked
+    rows only. crm_scaffold.js adds ?ids= and opens it. Offered to whoever can
+    read the list, as Print list is; not on Archived, which those reports do
+    not cover. %>
+<%# Download report on the sales, purchases and both returns lists: their two
+    built-in exports, Summary and Detailed (VoucherListExport), each over the
+    ticked rows or else the filtered list (?pdf=index / ?csv=index, Detailed
+    with ?detailed=1). Offered once each rather than per saved report (Report
+    rows, db/seed/pos/reports_seed.rb): every report printed the same list,
+    so a tenant with a dozen of them saw a dozen identical rows. Built-in, so
+    not on the Reports tab, which links each report to its own page. The
+    links go to @table_name's route: sales invoices are the Sale model, whose
+    own plural (/sales) is a different page. The two Damage / Settlement lists
+    have them too: their model's plural (/settlements) has no route at all. %>
+<% report_list     = %w[sales_invoices purchases sale_returns purchase_returns
+                        sale_settlements purchase_settlements].include?(@table_name) %>
+<% toolbar_reports = if report_list
+                       [Report.new(title: "Default #{@table_name.titleize} Report", report_model: @table_name)]
+                     else
+                       @reports
+                     end %>
+<% report_variants = if report_list
+                       [{ label: "Summary", params: {} },
+                        { label: "Detailed (products, quantity, rate, GST)", params: { detailed: 1 } }]
+                     end %>
+<% export_actions = if !archived && %w[purchases sales_invoices].include?(@table_name) && check_can_read(@module_permission)
+     capture do %>
+       <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm"
+               data-crm-needs-selection data-crm-export-selected data-crm-export-target="_blank"
+               data-url="<%= v2_route("v2_#{sys}_#{@table_name}_path", list_report: 'bulk') %>"
+               title="The selected <%= labels[:entry].pluralize %>' invoices as one PDF">
+         <i class="fas fa-file-pdf" aria-hidden="true"></i>Export PDF
+       </button>
+       <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm"
+               data-crm-needs-selection data-crm-export-selected
+               data-url="<%= v2_route("v2_#{sys}_#{@table_name}_path", list_report: 'day_csv') %>"
+               title="The selected <%= labels[:entry].pluralize %> as a spreadsheet">
+         <i class="fas fa-file-csv" aria-hidden="true"></i>Export CSV
+       </button>
+<%   end
+   end %>
+<%# The two returns lists and the two Damage / Settlement lists: Export PDF
+    prints the ticked vouchers' invoices, one after another, as the sales
+    invoices list does (VoucherListReports bulk, the only list report they
+    offer). Export CSV stays the list export (?csv=index), and both keep the
+    download permissions they had as the toolbar's own pair
+    (shared/_crm_export_selected). %>
+<% if !archived && %w[sale_returns purchase_returns sale_settlements purchase_settlements].include?(@table_name)
+     export_params = params.to_unsafe_h.except('controller', 'action', 'page', 'ids', 'pdf', 'csv')
+     export_actions = capture do %>
+       <% if check_can_download_pdf(@module_permission) %>
+         <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm"
+                 data-crm-needs-selection data-crm-export-selected data-crm-export-target="_blank"
+                 data-url="<%= v2_route("v2_#{sys}_#{@table_name}_path", list_report: 'bulk') %>"
+                 title="The selected <%= labels[:entry].pluralize %>' invoices as one PDF">
+           <i class="fas fa-file-pdf" aria-hidden="true"></i>Export PDF
+         </button>
+       <% end %>
+       <% if check_can_download_csv(@module_permission) %>
+         <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm"
+                 data-crm-needs-selection data-crm-export-selected
+                 data-url="<%= v2_route("v2_#{sys}_#{@table_name}_path", export_params.merge(csv: 'index')) %>"
+                 title="The selected rows as a spreadsheet">
+           <i class="fas fa-file-csv" aria-hidden="true"></i>Export CSV
+         </button>
+       <% end %>
+<%   end
+   end %>
+
+<% if collection.any? %>
+  <div data-crm-bulk>
+    <%= render "v2/zerobase/shared/crm_toolbar", archived: archived, reports: toolbar_reports,
+          report_variants: report_variants,
+          selection_actions: export_actions, export_table: (@table_name if report_list) %>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--wide" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-expand" scope="col"><span class="crm-sr">Items</span></th>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <% if show_code %>
+              <th class="crm-col-id" scope="col">Code <%= crm_sort_link(search, :code, tab: tab) %></th>
+            <% else %>
+              <th class="crm-col-id" scope="col"># <%= crm_sort_link(search, :id, tab: tab) %></th>
+            <% end %>
+            <th scope="col"><%= labels[:party].pluralize %> <%= crm_sort_link(search, :sys_user_name, tab: tab) %></th>
+            <% if return_side %>
+              <th scope="col" title="The <%= return_side.invoice.downcase %> this <%= labels[:entry] %> was made from">Invoice no <%= crm_sort_link(search, return_side.source_key, tab: tab) %></th>
+            <% end %>
+            <th class="crm-col-num" scope="col">Items</th>
+            <th class="crm-col-num" scope="col">Total bill <%= crm_sort_link(search, :total_bill, tab: tab) %></th>
+            <th class="crm-col-num" scope="col">Discount <%= crm_sort_link(search, :discount_price, tab: tab) %></th>
+            <th class="crm-col-num" scope="col"><%= labels[:amount_col] %> <%= crm_sort_link(search, :amount, tab: tab) %></th>
+            <th class="crm-col-num" scope="col">Remaining</th>
+            <th scope="col">Status</th>
+            <th scope="col">Time <%= crm_sort_link(search, :created_at, tab: tab) %></th>
+            <% if show_ref %>
+              <th scope="col">EDate/Bill/PO <%= crm_sort_link(search, :bill_no, tab: tab) %></th>
+              <th scope="col">Comment <%= crm_sort_link(search, :comment, tab: tab) %></th>
+            <% end %>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+
+        <tbody>
+          <% collection.each do |record| %>
+            <% all_lines  = record.line_items.to_a %>
+            <% line_items = line_search.lines(all_lines) %>
+            <% payments   = histories[record.id] || [] %>
+            <%# Outstanding as the legacy list worked it out: bill less discount
+                less paid. Leaving the discount in showed every discounted
+                voucher as still owing its discount. %>
+            <% deposits   = deposit_by_id[record.id].to_f %>
+            <% balance    = record.total_bill.to_f - record.discount_price.to_f - record.amount.to_f - deposits %>
+            <% panel_id   = "voucher_items_#{record.id}" %>
+            <%# "Add payment" / "Add deposit" (DepositsForVoucher): offered in the
+                row menu and on the expanded row's Payments section alike, while
+                something is left to pay -- not on a Clear or overpaid voucher
+                (the status pill's threshold). %>
+            <% deposit_path = if !archived && @deposits_enabled && check_can_create(@module_permission) &&
+                                 record.sys_user_id.present? && record.takes_deposits? &&
+                                 balance >= 0.01
+                                deposit_new_path(record)
+                              end %>
+            <tr id="row_<%= record.id %>">
+              <td class="crm-col-expand">
+                <% if line_items.any? || payments.any? || deposit_path %>
+                  <button type="button" class="crm-row-expand" data-bs-toggle="collapse"
+                          data-bs-target="#<%= panel_id %>" aria-controls="<%= panel_id %>" aria-expanded="false"
+                          aria-label="Show the items and payments on voucher #<%= record.id %>">
+                    <i class="fas fa-chevron-circle-down" aria-hidden="true"></i>
+                  </button>
+                <% end %>
+              </td>
+              <td class="crm-col-check">
+                <%= render "v2/zerobase/shared/crm_checkbox", record: record %>
+              </td>
+              <%# voucher_id#id, as the legacy list numbered them: the day's
+                  running number, then the record. A GST invoice is marked
+                  beside its number, where it shows at any width (it used to
+                  be a pill in the Comment column, off-screen on a laptop and
+                  not shown at all on MobileShop). %>
+              <td class="crm-col-id crm-t-nowrap">
+                <%= link_to (show_code && record.code.presence) || "#{record.voucher_id}##{record.id}",
+                      v2_route("v2_#{sys}_#{@object_name}_path", record), class: "crm-id-link" %>
+                <% if record.try(:with_gst).to_s == 'true' %>
+                  <span class="crm-gst-badge" title="GST invoice">
+                    <i class="fas fa-percent" aria-hidden="true"></i>GST
+                  </span>
+                <% end %>
+                <%# Returns are marked the same way: an invoice with returns
+                    made from it, or a return-kind voucher (SaleReturn,
+                    OutWardReturn, PurchaseReturn, InwardReturn) saved on the
+                    sales / purchases list itself. Not on the return lists,
+                    where every row is one. %>
+                <% returned = returned_counts[record.id].to_i %>
+                <% if returned.positive? %>
+                  <span class="crm-gst-badge crm-gst-badge--return"
+                        title="<%= pluralize(returned, 'return') %> made from this <%= labels[:entry] %>">
+                    <i class="fas fa-undo" aria-hidden="true"></i>Return<%= " ×#{returned}" if returned > 1 %>
+                  </span>
+                <% elsif !return_side && record.try(:kind).to_s.include?('Return') %>
+                  <span class="crm-gst-badge crm-gst-badge--return" title="<%= record.kind.to_s.titleize %>">
+                    <i class="fas fa-undo" aria-hidden="true"></i>Return
+                  </span>
+                <% end %>
+              </td>
+              <%# A Production voucher (Settlement) has no party: it belongs to
+                  its Daily Production, which is what makes and changes it. %>
+              <% production_run = record.try(:kind_Production?) ? record.daily_production : nil %>
+              <td class="crm-cell-strong urdu-font">
+                <% if production_run %>
+                  <%= link_to "Daily production ##{production_run.id}", daily_production_path(production_run), class: "crm-id-link" %>
+                <% elsif record.sys_user %>
+                  <%= link_to record.sys_user.name, sys_users_path('q[id_eq]': record.sys_user_id), class: "crm-id-link" %>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+                <%# The branch, with two or more (Branch). %>
+                <% if branches_enabled? && record.respond_to?(:branch_title) %>
+                  <span class="crm-cell-sub"><i class="fas fa-code-branch" aria-hidden="true"></i> <%= record.branch_title %></span>
+                <% end %>
+              </td>
+              <% if return_side %>
+                <% source_id = record.public_send(return_side.source_key) %>
+                <% source    = sources[source_id] %>
+                <td class="crm-t-nowrap">
+                  <% if source.nil? && source_id.nil? %>
+                    <span class="crm-muted">—</span>
+                  <% elsif source.nil? %>
+                    <span class="crm-muted">#<%= source_id %></span>
+                  <% else %>
+                    <%= link_to source.code_or_number, voucher_list_filtered_path(source), class: "crm-id-link",
+                          title: "#{return_side.invoice} #{source.code_or_number}#{source.created_at&.strftime(' of %d %b %Y')}" \
+                                 "#{' (archived)' if source.deleted_at} — open it in the #{return_side.invoice.downcase}s list" %>
+                    <% if source.deleted_at %><span class="crm-muted">· archived</span><% end %>
+                  <% end %>
+                </td>
+              <% end %>
+              <td class="crm-col-num">
+                <%= number_with_delimiter(line_items.size) %>
+                <% if line_items.size != all_lines.size %>
+                  <span class="crm-muted" title="<%= line_items.size %> of the <%= labels[:entry] %>'s <%= all_lines.size %> lines match the search">of <%= number_with_delimiter(all_lines.size) %></span>
+                <% end %>
+              </td>
+              <td class="crm-col-num crm-t-strong"><%= number_with_delimiter(record.total_bill.to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(record.discount_price.to_f.round(2)) %></td>
+              <td class="crm-col-num">
+                <%= number_with_delimiter((record.amount.to_f + deposits).round(2)) %>
+                <% if deposits.round(2) != 0 %>
+                  <span class="crm-muted" title="Payments made after the <%= labels[:entry] %>">incl. <%= number_with_delimiter(deposits.round(2)) %> <%= labels[:deposits_title].to_s.downcase %></span>
+                <% end %>
+              </td>
+              <td class="crm-col-num">
+                <% if balance.abs < 0.01 %>
+                  <span class="crm-muted">0.0</span>
+                <% else %>
+                  <span class="crm-t-strong"><%= number_with_delimiter(balance.round(2)) %></span>
+                <% end %>
+              </td>
+              <%# Status from the balance, not the stored status: Clear only when
+                  Remaining is 0 (VoucherIndexHelper#voucher_balance_status_pill). %>
+              <td class="crm-t-nowrap"><%= voucher_balance_status_pill(balance) %></td>
+              <%# When the voucher was entered, in the legacy "05Oct26, 08:02"
+                  form; a voucher edited on a later day also shows when. %>
+              <td class="crm-t-nowrap">
+                <% if record.created_at %>
+                  <span class="crm-date"><%= record.created_at.strftime("%d%b%y, %I:%M") %></span>
+                  <% if record.updated_at && record.updated_at.to_date != record.created_at.to_date %>
+                    <span class="crm-date-time" title="Last edited"><%= record.updated_at.strftime("%d%b%y, %I:%M") %></span>
+                  <% end %>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <% if show_ref %>
+                <%# The legacy cell also asked for purchase_sale_items.expiry,
+                    which no model defines — its `rescue ''` meant only the
+                    bill no. ever showed, so that is what shows. %>
+                <td><%= record.bill_no.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+                <% note = [record.try(:staff_full_name), record.comment].map(&:presence).compact.join(' | ') %>
+                <td class="crm-cell-comment">
+                  <span title="<%= note %>"><%= note.presence || content_tag(:span, "—", class: "crm-muted") %></span>
+                </td>
+              <% end %>
+              <td class="crm-col-action">
+                <%# The legacy list's own row actions: print the invoice, start a
+                    copy, and return it (the return tables have their own list).
+                    Damage / settlement opens against the invoice as on its show
+                    page (?source_id=: its party, link and what is left of its
+                    lines). %>
+                <% extras = [] %>
+                <% unless archived %>
+                  <% if production_run %>
+                    <% extras << { label: "Open daily production", icon: "fa-industry", path: daily_production_path(production_run) } %>
+                  <% end %>
+                  <% if check_can_read(@module_permission) %>
+                    <% extras << { label: "Print invoice", icon: "fa-print", target: "_blank",
+                                   path: v2_route("v2_#{sys}_#{@object_name}_path", record, pdf: true) } %>
+                  <% end %>
+                  <% if check_can_create(@module_permission) && !production_run %>
+                    <% extras << { label: "Duplicate", icon: "fa-copy",
+                                   path: v2_route("new_v2_#{sys}_#{@object_name}_path", duplicate: true, id: record.id) } %>
+                    <% return_route = { 'purchases' => 'purchase_return', 'sales_invoices' => 'sale_return' }[@table_name] %>
+                    <% if return_route %>
+                      <% extras << { label: "Create return", icon: "fa-rotate-left",
+                                     path: v2_route("new_v2_#{sys}_#{return_route}_path", return_id: record.id) } %>
+                    <% end %>
+                    <% settle_route = { 'purchases' => 'purchase_settlement', 'sales_invoices' => 'sale_settlement' }[@table_name] %>
+                    <% if settle_route %>
+                      <% extras << { label: "Damage / settlement", icon: "fa-house-damage",
+                                     path: v2_route("new_v2_#{sys}_#{settle_route}_path", source_id: record.id) } %>
+                    <% end %>
+                    <% if deposit_path %>
+                      <% extras << { label: "Add #{labels[:deposit]}", icon: "fa-wallet", path: deposit_path } %>
+                    <% end %>
+                  <% end %>
+                <% end %>
+                <%= render "v2/zerobase/shared/crm_row_menu", record: record, archived: archived, extra_items: extras,
+                      edit_path: (edit_daily_production_path(production_run) if production_run),
+                      no_delete: production_run.present? %>
+              </td>
+            </tr>
+
+            <% if line_items.any? || payments.any? || deposit_path %>
+              <tr data-crm-row-detail>
+                <td colspan="<%= col_count %>" class="crm-detail-cell">
+                  <%= render "v2/zerobase/purchase_returns/partials/items_detail",
+                        record: record, line_items: line_items, all_lines: all_lines, payments: payments,
+                        panel_id: panel_id, deposit_path: deposit_path %>
+                </td>
+              </tr>
+            <% end %>
+          <% end %>
+        </tbody>
+
+        <%# Totals are the controller's sums over the whole filtered result, not
+            just this page — the old row said plain "Total" over page-scoped
+            markup and full-result figures, which read as a contradiction. %>
+        <%# data-crm-refresh: crm_scaffold.js re-fetches the page after a row is
+            deleted / restored and swaps these in, so the figures drop with it. %>
+        <tfoot data-crm-refresh="totals-<%= tab %>">
+          <tr>
+            <td colspan="<%= 4 + extra_cols %>" class="crm-t-right">Total <span class="crm-muted">(all <%= number_with_delimiter(@model_listing_total.to_i) %> matching)</span></td>
+            <%# Under Items, but the units on every line rather than the lines
+                counted above it — hence "qty". %>
+            <%# With a Product / Item search, of the searched lines only, as each
+                row's Items (VoucherPersistence#voucher_total_quantity). %>
+            <td class="crm-col-num crm-t-nowrap" title="<%= line_search.any? ? 'Total quantity of the searched lines' : 'Total quantity across every line' %>">
+              <%= number_with_delimiter(@total_quantity.to_f.round(2)) %> <span class="crm-muted"><%= line_search.any? ? 'searched qty' : 'qty' %></span>
+            </td>
+            <td class="crm-col-num"><%= number_with_delimiter(@total_bil.to_f.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(@total_dis.to_f.round(2)) %></td>
+            <td class="crm-col-num">
+              <%= number_with_delimiter((@total_am.to_f + total_deposits).round(2)) %>
+              <% if total_deposits.round(2) != 0 %>
+                <span class="crm-muted">incl. <%= number_with_delimiter(total_deposits.round(2)) %> <%= labels[:deposits_title].to_s.downcase %></span>
+              <% end %>
+            </td>
+            <td class="crm-col-num"><%= number_with_delimiter((@total_bil.to_f - @total_dis.to_f - @total_am.to_f - total_deposits).round(2)) %></td>
+            <td colspan="<%= col_count - 9 - extra_cols %>"></td>
+          </tr>
+          <%# The legacy sale list's profit total: line sale value less its cost,
+              over the whole filtered result (set on the sales invoice index). %>
+          <% unless @total_profit.nil? %>
+            <tr>
+              <td colspan="<%= 8 + extra_cols %>" class="crm-t-right">Profit <span class="crm-muted">(<%= 'searched lines\' ' if line_search.any? %>sale value less cost, before discount)</span></td>
+              <td class="crm-col-num crm-t-strong"><%= number_with_delimiter(@total_profit.to_f.round(2)) %></td>
+              <td colspan="<%= col_count - 9 - extra_cols %>"></td>
+            </tr>
+          <% end %>
+        </tfoot>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <div data-crm-refresh="pagefoot-<%= tab %>">
+      <%= render "v2/zerobase/shared/crm_pagination",
+            collection: collection, entry_name: labels[:entry],
+            page_params: (archived ? { tab: 'archived' } : nil) %>
+    </div>
+  </div>
+<% elsif archived %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-archive", title: "Nothing archived",
+        subtitle: labels[:archived_subtitle] %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: labels[:icon], title: labels[:empty_title],
+        subtitle: "Record your first one, or adjust the filters above.",
+        new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{sys}_#{@object_name}_path") : nil),
+        new_label: labels[:new_label] %>
+<% end %>

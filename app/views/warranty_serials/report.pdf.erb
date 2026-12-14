@@ -1,0 +1,102 @@
+<%#
+  The warranty pages' General and Customer PDFs (?report=general|customer,
+  WarrantySerialSearch#render_warranty_report), laid out as the old warranty
+  page's two printouts: a table per kind of voucher under a double-ruled
+  title, below the company header. The rows are the ones the page lists under
+  its filters, one per serial.
+
+  General: Purchase Detail, Sale Detail, then Return & Damage Detail -- each
+  only when it has rows. Customer: Sale Detail alone (no cost price or
+  supplier) of the sales still with their customer, with the shop's address
+  and phone under it.
+%>
+<% now      = Time.zone.now %>
+<% customer = @report == "customer" %>
+<% groups   = @serials.group_by { |row| warranty_report_section(row) } %>
+<%# A customer's copy leaves out a sale that came back (returned, or taken
+    back as damaged): the serial is no longer that buyer's, and a later buyer
+    of it would otherwise see who had it before. %>
+<% groups["sale"] = groups["sale"].to_a.reject { |row| %w[returned damaged].include?(row.status) } if customer %>
+<% sections = (customer ? %w[sale] : %w[purchase sale other]).select { |key| groups[key].present? } %>
+<% titles   = { "purchase" => "Purchase Detail", "sale" => "Sale Detail", "other" => "Return & Damage Detail" } %>
+<% shop     = @pos_setting || PosSetting.first %>
+<%# Voucher, Item Type, Product Category, Serial, Product: every table starts
+    with these. %>
+<% leading  = lambda do |row|
+     [warranty_voucher_number(row.voucher), row.product&.item_type&.title, row.product&.product_category&.title, row.title, row.product&.title]
+   end %>
+<style>
+  .wr-section { margin: 0 0 34px; }
+  .wr-title { margin: 0; padding: 1px 0; text-align: center; font-size: 22px; font-family: Arial, Helvetica, sans-serif;
+              border-top: double 4px #000; border-bottom: double 4px #000; }
+  .wr-table { width: 100%; margin-top: 2px; border-collapse: collapse; font-family: Arial, Helvetica, sans-serif; font-size: 12px;
+              border-bottom: 1px solid #555; }
+  .wr-table th { padding: 4px 3px; background: #eee; text-align: center; font-weight: bold; }
+  .wr-table td { padding: 6px 3px; text-align: center; vertical-align: top; }
+  .wr-table tbody tr { page-break-inside: avoid; }
+  .wr-table tbody tr + tr td { border-top: 1px solid #ddd; }
+  .wr-sub { font-size: 10px; color: #555; }
+  .wr-empty { padding: 18px 0; text-align: center; font-family: Arial, Helvetica, sans-serif; font-size: 13px; color: #555; }
+  .wr-shop { margin: 0; text-align: center; font-family: Arial, Helvetica, sans-serif; font-size: 12px; }
+</style>
+
+<% if sections.empty? %>
+  <p class="wr-empty">
+    <%= customer ? "No serial still with a customer matches these filters (a returned sale is left out)." : "No serials match these filters." %>
+  </p>
+<% end %>
+
+<% sections.each do |key| %>
+  <div class="wr-section">
+    <h1 class="wr-title"><%= titles[key] %></h1>
+    <table class="wr-table">
+      <thead>
+        <tr>
+          <th>Voucher</th>
+          <th>Item Type</th>
+          <th>Product Category</th>
+          <th>Serial</th>
+          <th>Product</th>
+          <% case key %>
+          <% when "purchase" %>
+            <th>Cost Price</th>
+            <th>Supplier Name</th>
+            <th>Create Date</th>
+            <th>Bill no</th>
+            <th>Warranty Days</th>
+          <% when "sale" %>
+            <th>Sale Price</th>
+            <th>Customer Name</th>
+            <th>Create Date</th>
+            <th>Warranty Days</th>
+          <% else %>
+            <th>Type</th>
+            <th>Price</th>
+            <th>Party</th>
+            <th>Create Date</th>
+          <% end %>
+        </tr>
+      </thead>
+      <tbody>
+        <% groups[key].each do |row| %>
+          <tr>
+            <% leading.call(row).each do |value| %>
+              <td><%= value.presence || "—" %></td>
+            <% end %>
+            <% if key == "other" %><td><%= warranty_kind_label(row.serial_type) %></td><% end %>
+            <td><%= row.price.nil? ? "—" : crm_amount(row.price) %></td>
+            <td><%= row.sys_user&.name.presence || "—" %></td>
+            <td><%= row.voucher_date&.strftime("%d%b%y") || "—" %></td>
+            <% if key == "purchase" %><td><%= row.voucher.try(:bill_no).presence || "—" %></td><% end %>
+            <% unless key == "other" %><td><%= warranty_report_days(row, now: now) %></td><% end %>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>
+
+<% if customer && shop && (shop.address.present? || shop.phone.present?) %>
+  <% if shop.address.present? %><p class="wr-shop"><%= shop.address %></p><% end %>
+  <% if shop.phone.present? %><p class="wr-shop"><%= shop.phone %></p><% end %>
+<% end %>

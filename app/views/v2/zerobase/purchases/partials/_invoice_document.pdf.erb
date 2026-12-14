@@ -1,0 +1,456 @@
+<%#
+  The printed sale / purchase (and their returns). Top to bottom: the party
+  card (label | party | date and time); the lines; notes and terms beside the totals, the party's account summary
+  under them; signature lines. Styles: partials/_invoice_styles (.inv-compact:
+  the invoice's small type, dark dividing lines and tight rows).
+
+  The figures are the legacy invoice's (purchase_sale_details/_order_show_sale
+  and _order_show_purchase), including the dhaga_purchase_pdf setting -- except
+  the two balances. Legacy took the party's balance at print time and worked
+  Pre Balance back from it with one formula per side, so a reprint after any
+  later entry showed wrong figures, and a purchase, a sale and a sale return
+  were wrong even when printed at once (each moves the balance its own way).
+  They now come from the voucher's own ledger entry: the balance after is the
+  party's balance just after it, the previous balance the same less the entry.
+
+  A sale or purchase that goods came back on lists only what is still sold:
+  its lines less what the returns made from it took back, a line all of which
+  came back left out, with the serials still sold. Under them, Returned items
+  lists its own return lines (an exchange) and each return's lines, naming the
+  return. The returns are out of the totals: the bill is what is still sold,
+  and cash a return refunded is owed on the invoice again. The account summary
+  stays as of the invoice itself.
+
+  Sale and purchase orders print on it too (pos/orders/_order_show), so every
+  invoice looks alike: an order's lines are its order_items, it has no serials,
+  P.O # or Rounding (the order form adds up its bill its own way), shows its
+  number under the date and lists its deliveries under the totals.
+
+  Damage / Settlement vouchers print on it as well (settlements/print, and the
+  settlement lists' Export PDF): a settlement's lines make up the value it
+  settles, so none prints negative and there is no Rounding; its totals read
+  Value, Settled, the cash refunded (received) now and later, and its band is
+  what was credited to (by) the party, as its legacy print had them. It names
+  its kind and number and the invoice it was made against; a Production
+  voucher's product made is tagged Made.
+
+  locals:
+    doc: the voucher (Sale, Purchase, SaleReturn, PurchaseReturn, Settlement)
+         or order (SaleOrder, PurchaseOrder)
+    gst_from_lines: GST columns only when a line has GST, whatever the
+         document's with_gst flag says (the order lists' Export PDF)
+%>
+<%
+  order_doc     = doc.is_a?(OrderHeader)
+  settlement_doc = doc.is_a?(Settlement)
+  purchase_side = settlement_doc ? doc.purchase? : %w[Purchase PurchaseReturn PurchaseOrder].include?(doc.class.name)
+  return_doc    = %w[SaleReturn PurchaseReturn].include?(doc.class.name)
+  dhaga         = purchase_side && !settlement_doc && @pos_setting&.extra_settings&.try(:[], 'dhaga_purchase_pdf').present?
+  party         = doc.sys_user
+  lines         = (order_doc ? doc.order_items : doc.purchase_sale_items).to_a
+  # This document's own flag, not @model_object's: the bulk print
+  # (bulk_invoices) draws many documents with no @model_object. A settlement's
+  # with_gst is an integer column its form never sets, so its lines decide.
+  gst_mode      = if local_assigns[:gst_from_lines] || settlement_doc
+                    lines.any? { |item| item.gst.to_f.nonzero? || item.gst_amount.to_f.nonzero? }
+                  else
+                    params[:with_gst].present? || doc.with_gst.to_s == 'true'
+                  end
+  deposits      = local_assigns.fetch(:deposits, @deposits)
+  # A centred "Invoice" heading; the bulk print sets it.
+  show_title    = local_assigns.fetch(:show_title, false)
+  title         = case doc.class.name
+                  when 'Purchase'       then 'Purchase Invoice'
+                  when 'SaleReturn'     then 'Sale Return'
+                  when 'PurchaseReturn' then 'Purchase Return'
+                  when 'SaleOrder'      then 'Sale Order'
+                  when 'PurchaseOrder'  then 'Purchase Order'
+                  when 'Settlement'     then doc.kind.presence || 'Settlement'
+                  else 'Invoice'
+                  end
+  # The invoice a settlement was made against: its code, else its number.
+  source_invoice = if settlement_doc
+                     (purchase_side ? doc.purchase : doc.sale)&.code.presence ||
+                       (purchase_side ? doc.purchase_id : doc.sale_id)
+                   end
+  money         = ->(v) { number_with_precision(v.to_f, precision: 2, delimiter: ',') }
+  qty           = ->(v) { number_with_precision(v.to_f, precision: 2, delimiter: ',', strip_insignificant_zeros: true) }
+  # A unit price keeps the decimals it was saved with (up to 4): a cost worked
+  # back from a line total (5,846.70 / 500 = 11.6934) printed as 11.69 made
+  # the line read 500 x 11.69 = 5,846.70.
+  unit          = lambda do |v|
+    v = v.to_f
+    (v - v.round(2)).abs < 0.00005 ? money.(v) : number_with_precision(v, precision: 4, delimiter: ',', strip_insignificant_zeros: true)
+  end
+  # A line before GST: on a purchase its saved total cost -- the figure the
+  # records table shows and the form added into the bill -- not quantity x a
+  # cost that may have been rounded since.
+  line_value    = lambda do |item|
+    if purchase_side
+      item.total_cost_price.nil? ? item.quantity.to_f * item.cost_price.to_f : item.total_cost_price.to_f
+    else
+      item.total_sale_price.to_f
+    end
+  end
+
+  # A sale / purchase prints what is still sold: the lines less what returns
+  # made from it took back, its own return lines (an exchange) and the
+  # returns' lines listed apart under Returned items (InvoiceReturnsHelper).
+  # Anything else prints its lines as saved. Serials print once, under the
+  # first line of their product.
+  split    = invoice_returns(doc, line_value: line_value)
+  rows     = if split
+               split.sold
+             else
+               line_serials = invoice_serials(order_doc ? [] : doc.product_warranties)
+               lines.map do |item|
+                 InvoiceReturnsHelper::Line.new(item: item, quantity: item.quantity.to_f, value: line_value.(item),
+                                                gst_amount: item.gst_amount.to_f,
+                                                serials: line_serials.delete(item.product_id) || [])
+               end
+             end
+  returned_rows = split ? split.returned : []
+  return_label  = purchase_side ? 'Purchase return' : 'Sale return'
+  row_amount    = ->(row) { row.value + (gst_mode ? row.gst_amount : 0) }
+  # Out of the totals and shown apart: what the invoice's own return lines
+  # took off its bill (already out of total_bill), and what the returns made
+  # from it credited (taken off it here). What they refunded is added back to
+  # the invoice balance.
+  exchange_value = returned_rows.reject(&:source).sum { |row| row_amount.(row) }
+  returns_value  = split&.returns_value.to_f
+  refunded       = split&.refunded.to_f
+
+  bill     = doc.total_bill.to_f - returns_value
+  discount = doc.discount_price.to_f
+  net      = bill - discount
+  paid     = doc.amount.to_f
+  # A settlement's band is what was credited, after the cash refunded
+  # (received) later too ("Add payment", listed under the totals).
+  later    = settlement_doc ? Array(deposits).sum(&:deposit_amount).to_f : 0
+  due      = net - paid - later + refunded
+  charges  = @pos_setting&.sys_type != 'MobileShop'
+  bill_label = dhaga ? 'Grand total' : settlement_doc ? 'Value' : 'Total bill'
+
+  # The walk-in customer (PosSetting extra_settings customer_sale_id, the
+  # sale form's default) or a party named Cash is the counter, not someone's
+  # account: its balance is every walk-in sale's, so it prints no account
+  # summary. Its Invoice balance prints as any party's.
+  walk_in = party.present? &&
+            (party.id.to_s == @pos_setting&.extra_settings.try(:[], 'customer_sale_id').to_s ||
+             party.name.to_s.strip.casecmp?('cash'))
+
+  # As of this voucher (see the header comment and DocumentBalancesHelper).
+  # Printed on every sale / purchase PDF with a party but the walk-in one,
+  # zero balances included.
+  balances = document_balances(doc)
+  show_balances = balances.present? && !walk_in
+  pre_balance = balances&.previous
+  balance  = balances&.after
+  movement = balances&.movement.to_f
+
+  # A line printed with a minus: a return line among the lines (a return's
+  # own, a sale's before its returns were listed apart).
+  negative_row = lambda do |row, returned_section|
+    row.item.purchase_sale_type == 'Return_type' && !returned_section && !settlement_doc && (!purchase_side || dhaga)
+  end
+  # A table's sum row. Price / Cost: the unit prices added up, as the Qty
+  # column's is. A GST line's tax is on top of its price x quantity, and the
+  # voucher's total_bill already includes it (billing_totals.js,
+  # costUpdateReturn); before_gst is the GST columns' Total, each line before
+  # that tax. amount: each line as printed, one shown with a minus taken off.
+  table_sums = lambda do |list, returned_section|
+    {
+      qty: list.sum(&:quantity),
+      price: list.sum { |row| (purchase_side ? row.item.cost_price : row.item.sale_price).to_f },
+      gst: gst_mode ? list.sum(&:gst_amount) : 0,
+      before_gst: list.sum(&:value),
+      amount: list.sum { |row| negative_row.(row, returned_section) ? -row_amount.(row) : row_amount.(row) }
+    }
+  end
+  sums = table_sums.(rows, false)
+  total_gst = sums[:gst]
+  total_before_gst = sums[:before_gst]
+  # The tables: the lines, or with returns the sold lines and the returned ones.
+  sections = if returned_rows.any?
+               [[purchase_side ? 'Purchased items' : 'Sold items', rows, false], ['Returned items', returned_rows, true]]
+             else
+               [[nil, rows, false]]
+             end
+
+  # What the purchase form adds up into total_bill (billing_totals.js,
+  # costUpdateReturn): carriage + loading + each line with its GST, less each
+  # return line. A bill saved as anything else (typed over, rounded) differs
+  # from it; the totals print that gap as Rounding so they add up to the bill.
+  # A purchase return's lines are all Return_type, yet its form adds them
+  # (they are its .cost-price rows): taken off, every purchase return printed
+  # a Rounding of twice its bill.
+  rounding = 0
+  if purchase_side && !order_doc && !settlement_doc
+    expected = doc.carriage.to_f + doc.loading.to_f + lines.sum do |item|
+      item.purchase_sale_type == 'Return_type' && !return_doc ? -line_value.(item) : line_value.(item) + item.gst_amount.to_f
+    end
+    rounding = (doc.total_bill.to_f - expected).round(2)
+    rounding = 0 if rounding.abs < 0.01
+  end
+
+  # A page printed with no margin of its own (PosSetting margins left at 0)
+  # still gets some white around the document.
+  edge = [@pos_setting&.pdf_margin_left.to_f, @pos_setting&.pdf_margin_right.to_f].max < 4
+
+  # When this copy was printed, under the date and time (it was a line at the
+  # foot). A copy printed well after the document was made says Reprinted.
+  printed_at = Time.zone.now
+  reprint    = doc.created_at.present? && printed_at - doc.created_at > 10.minutes
+%>
+<div class="inv inv-compact<%= ' inv-padded' if edge %>">
+  <% if show_title %>
+    <div class="inv-title">
+      <div class="inv-title-name"><%= title %></div>
+    </div>
+  <% end %>
+  <%# No title / number / status / account head: the page opens on the party
+      card, one row of three -- Customer (or Supplier) with the code under it |
+      the party | when.
+      The party's code and phone are left off too. The rest of the old head's details (P.O #, the
+      company's GST/VAT no. and NTN) and the print time ride under the date and time. %>
+  <table class="inv-cards">
+    <tr>
+      <td class="inv-card inv-card-party">
+        <table class="inv-party-row">
+          <tr>
+            <td class="inv-party-label">
+              <div class="inv-label"><%= purchase_side ? 'Supplier' : 'Customer' %></div>
+              <%# The voucher's code (VoucherCode), under the label; try: the legacy
+                  documents printed here have no code. %>
+              <% if doc.try(:code).present? %>
+                <div class="inv-code"><%= doc.code %></div>
+              <% end %>
+            </td>
+            <td class="inv-party-main">
+              <div class="inv-party"><%= party&.name.presence || '—' %></div>
+              <% if gst_mode && party&.gst.present? %><div class="inv-sub">GST/VAT no. <%= party.gst %></div><% end %>
+              <% if gst_mode && party&.ntn.present? %><div class="inv-sub">NTN <%= party.ntn %></div><% end %>
+            </td>
+            <td class="inv-party-when">
+              <table class="inv-kv">
+                <tr><td class="k">Date</td><td class="v"><%= doc.created_at&.strftime('%d %b %Y') %></td></tr>
+                <tr><td class="k">Time</td><td class="v"><%= doc.created_at&.strftime('%I:%M %p') %></td></tr>
+                <%# The number only for a document with no code: a code is printed
+                    under the Customer / Supplier label instead. %>
+                <% if order_doc %>
+                  <% if doc.try(:code).blank? %>
+                    <tr><td class="k">Order #</td><td class="v"><%= doc.voucher_id %>/<%= doc.id %></td></tr>
+                  <% end %>
+                <% elsif settlement_doc %>
+                  <% if doc.try(:code).blank? %>
+                    <tr><td class="k"><%= title %> #</td><td class="v"><%= [doc.voucher_id, doc.id].compact.join('/') %></td></tr>
+                  <% end %>
+                  <% if source_invoice %>
+                    <tr><td class="k">Invoice #</td><td class="v"><%= source_invoice %></td></tr>
+                  <% end %>
+                  <% if doc.bill_no.present? %>
+                    <tr><td class="k">Ref #</td><td class="v"><%= doc.bill_no %></td></tr>
+                  <% end %>
+                <% elsif doc.bill_no.present? %>
+                  <tr><td class="k">P.O #</td><td class="v"><%= doc.bill_no %></td></tr>
+                <% end %>
+                <% if gst_mode && @pos_setting&.gst.present? %>
+                  <tr><td class="k">GST/VAT no.</td><td class="v"><%= @pos_setting.gst %></td></tr>
+                <% end %>
+                <% if gst_mode && @pos_setting&.ntn.present? %>
+                  <tr><td class="k">NTN</td><td class="v"><%= @pos_setting.ntn %></td></tr>
+                <% end %>
+                <tr><td class="k"><%= reprint ? 'Reprinted' : 'Printed' %></td><td class="v"><%= printed_at.strftime('%d %b %Y, %I:%M %p') %></td></tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+
+  <% sections.each do |heading, section_rows, returned_section| %>
+    <% section_sums = returned_section ? table_sums.(section_rows, true) : sums %>
+    <div class="<%= 'inv-section inv-lines' if heading %>">
+      <% if heading %><div class="inv-section-title"><%= heading %></div><% end %>
+      <%# The figure columns are as narrow as their figures (inv-items-fit), so
+          the Item column runs up to Qty. A line's serials are a row of their
+          own under it, across the whole table to the Amount edge: about 5 to
+          a line, where inside the Item column 3 fitted and 50 serials made the
+          page run long. %>
+      <% line_cols = gst_mode ? 7 : 4 %>
+      <table class="inv-items inv-items-fit<%= ' inv-items-gst' if gst_mode %>">
+        <tr>
+          <th class="idx">#</th>
+          <th class="inv-item-col">Item</th>
+          <% if gst_mode %>
+            <th class="num">Qty</th>
+            <th class="num"><%= purchase_side ? 'Cost' : 'Price' %></th>
+            <th class="num"><%= purchase_side ? 'Total cost' : 'Total' %></th>
+            <th class="num">GST&nbsp;%</th>
+            <th class="num">Total GST</th>
+            <th class="num">Total Amount</th>
+          <% else %>
+            <th class="num">Qty</th>
+            <th class="num"><%= purchase_side ? 'Cost' : 'Price' %></th>
+            <th class="num">Amount</th>
+          <% end %>
+        </tr>
+        <% if section_rows.empty? %>
+          <tr><td></td><td class="inv-empty" colspan="<%= line_cols %>">Everything on this <%= purchase_side ? 'purchase' : 'invoice' %> was returned.</td></tr>
+        <% end %>
+        <% section_rows.each_with_index do |row, index| %>
+          <%
+            item     = row.item
+            returned = item.purchase_sale_type == 'Return_type'
+            price    = purchase_side ? item.cost_price : item.sale_price
+            negative = negative_row.(row, returned_section)
+          %>
+          <tr<%= ' class="has-serials"'.html_safe if row.serials.present? %>>
+            <td class="idx"><%= index + 1 %></td>
+            <td>
+              <span class="inv-item"><%= item.product&.title || item.item&.title %></span>
+              <% if settlement_doc %>
+                <% if item.produced? %><span class="inv-tag">Made</span><% end %>
+              <% elsif returned && !returned_section %><span class="inv-tag">Return</span><% end %>
+              <% if returned_section %>
+                <div class="inv-serial">
+                  <%= row.source ? "#{return_label} #{row.source.code_or_number} · #{row.source.created_at&.strftime('%d %b %Y')}" : "Returned on this #{purchase_side ? 'purchase' : 'invoice'}" %>
+                </div>
+              <% end %>
+            </td>
+            <td class="num"><b><%= qty.(row.quantity) %></b></td>
+            <td class="num"><b><%= unit.(price) %></b></td>
+            <% if gst_mode %>
+              <td class="num"><%= '−' if negative %><%= money.(row.value) %></td>
+              <td class="num"><%= qty.(item.gst) %>%</td>
+              <td class="num"><%= money.(row.gst_amount) %></td>
+            <% end %>
+            <td class="num"><b><%= '−' if negative %><%= money.(row_amount.(row)) %></b></td>
+          </tr>
+          <% if row.serials.present? %>
+            <tr class="inv-serial-row">
+              <td></td>
+              <td colspan="<%= line_cols %>"><div class="inv-serial"><%= invoice_serials_label(item.product) %>: <%= row.serials.join(', ') %></div></td>
+            </tr>
+          <% end %>
+        <% end %>
+        <% unless section_rows.empty? && heading %>
+          <tr class="sum">
+            <td></td>
+            <td><%= pluralize(section_rows.size, 'item') %></td>
+            <td class="num"><%= qty.(section_sums[:qty]) %></td>
+            <td class="num"><%= unit.(section_sums[:price]) %></td>
+            <% if gst_mode %>
+              <td class="num"><%= money.(section_sums[:before_gst]) %></td>
+              <td></td>
+              <td class="num"><%= money.(section_sums[:gst]) %></td>
+            <% end %>
+            <td class="num"><b><%= '−' if section_sums[:amount].negative? %><%= money.(section_sums[:amount].abs) %></b></td>
+          </tr>
+        <% end %>
+      </table>
+    </div>
+  <% end %>
+
+  <table class="inv-foot">
+    <tr>
+      <td class="inv-side" style="width: 54%;">
+        <% if doc.comment.present? %>
+          <div class="inv-block">
+            <div class="inv-label">Comment</div>
+            <div class="inv-text"><%= doc.comment %></div>
+          </div>
+        <% end %>
+        <% if @pos_setting&.invoice_note.present? %>
+          <div class="inv-block inv-terms">
+            <div class="inv-label">Terms &amp; conditions</div>
+            <div class="inv-text"><%= simple_format(@pos_setting.invoice_note) %></div>
+          </div>
+        <% end %>
+      </td>
+      <td style="width: 46%;">
+        <table class="inv-totals">
+          <%# GST: the parts first, adding down to the bill (loading and carriage
+              are already in it). Otherwise the bill, then what it includes.
+              With returns the bill is what is still sold: the returns are
+              out of it, listed under Returned items. The invoice's own
+              return lines (an exchange) come off the sold items here, as
+              its bill took them off. %>
+          <% if gst_mode %>
+            <tr><td class="k"><%= purchase_side ? 'Total cost' : 'Total' %></td><td class="v"><%= money.(total_before_gst) %></td></tr>
+            <tr><td class="k">Total GST</td><td class="v"><%= money.(total_gst) %></td></tr>
+          <% elsif exchange_value.nonzero? %>
+            <tr><td class="k"><%= purchase_side ? 'Purchased items' : 'Sold items' %></td><td class="v"><%= money.(bill + exchange_value) %></td></tr>
+          <% else %>
+            <tr><td class="k"><%= bill_label %></td><td class="v"><%= money.(bill) %></td></tr>
+          <% end %>
+          <% if charges && doc.loading.to_f.nonzero? %>
+            <tr><td class="k">Loading / Unloading</td><td class="v"><%= money.(doc.loading) %></td></tr>
+          <% end %>
+          <% if charges && doc.carriage.to_f.nonzero? %>
+            <tr><td class="k">Carriage</td><td class="v"><%= money.(doc.carriage) %></td></tr>
+          <% end %>
+          <% if rounding.nonzero? %>
+            <tr><td class="k">Rounding</td><td class="v"><%= rounding.negative? ? '−' : '+' %><%= money.(rounding.abs) %></td></tr>
+          <% end %>
+          <% if exchange_value.nonzero? %>
+            <tr><td class="k">Returned on this <%= purchase_side ? 'purchase' : 'invoice' %></td><td class="v">−<%= money.(exchange_value) %></td></tr>
+          <% end %>
+          <% if gst_mode || exchange_value.nonzero? %>
+            <tr class="sep"><td class="k"><%= bill_label %></td><td class="v"><%= money.(bill) %></td></tr>
+          <% end %>
+          <% if discount.nonzero? %>
+            <tr><td class="k">Discount</td><td class="v">−<%= money.(discount) %></td></tr>
+          <% end %>
+          <tr class="sep"><td class="k"><%= settlement_doc ? 'Settled' : 'After discount' %></td><td class="v"><%= money.(net) %></td></tr>
+          <%# An order's amount is what was paid with it (the form's Paid). %>
+          <% if settlement_doc %>
+            <tr><td class="k"><%= purchase_side ? 'Received in cash' : 'Refunded in cash' %></td><td class="v"><%= money.(paid) %></td></tr>
+            <% if later.round(2).nonzero? %>
+              <tr><td class="k">Later payments</td><td class="v"><%= money.(later) %></td></tr>
+            <% end %>
+          <% else %>
+            <tr><td class="k"><%= return_doc ? 'Refunded now' : order_doc ? 'Paid' : 'Paid now' %></td><td class="v"><%= money.(paid) %></td></tr>
+            <%# Cash the returns paid back is owed on the invoice again. %>
+            <% if refunded.round(2).nonzero? %>
+              <tr><td class="k">Refunded on returns</td><td class="v">+<%= money.(refunded) %></td></tr>
+            <% end %>
+          <% end %>
+        </table>
+        <% due_label = if settlement_doc then purchase_side ? 'Credited by supplier' : 'Credited to customer'
+                       else "#{order_doc ? 'Order' : 'Invoice'} balance"
+                       end %>
+        <div class="inv-due"><span class="v"><%= money.(due) %></span><span class="k"><%= due_label %></span></div>
+        <% if show_balances %>
+          <div class="inv-card inv-card-summary">
+            <div class="inv-label">Account summary</div>
+            <table class="inv-kv inv-summary">
+              <% unless dhaga %>
+                <tr><td class="k">Previous balance</td><td class="v"><%= money.(pre_balance) %></td></tr>
+                <tr><td class="k">This <%= return_doc ? 'return' : order_doc ? 'order' : settlement_doc ? title.downcase : 'document' %></td><td class="v"><%= movement.negative? ? '−' : '+' %><%= money.(movement.abs) %></td></tr>
+              <% end %>
+              <tr class="end"><td class="k">Balance after</td><td class="v"><%= money.(balance) %></td></tr>
+            </table>
+          </div>
+        <% end %>
+      </td>
+    </tr>
+  </table>
+
+  <% if deposits.present? %>
+    <%= render partial: "v2/zerobase/purchases/partials/deposits", locals: { deposits: deposits } %>
+  <% end %>
+
+  <% if order_doc && doc.delivered? %>
+    <%= render partial: "v2/zerobase/purchases/partials/order_deliveries", locals: { order: doc } %>
+  <% end %>
+
+  <table class="inv-sign">
+    <tr>
+      <td><div class="line"><%= purchase_side ? 'Supplier' : 'Received by' %></div></td>
+      <td class="inv-sign-gap"></td>
+      <td><div class="line">Authorised signature</div></td>
+    </tr>
+  </table>
+</div>

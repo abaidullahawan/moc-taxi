@@ -1,0 +1,131 @@
+<style>
+.t_bg{
+  background-color: #cccccc;
+  padding: 10px;
+  color: black;
+}
+.bottom_sign{
+  margin-bottom: 20px !important;
+}
+.custom-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.custom-table th, .custom-table td {
+  border: 0.5px solid #ccc;
+  padding: 6px;
+}
+.custom-table td {
+  background-color: #fff;
+}
+.t_one{
+  background-color: #dddddd;
+}
+</style>
+<% @date, @time, total_and_extra_sum = [Date.today, Time.zone.now, 0.0]  %>
+<% @time = Time.zone.now %>
+<p style="border-bottom: double 4px;  margin: 10px 0px;"></p>
+<h1 style="text-align: center; margin: 0;" class="t_bg">Unit/Inventory Detail</h1>
+<p style="border-bottom: double 4px;  margin: 10px 0px;"></p>
+<p style="text-align: center;margin: 0;">Report by: <%=current_user&.name%></p>
+<p style="border-bottom: double 4px;  margin: 10px 0px;"></p>
+<p style="text-align: center;margin: 0;">Printing Date: <%= DateTime.now.strftime("%d %b %y at %I:%M %p") %></p>
+<% if params.dig(:q, :size_6_in).present? && @products.present? %>
+<p style="border-bottom: double 4px;  margin: 10px 0px;"></p>
+  <% unit_status = Product.plot_statuses.invert[params[:q][:size_6_in].to_i] %>
+  <% unit_status = unit_status == 'Pending' ? 'Warning plot' : unit_status == 'Cancel' ? 'Cancel plot' : unit_status %>
+  <h5 style="text-align: center;margin: 0; font-size: 12px;">Unit/Inventory Status: <%= "#{unit_status.to_s.humanize}s" %></h5>
+<p style="border-bottom: double 4px;  margin: 10px 0px;"></p>
+<% end %>
+<div >
+  <table class="custom-table">
+    <thead class="t_bg">
+      <th>Title</th>
+      <th>Area</th>
+      <th>PerMarla</th>
+      <th>PerSFT</th>
+      <th>Unit Total</th>
+      <th>Total+Extra</th>
+      <th>Received</th>
+      <th>Received in %</th>
+      <th>Balance</th>
+      <th>Remaining in %</th>
+      <th>Dealer</th>
+      <th>Sale To</th>
+    </thead>
+    <tbody>
+    <% total_received = 0.0 %>
+    <% total_balance = 0.0 %>
+      <% @products.each do |product| %>
+        <% staff_deal_orders = product.sale_orders%>
+        <%if staff_deal_orders.present?%>
+          <%staff_deal_orders.each do |booking|%>
+            <%token = booking.deliveries.first%>
+            <tr>
+              <td><%= product.title rescue 'nil'%></td>
+              <td><%= product.marla.to_i %> Marla <%= product.square_feet.to_i%> Square Feet</td>
+              <td><%= number_with_delimiter((product.sale.to_f/@pos_setting.per_marla_size).to_f.round(2)) %></td>
+              <td><%= number_with_delimiter((product.sale.to_f.round(2)*(product.marla.to_f+(product.square_feet.to_f/@pos_setting.per_marla_size))).to_f.round(2)) %></td>
+              <td><%= number_with_delimiter(product.sale.to_f.round(2)) %></td>
+              <%if booking&.status!='Cancel'%>
+                <td>
+                  <% va = '' %>
+                  <%= total_and_extra = booking.sys_user.ledger_books.pluck('SUM(debit)','SUM(credit)').map { |sys| number_with_delimiter(sys.first.to_f.round(2)).to_s }.join(',').html_safe %>
+                  <% total_and_extra.to_s.split(',').map { |i| va += i } %>
+                  <% total_and_extra_sum += va.to_f %>
+                </td>
+                <td>
+                  <% single_recevied = booking.sys_user.ledger_books.pluck('SUM(debit)','SUM(credit)').map { |sys| sys.second.to_f.round(2).to_s }.join(',').html_safe%>
+                  <%= number_with_delimiter(single_recevied.to_f) %>
+                  <% total_received += single_recevied.to_f %>
+                </td>
+                <td>
+                  <%= booking.sys_user.ledger_books.pluck('SUM(debit)','SUM(credit)').map { |sys| ((sys.second/sys.first)*100).round(2).to_s+"<b>%</b>"}.join(',').html_safe%>
+                </td>
+                <td>
+                  <% single_balance = booking.sys_user.ledger_books.pluck('SUM(debit)','SUM(credit)').map { |sys| (sys.first.to_i-sys.second.to_f.round(2)).to_s}.join(',').html_safe%>
+                  <%= number_with_delimiter(single_balance.to_f)%>
+                  <% total_balance += single_balance.to_f %>
+                </td>
+                <td>
+                  <%=booking.sys_user.ledger_books.pluck('SUM(debit)','SUM(credit)').map { |sys| (((sys.first.to_i-sys.second.to_i)/sys.first)*100).round(2).to_s+"<b>%</b>"}.join(',').html_safe%>
+                </td>
+                <td>
+                  <%=token&.staff&.name%>
+                </td>
+                <td>
+                  <%=booking.sys_user.name%>
+                </td>
+              <%else%>
+                <td>
+                  <b>Canceled: </b>
+                  <%=booking.sys_user.name%>
+                </td>
+              <%end%>
+            </tr>
+          <%end%>
+        <%end%>
+      <%end%>
+      <tr class="lite-gray">
+        <th class="t_one" >Total <%=@products&.count%></th>
+        <td>
+          <h5>Marla: <%= @products_total_marla %>, Sq.Ft: <%= @products_total_sq_ft %>
+            <br>
+            Total Marla = <%= (@products_total_marla.to_f + @products_total_sq_ft.to_f/@pos_setting.per_marla_size).round(2) %>
+          </h5>
+        </td>
+        <td><h5></h5></td>
+        <td><h5><%=number_with_delimiter(@products_total_price.to_f.round(2))%></h5></td>
+        <td><h5></h5></td>
+        <td><h5><%=number_with_delimiter(total_and_extra_sum.round(2))%></h5></td>
+        <td><h5><%=number_with_delimiter(total_received.round(2)) %></h5></td>
+        <td><h5></h5></td>
+        <td><h5><%=number_with_delimiter(total_balance.round(2)) %></h5></td>
+        <td><h5></h5></td>
+        <td><h5></h5></td>
+        <td><h5></h5></td>
+      </tr>
+    </tbody>
+
+  </table>
+</div>

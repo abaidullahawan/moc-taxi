@@ -1,0 +1,214 @@
+$("#show-analytics").html("<%= escape_javascript(render(:partial => "analytics"))%>");
+
+// Analytics tab — six cross-filtering Chart.js charts.
+//
+// WAS: six copy-pasted `new Chart(...)` blocks, each in its own
+// $(document).ready, with no interaction beyond the default tooltip. Clicking a
+// slice did nothing, so the pane read as a wall of static pictures.
+//
+// NOW: one builder for all six, plus a shared selection. Clicking a customer
+// slice, a product bar or a date point SELECTS it; every other chart dims the
+// series that do not belong to that selection, a filter chip appears, and
+// clicking the same element again (or the chip) clears it. Nothing round-trips
+// to the server — the six datasets are already in the DOM, so filtering is
+// instant.
+//
+// The hidden_field_tag ids below are the data channels from _analytics.html.erb
+// and are unchanged.
+(function () {
+  "use strict";
+
+  var ACCENT = "#3b82f6";
+  var PALETTE = ["#3b82f6","#f43f5e","#f59e0b","#fbbf24","#10b981","#8b5cf6","#94a3b8","#06b6d4","#ec4899","#84cc16"];
+  var DIM = "rgba(148,163,184,0.25)";
+
+  // Selection is shared by every chart on the pane: {dim: 'customer'|'product'|'date', key: '...'}
+  var selection = null;
+  var charts = [];
+
+  function val(id) {
+    var el = document.getElementById(id);
+    return el && el.value ? el.value : "";
+  }
+  // The controller joins names with spaces after replacing inner spaces with
+  // dashes, so a plain split is correct here.
+  function list(id) { var v = val(id); return v ? v.split(" ") : []; }
+  function nums(id) { return list(id).map(function (n) { return parseFloat(n) || 0; }); }
+  function pretty(s) { return String(s).replace(/-/g, " "); }
+
+  function colorsFor(labels, dimension) {
+    return labels.map(function (label, i) {
+      var base = PALETTE[i % PALETTE.length];
+      if (!selection) return base;
+      if (selection.dim !== dimension) return base;
+      return selection.key === label ? base : DIM;
+    });
+  }
+
+  function build(cfg) {
+    var el = document.getElementById(cfg.id);
+    if (!el) return;
+
+    // ApexCharts-style guard: a re-render must destroy the previous instance or
+    // the old canvas keeps its listeners and the click handler fires twice.
+    var prev = (typeof Chart !== "undefined" && Chart.getChart) ? Chart.getChart(el) : null;
+    if (prev) prev.destroy();
+
+    var isCategorical = cfg.type === "pie" || cfg.type === "bar";
+
+    var chart = new Chart(el, {
+      type: cfg.type,
+      data: {
+        labels: cfg.labels,
+        datasets: [{
+          label: cfg.series,
+          data: cfg.values,
+          borderWidth: cfg.type === "line" ? 2 : 1,
+          borderColor: cfg.type === "line" ? ACCENT : undefined,
+          backgroundColor: cfg.type === "line" ? "rgba(59,130,246,0.12)" : colorsFor(cfg.labels, cfg.dim),
+          pointBackgroundColor: cfg.type === "line" ? ACCENT : undefined,
+          pointRadius: cfg.type === "line" ? 3 : undefined,
+          pointHoverRadius: cfg.type === "line" ? 6 : undefined,
+          fill: cfg.type === "line",
+          tension: cfg.type === "line" ? 0.3 : undefined
+        }]
+      },
+      options: {
+        maintainAspectRatio: false,
+        // Hover anywhere on the chart, not only exactly on the mark.
+        interaction: { mode: isCategorical ? "nearest" : "index", intersect: false },
+        onHover: function (e, els) {
+          e.native.target.style.cursor = els.length ? "pointer" : "default";
+        },
+        onClick: function (e, els) {
+          if (!els.length) return;
+          var label = chart.data.labels[els[0].index];
+          // Clicking the current selection clears it — a selection you cannot
+          // undo from the chart is a trap.
+          if (selection && selection.dim === cfg.dim && selection.key === label) {
+            setSelection(null);
+          } else {
+            setSelection({ dim: cfg.dim, key: label, label: pretty(label) });
+          }
+        },
+        plugins: {
+          title: {
+            display: true,
+            text: cfg.title,
+            font: { size: 15, weight: "600" },
+            padding: { bottom: 12 }
+          },
+          legend: {
+            display: isCategorical && cfg.type === "pie",
+            position: "bottom",
+            labels: { boxWidth: 12, padding: 10, font: { size: 11 } }
+          },
+          tooltip: {
+            callbacks: {
+              title: function (items) { return pretty(items[0].label); },
+              label: function (item) {
+                return cfg.series + ": " + Number(item.raw).toLocaleString();
+              },
+              footer: function () {
+                return cfg.dim ? "Click to filter" : "";
+              }
+            }
+          }
+        },
+        scales: cfg.type === "pie" ? {} : {
+          x: { ticks: { autoSkip: true, maxRotation: 45, font: { size: 11 } }, grid: { display: false } },
+          y: { beginAtZero: true, ticks: { font: { size: 11 },
+               callback: function (v) { return Number(v).toLocaleString(); } } }
+        }
+      }
+    });
+
+    chart.$cfg = cfg;
+    charts.push(chart);
+  }
+
+  function setSelection(next) {
+    selection = next;
+    charts.forEach(function (c) {
+      var cfg = c.$cfg;
+      if (cfg.type !== "line") {
+        c.data.datasets[0].backgroundColor = colorsFor(cfg.labels, cfg.dim);
+      } else {
+        // A line cannot dim per-point meaningfully, so it highlights the
+        // selected date instead when the selection is a date.
+        c.data.datasets[0].pointBackgroundColor = cfg.labels.map(function (l) {
+          if (!selection || selection.dim !== cfg.dim) return ACCENT;
+          return selection.key === l ? "#f43f5e" : DIM;
+        });
+        c.data.datasets[0].pointRadius = cfg.labels.map(function (l) {
+          if (!selection || selection.dim !== cfg.dim) return 3;
+          return selection.key === l ? 7 : 2;
+        });
+      }
+      c.update();
+    });
+    renderChip();
+  }
+
+  function renderChip() {
+    var host = document.getElementById("analytics-filter");
+    if (!host) return;
+    if (!selection) { host.hidden = true; host.innerHTML = ""; return; }
+    host.hidden = false;
+    host.innerHTML = "";
+
+    var chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "crm-chip crm-chip--filter";
+    chip.innerHTML = '<span>' + selection.dim + ": <strong>" + selection.label +
+                     '</strong></span><i class="fa fa-xmark" aria-hidden="true"></i>';
+    chip.addEventListener("click", function () { setSelection(null); });
+    host.appendChild(chip);
+  }
+
+  function init() {
+    if (typeof Chart === "undefined") return;
+    charts = [];
+    selection = null;
+
+    build({ id: "myChart", type: "pie", dim: "customer",
+            title: "Customer purchase / sale amount",
+            series: "Total Amount",
+            labels: list("total_purchase_customer_name"),
+            values: nums("total_purchase_customer_amount") });
+
+    build({ id: "myChart1", type: "bar", dim: "customer",
+            title: "Customer paid / received amounts",
+            series: "Total Amount",
+            labels: list("total_paid_customer_name"),
+            values: nums("total_paid_customer_amount") });
+
+    build({ id: "myChart2", type: "pie", dim: "product",
+            title: "Product purchase / sale amount",
+            series: "Total Amount",
+            labels: list("total_purchase_products_name"),
+            values: nums("total_purchase_products_amount") });
+
+    build({ id: "myChart3", type: "bar", dim: "date",
+            title: "Product paid / received amounts by date",
+            series: "Total Amount",
+            labels: list("total_purchase_customer_date"),
+            values: nums("total_purchase_customer_date_amount") });
+
+    build({ id: "myChart4", type: "line", dim: "date",
+            title: "Paid / received amount by date",
+            series: "Total Amount",
+            labels: list("total_paid_customer_date"),
+            values: nums("total_paid_customer_date_amount") });
+
+    build({ id: "myChart5", type: "line", dim: "date",
+            title: "Purchase / sale items by date",
+            series: "Total Items",
+            labels: list("total_purchase_product_date"),
+            values: nums("total_purchase_product_date_amount") });
+
+    renderChip();
+  }
+
+  init();
+})();

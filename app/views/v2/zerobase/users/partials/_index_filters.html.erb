@@ -1,0 +1,66 @@
+<%#
+  Filter bar for the users list.
+
+  Users do not fit shared/_crm_filter_bar: they search across
+  name/user_name/id/father_name rather than title/comment/id, and the picker
+  labels a user by "name ⟶ username". Same classes and same submit, so it
+  reads identically.
+
+  NOTE the `_cont` on the search predicate. The old field was
+  `name_or_user_name_or_id_or_father_name` with NO predicate suffix, which
+  Ransack silently drops — the search box submitted and changed nothing. The
+  attribute list is unchanged; only the missing predicate is supplied.
+
+  locals:
+    search:   the Ransack object (@q or @deleted)
+    as:       nil for the live tab, :d for archived
+    options:  collection for the id_in select
+    archived: adds the hidden tab field so the form returns to the right tab
+%>
+<% as       = local_assigns[:as] %>
+<% archived = local_assigns[:archived] || false %>
+<% prefix   = archived ? 'd' : 'q' %>
+
+<%= search_form_for search,
+      **( as ? { as: as } : {} ),
+      url: v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"),
+      class: "crm-filters",
+      id: archived ? "search-form-archived" : "search-form",
+      method: "get" do |f| %>
+  <% if archived %><%= hidden_field_tag :tab, 'archived' %><% end %>
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label" for="<%= prefix %>_id_in"><%= label_text %></label>
+      <%# Paired with the username, not the father name: most operators have no
+          father name (leaving a dangling "Name ⟶"), and the username is unique,
+          so operators who share a name still read apart. %>
+      <%= f.select :id_in,
+            options_for_select(options.map { |p| [[p.name, p.user_name].compact_blank.join(" \u{27F6} "), p.id] }, f.object.id_in),
+            {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "All #{label_text.to_s.downcase}" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="<%= prefix %>_name_or_user_name_or_id_or_father_name_cont">Search</label>
+      <%= f.search_field :name_or_user_name_or_id_or_father_name_cont,
+            class: "crm-input",
+            placeholder: "Name, username, ID or father name" %>
+    </div>
+
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit">Per page</label>
+      <%= select_tag :limit,
+            options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+            class: "crm-input crm-input--select",
+            id: archived ? "pagination-limit-archived" : "pagination-limit" %>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+      <button type="submit" class="dynamic-submit-btn crm-hidden" formtarget="_blank"></button>
+    </div>
+  </div>
+<% end %>

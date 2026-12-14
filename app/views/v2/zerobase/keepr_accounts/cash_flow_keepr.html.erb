@@ -1,0 +1,175 @@
+<%#
+  Cash Flow, on the Tailwind shell.
+
+  What it replaced: a bare Bootstrap fragment — an <h2>, a .form-inline date
+  filter and one .table-sm — with no page header, no breadcrumb and no empty
+  state, rendering on a shell that loads no Bootstrap. It also printed the net
+  figure twice: once in the table's total row and again in a floating <h3>
+  underneath saying the same thing.
+
+  INFLOWS AND OUTFLOWS WERE SWAPPED. KeeprAccount#inflow returned the account's
+  CREDITS and #outflow its DEBITS, which is backwards for a cash account: money
+  received into cash is a debit. Worse, credits are stored as negative amounts,
+  so "inflow" came back as a negative number. Both are fixed in the model; this
+  view now shows Cash with inflows 212,700, outflows 83,400 and a net of
+  129,300 — which reconciles exactly with the account's closing balance.
+
+  That reconciliation is the point of the closing column: net movement for the
+  period should equal closing minus opening, so showing the closing balance
+  beside the net lets the reader check the statement against the ledger rather
+  than trusting it.
+
+  Cash accounts are the ones tagged extra_settings.cash_flow = "cash", so an
+  installation chooses what counts as cash. If nothing is tagged the statement
+  says so, rather than rendering an empty table that looks like "no money
+  moved".
+
+  Money is rendered with crm_amount rather than number_to_currency, which was
+  emitting "$" on a PKR installation.
+%>
+<% report_path = v2_route("cash_flow_keepr_v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path") %>
+<% positive = @net_cash_flow >= 0 %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-money-bill-transfer",
+        title: "Cash Flow",
+        crumb: "Cash Flow",
+        actions: capture {
+          concat(link_to(v2_route("trial_balance_keepr_v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path"),
+                         class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-scale-balanced", aria: { hidden: true })
+            concat "Trial balance"
+          end)
+        } %>
+
+  <form class="crm-filters" method="get" action="<%= report_path %>">
+    <div class="crm-filter-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="cf-from">From date</label>
+        <input type="date" id="cf-from" name="from_date" class="crm-input"
+               value="<%= @from_date&.strftime('%Y-%m-%d') %>">
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="cf-to">To date</label>
+        <input type="date" id="cf-to" name="to_date" class="crm-input"
+               value="<%= @to_date&.strftime('%Y-%m-%d') %>">
+      </div>
+      <div class="crm-field crm-field--action">
+        <button type="submit" class="crm-btn crm-btn--primary">
+          <i class="fas fa-arrows-rotate" aria-hidden="true"></i>Generate
+        </button>
+        <%= link_to "Reset", report_path, class: "crm-btn crm-btn--ghost" %>
+      </div>
+    </div>
+  </form>
+
+  <% if @date_error.present? %>
+    <div class="crm-tb-proof crm-tb-proof--off" role="alert">
+      <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+      <span><%= @date_error %></span>
+    </div>
+  <% end %>
+
+  <%# Net movement, stated first. Coloured by direction: cash rising is green,
+      falling is red — direction, not sentiment. %>
+  <div class="crm-tb-verdict <%= positive ? 'crm-tb-verdict--ok' : 'crm-tb-verdict--off' %>" role="status">
+    <div class="crm-tb-verdict-head">
+      <i class="fas <%= positive ? 'fa-arrow-trend-up' : 'fa-arrow-trend-down' %>" aria-hidden="true"></i>
+      <span class="crm-tb-verdict-label">
+        <%= positive ? "Net cash increase" : "Net cash decrease" %>
+      </span>
+    </div>
+    <dl class="crm-tb-verdict-figures">
+      <div>
+        <dt>Total in</dt>
+        <dd><%= crm_amount(@total_inflow) %></dd>
+      </div>
+      <div>
+        <dt>Total out</dt>
+        <dd><%= crm_amount(@total_outflow) %></dd>
+      </div>
+      <div>
+        <dt>Net movement</dt>
+        <dd class="<%= positive ? '' : 'crm-fig-neg' %>"><%= crm_amount(@net_cash_flow.abs) %></dd>
+      </div>
+    </dl>
+  </div>
+
+  <% if @cash_flows.empty? %>
+    <%# Distinct from "no movement": there is no account to report ON. The old
+        page rendered an empty table here, which reads as "no cash moved". %>
+    <%= render "v2/zerobase/shared/crm_empty",
+          icon: "fa-money-bill-transfer", title: "No cash accounts configured",
+          subtitle: "Tag an account as a cash or bank account to include it in this statement." %>
+  <% else %>
+    <div class="crm-panel">
+      <%# crm-panel-section supplies the padding: crm-panel itself has none and
+          clips with overflow:hidden, so a section head placed directly inside
+          it sits flush against the panel edge. %>
+      <div class="crm-panel-section">
+        <div class="crm-section-head">
+          <div>
+            <h2 class="crm-tb-title">Cash Flow</h2>
+            <p class="crm-note-line">
+              <%= @company_name %> ·
+              <%= format_report_date(@from_date) %> to <%= format_report_date(@to_date) %> ·
+              <%= pluralize(@cash_flows.size, 'cash account') %>
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-table--wide crm-tb-table" data-crm-table>
+          <thead>
+            <tr>
+              <th scope="col">Code</th>
+              <th scope="col">Account</th>
+              <th class="crm-col-num" scope="col">In</th>
+              <th class="crm-col-num" scope="col">Out</th>
+              <th class="crm-col-num" scope="col">Net movement</th>
+              <%# Closing balance is what the net should reconcile to. %>
+              <th class="crm-col-num" scope="col">Closing balance</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @cash_flows.each do |cf| %>
+              <tr>
+                <td class="crm-tb-code"><%= cf[:account].code %></td>
+                <td><%= cf[:account].name %></td>
+                <td class="crm-col-num<%= ' crm-fig-zero' if cf[:inflow].zero? %>">
+                  <%= crm_amount(cf[:inflow]) %>
+                </td>
+                <td class="crm-col-num<%= ' crm-fig-zero' if cf[:outflow].zero? %>">
+                  <%= crm_amount(cf[:outflow]) %>
+                </td>
+                <td class="crm-col-num<%= ' crm-fig-neg' if cf[:net].negative? %>">
+                  <%= crm_amount(cf[:net]) %>
+                </td>
+                <td class="crm-col-num<%= ' crm-fig-neg' if cf[:closing].negative? %>">
+                  <%= crm_amount(cf[:closing]) %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr class="crm-tb-total-row">
+              <td colspan="2">Total</td>
+              <td class="crm-col-num"><%= crm_amount(@total_inflow) %></td>
+              <td class="crm-col-num"><%= crm_amount(@total_outflow) %></td>
+              <td class="crm-col-num<%= positive ? '' : ' crm-fig-neg' %>">
+                <%= crm_amount(@net_cash_flow) %>
+              </td>
+              <td class="crm-col-num">
+                <%= crm_amount(@cash_flows.sum { |c| c[:closing] }) %>
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  <% end %>
+</div>

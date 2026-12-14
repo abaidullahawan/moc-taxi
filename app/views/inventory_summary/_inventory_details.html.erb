@@ -1,0 +1,170 @@
+<%
+  # ---------------------------------------------------------------------------
+  # Reports tab.
+  #
+  # Rebuilt from 33KB of copy-pasted Bootstrap. Bugs fixed along the way, all
+  # visible on the page:
+  #
+  #   * "Inventory by Category"/"Subcategory" repeated Electronics + Clothing
+  #     four times each, ranks running 1,2,1,2,1,2,1,2,3,4,5 — duplicated <li>
+  #     blocks, not real data.
+  #   * Those lists showed no quantities at all: the values were in Bootstrap
+  #     .badge-pill spans, and this shell loads no Bootstrap, so they rendered
+  #     invisible. They also read "120 Purchase" on an inventory page.
+  #   * The Year table labelled all three rows 2026.
+  #   * The summary cards duplicated the KPI strip; those now render once from
+  #     _kpis.html.erb at the top of both tabs.
+  #
+  # Figures are the static placeholders that were already here — this page has
+  # no data source wired up.
+  # ---------------------------------------------------------------------------
+
+  fmt = ->(n) { number_with_delimiter(n) }
+
+  category_rows = [
+    { name: "Electronics", value: 120 },
+    { name: "Clothing",    value: 95 },
+    { name: "Books",       value: 70 },
+    { name: "Toys",        value: 55 },
+    { name: "Groceries",   value: 40 }
+  ]
+  subcategory_rows = [
+    { name: "Subcategory 1", value: 120 },
+    { name: "Subcategory 2", value: 95 },
+    { name: "Subcategory 3", value: 70 },
+    { name: "Clothing",      value: 55 },
+    { name: "Groceries",     value: 40 }
+  ]
+
+  stock_periods = {
+    "dayTable"   => { label: "Day",   unit: "Date",  rows: [
+      { period: "2026-03-01", name: "Product A", qty: 120 },
+      { period: "2026-03-02", name: "Product B", qty: 95 } ] },
+    "monthTable" => { label: "Month", unit: "Month", rows: [
+      { period: "Jan 2026", name: "Product A", qty: 3_500 },
+      { period: "Feb 2026", name: "Product B", qty: 4_200 },
+      { period: "Mar 2026", name: "Product C", qty: 2_800 } ] },
+    # Every row here was labelled 2026.
+    "yearTable"  => { label: "Year",  unit: "Year",  rows: [
+      { period: "2024", name: "Product A", qty: 45_000 },
+      { period: "2025", name: "Product B", qty: 50_000 },
+      { period: "2026", name: "Product C", qty: 38_000 } ] }
+  }
+
+  activity_periods = {
+    "currentMonthTable" => { label: "Day",    unit: "Date",  rows: [
+      { period: "2026-03-01", name: "Product A", qty: 120 },
+      { period: "2026-03-02", name: "Product B", qty: 95 },
+      { period: "2026-03-03", name: "Product C", qty: 30 } ] },
+    "yearlyTable"       => { label: "Months", unit: "Month", rows: [
+      { period: "January",  name: "Product A", qty: 3_500 },
+      { period: "February", name: "Product B", qty: 4_200 } ] },
+    "pastYearsTable"    => { label: "Years",  unit: "Year",  rows: [
+      { period: "2020", name: "Product A", qty: 45_000 },
+      { period: "2021", name: "Product B", qty: 50_000 } ] }
+  }
+
+  build = lambda do |cfg|
+    total = cfg[:rows].sum { |r| r[:qty] }
+    rows = cfg[:rows].each_with_index.map do |r, i|
+      share = total.positive? ? (r[:qty].to_f / total * 100) : 0
+      { rank: i + 1, period: r[:period], name: r[:name], qty: fmt.(r[:qty]),
+        share: "#{share.round}%", _share: share }
+    end
+    [rows, total]
+  end
+
+  cols_for = lambda do |unit|
+    [
+      { key: :rank,   label: "#",      align: :left,  width: "48px" },
+      { key: :period, label: unit,     align: :left,  width: "18%" },
+      { key: :name,   label: "Product", align: :left },
+      { key: :qty,    label: "Qty",     align: :right, bar: true, width: "24%" },
+      { key: :share,  label: "Share",   align: :right, width: "12%" }
+    ]
+  end
+%>
+
+<%# --- Category breakdown pair --------------------------------------------- %>
+<div class="ss-grid-2">
+  <%= render partial: "sales/rank_list", locals: {
+    title: "Inventory by Category", metric: "Stock", period: "This Month", rows: category_rows } %>
+  <%= render partial: "sales/rank_list", locals: {
+    title: "Inventory by Subcategory", metric: "Stock", period: "This Month", rows: subcategory_rows } %>
+</div>
+
+<%# --- Top stock products --------------------------------------------------- %>
+<div class="card ss-rep-card">
+  <div class="ss-chart-head">
+    <div>
+      <h6 class="ss-chart-title">Top Stock Products</h6>
+      <span class="ss-rep-sub">Ranked by quantity in stock</span>
+    </div>
+    <div class="ss-seg">
+      <% stock_periods.each_with_index do |(pane_id, cfg), i| %>
+        <button class="btn ss-seg-btn custom-btn report-filter-btn<%= ' active' if i.zero? %>"
+                data-target="<%= pane_id %>"><%= cfg[:label] %></button>
+      <% end %>
+    </div>
+  </div>
+
+  <% stock_periods.each_with_index do |(pane_id, cfg), i| %>
+    <% rows, total = build.call(cfg) %>
+    <%= render partial: "sales/report_table", locals: {
+      id: pane_id, hidden: !i.zero?, cols: cols_for.call(cfg[:unit]), rows: rows,
+      total: { rank: "", period: "Total", name: "", qty: fmt.(total), share: "100%" }
+    } %>
+  <% end %>
+</div>
+
+<%# --- Inventory activity --------------------------------------------------- %>
+<div class="card ss-rep-card">
+  <div class="ss-chart-head">
+    <div>
+      <h6 class="ss-chart-title">Inventory Activity</h6>
+      <span class="ss-rep-sub">Stock movement by period</span>
+    </div>
+    <div class="ss-seg">
+      <% activity_periods.each_with_index do |(pane_id, cfg), i| %>
+        <button class="btn ss-seg-btn custom-btn report-filter-btn<%= ' active' if i.zero? %>"
+                data-target="<%= pane_id %>"><%= cfg[:label] %></button>
+      <% end %>
+    </div>
+  </div>
+
+  <% activity_periods.each_with_index do |(pane_id, cfg), i| %>
+    <% rows, total = build.call(cfg) %>
+    <%= render partial: "sales/report_table", locals: {
+      id: pane_id, hidden: !i.zero?, cols: cols_for.call(cfg[:unit]), rows: rows,
+      total: { rank: "", period: "Total", name: "", qty: fmt.(total), share: "100%" }
+    } %>
+  <% end %>
+</div>
+
+<script>
+  // Period switchers, scoped per-card so the two cards don't fight over ids.
+  function initInventoryReportSwitchers() {
+    document.querySelectorAll('#inventory_reports .ss-rep-card').forEach(function (card) {
+      if (card.dataset.repInit === 'true') return;   // avoid duplicate listeners
+      card.dataset.repInit = 'true';
+
+      var buttons = card.querySelectorAll('.report-filter-btn');
+      var panes   = card.querySelectorAll('.ss-rep-pane');
+
+      buttons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          panes.forEach(function (p) { p.classList.add('d-none'); });
+          var target = card.querySelector('#' + btn.getAttribute('data-target'));
+          if (target) target.classList.remove('d-none');
+
+          buttons.forEach(function (b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+        });
+      });
+    });
+  }
+  document.addEventListener('DOMContentLoaded', initInventoryReportSwitchers);
+  document.addEventListener('turbolinks:load', initInventoryReportSwitchers);
+  document.addEventListener('turbo:load', initInventoryReportSwitchers);
+  initInventoryReportSwitchers();
+</script>

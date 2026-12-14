@@ -1,0 +1,63 @@
+<%# Payments: what was paid into each account (cash counter, bank, card
+    machine ...) and what was left on customers' accounts. %>
+<% period = @period %>
+<% accounts = @report.accounts %>
+<% paid = accounts.sum { |row| row[:paid] } %>
+<% net = @report.totals[:net] %>
+<% unpaid = [net - paid, 0].max %>
+
+<div class="crm-page rst-page rst-report">
+  <%= render "restaurant/reports/head", period: period, title: "Payments" %>
+
+  <dl class="rst-stats rst-stats--report rst-stats--four">
+    <%= render "restaurant/reports/stat", label: "Billed", value: rst_money(net), tone: "money", path: rst_report_path(:bills, period) %>
+    <%= render "restaurant/reports/stat", label: "Received", value: rst_money(paid), tone: "free" %>
+    <%= render "restaurant/reports/stat", label: "Left on customers' accounts", value: rst_money(unpaid), tone: "busy",
+          path: rst_report_path(:bills, period, filter: "unpaid") %>
+    <%= render "restaurant/reports/stat", label: "Collected", value: net.positive? ? "#{(paid / net * 100).round}%" : "—" %>
+  </dl>
+
+  <section class="crm-card rst-report-table" aria-labelledby="rst-accounts-table">
+    <div class="rst-card-head"><h2 class="rst-chart-title" id="rst-accounts-table">By account</h2></div>
+    <% if accounts.empty? %>
+      <p class="rst-muted rst-bars-empty">Nothing was paid in <%= period.label %>.</p>
+    <% else %>
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead>
+            <tr>
+              <th scope="col">Paid into</th>
+              <th scope="col" class="crm-col-num">Bills</th>
+              <th scope="col" class="crm-col-num">Received</th>
+              <th scope="col" class="rst-col-share">Share</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% accounts.each do |row| %>
+              <% share = paid.positive? ? (row[:paid] / paid * 100) : 0 %>
+              <tr>
+                <td class="crm-cell-strong"><%= row[:name] %></td>
+                <td class="crm-col-num"><%= row[:bills] %></td>
+                <td class="crm-col-num crm-cell-strong"><%= rst_money(row[:paid]) %></td>
+                <td>
+                  <span class="rst-share">
+                    <span class="rst-bars-track" aria-hidden="true"><span style="width: <%= share.round(2) %>%"></span></span>
+                    <span class="rst-num"><%= share.round(1) %>%</span>
+                  </span>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr class="crm-row-total">
+              <td>Total</td>
+              <td class="crm-col-num"><%= accounts.sum { |row| row[:bills] } %></td>
+              <td class="crm-col-num"><%= rst_money(paid) %></td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    <% end %>
+  </section>
+</div>

@@ -1,0 +1,87 @@
+<%# New / edit form for a journal, on the Tailwind shell.
+
+    keepr_journals is number + subject + note plus its postings, which are the
+    point of the record — a journal is its double-entry lines. It therefore
+    builds the crm-form grid directly rather than going through
+    crm_settings_form, and the postings sit in a data-crm-nested section, the
+    same one expense_vouchers uses (crm_scaffold.js drives add/remove; cocoon's
+    jQuery is not loaded on this shell, link_to_add_association only renders
+    the markup).
+
+    Two corrections rather than carry-overs:
+
+      - the error heading contained a literal `t("system_type...")` OUTSIDE any
+        ERB tag, so it printed that source text at the user.
+      - the url was hardcoded to v2_pos_* , which is wrong for every tenant
+        namespace but pos. It is built from @pos_setting_sys_type_downcase and
+        @table_name like every other converted form. %>
+<% sys = @pos_setting_sys_type_downcase %>
+
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{sys}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{sys}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      html: { class: "crm-form" }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prohibited this
+        <%= t("system_type.#{sys}.#{@object_name}.title",
+              default: @model_name.demodulize.underscore.humanize) %> from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="crm-form-grid">
+    <%= f.text_field :number, required: true, placeholder: "Enter Number" %>
+    <%= f.text_field :subject, required: true, placeholder: "Enter Subject", class: "urdu-font" %>
+    <div class="crm-form-full">
+      <%= f.text_area :note, placeholder: "Enter Note" %>
+    </div>
+  </div>
+
+  <div class="crm-form-section" data-crm-nested>
+    <div class="crm-nested-head">
+      <div>
+        <h3 class="crm-form-section-title">Postings</h3>
+        <p class="crm-form-section-note">
+          Each line books an amount to one account. A journal balances when its
+          debits and credits are equal.
+        </p>
+      </div>
+      <%= link_to_add_association f, :keepr_postings,
+            partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/keepr_posting_fields",
+            class: "crm-btn crm-btn--ghost crm-btn--sm",
+            data: {
+              association_insertion_node: '#journal-postings',
+              association_insertion_method: 'append'
+            } do %>
+        <i class="fas fa-plus" aria-hidden="true"></i>Add posting
+      <% end %>
+    </div>
+
+    <div id="journal-postings" class="crm-nested-rows" data-crm-nested-rows>
+      <%= f.fields_for :keepr_postings do |posting| %>
+        <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/keepr_posting_fields",
+              locals: { f: posting } %>
+      <% end %>
+    </div>
+    <p class="crm-nested-empty">No postings yet — use Add posting above.</p>
+  </div>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", v2_route("v2_#{sys}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

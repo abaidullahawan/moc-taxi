@@ -1,0 +1,421 @@
+<%# The shell, the look and the shared day behaviour (today marker, keyboard,
+    padded last row) all come from shared/_summary_calendar — identical on
+    every summary page. This file owns only the data: the fetch, and the
+    figures each day prints, as <span class="metric"><i>Abbr</i>1,234</span>
+    in the order of the figures list below. %>
+<%= render "v2/zerobase/shared/summary_calendar",
+  root_id: "staff-summary-calendar",
+  lede: "Staff ledger credit and debit, by day.",
+  figures: [
+    { label: "Credit", id: "dashboardCredit", abbr: "Cr", tone: :credit },
+    { label: "Debit", id: "dashboardDebit", abbr: "Dr", tone: :debit },
+    { label: "Receivable", id: "dashboardReceivable", abbr: "R", tone: :muted },
+    { label: "Payable", id: "dashboardPayable", abbr: "P", tone: :muted }
+  ],
+  root_data: { calendar_metrics: "credit-debit-receivable-payable" } %>
+
+<script>
+  (function () {
+    var CALENDAR_ROOT_ID = "staff-summary-calendar";
+
+    function calendarRoot() {
+      return document.getElementById(CALENDAR_ROOT_ID);
+    }
+
+    var useV2 = !!document.getElementById("v2staff-api-root");
+    var transactions = {};
+
+    function mergeCalendarFromServer(cal) {
+      if (!cal) return;
+      Object.keys(cal).forEach(function (k) {
+        var day = cal[k];
+        transactions[k] = {
+          credit: day.credit || 0,
+          debit: day.debit || 0,
+          receivable: day.receivable || 0,
+          payable: day.payable || 0
+        };
+      });
+    }
+
+    function staffCalendarApiUrl() {
+      var apiRoot = document.getElementById("v2staff-api-root");
+      if (!apiRoot) return null;
+      var url = apiRoot.dataset.calendarUrl;
+      if (!url || url === "#") return null;
+      return url;
+    }
+
+    function fetchCalendarMonth(y, m, done) {
+      var url = staffCalendarApiUrl();
+      if (!url) {
+        if (done) done();
+        return;
+      }
+      var sep = url.indexOf("?") >= 0 ? "&" : "?";
+      url += sep + "calendar_year=" + y + "&calendar_month=" + m;
+      var token = document.querySelector('meta[name="csrf-token"]');
+      var headers = { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" };
+      if (token) headers["X-CSRF-Token"] = token.getAttribute("content");
+      headers["Cache-Control"] = "no-cache";
+      headers["Pragma"] = "no-cache";
+      function parseCalJson(r) {
+        if (!r.ok) throw new Error("cal");
+        return r.text().then(function (text) {
+          if (!text || !String(text).trim()) throw new Error("empty");
+          return JSON.parse(text);
+        });
+      }
+      fetch(url, { credentials: "same-origin", headers: headers, cache: "no-store" })
+        .then(parseCalJson)
+        .then(function (data) {
+          transactions = {};
+          if (data && data.calendar) mergeCalendarFromServer(data.calendar);
+          if (done) done();
+        })
+        .catch(function () {
+          transactions = {};
+          if (done) done();
+        });
+    }
+
+    var currentDate = new Date();
+    var SELECTED_CLASS = "dashboard-calendar-day-selected";
+
+    var monthSelect;
+    var yearSelect;
+
+    function fmtNum(n) {
+      if (n == null || n === "") return "-";
+      var num = Number(n);
+      if (isNaN(num)) return "-";
+      return num.toLocaleString();
+    }
+
+    function fmtCellMetric(n) {
+      var v = n == null || n === "" ? 0 : Number(n);
+      if (isNaN(v)) v = 0;
+      return v.toLocaleString();
+    }
+
+    function parseDateKeyLocal(key) {
+      var p = key.split("-");
+      return new Date(p[0], p[1] - 1, p[2]);
+    }
+
+    function todayMidnight() {
+      var n = new Date();
+      return new Date(n.getFullYear(), n.getMonth(), n.getDate());
+    }
+
+    function highlightCalendarDay(dateKey) {
+      var root = calendarRoot();
+      if (!root) return;
+      root.querySelectorAll(".calendar-day").forEach(function (el) {
+        el.classList.toggle(SELECTED_CLASS, el.dataset.date === dateKey);
+      });
+    }
+
+    function applyMonthSummary(month, year) {
+      var root = calendarRoot();
+      if (!root) return;
+      var credit = 0, debit = 0;
+
+      Object.keys(transactions).forEach(function (key) {
+        var d = parseDateKeyLocal(key);
+        if (d.getMonth() === month && d.getFullYear() === year) {
+          var t = transactions[key] || {};
+          credit += Number(t.credit) || 0;
+          debit += Number(t.debit) || 0;
+        }
+      });
+
+      var lastDay = new Date(year, month + 1, 0).getDate();
+      var endKey =
+        year +
+        "-" +
+        String(month + 1).padStart(2, "0") +
+        "-" +
+        String(lastDay).padStart(2, "0");
+      var endTotals = transactions[endKey] || {};
+
+      root.querySelector("#dashboardSelectedDate").innerText =
+        new Date(year, month).toLocaleDateString("en-GB", {
+          month: "long",
+          year: "numeric"
+        });
+
+      root.querySelector("#dashboardCredit").innerText = fmtNum(credit);
+      root.querySelector("#dashboardDebit").innerText = fmtNum(debit);
+      root.querySelector("#dashboardReceivable").innerText = fmtNum(endTotals.receivable);
+      root.querySelector("#dashboardPayable").innerText = fmtNum(endTotals.payable);
+
+      highlightCalendarDay(null);
+    }
+
+    function applySummary(dateKey) {
+      var root = calendarRoot();
+      if (!root) return;
+      var d = parseDateKeyLocal(dateKey);
+
+      root.querySelector("#dashboardSelectedDate").innerText = d.toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+      });
+
+      var t = transactions[dateKey] || {};
+      root.querySelector("#dashboardCredit").innerText = fmtNum(t.credit);
+      root.querySelector("#dashboardDebit").innerText = fmtNum(t.debit);
+      root.querySelector("#dashboardReceivable").innerText = fmtNum(t.receivable);
+      root.querySelector("#dashboardPayable").innerText = fmtNum(t.payable);
+
+      highlightCalendarDay(dateKey);
+    }
+
+    function applyCellBackground(td, credit, debit) {
+      var hasCr = credit > 0;
+      var hasDr = debit > 0;
+      if (!hasCr && !hasDr) return;
+
+      if (hasCr && hasDr) {
+        td.classList.add("debit-credit");
+      } else if (hasCr) {
+        td.classList.add("credit-only");
+      } else if (hasDr) {
+        td.classList.add("debit-only");
+      }
+    }
+
+    function createCell(day, month, year) {
+      var td = document.createElement("td");
+
+      var key = year + "-" +
+        String(month + 1).padStart(2, "0") + "-" +
+        String(day).padStart(2, "0");
+
+      var t = transactions[key];
+      if (!t) t = { credit: 0, debit: 0, receivable: 0, payable: 0 };
+      var C = t.credit != null ? Number(t.credit) : 0;
+      var D = t.debit != null ? Number(t.debit) : 0;
+      var R = t.receivable != null ? Number(t.receivable) : 0;
+      var P = t.payable != null ? Number(t.payable) : 0;
+      if (isNaN(C)) C = 0;
+      if (isNaN(D)) D = 0;
+      if (isNaN(R)) R = 0;
+      if (isNaN(P)) P = 0;
+
+      td.className = "calendar-day";
+      td.dataset.date = key;
+
+      // Receivable and payable are a running position: the payload carries the
+      // closing balance forward across EVERY day of the month, so a future day
+      // reports the same standing figure as today. Printing it on days that
+      // have not happened made the calendar read as a forecast — "we will be
+      // owed 1,941,840 on the 30th" — which is not what the number means.
+      // Credit and debit are genuinely 0 on those days, so a future cell has
+      // nothing to say and is left blank.
+      var isFuture = parseDateKeyLocal(key) > todayMidnight();
+
+      var html = '<div class="calendar-day-inner"><div class="calendar-day-num">' + day + "</div>";
+
+      if (!isFuture && (C > 0 || D > 0 || R > 0 || P > 0)) {
+        applyCellBackground(td, C, D);
+        td.title =
+          "Credit: " + fmtCellMetric(C) +
+          " | Debit: " + fmtCellMetric(D) +
+          " | Receivable: " + fmtCellMetric(R) +
+          " | Payable: " + fmtCellMetric(P);
+        // Label and figure are separate elements so the CSS can push them to
+        // opposite edges of the cell — four "Cr: 1,234" strings centred at
+        // differing widths gave the column no alignment to read down. A row is
+        // omitted entirely when its figure is zero: printing "Dr 0" on a day
+        // that had no debit is noise competing with the figure that matters.
+        var rows = "";
+        if (C > 0) rows += '<span class="credit"><i>Cr</i>' + fmtCellMetric(C) + "</span>";
+        if (D > 0) rows += '<span class="debit"><i>Dr</i>' + fmtCellMetric(D) + "</span>";
+        if (R > 0) rows += '<span class="receivable"><i>R</i>' + fmtCellMetric(R) + "</span>";
+        if (P > 0) rows += '<span class="payable"><i>P</i>' + fmtCellMetric(P) + "</span>";
+        html += '<div class="transaction-inline">' + rows + "</div>";
+      }
+
+      html += "</div>";
+      td.innerHTML = html;
+      return td;
+    }
+
+    function renderCalendar() {
+      var root = calendarRoot();
+      if (!root) return;
+      var body = root.querySelector("#dashboardCalendarBody");
+      var title = root.querySelector("#dashboardMonthYear");
+
+      body.innerHTML = "";
+
+      var month = currentDate.getMonth();
+      var year = currentDate.getFullYear();
+
+      title.innerText = currentDate.toLocaleString("default", {
+        month: "long",
+        year: "numeric"
+      });
+
+      var firstDay = new Date(year, month, 1).getDay();
+      var daysInMonth = new Date(year, month + 1, 0).getDate();
+
+      var row = document.createElement("tr");
+      var day = 1;
+
+      for (var i = 0; i < firstDay; i++) {
+        row.appendChild(document.createElement("td"));
+      }
+
+      for (var j = firstDay; j < 7; j++) {
+        row.appendChild(createCell(day++, month, year));
+      }
+
+      body.appendChild(row);
+
+      while (day <= daysInMonth) {
+        row = document.createElement("tr");
+
+        for (var k = 0; k < 7; k++) {
+          if (day > daysInMonth) break;
+          row.appendChild(createCell(day++, month, year));
+        }
+
+        body.appendChild(row);
+      }
+
+      if (monthSelect) monthSelect.value = month;
+      if (yearSelect) yearSelect.value = year;
+    }
+
+    function loadCalendarData() {
+      var month = currentDate.getMonth();
+      var year = currentDate.getFullYear();
+
+      function finish() {
+        renderCalendar();
+        var now = new Date();
+        if (now.getMonth() === month && now.getFullYear() === year) {
+          var todayKey =
+            year +
+            "-" +
+            String(month + 1).padStart(2, "0") +
+            "-" +
+            String(now.getDate()).padStart(2, "0");
+          if (transactions[todayKey]) {
+            applySummary(todayKey);
+            return;
+          }
+        }
+        applyMonthSummary(month, year);
+      }
+
+      if (useV2 && staffCalendarApiUrl()) {
+        fetchCalendarMonth(year, month + 1, finish);
+      } else {
+        finish();
+      }
+    }
+
+    function populateMonths() {
+      var months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+      var root = calendarRoot();
+      if (!root) return;
+      monthSelect = root.querySelector("#dashboardMonthSelect");
+      if (!monthSelect) return;
+      monthSelect.innerHTML = "";
+
+      months.forEach(function (m, i) {
+        var opt = document.createElement("option");
+        opt.value = i;
+        opt.text = m;
+        monthSelect.appendChild(opt);
+      });
+
+      monthSelect.value = currentDate.getMonth();
+
+      monthSelect.onchange = function () {
+        currentDate.setMonth(parseInt(this.value, 10));
+        loadCalendarData();
+      };
+    }
+
+    function populateYears() {
+      var root = calendarRoot();
+      if (!root) return;
+      yearSelect = root.querySelector("#dashboardYearSelect");
+      if (!yearSelect) return;
+      yearSelect.innerHTML = "";
+
+      var currentYear = new Date().getFullYear();
+
+      for (var y = currentYear - 5; y <= currentYear + 5; y++) {
+        var opt = document.createElement("option");
+        opt.value = y;
+        opt.text = y;
+        yearSelect.appendChild(opt);
+      }
+
+      yearSelect.value = currentDate.getFullYear();
+
+      yearSelect.onchange = function () {
+        currentDate.setFullYear(parseInt(this.value, 10));
+        loadCalendarData();
+      };
+    }
+
+    function init() {
+      var root = calendarRoot();
+      if (!root) return;
+      var body = root.querySelector("#dashboardCalendarBody");
+      if (!body) return;
+      if (body.dataset.init === "1") return;
+      body.dataset.init = "1";
+
+      populateMonths();
+      populateYears();
+
+      root.addEventListener("click", function (e) {
+        var cell = e.target.closest(".calendar-day");
+        if (cell && root.contains(cell)) applySummary(cell.dataset.date);
+      });
+
+      root.querySelector("#dashboardPrevMonth").onclick = function () {
+        currentDate.setMonth(currentDate.getMonth() - 1);
+        loadCalendarData();
+      };
+
+      root.querySelector("#dashboardNextMonth").onclick = function () {
+        currentDate.setMonth(currentDate.getMonth() + 1);
+        loadCalendarData();
+      };
+
+      loadCalendarData();
+    }
+
+    document.addEventListener("turbo:load", init);
+    document.addEventListener("turbolinks:load", init);
+    document.addEventListener("DOMContentLoaded", init);
+
+    function refreshStaffCalendar() {
+      if (!calendarRoot()) return;
+      loadCalendarData();
+    }
+
+    document.addEventListener("v2staff:dashboard", refreshStaffCalendar);
+    document.addEventListener("v2staff:calendar-refresh", refreshStaffCalendar);
+
+    function resetCalendarInitFlag() {
+      var root = calendarRoot();
+      var body = root && root.querySelector("#dashboardCalendarBody");
+      if (body) body.dataset.init = "0";
+    }
+    document.addEventListener("turbo:before-cache", resetCalendarInitFlag);
+    document.addEventListener("turbolinks:before-cache", resetCalendarInitFlag);
+
+  })();
+</script>

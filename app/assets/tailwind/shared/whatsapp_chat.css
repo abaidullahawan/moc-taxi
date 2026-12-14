@@ -1,0 +1,720 @@
+/* WhatsApp chat dock (shared/_whatsapp_chat_dock, WhatsappChatsController).
+ *
+ * A Messenger-style panel pinned to the bottom-right corner: the chat list,
+ * then one conversation. Lives inside .crm-page (so .crm-btn applies) but is
+ * position: fixed, so it floats over the page and survives its scrolling.
+ *
+ * Colours come from the --color-* tokens, which dark_theme.css swaps at
+ * runtime, plus three WhatsApp-specific ones (--wa-*) defined here for both
+ * themes with the same three-state selector dark_theme.css uses. */
+
+:root {
+  --wa-green: #1fa855;        /* focus rings and the empty-state icon only */
+  --wa-green-strong: #168a45; /* button, header, send: 4.6:1 with white text */
+  --wa-out: #d9fdd3;          /* outgoing bubble */
+  --wa-out-ink: #0b2e13;
+  --wa-thread: #efeae2;       /* conversation background */
+  --wa-icon: #168a45;         /* a lead row's WhatsApp icon, on --color-success-soft */
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --wa-out: #005c4b;
+    --wa-out-ink: #e9fbf4;
+    --wa-thread: #0f1830;
+    --wa-icon: #3ccf76;
+  }
+}
+:root[data-theme="dark"] {
+  --wa-out: #005c4b;
+  --wa-out-ink: #e9fbf4;
+  --wa-thread: #0f1830;
+  --wa-icon: #3ccf76;
+}
+
+/* ---- The button next to "New lead" ------------------------------------- */
+.crm-page .crm-btn.wa-dock-trigger { background: var(--wa-green-strong); color: #fff; }
+.crm-page .crm-btn.wa-dock-trigger:hover,
+.crm-page .crm-btn.wa-dock-trigger[aria-expanded="true"] { background: #11713a; color: #fff; }
+.crm-page .wa-dock-trigger .fa-whatsapp { font-size: 1.05rem; }
+
+/* ---- A lead row's quick WhatsApp icon (leads/partials/_model_object) ---- */
+.crm-page .crm-quick-btn.crm-quick-btn--whatsapp { background: var(--color-success-soft); color: var(--wa-icon); font-size: 0.82rem; }
+.crm-page .crm-quick-btn.crm-quick-btn--whatsapp:hover { background: var(--wa-green-strong); color: #fff; }
+
+/* ---- Panel -------------------------------------------------------------- */
+.crm-page .wa-dock {
+  position: fixed; right: 1.25rem; bottom: 0; z-index: 1060;
+  display: flex; flex-direction: column;
+  width: 370px; height: min(560px, calc(100vh - 5rem));
+  background: var(--color-card); color: var(--color-text);
+  border: 1px solid var(--color-line); border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 12px 40px rgba(15, 29, 89, .22);
+  overflow: hidden;
+}
+.crm-page .wa-dock[hidden] { display: none; }
+.crm-page .wa-dock.is-minimized { height: auto; }
+.crm-page .wa-dock.is-minimized .wa-dock-body { display: none; }
+
+@media (max-width: 520px) {
+  .crm-page .wa-dock { right: 0; left: 0; width: auto; height: calc(100vh - 3.5rem); border-radius: 14px 14px 0 0; }
+}
+
+.crm-page .wa-dock-head {
+  display: flex; align-items: center; gap: 0.6rem;
+  padding: 0.6rem 0.6rem 0.6rem 0.85rem;
+  background: var(--wa-green-strong); color: #fff;
+  cursor: pointer; user-select: none;
+}
+.crm-page .wa-dock-head-text { flex: 1 1 auto; min-width: 0; line-height: 1.2; }
+.crm-page .wa-dock-title { display: block; font-size: 0.92rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Live-updates dot after the title: green connected, amber reconnecting,
+   grey when the server has no webhook set up (WhatsappLive). */
+.crm-page .wa-live {
+  display: inline-block; width: 0.5rem; height: 0.5rem; margin-left: 0.4rem; vertical-align: middle;
+  border-radius: 999px; background: rgba(255, 255, 255, .45); box-shadow: 0 0 0 2px rgba(255, 255, 255, .18);
+}
+.crm-page .wa-live[hidden] { display: none; }
+.crm-page .wa-live.is-on { background: #b9f6ca; }
+.crm-page .wa-live.is-connecting { background: #ffd54f; animation: wa-live-blink 1.2s ease-in-out infinite; }
+@keyframes wa-live-blink { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .crm-page .wa-live.is-connecting { animation: none; } }
+
+.crm-page .wa-dock-sub { display: block; font-size: 0.72rem; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crm-page .wa-dock-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 2rem; height: 2rem; flex: none;
+  border: 0; border-radius: 999px; background: transparent; color: #fff; cursor: pointer;
+}
+.crm-page .wa-dock-icon-btn:hover,
+.crm-page .wa-dock-icon-btn:focus-visible { background: rgba(255, 255, 255, .18); outline: none; }
+.crm-page .wa-dock-icon-btn[hidden] { display: none; }
+
+.crm-page .wa-dock-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.crm-page .wa-dock-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.crm-page .wa-dock-view[hidden] { display: none; }
+
+/* ---- Avatars ------------------------------------------------------------ */
+.crm-page .wa-avatar {
+  position: relative; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 2.5rem; height: 2.5rem; border-radius: 999px; overflow: hidden;
+  background: var(--color-success-soft); color: var(--color-success-on-soft);
+  font-size: 0.85rem; font-weight: 700;
+}
+.crm-page .wa-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.crm-page .wa-dock-head .wa-avatar { width: 2.1rem; height: 2.1rem; background: rgba(255, 255, 255, .22); color: #fff; }
+
+/* ---- Chat list ---------------------------------------------------------- */
+.crm-page .wa-dock-search { padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--color-line-soft); }
+.crm-page .wa-dock-search input {
+  width: 100%; padding: 0.5rem 0.75rem 0.5rem 2rem;
+  border: 1px solid var(--color-line); border-radius: 999px;
+  background: var(--color-canvas); color: var(--color-ink); font-size: 0.85rem;
+  background-image: none;
+}
+.crm-page .wa-dock-search { position: relative; }
+.crm-page .wa-dock-search .fa-search { position: absolute; left: 1.45rem; top: 50%; transform: translateY(-50%); color: var(--color-muted); font-size: 0.8rem; pointer-events: none; }
+.crm-page .wa-dock-search input:focus { outline: 2px solid var(--wa-green); outline-offset: 0; border-color: transparent; }
+
+.crm-page .wa-dock-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 0; padding: 0.25rem 0; list-style: none; }
+.crm-page .wa-chat {
+  display: flex; align-items: center; gap: 0.7rem; width: 100%;
+  padding: 0.55rem 0.85rem; border: 0; background: transparent; text-align: left;
+  color: inherit; cursor: pointer;
+}
+.crm-page .wa-chat:hover,
+.crm-page .wa-chat:focus-visible { background: color-mix(in srgb, var(--color-card) 92%, var(--color-ink)); outline: none; }
+.crm-page .wa-chat-main { flex: 1 1 auto; min-width: 0; }
+.crm-page .wa-chat-row { display: flex; align-items: baseline; gap: 0.5rem; }
+.crm-page .wa-chat-name { flex: 1 1 auto; min-width: 0; font-size: 0.88rem; font-weight: 600; color: var(--color-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crm-page .wa-chat-time { flex: none; font-size: 0.7rem; color: var(--color-muted); }
+.crm-page .wa-chat-time.is-unread { color: var(--wa-green-strong); font-weight: 700; }
+.crm-page .wa-chat-preview { flex: 1 1 auto; min-width: 0; font-size: 0.8rem; color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crm-page .wa-chat-preview .fa-check { font-size: 0.65rem; margin-right: 0.2rem; }
+.crm-page .wa-chat-unread {
+  flex: none; min-width: 1.25rem; height: 1.25rem; padding: 0 0.35rem;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 999px; background: var(--wa-green-strong); color: #fff; font-size: 0.68rem; font-weight: 700;
+}
+.crm-page .wa-chat--start .wa-avatar { background: var(--wa-green-strong); color: #fff; }
+
+.crm-page .wa-dock-note {
+  margin: auto; padding: 1.5rem 1.25rem; max-width: 18rem;
+  text-align: center; font-size: 0.85rem; color: var(--color-muted);
+}
+.crm-page .wa-dock-note strong { display: block; margin-bottom: 0.35rem; font-size: 0.95rem; color: var(--color-ink); }
+.crm-page .wa-dock-note .fa-whatsapp { display: block; margin: 0 auto 0.6rem; font-size: 2.2rem; color: var(--wa-green); }
+.crm-page .wa-dock-note .crm-btn { margin-top: 0.9rem; }
+
+/* ---- Conversation -------------------------------------------------------- */
+.crm-page .wa-thread {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  margin: 0; padding: 0.75rem 0.75rem 0.5rem; list-style: none;
+  display: flex; flex-direction: column; gap: 0.2rem;
+  background: var(--wa-thread);
+}
+.crm-page .wa-day {
+  align-self: center; margin: 0.5rem 0 0.35rem; padding: 0.2rem 0.6rem;
+  border-radius: 7px; background: var(--color-card); color: var(--color-muted);
+  font-size: 0.7rem; font-weight: 600; box-shadow: 0 1px 1px rgba(0, 0, 0, .06);
+}
+.crm-page .wa-msg {
+  max-width: 82%; padding: 0.38rem 0.55rem 0.3rem;
+  border-radius: 9px; box-shadow: 0 1px 1px rgba(0, 0, 0, .08);
+  font-size: 0.85rem; line-height: 1.35; word-wrap: break-word; overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.crm-page .wa-msg--in { align-self: flex-start; background: var(--color-card); color: var(--color-ink); border-top-left-radius: 2px; }
+.crm-page .wa-msg--out { align-self: flex-end; background: var(--wa-out); color: var(--wa-out-ink); border-top-right-radius: 2px; }
+.crm-page .wa-msg--media .wa-msg-text { font-style: italic; }
+.crm-page .wa-msg-author { display: block; font-size: 0.72rem; font-weight: 700; color: var(--wa-green-strong); }
+.crm-page .wa-msg-meta { float: right; margin: 0.35rem 0 0 0.6rem; font-size: 0.66rem; opacity: .7; white-space: nowrap; }
+.crm-page .wa-msg-meta .is-read { color: #34b7f1; opacity: 1; }
+.crm-page .wa-msg--pending { opacity: .65; }
+.crm-page .wa-msg--failed { outline: 1px solid var(--color-danger); }
+
+.crm-page .wa-composer {
+  display: flex; align-items: flex-end; gap: 0.5rem;
+  padding: 0.55rem 0.6rem; border-top: 1px solid var(--color-line-soft); background: var(--color-card);
+}
+.crm-page .wa-composer textarea {
+  flex: 1 1 auto; min-height: 2.35rem; max-height: 7.5rem; resize: none;
+  padding: 0.55rem 0.8rem; border: 1px solid var(--color-line); border-radius: 18px;
+  background: var(--color-canvas); color: var(--color-ink); font-size: 0.86rem; line-height: 1.3;
+}
+.crm-page .wa-composer textarea:focus { outline: 2px solid var(--wa-green); outline-offset: 0; border-color: transparent; }
+.crm-page .wa-send {
+  flex: none; width: 2.35rem; height: 2.35rem; border: 0; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--wa-green-strong); color: #fff; cursor: pointer;
+}
+.crm-page .wa-send:hover { background: #11713a; }
+.crm-page .wa-send:disabled { opacity: .45; cursor: not-allowed; }
+/* ---- Attachments: paperclip, the file waiting to go, photos in the thread */
+.crm-page .wa-attach {
+  flex: none; width: 2.35rem; height: 2.35rem; border: 0; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--color-muted); cursor: pointer; font-size: 1rem;
+}
+.crm-page .wa-attach:hover,
+.crm-page .wa-attach:focus-visible { background: var(--color-canvas); color: var(--wa-green-strong); outline: none; }
+
+.crm-page .wa-attach-preview {
+  display: flex; align-items: center; gap: 0.6rem;
+  padding: 0.5rem 0.75rem; border-top: 1px solid var(--color-line-soft); background: var(--color-card);
+}
+.crm-page .wa-attach-preview[hidden] { display: none; }
+.crm-page .wa-attach-thumb {
+  flex: none; width: 2.75rem; height: 2.75rem; border-radius: 8px; overflow: hidden;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--color-danger-soft); color: var(--color-danger); font-size: 1.3rem;
+}
+.crm-page .wa-attach-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.crm-page .wa-attach-name { flex: 1 1 auto; min-width: 0; font-size: 0.8rem; color: var(--color-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crm-page .wa-attach-remove {
+  flex: none; width: 1.75rem; height: 1.75rem; border: 0; border-radius: 999px;
+  background: transparent; color: var(--color-muted); cursor: pointer;
+}
+.crm-page .wa-attach-remove:hover { background: var(--color-canvas); color: var(--color-ink); }
+.crm-page .wa-attach:disabled { opacity: .45; cursor: not-allowed; }
+
+/* ---- Voice call on an official number (WhatsappCall) ----------------------
+   The same black "island" as the every-page ringer (layouts/shared/
+   _whatsapp_call_ringer): top centre, covering nothing else. It rings,
+   connects and ends there; during a call it can shrink to a pill
+   (.is-compact). Labels under the round buttons are kept for the script but
+   not shown (each button has its own aria-label). Lives beside the dock
+   (moved there by the dock's script). */
+.crm-page .wa-call {
+  position: fixed; top: 10px; left: 50%; z-index: 1085; transform: translateX(-50%);
+  width: 420px; max-width: calc(100vw - 16px);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  animation: wa-island-in .45s cubic-bezier(.34, 1.32, .64, 1);
+}
+@keyframes wa-island-in {
+  from { opacity: 0; transform: translateX(-50%) scale(.35, .5); }
+  to { opacity: 1; transform: translateX(-50%); }
+}
+.crm-page .wa-call[hidden] { display: none; }
+.crm-page .wa-call-card {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto;
+  grid-template-areas: "avatar state min actions" "avatar who min actions";
+  align-items: center; column-gap: 12px; min-height: 76px; padding: 12px 16px; border-radius: 38px;
+  background: #000; color: #fff; text-align: left;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .08), 0 12px 32px rgb(0 0 0 / .3);
+}
+.crm-page .wa-call-top { display: contents; }
+.crm-page .wa-call-kind { display: none; }
+.crm-page .wa-call-icon-btn {
+  grid-area: min; width: 32px; height: 32px; border: 0; border-radius: 50%; cursor: pointer;
+  background: #2c2c2e; color: #fff; font-size: .75rem;
+}
+.crm-page .wa-call-icon-btn:hover { background: #3a3a3c; }
+.crm-page .wa-call-icon-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.crm-page .wa-call-icon-btn[hidden] { display: none; }
+.crm-page .wa-call-avatar {
+  grid-area: avatar; width: 44px; height: 44px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: hsl(var(--wr-hue, 150) 28% 24%); color: hsl(var(--wr-hue, 150) 70% 82%);
+  font-size: 15px; font-weight: 600; letter-spacing: .02em;
+}
+.crm-page .wa-call-state {
+  grid-area: state; align-self: end; margin: 0 0 2px; font-size: 12px; line-height: 1.3; color: #8e8e93;
+  font-variant-numeric: tabular-nums;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.crm-page .wa-call.is-talking .wa-call-state { color: #30d158; }
+.crm-page .wa-call.is-over .wa-call-state { color: #ff6961; }
+.crm-page .wa-call-who { grid-area: who; align-self: start; min-width: 0; display: flex; align-items: baseline; gap: 6px; }
+.crm-page .wa-call-who strong {
+  flex: 0 1 auto; min-width: 0; font-size: 16px; font-weight: 600; line-height: 1.3;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* The number only when there is no name (the name line shows it then). */
+.crm-page .wa-call-who span { display: none; }
+.crm-page .wa-call-actions { grid-area: actions; display: flex; align-items: center; gap: 10px; }
+/* "Ask to allow calls" is too wide beside the text: the buttons get a row. */
+.crm-page .wa-call-card:has(.wa-call-btn--ask:not([hidden])) {
+  grid-template-areas: "avatar state state state" "avatar who who who" "avatar actions actions actions";
+  border-radius: 28px;
+}
+.crm-page .wa-call-card:has(.wa-call-btn--ask:not([hidden])) .wa-call-actions { justify-content: flex-end; margin-top: 10px; }
+.crm-page .wa-call-action { display: flex; }
+.crm-page .wa-call-action > span { display: none; }
+.crm-page .wa-call-action[hidden] { display: none; }
+.crm-page .wa-call-round {
+  width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 17px; color: #fff; transition: transform .15s ease, background-color .15s ease;
+}
+.crm-page .wa-call-round:hover { transform: scale(1.06); }
+.crm-page .wa-call-round:active { transform: scale(.94); }
+.crm-page .wa-call-round:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.crm-page .wa-call-round[hidden] { display: none; }
+.crm-page .wa-call-round--answer { background: #30d158; }
+.crm-page .wa-call-round--end { background: #ff3b30; }
+.crm-page .wa-call-round--end .fa-phone { transform: rotate(135deg); }
+.crm-page .wa-call-round--soft { background: #2c2c2e; }
+.crm-page .wa-call-round--soft[aria-pressed="true"] { background: #fff; color: #000; }
+.crm-page .wa-call-round--sm { width: 28px; height: 28px; font-size: 12px; }
+.crm-page .wa-call-btn {
+  height: 32px; padding: 0 14px; border: 0; border-radius: 16px; cursor: pointer; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600;
+}
+.crm-page .wa-call-btn[hidden] { display: none; }
+.crm-page .wa-call-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.crm-page .wa-call-btn:disabled { opacity: .55; cursor: not-allowed; }
+.crm-page .wa-call-btn--ask { background: #fff; color: #000; }
+.crm-page .wa-call-btn--close { background: #2c2c2e; color: #fff; }
+.crm-page .wa-call-btn--close:hover { background: #3a3a3c; }
+
+/* The pill during a call. */
+.crm-page .wa-call-bar { display: none; }
+.crm-page .wa-call.is-compact { width: auto; }
+.crm-page .wa-call.is-compact .wa-call-card { display: none; }
+.crm-page .wa-call.is-compact .wa-call-bar {
+  display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 6px 0 4px; border-radius: 20px;
+  background: #000; color: #fff; box-shadow: 0 0 0 1px rgb(255 255 255 / .08), 0 12px 32px rgb(0 0 0 / .3);
+}
+.crm-page .wa-call-bar-main {
+  display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 8px;
+  border: 0; border-radius: 16px; background: transparent; color: inherit; cursor: pointer; text-align: left;
+}
+.crm-page .wa-call-bar-main:hover { background: #1c1c1e; }
+.crm-page .wa-call-bar-main:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.crm-page .wa-call-bar-dot { width: 6px; height: 6px; border-radius: 50%; background: #30d158; }
+.crm-page .wa-call-bar-text { display: flex; align-items: baseline; gap: 8px; line-height: 1.2; }
+.crm-page .wa-call-bar-text strong { font-size: 13px; font-weight: 600; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crm-page .wa-call-bar-text span { font-size: 13px; font-weight: 600; color: #30d158; font-variant-numeric: tabular-nums; }
+.crm-page .wa-call-bar [hidden] { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .crm-page .wa-call { animation: none; }
+  .crm-page .wa-call-round { transition: none; }
+}
+
+/* ---- Official number, 24-hour window closed: the approved-template bar ---- */
+.crm-page .wa-cloud {
+  flex: none; display: flex; flex-direction: column; gap: 0.45rem;
+  padding: 0.6rem 0.75rem; border-top: 1px solid var(--color-line-soft); background: var(--color-card);
+}
+.crm-page .wa-cloud[hidden] { display: none; }
+.crm-page .wa-cloud-note {
+  display: flex; align-items: flex-start; gap: 0.45rem; margin: 0; padding: 0.4rem 0.6rem; border-radius: 8px;
+  background: var(--color-warning-soft); color: var(--color-warning-on-soft); font-size: 0.76rem; line-height: 1.35;
+}
+.crm-page .wa-cloud-note .fa-clock { margin-top: 0.15rem; }
+.crm-page .wa-cloud-row { display: flex; gap: 0.5rem; align-items: center; }
+.crm-page .wa-cloud-row select { flex: 1 1 auto; min-width: 0; height: 2.1rem; font-size: 0.8rem; }
+.crm-page .wa-cloud-params { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: 0.4rem; }
+.crm-page .wa-cloud-params:empty { display: none; }
+.crm-page .wa-cloud-params input { height: 2rem; font-size: 0.8rem; }
+.crm-page .wa-cloud-preview {
+  margin: 0; max-height: 6rem; overflow-y: auto; white-space: pre-wrap;
+  font-size: 0.76rem; line-height: 1.35; color: var(--color-muted);
+}
+.crm-page .wa-cloud-preview:empty { display: none; }
+.crm-page textarea[data-wa-input]:disabled { cursor: not-allowed; opacity: 0.6; }
+
+/* ---- Reply templates (WhatsappTemplate): the panel over the composer ---- */
+.crm-page .wa-tpl {
+  flex: none; display: flex; flex-direction: column; max-height: min(17rem, 45%);
+  border-top: 1px solid var(--color-line-soft); background: var(--color-card);
+}
+.crm-page .wa-tpl[hidden] { display: none; }
+.crm-page .wa-tpl-head {
+  flex: none; display: flex; align-items: center; gap: 0.5rem;
+  padding: 0.45rem 0.6rem 0.45rem 0.85rem; border-bottom: 1px solid var(--color-line-soft);
+}
+.crm-page .wa-tpl-head > .fa-bolt { color: var(--wa-icon); font-size: 0.85rem; }
+.crm-page .wa-tpl-head input {
+  flex: 1 1 auto; min-width: 0; height: 2rem; padding: 0 0.7rem;
+  border: 1px solid var(--color-line); border-radius: 999px;
+  background: var(--color-canvas); color: var(--color-ink); font-size: 0.8rem;
+}
+.crm-page .wa-tpl-head input:focus { outline: 2px solid var(--wa-green); outline-offset: 0; border-color: transparent; }
+.crm-page .wa-tpl-hint { flex: 1 1 auto; font-size: 0.78rem; font-weight: 700; color: var(--color-ink); }
+.crm-page .wa-tpl-manage { flex: none; font-size: 0.75rem; font-weight: 600; color: var(--wa-icon); text-decoration: none; }
+.crm-page .wa-tpl-manage:hover { text-decoration: underline; }
+.crm-page .wa-tpl-manage[hidden] { display: none; }
+.crm-page .wa-tpl-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 0; padding: 0.25rem 0; list-style: none; }
+.crm-page .wa-tpl-item {
+  display: flex; flex-direction: column; gap: 0.1rem;
+  padding: 0.45rem 0.85rem; cursor: pointer; border-left: 3px solid transparent;
+}
+.crm-page .wa-tpl-item.is-active { background: var(--color-canvas); border-left-color: var(--wa-green-strong); }
+.crm-page .wa-tpl-title { font-size: 0.8rem; font-weight: 700; color: var(--color-ink); }
+.crm-page .wa-tpl-body {
+  font-size: 0.76rem; line-height: 1.3; color: var(--color-muted);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.crm-page .wa-tpl-note {
+  display: flex; flex-direction: column; align-items: center; gap: 0.25rem;
+  padding: 0.9rem 1rem; text-align: center; font-size: 0.78rem; color: var(--color-muted);
+}
+.crm-page .wa-tpl-note strong { color: var(--color-ink); font-size: 0.82rem; }
+.crm-page .wa-tpl-add { margin-top: 0.3rem; font-weight: 600; color: var(--wa-icon); }
+
+.crm-page .wa-msg--photo { padding: 0.2rem 0.2rem 0.3rem; }
+.crm-page .wa-msg--photo .wa-msg-text,
+.crm-page .wa-msg--photo .wa-msg-author { padding: 0 0.35rem; }
+.crm-page .wa-msg--photo .wa-msg-meta { margin-right: 0.35rem; }
+.crm-page .wa-msg-img {
+  display: block; width: 100%; max-width: 15rem; max-height: 15rem; min-width: 8rem;
+  margin-bottom: 0.25rem; border-radius: 7px; object-fit: cover; background: var(--color-canvas);
+}
+
+/* A photo opens full size; a document, video or voice note opens / downloads. */
+.crm-page .wa-msg-photo { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 7px; }
+.crm-page .wa-msg-photo:focus-visible { outline: 2px solid var(--wa-green); outline-offset: 2px; }
+.crm-page .wa-msg-file { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 2px; }
+.crm-page .wa-msg-file:hover { text-decoration-color: currentColor; }
+.crm-page .wa-msg-missing { font-style: italic; opacity: .75; }
+
+/* Upload progress on a file being sent. */
+.crm-page .wa-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; margin-top: 0.35rem; min-width: 12rem; }
+.crm-page .wa-progress-track {
+  flex: 1 1 100%; height: 4px; border-radius: 999px; overflow: hidden;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+.crm-page .wa-progress-bar { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--wa-green-strong); transition: width .15s linear; }
+.crm-page .wa-progress.is-sending .wa-progress-bar { width: 35% !important; animation: wa-progress-slide 1.1s ease-in-out infinite; }
+@keyframes wa-progress-slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .crm-page .wa-progress.is-sending .wa-progress-bar { animation: none; width: 100% !important; opacity: .6; } }
+.crm-page .wa-progress-label { flex: 1 1 auto; font-size: 0.7rem; font-style: normal; opacity: .85; font-variant-numeric: tabular-nums; }
+.crm-page .wa-progress-cancel {
+  flex: none; padding: 0 0.3rem; border: 0; background: none; color: inherit;
+  font-size: 0.7rem; font-weight: 700; text-decoration: underline; cursor: pointer;
+}
+.crm-page .wa-attach:disabled { opacity: .4; cursor: not-allowed; }
+
+/* Full-size photo viewer. */
+.crm-page .wa-lightbox {
+  position: fixed; inset: 0; z-index: 1080;
+  display: flex; flex-direction: column;
+  background: rgba(8, 12, 24, .92); color: #fff;
+}
+.crm-page .wa-lightbox[hidden] { display: none; }
+.crm-page .wa-lightbox-bar { display: flex; align-items: center; gap: 0.35rem; padding: 0.6rem 0.75rem; }
+.crm-page .wa-lightbox-caption { flex: 1 1 auto; min-width: 0; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crm-page .wa-lightbox-btn {
+  flex: none; width: 2.4rem; height: 2.4rem; border: 0; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: #fff; cursor: pointer; text-decoration: none;
+}
+.crm-page .wa-lightbox-btn:hover,
+.crm-page .wa-lightbox-btn:focus-visible { background: rgba(255, 255, 255, .16); outline: none; }
+.crm-page .wa-lightbox-stage { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 1rem 1rem; }
+.crm-page .wa-lightbox-stage img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; }
+.crm-page .wa-lightbox-stage img[hidden] { display: none; }
+.crm-page .wa-lightbox-status { font-size: 0.9rem; opacity: .8; }
+.crm-page .wa-lightbox-status[hidden] { display: none; }
+
+.crm-page .wa-dock-error {
+  margin: 0; padding: 0.4rem 0.8rem; font-size: 0.75rem;
+  background: var(--color-danger-soft); color: var(--color-danger-on-soft);
+}
+.crm-page .wa-dock-error[hidden] { display: none; }
+/* A notice rather than a failure (a sent message the gateway kept no copy of). */
+.crm-page .wa-dock-error.is-info { background: var(--color-warning-soft); color: var(--color-warning-on-soft); }
+
+/* "Create lead" over a chat whose number is not in the CRM (_dock, data-lead-url). */
+.crm-page .wa-lead-bar {
+  flex: none; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
+  padding: 0.4rem 0.6rem 0.4rem 0.8rem; font-size: 0.78rem;
+  background: var(--color-accent-soft); color: var(--color-accent-on-soft, var(--color-ink));
+  border-bottom: 1px solid var(--color-line);
+}
+.crm-page .wa-lead-bar[hidden] { display: none; }
+.crm-page .wa-lead-bar-text { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
+.crm-page .wa-lead-btn {
+  flex: none; display: inline-flex; align-items: center; gap: 0.35rem;
+  padding: 0.3rem 0.65rem; border: 0; border-radius: 999px; cursor: pointer;
+  background: var(--color-accent); color: #fff; font: inherit; font-weight: 700; text-decoration: none;
+}
+.crm-page .wa-lead-btn:hover { filter: brightness(1.08); color: #fff; }
+.crm-page .wa-lead-btn:disabled { opacity: .6; cursor: progress; }
+.crm-page .wa-lead-btn[hidden] { display: none; }
+
+/* Settings → WhatsApp: "New numbers as leads". */
+.crm-page .wa-lead-modes { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+.crm-page label.wa-lead-mode {
+  display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.55rem 0.7rem; cursor: pointer;
+  border: 1px solid var(--color-line); border-radius: 10px;
+  text-transform: none; letter-spacing: normal; font-size: 0.88rem; font-weight: 400; color: var(--color-ink);
+}
+.crm-page label.wa-lead-mode:has(input:checked) { border-color: var(--color-accent); background: var(--color-accent-soft); }
+.crm-page .wa-lead-mode input { margin-top: 0.15rem; flex: none; }
+.crm-page .wa-lead-mode strong { display: block; }
+.crm-page .wa-lead-mode small { display: block; color: var(--color-muted); font-size: 0.8rem; }
+.crm-page .wa-lead-form { display: flex; flex-direction: column; gap: 0.9rem; }
+.crm-page .wa-lead-form .crm-field { margin: 0; max-width: 22rem; }
+.crm-page .wa-lead-form .wa-welcome-field { max-width: none; }
+.crm-page .wa-welcome-field textarea { resize: vertical; min-height: 7rem; }
+
+/* ── Settings → WhatsApp: the company's numbers (whatsapp_connections/show) ──
+ * One card per WhatsappNumber, plus an add/edit <dialog> each. */
+.crm-page .wa-num-page { max-width: 48rem; display: flex; flex-direction: column; gap: 1rem; }
+.crm-page .wa-num-text { display: flex; flex-direction: column; gap: 0.75rem; font-size: 0.9rem; color: var(--color-ink); }
+.crm-page .wa-num-muted { color: var(--color-muted); }
+.crm-page .wa-num-intro {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+  font-size: 0.9rem; color: var(--color-ink-soft);
+}
+.crm-page .wa-num-intro p { margin: 0; flex: 1 1 22rem; }
+.crm-page .wa-num-alert {
+  display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
+  padding: 0.75rem 1rem; border-radius: 10px; font-size: 0.88rem;
+  background: var(--color-danger-soft); color: var(--color-danger-on-soft);
+}
+.crm-page .wa-num-alert span { flex: 1 1 12rem; }
+
+.crm-page .wa-num { scroll-margin-top: 5rem; }
+.crm-page .wa-num:target { box-shadow: 0 0 0 2px var(--wa-green); }
+.crm-page .crm-card-head.wa-num-head { justify-content: flex-start; }
+.crm-page .wa-num-icon {
+  flex: none; width: 2.4rem; height: 2.4rem; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 1.25rem;
+  background: var(--color-line); color: var(--color-muted);
+}
+.crm-page .wa-num-icon.is-linked { background: var(--color-success-soft); color: var(--wa-icon); }
+.crm-page .wa-num-title { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.crm-page .wa-num-title .crm-card-title { overflow-wrap: anywhere; }
+.crm-page .wa-num-phone { font-size: 0.8rem; color: var(--color-muted); }
+.crm-page .wa-num-badges { flex: none; display: flex; gap: 0.35rem; flex-wrap: wrap; justify-content: flex-end; }
+
+.crm-page .wa-num-body { display: flex; flex-direction: column; gap: 0.9rem; font-size: 0.88rem; color: var(--color-ink); }
+.crm-page .wa-num-users { margin: 0; display: flex; gap: 0.55rem; align-items: baseline; }
+.crm-page .wa-num-users i { color: var(--color-faint); }
+.crm-page .wa-num-steps { margin: 0; padding-left: 1.25rem; list-style: decimal; display: flex; flex-direction: column; gap: 0.2rem; }
+.crm-page .wa-num-qr { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; }
+.crm-page .wa-num-qr[hidden] { display: none; }
+/* The QR stays black on white in dark mode too, or phones will not read it. */
+.crm-page .wa-num-qr img { width: 264px; max-width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--color-line); background: #fff; padding: 0.5rem; }
+.crm-page .wa-num-qr p, .crm-page .wa-num-error { margin: 0; }
+.crm-page .wa-num-error { font-weight: 600; color: var(--color-danger); }
+.crm-page .wa-num-error[hidden], .crm-page .wa-num-qr p[hidden] { display: none; }
+.crm-page .wa-mt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0 0.75rem; }
+.crm-page .wa-mt-samples { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 1rem; }
+.crm-page .wa-mt-samples[hidden] { display: none; }
+.crm-page .wa-mt-sample { display: grid; grid-template-columns: 3.5rem 1fr; align-items: center; gap: 0.5rem; }
+.crm-page .wa-mt-sample .crm-label { margin: 0; }
+.crm-page [data-wa-mt] .wa-tpl-row-text strong .crm-badge { margin-left: 0.3rem; vertical-align: middle; }
+.crm-page [data-wa-mt] .wa-tpl-row-text .wa-num-error { font-size: 0.8rem; }
+.crm-page .wa-cloud-connect { display: flex; align-items: center; gap: 0.75rem 1rem; flex-wrap: wrap; }
+.crm-page .wa-cloud-connect + .wa-num-error { margin-top: 0.75rem; }
+.crm-page .wa-cloud-default {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  font-size: 0.85rem; color: var(--color-ink-soft); cursor: pointer;
+}
+.crm-page .wa-num-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+.crm-page .wa-num-inline { display: inline-flex; margin: 0; }
+.crm-page .wa-num-foot { margin: 0; font-size: 0.8rem; }
+
+.crm-page .wa-num-dialog { width: min(480px, calc(100vw - 2rem)); }
+.crm-page .wa-num-dialog .crm-field + .crm-field { margin-top: 0.85rem; }
+.crm-page .wa-tpl-textarea { resize: vertical; min-height: 9rem; }
+
+/* Reply templates card (WhatsappTemplate) */
+.crm-page #wa-templates { scroll-margin-top: 5rem; }
+.crm-page #wa-templates:target { box-shadow: 0 0 0 2px var(--wa-green); }
+.crm-page .wa-tpl-card { display: flex; flex-direction: column; gap: 0.9rem; font-size: 0.88rem; color: var(--color-ink); }
+.crm-page .wa-tpl-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+.crm-page .wa-tpl-rows { margin: 0; padding: 0; list-style: none; border: 1px solid var(--color-line); border-radius: 10px; }
+.crm-page .wa-tpl-rows li + li { border-top: 1px solid var(--color-line); }
+.crm-page .wa-tpl-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0.75rem; scroll-margin-top: 5rem; }
+.crm-page .wa-tpl-row-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; }
+.crm-page .wa-tpl-row-text strong { font-size: 0.86rem; overflow-wrap: anywhere; }
+.crm-page .wa-tpl-row-text span {
+  font-size: 0.8rem; color: var(--color-muted); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.crm-page .wa-tpl-row-actions { flex: none; display: flex; gap: 0.35rem; align-items: center; }
+.crm-page .wa-num-pick { margin: 1rem 0 0; padding: 0; border: 0; min-width: 0; }
+.crm-page .wa-num-filter { margin-bottom: 0.5rem; }
+.crm-page .wa-num-userlist {
+  margin: 0; padding: 0; list-style: none; max-height: 16rem; overflow-y: auto;
+  border: 1px solid var(--color-line); border-radius: 10px;
+}
+.crm-page .wa-num-userlist li + li { border-top: 1px solid var(--color-line); }
+.crm-page .wa-num-userlist li[hidden] { display: none; }
+/* (0,2,1): above .crm-page label rules that turn labels into uppercase blocks. */
+.crm-page .wa-num-userlist label.wa-num-user {
+  display: flex; align-items: center; gap: 0.6rem; margin: 0; padding: 0.55rem 0.75rem;
+  font-size: 0.86rem; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--color-ink); cursor: pointer;
+}
+.crm-page .wa-num-userlist label.wa-num-user:hover { background: var(--color-canvas); }
+.crm-page .wa-num-user-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.crm-page .wa-num-user-note { flex: none; font-size: 0.75rem; color: var(--color-muted); }
+
+/* The dock's number switcher (whatsapp_chats/_dock), for the whole inbox. */
+.crm-page .wa-dock-numbers { padding: 0.5rem 0.75rem 0; }
+.crm-page .wa-dock-numbers[hidden] { display: none; }
+.crm-page .wa-dock-numbers select { width: 100%; }
+
+/* ── Inbox → WhatsApp (whatsapp_chats/inbox): the dock as a two-pane page ──
+ * .wa-dock--page, (0,3,0), outranks every floating-panel rule above,
+ * including the phone-width one. The list pane is never hidden; on a phone
+ * the page shows one pane at a time (.is-thread = a chat is open). */
+.crm-page .wa-dock.wa-dock--page {
+  position: relative; right: auto; left: auto; bottom: auto; z-index: auto;
+  width: 100%; height: calc(100vh - 12.5rem); height: calc(100dvh - 12.5rem); min-height: 30rem;
+  border: 1px solid var(--color-line); border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(15, 29, 89, .06);
+}
+.crm-page .wa-dock--page .wa-dock-body { flex-direction: row; }
+.crm-page .wa-dock--page [data-wa-view="list"] {
+  flex: 0 0 23rem; max-width: 40%; min-width: 0;
+  border-right: 1px solid var(--color-line);
+}
+.crm-page .wa-dock--page [data-wa-view="thread"] { flex: 1 1 auto; min-width: 0; }
+
+/* Pane headers: neutral, one height, so the two read as one bar. */
+.crm-page .wa-pane-head,
+.crm-page .wa-dock--page .wa-dock-head {
+  display: flex; align-items: center; gap: 0.65rem; flex: none;
+  min-height: 3.6rem; padding: 0.55rem 0.75rem 0.55rem 0.9rem;
+  background: var(--color-card); color: var(--color-ink);
+  border-bottom: 1px solid var(--color-line); cursor: default;
+}
+.crm-page .wa-dock--page .wa-dock-head .wa-avatar { width: 2.4rem; height: 2.4rem; background: var(--color-success-soft); color: var(--color-success-on-soft); }
+.crm-page .wa-dock--page .wa-dock-sub { color: var(--color-muted); opacity: 1; }
+.crm-page .wa-dock--page .wa-dock-icon-btn { color: var(--color-muted); }
+.crm-page .wa-dock--page .wa-dock-icon-btn:hover,
+.crm-page .wa-dock--page .wa-dock-icon-btn:focus-visible { background: var(--color-canvas); color: var(--color-ink); }
+/* Back to the list only matters when the list is off screen (phone width). */
+.crm-page .wa-dock--page [data-wa-back] { display: none; }
+
+.crm-page .wa-pane-head-icon {
+  flex: none; width: 2.4rem; height: 2.4rem; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--wa-green-strong); color: #fff; font-size: 1.25rem;
+}
+.crm-page .wa-pane-btn {
+  flex: none; width: 2.1rem; height: 2.1rem; border: 0; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--color-muted); cursor: pointer;
+}
+.crm-page .wa-pane-btn:hover,
+.crm-page .wa-pane-btn:focus-visible { background: var(--color-canvas); color: var(--color-ink); outline: none; }
+.crm-page .wa-pane-btn.is-spinning i { animation: wa-spin .8s linear infinite; }
+@keyframes wa-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .crm-page .wa-pane-btn.is-spinning i { animation: none; } }
+
+/* The live dot sits on a light header here, not the green one. */
+.crm-page .wa-dock--page .wa-live { background: var(--color-line-strong); box-shadow: none; }
+.crm-page .wa-dock--page .wa-live.is-on { background: var(--wa-green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wa-green) 22%, transparent); }
+.crm-page .wa-dock--page .wa-live.is-connecting { background: var(--color-warning); }
+
+/* The open chat, marked in the list. */
+.crm-page .wa-dock--page .wa-chat { padding: 0.65rem 0.9rem; }
+.crm-page .wa-dock--page .wa-chat.is-active,
+.crm-page .wa-dock--page .wa-chat.is-active:hover { background: var(--color-success-soft); }
+.crm-page .wa-dock--page .wa-dock-list li + li .wa-chat { box-shadow: inset 0 1px 0 var(--color-line-soft); }
+
+.crm-page .wa-dock--page .wa-msg { max-width: min(36rem, 75%); }
+.crm-page .wa-dock--page .wa-thread { padding: 1rem 1.25rem 0.75rem; }
+
+/* No chat picked yet. */
+.crm-page .wa-pane-empty {
+  flex: 1 1 auto; min-width: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.4rem;
+  padding: 2rem; text-align: center; background: var(--wa-thread);
+  font-size: 0.88rem; color: var(--color-muted);
+}
+.crm-page .wa-pane-empty[hidden] { display: none; }
+.crm-page .wa-pane-empty .fa-whatsapp { font-size: 3rem; color: var(--wa-green); margin-bottom: 0.4rem; }
+.crm-page .wa-pane-empty strong { font-size: 1.05rem; color: var(--color-ink); }
+.crm-page .wa-pane-empty span { max-width: 22rem; }
+
+@media (max-width: 768px) {
+  .crm-page .wa-dock.wa-dock--page { height: calc(100vh - 10rem); height: calc(100dvh - 10rem); min-height: 24rem; }
+  .crm-page .wa-dock--page [data-wa-view="list"] { flex: 1 1 auto; max-width: none; border-right: 0; }
+  .crm-page .wa-dock--page.is-thread [data-wa-view="list"],
+  .crm-page .wa-dock--page .wa-pane-empty { display: none; }
+  .crm-page .wa-dock--page [data-wa-back]:not([hidden]) { display: inline-flex; }
+  .crm-page .wa-dock--page .wa-msg { max-width: 85%; }
+}
+
+/* ---- The lead page's WhatsApp history card (leads/partials/_whatsapp_history)
+   Read-only: the dock's thread and bubbles, inside a .crm-card. */
+.crm-page .lead-wa-logo { color: var(--wa-icon); margin-right: 0.15rem; }
+.crm-page .lead-wa-body { display: flex; flex-direction: column; gap: 0.75rem; }
+.crm-page .lead-wa-contact { display: flex; align-items: flex-start; gap: 0.75rem; }
+.crm-page .lead-wa-contact[hidden],
+.crm-page .lead-wa-numbers[hidden],
+.crm-page .lead-wa-status[hidden],
+.crm-page .lead-wa-thread[hidden] { display: none; }
+.crm-page .lead-wa-avatar { flex: none; background: var(--color-success-soft); color: var(--color-success-on-soft); font-weight: 700; }
+.crm-page .lead-wa-contact-text { min-width: 0; color: var(--color-ink); font-size: 0.9rem; }
+.crm-page .lead-wa-contact-meta {
+  display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; margin-top: 0.25rem;
+  color: var(--color-muted); font-size: 0.78rem;
+}
+.crm-page .lead-wa-contact-meta i { width: 1em; margin-right: 0.15rem; opacity: .8; }
+.crm-page .lead-wa-numbers { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.crm-page .lead-wa-numbers-label {
+  font-size: 0.7rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--color-muted);
+}
+.crm-page .lead-wa-number {
+  display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.55rem;
+  border-radius: 999px; background: var(--color-success-soft); color: var(--color-success-on-soft); font-size: 0.75rem;
+}
+.crm-page .lead-wa-status { margin: 0; font-size: 0.82rem; }
+.crm-page .lead-wa-thread { max-height: 28rem; border-radius: 10px; }
+/* The card's composer: which number it goes from / to, then the dock's own
+   composer row (.wa-composer). */
+.crm-page .lead-wa-compose { display: flex; flex-direction: column; gap: 0.5rem; }
+.crm-page .lead-wa-compose[hidden],
+.crm-page .lead-wa-cant[hidden],
+.crm-page .lead-wa-preview[hidden] { display: none; }
+.crm-page .lead-wa-cant { margin: 0; font-size: 0.82rem; }
+.crm-page .lead-wa-route { display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; font-size: 0.8rem; color: var(--color-ink); }
+.crm-page .lead-wa-route-item { display: inline-flex; align-items: center; gap: 0.45rem; margin: 0; font-weight: 400; }
+.crm-page .lead-wa-route-item > span {
+  font-size: 0.7rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--color-muted);
+}
+.crm-page .lead-wa-route-item select.form-control { width: auto; min-width: 11rem; height: 2rem; padding: 0.2rem 0.5rem; font-size: 0.8rem; }
+.crm-page .lead-wa-composer,
+.crm-page .lead-wa-preview { border: 1px solid var(--color-line-soft); border-radius: 12px; }

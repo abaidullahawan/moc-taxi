@@ -1,0 +1,232 @@
+<%#
+  Staff-to-staff payment transfer, on the Tailwind shell.
+
+  Replaces a Bootstrap page of nested .card/.row/.col-lg-* with two floated
+  columns, Chosen selects, and four inline handlers calling common.js
+  (set_staff_advance_info, newBalancePayment, price_in_words). Neither jQuery
+  nor common.js is loaded on this shell, so those are ported to plain DOM at
+  the bottom of this file — same endpoint, same arithmetic.
+
+  ONE THING THE OLD FORM DID THAT WAS WRONG AND IS FIXED HERE: `status` is the
+  "from" staff and `staff_id` the "to" staff (see the controller's
+  transfer_params), and nothing stopped them being the same person. Picking one
+  name in both selects posted a transfer from a staff member to themselves,
+  which writes two ledger rows that cancel out and leave a pair of entries
+  explaining nothing. The two selects now reject that, in the browser and
+  again on the server (StaffLedgerBook#transfer_parties_differ).
+
+  The old page also printed the four balances as bare <h3> text with ids the
+  JS wrote into; they are a proper before/after panel now, so the effect of the
+  amount being typed is legible rather than four numbers in a row.
+%>
+<div class="crm-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-right-left",
+        title: "Payment Transfer",
+        crumb: "Payment Transfer",
+        actions: capture {
+          concat(link_to(staff_ledger_books_path, class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-book", aria: { hidden: true })
+            concat "Staff ledger"
+          end)
+        } %>
+
+  <%= form_with model: @staff_ledger_book, local: true,
+        class: "crm-form", id: "transfer-form" do |f| %>
+    <% if @staff_ledger_book.errors.any? %>
+      <div class="crm-tb-proof crm-tb-proof--off" role="alert">
+        <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+        <span>
+          <strong><%= pluralize(@staff_ledger_book.errors.count, "error") %></strong>
+          prevented this transfer from being saved:
+          <%= safe_join(@staff_ledger_book.errors.full_messages, ", ") %>.
+        </span>
+      </div>
+    <% end %>
+
+    <div class="crm-form-grid">
+      <div class="crm-card">
+        <div class="crm-card-head"><h2 class="crm-card-title">Transfer</h2></div>
+        <div class="crm-card-body">
+          <%# :status is the FROM party — the column name is not descriptive,
+              and the label is what users read. %>
+          <div class="crm-field">
+            <label class="crm-label" for="staff_ledger_book_status">From</label>
+            <%= f.select :status,
+                  options_from_collection_for_select(@staffs, "id",
+                    ->(st) { arrow_label(st.name, st.code) }, f.object.status),
+                  { include_blank: "Select staff member" },
+                  { class: "crm-input crm-input--select", required: true,
+                    data: { crm_single: true, party: "from" } } %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label" for="staff_ledger_book_staff_id">To</label>
+            <%= f.select :staff_id,
+                  options_from_collection_for_select(@staffs, "id",
+                    ->(st) { arrow_label(st.name, st.code) }, f.object.staff_id),
+                  { include_blank: "Select staff member" },
+                  { class: "crm-input crm-input--select", required: true,
+                    data: { crm_single: true, party: "to" } } %>
+            <span class="crm-field-note" data-same-party hidden>
+              A transfer needs two different staff members.
+            </span>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label" for="staff_ledger_book_account_id">Transfer by</label>
+            <%= f.select :account_id,
+                  options_from_collection_for_select(@accounts, 'id', 'title', f.object.account_id),
+                  { include_blank: "Select the account" },
+                  { class: "crm-input crm-input--select", required: true,
+                    data: { crm_single: true } } %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label" for="staff_ledger_book_credit">Amount</label>
+            <%= f.number_field :credit, step: "any", min: 0, required: true,
+                  class: "crm-input", data: { amount_field: true } %>
+            <span class="crm-field-note">In words: <strong data-words>0.0</strong></span>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label" for="staff_ledger_book_created_at">Date</label>
+            <%= f.datetime_field :created_at,
+                  value: (f.object.created_at || Time.current).strftime("%Y-%m-%dT%H:%M"),
+                  class: "crm-input" %>
+          </div>
+
+          <%= crm_comment_history(StaffLedgerBook.where(salary_id: nil, salary_detail_id: nil), class: "crm-field") do %>
+            <label class="crm-label" for="staff_ledger_book_comment">Comment</label>
+            <%= f.text_area :comment, rows: 3, class: "crm-input", data: { crm_history_target: true } %>
+          <% end %>
+        </div>
+      </div>
+
+      <%# Before and after, side by side. The old page listed the four figures
+          as two <h3> blocks, so the reader had to pair them up mentally to see
+          what the transfer would do. %>
+      <div class="crm-card">
+        <div class="crm-card-head"><h2 class="crm-card-title">Effect on balances</h2></div>
+        <div class="crm-card-body">
+          <table class="crm-table crm-transfer-preview">
+            <thead>
+              <tr>
+                <th scope="col">Party</th>
+                <th class="crm-col-num" scope="col">Now</th>
+                <th class="crm-col-num" scope="col">After</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="crm-cell-strong">From</td>
+                <td class="crm-col-num"><span id="sys_user_balance_1">—</span></td>
+                <td class="crm-col-num"><span id="sys_user_balance_new_1">—</span></td>
+              </tr>
+              <tr>
+                <td class="crm-cell-strong">To</td>
+                <td class="crm-col-num"><span id="sys_user_balance_2">—</span></td>
+                <td class="crm-col-num"><span id="sys_user_balance_new_2">—</span></td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="crm-note-line">
+            The amount moves off the “from” balance and onto the “to” balance.
+            These figures are a preview; the ledger is written when you save.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <div class="crm-form-foot">
+      <%= link_to "Cancel", staff_ledger_books_path, class: "crm-btn crm-btn--ghost" %>
+      <%= f.submit "Save", class: "crm-btn crm-btn--primary" %>
+    </div>
+  <% end %>
+</div>
+
+<script>
+  // Plain DOM ports of set_staff_advance_info and newBalancePayment from
+  // common.js, which is jQuery and is not loaded on this shell.
+  (function () {
+    var form = document.getElementById('transfer-form');
+    if (!form) return;
+
+    var fromSel = form.querySelector('[data-party="from"]');
+    var toSel   = form.querySelector('[data-party="to"]');
+    var amount  = form.querySelector('[data-amount-field]');
+    var words   = form.querySelector('[data-words]');
+    var warn    = form.querySelector('[data-same-party]');
+
+    var balances = { from: null, to: null };
+
+    function fmt(n) {
+      return isNaN(n) ? '—' : n.toLocaleString(undefined, {
+        minimumFractionDigits: 2, maximumFractionDigits: 2
+      });
+    }
+
+    function paint() {
+      var amt = parseFloat(amount && amount.value);
+      if (isNaN(amt)) amt = 0;
+
+      document.getElementById('sys_user_balance_1').textContent = fmt(balances.from);
+      document.getElementById('sys_user_balance_2').textContent = fmt(balances.to);
+      // Same arithmetic as newBalancePayment: the amount leaves "from" and
+      // arrives at "to".
+      document.getElementById('sys_user_balance_new_1').textContent =
+        balances.from === null ? '—' : fmt(balances.from - amt);
+      document.getElementById('sys_user_balance_new_2').textContent =
+        balances.to === null ? '—' : fmt(balances.to + amt);
+    }
+
+    function load(side, id) {
+      if (!id) { balances[side] = null; paint(); return; }
+      fetch('/staffs/' + encodeURIComponent(id) + '/salary_info', {
+        credentials: 'same-origin',
+        headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+      })
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then(function (d) { balances[side] = parseFloat(d.balance) || 0; paint(); })
+        // A failed lookup must clear that side rather than leave the previous
+        // staff member's balance under a new name.
+        .catch(function () { balances[side] = null; paint(); });
+    }
+
+    // The two parties must differ. Enforced with setCustomValidity so the
+    // browser blocks submission the same way it does for the required fields,
+    // rather than only colouring something red.
+    function checkParties() {
+      if (!fromSel || !toSel) return;
+      var clash = fromSel.value && fromSel.value === toSel.value;
+      toSel.setCustomValidity(clash ? 'Choose a different staff member to transfer to.' : '');
+      if (warn) warn.hidden = !clash;
+    }
+
+    if (fromSel) {
+      fromSel.addEventListener('change', function () {
+        load('from', this.value); checkParties();
+      });
+      if (fromSel.value) load('from', fromSel.value);
+    }
+    if (toSel) {
+      toSel.addEventListener('change', function () {
+        load('to', this.value); checkParties();
+      });
+      if (toSel.value) load('to', toSel.value);
+    }
+    if (amount) {
+      amount.addEventListener('input', function () {
+        paint();
+        if (words) {
+          var n = parseFloat(this.value);
+          words.textContent = isNaN(n) ? '0.0'
+            : (typeof window.priceInWords === 'function' ? window.priceInWords(n) : fmt(n));
+        }
+      });
+    }
+    paint();
+  })();
+</script>

@@ -1,0 +1,122 @@
+<div class="card h-100">
+  <div class="d-flex justify-content-between align-items-start pt-3 px-3">
+    <h6 class="mb-0">Today Products Sold</h6>
+  </div>
+  <div id="productTodaySaleChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function defaultProductTodaySaleDemo() {
+    return [
+      { x: "09:00", y: 1500 },
+      { x: "10:00", y: 3000 },
+      { x: "11:00", y: 2000 },
+      { x: "12:00", y: 4000 },
+      { x: "13:00", y: 3500 },
+      { x: "14:00", y: 5000 },
+      { x: "15:00", y: 4500 },
+      { x: "16:00", y: 6000 }
+    ];
+  }
+  function emptyProductTodayHours() {
+    return [9, 10, 11, 12, 13, 14, 15, 16].map(function (h) {
+      return { x: (h < 10 ? "0" : "") + h + ":00", y: 0 };
+    });
+  }
+  function fmtProductSaleTotal(n) {
+    return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  }
+  function productTodaySaleTotal(payload, seriesData) {
+    if (payload && payload.today_product_sale_total != null) {
+      return Number(payload.today_product_sale_total);
+    }
+    if (!seriesData || !seriesData.length) return 0;
+    return seriesData.reduce(function (sum, row) {
+      return sum + Number(row.y || 0);
+    }, 0);
+  }
+  function setProductTodaySaleTotal(total) {
+    var el = document.getElementById("product-today-sale-total");
+    if (el) el.textContent = fmtProductSaleTotal(total);
+  }
+  function initProductTodaySaleChart(payload) {
+    var chartContainer = document.getElementById("productTodaySaleChart");
+    if (!chartContainer) return;
+
+    if (chartContainer._v2ProductTodaySaleTimer) {
+      clearTimeout(chartContainer._v2ProductTodaySaleTimer);
+      chartContainer._v2ProductTodaySaleTimer = null;
+    }
+    if (chartContainer._v2ProductTodaySaleApex) {
+      try { chartContainer._v2ProductTodaySaleApex.destroy(); } catch (e) {}
+      chartContainer._v2ProductTodaySaleApex = null;
+    }
+    chartContainer.innerHTML = "";
+
+    var seriesData;
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.isV2 && SalesPageV2.isV2()) {
+      if (payload && payload.today_product_sale_hourly && payload.today_product_sale_hourly.length) {
+        seriesData = payload.today_product_sale_hourly;
+      } else {
+        seriesData = emptyProductTodayHours();
+      }
+    } else {
+      seriesData = defaultProductTodaySaleDemo();
+    }
+    setProductTodaySaleTotal(productTodaySaleTotal(payload, seriesData));
+
+    chartContainer._v2ProductTodaySaleTimer = setTimeout(function () {
+      var options = {
+        chart: {
+          type: "area",
+          height: 170,
+          toolbar: { show: false },
+          zoom: { enabled: false }
+        },
+        series: [{ name: "Sale", data: seriesData }],
+        xaxis: { type: "category" },
+        yaxis: { labels: { show: false }, min: 0 },
+        colors: ["#28a745"],
+        stroke: { curve: "smooth", width: 2 },
+        fill: {
+          type: "gradient",
+          gradient: {
+            shade: "light",
+            type: "vertical",
+            shadeIntensity: 0.5,
+            gradientToColors: ["#28a745"],
+            inverseColors: true,
+            opacityFrom: 0.7,
+            opacityTo: 0.2,
+            stops: [0, 100]
+          }
+        },
+        markers: { size: 0 },
+        dataLabels: { enabled: false },
+        tooltip: {
+          y: {
+            formatter: function (val) {
+              return Number(val).toLocaleString();
+            }
+          }
+        }
+      };
+      var chart = new ApexCharts(chartContainer, options);
+      chartContainer._v2ProductTodaySaleApex = chart;
+      chart.render();
+    }, 100);
+  }
+  (function () {
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.onReady) {
+      SalesPageV2.onReady(function (payload) { initProductTodaySaleChart(payload); });
+    } else {
+      if (document.readyState === "loading")
+        document.addEventListener("DOMContentLoaded", function () { initProductTodaySaleChart(null); });
+      else
+        initProductTodaySaleChart(null);
+      document.addEventListener("turbolinks:load", function () { initProductTodaySaleChart(null); });
+    }
+  })();
+</script>

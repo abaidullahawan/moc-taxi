@@ -1,0 +1,158 @@
+<%# Activity: what this person actually did, day by day.
+
+    Counted from who did the work (PaperTrail whodunnit, follow_ups/notes
+    created_by, call_logs.user_id) — not from what they hold. One shade per
+    quartile of their own active days, so a single very busy day does not wash
+    the rest of the calendar out. Days still to come are outlined, not empty. %>
+<%
+  a      = p[:activity]
+  kinds  = V2::Analytics::CrmUserPerformancePayload::ACTIVITY_KINDS
+  days   = a[:days]
+  q1, q2, q3 = a[:levels]
+  level  = ->(n) { n.zero? ? 0 : (n <= q1 ? 1 : (n <= q2 ? 2 : (n <= q3 ? 3 : 4))) }
+  roomy  = days.size <= 45
+  lead_pad = days.first ? days.first[:date].cwday - 1 : 0
+  kind_max = [a[:totals].values.max.to_i, 1].max
+  wd_max   = [a[:weekdays].map { |w| w[:avg] }.max.to_f, 0.1].max
+  per_day  = a[:elapsed_days].positive? ? (a[:total].to_f / a[:elapsed_days]).round(1) : 0
+%>
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Activity</h3>
+    <span class="dza-section-sub"><%= number_with_delimiter(a[:total]) %> actions in <%= a[:elapsed_days] %> <%= 'day'.pluralize(a[:elapsed_days]) %></span>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-8">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Activity calendar</h4>
+          <span class="dza-panel-sub">Actions a day</span>
+        </div>
+        <div class="dza-panel-body">
+          <%
+            tip_for = lambda do |d|
+              parts = kinds.filter_map { |k, label| "#{d[:kinds][k]} #{label.downcase}" if d[:kinds][k].positive? }
+              tip = d[:date].strftime('%a %-d %b')
+              tip + (d[:future] ? ': still to come' : ": #{d[:count]} #{'action'.pluralize(d[:count])}#{" — #{parts.join(', ')}" if parts.any?}")
+            end
+          %>
+          <% if roomy %>
+            <%# Up to ~6 weeks: a real month grid, weekdays across the full
+                width, the day's count in each cell. %>
+            <div class="cup-month" role="img" aria-label="Activity on <%= a[:active_days] %> of <%= a[:elapsed_days] %> days">
+              <% %w[Mon Tue Wed Thu Fri Sat Sun].each do |wd| %>
+                <span class="cup-month-head" aria-hidden="true"><%= wd %></span>
+              <% end %>
+              <% lead_pad.times do %><span class="cup-month-cell is-pad"></span><% end %>
+              <% days.each_with_index do |d, i| %>
+                <% lv = d[:future] ? 0 : level.call(d[:count]) %>
+                <span class="cup-month-cell cup-l<%= lv %> <%= 'is-future' if d[:future] %> <%= 'is-today' if d[:date] == Time.zone.today %>"
+                      title="<%= tip_for.call(d) %>">
+                  <span class="cup-month-day"><%= i.zero? || d[:date].day == 1 ? d[:date].strftime('%-d %b') : d[:date].day %></span>
+                  <% if !d[:future] && d[:count].positive? %>
+                    <strong class="cup-month-count"><%= number_with_delimiter(d[:count]) %></strong>
+                  <% elsif d[:date] == Time.zone.today %>
+                    <span class="cup-month-tag">Today</span>
+                  <% end %>
+                </span>
+              <% end %>
+            </div>
+          <% else %>
+            <%# Longer ranges: weeks left to right, Monday at the top. %>
+            <div class="cup-cal-wrap">
+              <div class="cup-cal-days" aria-hidden="true">
+                <% %w[Mon · Wed · Fri · Sun].each do |d| %><span><%= d == '·' ? '' : d %></span><% end %>
+              </div>
+              <div class="cup-cal" role="img"
+                   aria-label="Activity on <%= a[:active_days] %> of <%= a[:elapsed_days] %> days">
+                <% lead_pad.times do %><span class="cup-cal-cell is-pad"></span><% end %>
+                <% days.each do |d| %>
+                  <span class="cup-cal-cell cup-l<%= d[:future] ? 0 : level.call(d[:count]) %> <%= 'is-future' if d[:future] %> <%= 'is-today' if d[:date] == Time.zone.today %>"
+                        title="<%= tip_for.call(d) %>"></span>
+                <% end %>
+              </div>
+            </div>
+          <% end %>
+          <% if a[:total].zero? && a[:elapsed_days].positive? %>
+            <p class="cup-cal-note">
+              Nothing recorded for <%= cup_subject %> in this period —
+              no lead edits or stage moves, follow-ups, notes or calls.
+            </p>
+          <% end %>
+          <div class="cup-cal-foot">
+            <span class="cup-cal-scale" aria-hidden="true">
+              Less <% 5.times do |i| %><i class="cup-cal-cell cup-l<%= i %>"></i><% end %> More
+            </span>
+          </div>
+          <div class="dza-stats cup-stats">
+            <div class="dza-stat">
+              <span class="dza-stat-label">Active days</span>
+              <span class="dza-stat-value"><%= a[:active_days] %> / <%= a[:elapsed_days] %></span>
+            </div>
+            <div class="dza-stat">
+              <span class="dza-stat-label">Longest streak</span>
+              <span class="dza-stat-value"><%= a[:streak] %> <%= 'day'.pluralize(a[:streak]) %></span>
+            </div>
+            <div class="dza-stat">
+              <span class="dza-stat-label">Per day</span>
+              <span class="dza-stat-value"><%= ctp_number(per_day) %></span>
+            </div>
+            <div class="dza-stat">
+              <span class="dza-stat-label">Busiest day</span>
+              <span class="dza-stat-value">
+                <%= a[:busiest_day] ? "#{a[:busiest_day][:date].strftime('%-d %b')} · #{a[:busiest_day][:count]}" : '—' %>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Activity mix</h4>
+          <span class="dza-panel-sub">This period</span>
+        </div>
+        <div class="dza-panel-body">
+          <% if a[:total].positive? %>
+            <div class="dza-bars">
+              <% kinds.each do |k, label| %>
+                <% n = a[:totals][k] %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name"><%= label %></span>
+                  <span class="dza-bar-value"><%= number_with_delimiter(n) %></span>
+                  <span class="dza-bar-track"><span class="dza-bar-fill <%= 'dza-bar-fill--muted' if n.zero? %>" style="width: <%= (n * 100.0 / kind_max).round(1) %>%"></span></span>
+                </div>
+              <% end %>
+            </div>
+
+            <h5 class="cup-subhead">Weekly rhythm <span>avg actions a day</span></h5>
+            <div class="cup-week" role="img" aria-label="<%= a[:weekdays].map { |w| "#{w[:label]} #{w[:avg]}" }.join(', ') %>">
+              <% a[:weekdays].each do |w| %>
+                <span class="cup-week-col" title="<%= w[:label] %>: <%= w[:avg] %> a day (<%= w[:total] %> total)">
+                  <span class="cup-week-value"><%= w[:avg].positive? ? ctp_number(w[:avg]) : '' %></span>
+                  <span class="cup-week-bar <%= 'is-zero' unless w[:avg].positive? %>" style="height: <%= [(w[:avg] / wd_max * 100).round, w[:avg].positive? ? 4 : 0].max %>%"></span>
+                  <span class="cup-week-label"><%= w[:label][0, 2] %></span>
+                </span>
+              <% end %>
+            </div>
+          <% else %>
+            <%# Nothing to chart: say what would have counted, rather than
+                drawing six empty bars and a flat week. %>
+            <div class="cup-empty cup-empty--tall">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg>
+              <p><strong>No activity recorded</strong></p>
+              <p>This counts what the person did themselves in this period:</p>
+              <ul class="cup-empty-list">
+                <% kinds.each_value do |label| %><li><%= label %></li><% end %>
+              </ul>
+            </div>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

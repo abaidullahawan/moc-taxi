@@ -1,0 +1,417 @@
+<%#
+  The client profile editor (ClientProfilesController new / edit): who they
+  are, their story (BlogMarkdown, with a Write / Preview switch that #preview
+  renders server-side) and an optional quote on the left; publishing, logo,
+  cover, location, social links and details on the right. Logo, cover and
+  story images upload through #images.
+%>
+<% client = @client %>
+<% links = client.social_links.is_a?(Hash) ? client.social_links : {} %>
+<%= form_with model: client, url: client.persisted? ? client_profile_path(client) : client_profiles_path, local: true,
+              class: 'blog-editor', data: { client_editor: true, preview_url: preview_client_profiles_path, upload_url: images_client_profiles_path } do |f| %>
+  <% if client.errors.any? %>
+    <div class="blog-editor-errors" role="alert">
+      <strong>The profile was not saved:</strong>
+      <ul><% client.errors.full_messages.each do |message| %><li><%= message %></li><% end %></ul>
+    </div>
+  <% end %>
+
+  <div class="blog-editor-grid">
+    <div class="blog-editor-main">
+      <section class="crm-card">
+        <header class="crm-card-head"><h2 class="crm-card-title">Company</h2></header>
+        <div class="crm-card-body blog-editor-stack">
+          <div class="crm-field">
+            <%= f.label :name, 'Company name', class: 'crm-label' %>
+            <%= f.text_field :name, class: 'crm-input blog-editor-title', required: true, maxlength: 120,
+                                    placeholder: 'e.g. Crescent Builders', data: { client_name: true } %>
+          </div>
+          <div class="crm-field">
+            <%= f.label :tagline, 'Tagline', class: 'crm-label' %>
+            <%= f.text_field :tagline, class: 'crm-input', maxlength: 160,
+                                       placeholder: 'One line under their name, e.g. Residential projects in DHA and Bahria Town' %>
+          </div>
+          <div class="client-editor-pair">
+            <div class="crm-field">
+              <%= f.label :industry, 'Industry', class: 'crm-label' %>
+              <%= f.text_field :industry, class: 'crm-input', maxlength: 80, placeholder: 'e.g. Real estate',
+                                          list: 'client-industries' %>
+              <datalist id="client-industries">
+                <% ClientProfile.where.not(industry: nil).distinct.order(:industry).pluck(:industry).each do |industry| %>
+                  <option value="<%= industry %>"></option>
+                <% end %>
+              </datalist>
+              <small class="blog-editor-hint">/clients can be filtered by it, so reuse the same wording.</small>
+            </div>
+            <div class="crm-field">
+              <%= f.label :services, 'What we run for them', class: 'crm-label' %>
+              <%= f.text_field :services, class: 'crm-input', maxlength: 300, placeholder: 'CRM, Lead routing, WhatsApp' %>
+              <small class="blog-editor-hint">Separate with commas. Shown as tags.</small>
+            </div>
+          </div>
+          <div class="crm-field">
+            <%= f.label :summary, 'Summary', class: 'crm-label' %>
+            <%= f.text_area :summary, class: 'crm-input', rows: 2, maxlength: 300,
+                                      placeholder: 'One or two sentences for their card on /clients and for Google / WhatsApp previews. Leave blank to use the start of the story.' %>
+          </div>
+        </div>
+      </section>
+
+      <section class="crm-card">
+        <header class="crm-card-head"><h2 class="crm-card-title">Their story</h2></header>
+        <div class="crm-card-body blog-editor-stack">
+          <div class="crm-field">
+            <div class="blog-editor-tabs" role="tablist" aria-label="Editor">
+              <span class="crm-label" id="client-body-label">Story (optional)</span>
+              <button type="button" role="tab" class="is-active" aria-selected="true" data-client-tab="write">Write</button>
+              <button type="button" role="tab" aria-selected="false" data-client-tab="preview">Preview</button>
+            </div>
+            <div class="blog-editor-toolbar" data-client-toolbar role="toolbar" aria-label="Formatting">
+              <button type="button" data-md="h2" title="Heading">H2</button>
+              <button type="button" data-md="h3" title="Smaller heading">H3</button>
+              <span class="blog-editor-sep" aria-hidden="true"></span>
+              <button type="button" data-md="bold" title="Bold (Ctrl+B)" aria-label="Bold"><i class="fas fa-bold" aria-hidden="true"></i></button>
+              <button type="button" data-md="italic" title="Italic (Ctrl+I)" aria-label="Italic"><i class="fas fa-italic" aria-hidden="true"></i></button>
+              <button type="button" data-md="link" title="Link (Ctrl+K)" aria-label="Link"><i class="fas fa-link" aria-hidden="true"></i></button>
+              <span class="blog-editor-sep" aria-hidden="true"></span>
+              <button type="button" data-md="ul" title="Bulleted list" aria-label="Bulleted list"><i class="fas fa-list-ul" aria-hidden="true"></i></button>
+              <button type="button" data-md="ol" title="Numbered list" aria-label="Numbered list"><i class="fas fa-list-ol" aria-hidden="true"></i></button>
+              <button type="button" data-md="quote" title="Quote" aria-label="Quote"><i class="fas fa-quote-right" aria-hidden="true"></i></button>
+              <span class="blog-editor-sep" aria-hidden="true"></span>
+              <button type="button" data-md="image" title="Upload an image into the story" aria-label="Image"><i class="fas fa-image" aria-hidden="true"></i> Image</button>
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-client-image-file hidden>
+            </div>
+            <%= f.text_area :body, class: 'crm-input blog-editor-body', rows: 16, 'aria-labelledby': 'client-body-label',
+                                   data: { client_body: true },
+                                   placeholder: "## The challenge\n\nHow they worked before…\n\n## What we did\n\nWhat we set up for them…\n\n## The result\n\nWhat changed…" %>
+            <div class="blog-editor-preview blog-prose-app" data-client-preview hidden aria-live="polite"></div>
+            <p class="blog-editor-hint" data-client-status>
+              Markdown: <code>## Heading</code> · <code>**bold**</code> · <code>*italic*</code> · <code>[text](https://…)</code> ·
+              <code>- list</code>. Drop or paste an image into the text to upload it.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="crm-card">
+        <header class="crm-card-head"><h2 class="crm-card-title">Quote (optional)</h2></header>
+        <div class="crm-card-body blog-editor-stack">
+          <div class="crm-field">
+            <%= f.label :quote, 'What they say about us', class: 'crm-label' %>
+            <%= f.text_area :quote, class: 'crm-input', rows: 3, maxlength: 600, placeholder: 'Their words, without quotation marks' %>
+          </div>
+          <div class="client-editor-pair">
+            <div class="crm-field">
+              <%= f.label :quote_name, 'Name', class: 'crm-label' %>
+              <%= f.text_field :quote_name, class: 'crm-input', maxlength: 80, placeholder: 'Who said it' %>
+            </div>
+            <div class="crm-field">
+              <%= f.label :quote_role, 'Role', class: 'crm-label' %>
+              <%= f.text_field :quote_role, class: 'crm-input', maxlength: 80, placeholder: 'e.g. Sales Director' %>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <aside class="blog-editor-side">
+      <section class="crm-card">
+        <header class="crm-card-head"><h2 class="crm-card-title">Publish</h2></header>
+        <div class="crm-card-body blog-editor-stack">
+          <fieldset class="blog-editor-status">
+            <legend class="crm-label">Status</legend>
+            <label class="blog-editor-choice">
+              <%= f.radio_button :status, 'draft', class: 'crm-check' %>
+              <span><strong>Draft</strong><small>Only developers can see it, with Preview.</small></span>
+            </label>
+            <label class="blog-editor-choice">
+              <%= f.radio_button :status, 'published', class: 'crm-check' %>
+              <span><strong>Published</strong><small>Listed on /clients.</small></span>
+            </label>
+          </fieldset>
+          <div class="crm-field">
+            <%= f.label :site, 'Show on', class: 'crm-label' %>
+            <%= f.select :site, ClientProfile::SITES.map { |k, v| [v, k] }, {}, class: 'crm-input' %>
+          </div>
+          <label class="client-editor-check">
+            <%= f.check_box :featured, class: 'crm-check' %>
+            <span><strong>Featured</strong><small>Listed before the others.</small></span>
+          </label>
+          <div class="crm-field">
+            <%= f.label :position, 'Order', class: 'crm-label' %>
+            <%= f.number_field :position, class: 'crm-input', step: 1 %>
+            <small class="blog-editor-hint">Lower numbers come first. Equal numbers go by name.</small>
+          </div>
+          <div class="crm-field">
+            <%= f.label :slug, 'Address', class: 'crm-label' %>
+            <div class="blog-editor-slug">
+              <span>/clients/</span>
+              <%= f.text_field :slug, class: 'crm-input', maxlength: 160, placeholder: 'made-from-the-name',
+                                      pattern: '[a-z0-9]+(-[a-z0-9]+)*', data: { client_slug: true },
+                                      title: 'Lowercase letters, numbers and dashes' %>
+            </div>
+            <small class="blog-editor-hint">Changing it after publishing breaks links people already shared.</small>
+          </div>
+          <div class="blog-editor-buttons">
+            <button type="submit" class="crm-btn crm-btn--primary"><i class="fas fa-save" aria-hidden="true"></i> Save</button>
+            <% if client.persisted? %>
+              <%= link_to client_path(client.slug_was || client.slug, preview: 1), class: 'crm-btn crm-btn--ghost', target: '_blank', rel: 'noopener' do %>
+                <i class="fas fa-external-link-alt" aria-hidden="true"></i> <%= client.live? ? 'View' : 'Preview' %>
+              <% end %>
+            <% end %>
+          </div>
+        </div>
+      </section>
+
+      <%# Logo and cover: the same upload box, told apart by data-client-image. %>
+      <% [[:logo_url, 'Logo', 'No logo. Their initials are shown instead.', 'Square, or a wide logo on a plain background. PNG with transparency works best.', 'client-editor-logo'],
+          [:cover_image_url, 'Cover image', 'No cover. A brand-coloured banner is shown instead.', 'A wide photo of their shop, office or team (about 1600 × 900).', '']].each do |field, title, empty, hint, box_class| %>
+        <section class="crm-card" data-client-image="<%= field %>">
+          <header class="crm-card-head"><h2 class="crm-card-title"><%= title %></h2></header>
+          <div class="crm-card-body blog-editor-stack">
+            <div class="blog-editor-cover <%= box_class %>">
+              <img data-image-preview alt="" <% if client[field].present? %>src="<%= client[field] %>"<% else %>hidden<% end %>>
+              <span data-image-empty <%= 'hidden' if client[field].present? %>><%= empty %></span>
+            </div>
+            <div class="blog-editor-buttons">
+              <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-image-upload>
+                <i class="fas fa-upload" aria-hidden="true"></i> Upload
+              </button>
+              <button type="button" class="crm-btn crm-btn--danger-ghost crm-btn--sm" data-image-clear <%= 'hidden' if client[field].blank? %>>
+                <i class="fas fa-times" aria-hidden="true"></i> Remove
+              </button>
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-image-file hidden>
+            </div>
+            <div class="crm-field">
+              <%= f.label field, 'or image address', class: 'crm-label' %>
+              <%= f.text_field field, class: 'crm-input', maxlength: 500, placeholder: 'https://…', data: { image_url: true } %>
+            </div>
+            <small class="blog-editor-hint"><%= hint %> JPG, PNG, WebP or GIF, up to 5 MB.</small>
+          </div>
+        </section>
+      <% end %>
+
+      <section class="crm-card">
+        <header class="crm-card-head"><h2 class="crm-card-title">Location</h2></header>
+        <div class="crm-card-body blog-editor-stack">
+          <div class="crm-field">
+            <%= f.label :location, 'Address', class: 'crm-label' %>
+            <%= f.text_field :location, class: 'crm-input', maxlength: 200, placeholder: 'e.g. Main Boulevard, Gulberg III, Lahore' %>
+            <small class="blog-editor-hint">Shown on their card and profile, with a map.</small>
+          </div>
+          <div class="crm-field">
+            <%= f.label :map_url, 'Google Maps link (optional)', class: 'crm-label' %>
+            <%= f.text_field :map_url, class: 'crm-input', maxlength: 500, placeholder: 'https://maps.app.goo.gl/…' %>
+            <small class="blog-editor-hint">Their exact pin. Without it, the address is searched on Google Maps.</small>
+          </div>
+        </div>
+      </section>
+
+      <section class="crm-card">
+        <header class="crm-card-head"><h2 class="crm-card-title">Social links</h2></header>
+        <div class="crm-card-body">
+          <% ClientProfile::SOCIAL_PLATFORMS.each do |key, label| %>
+            <div class="client-editor-social">
+              <%= social_icon(key, size: 18) %>
+              <%= text_field_tag "client_profile[social_links][#{key}]", links[key], id: "client_profile_social_#{key}",
+                                 class: 'crm-input', maxlength: 500, 'aria-label': label,
+                                 placeholder: key == 'whatsapp' ? 'WhatsApp number or wa.me link' : "#{label} page link" %>
+            </div>
+          <% end %>
+          <small class="blog-editor-hint" style="display:block;margin-top:0.75rem">Only the filled ones are shown, as icons.</small>
+        </div>
+      </section>
+
+      <section class="crm-card">
+        <header class="crm-card-head"><h2 class="crm-card-title">Details</h2></header>
+        <div class="crm-card-body blog-editor-stack">
+          <div class="crm-field">
+            <%= f.label :website_url, 'Website', class: 'crm-label' %>
+            <%= f.text_field :website_url, class: 'crm-input', maxlength: 500, placeholder: 'https://…' %>
+          </div>
+          <div class="crm-field">
+            <%= f.label :client_since, 'Client since', class: 'crm-label' %>
+            <%= f.date_field :client_since, class: 'crm-input' %>
+            <small class="blog-editor-hint">Shown on the page as “Client since 2024”.</small>
+          </div>
+        </div>
+      </section>
+    </aside>
+  </div>
+<% end %>
+
+<% if client.persisted? %>
+  <%= button_to client_profile_path(client), method: :delete, class: 'crm-btn crm-btn--danger-ghost crm-btn--sm', form_class: 'blog-editor-delete',
+                form: { onsubmit: "return confirm('Delete “#{j client.name}” for good? Its page stops working.')" } do %>
+    <i class="fas fa-trash" aria-hidden="true"></i> Delete client
+  <% end %>
+<% end %>
+
+<script>
+  (function () {
+    var form = document.querySelector('[data-client-editor]');
+    if (!form || form.dataset.bound) return;
+    form.dataset.bound = '1';
+    var token = (document.querySelector('meta[name="csrf-token"]') || {}).content;
+    function q(sel) { return form.querySelector(sel); }
+    var body = q('[data-client-body]'), preview = q('[data-client-preview]'), status = q('[data-client-status]');
+    var statusHtml = status.innerHTML;
+    var name = q('[data-client-name]'), slug = q('[data-client-slug]');
+    var dirty = false;
+    form.addEventListener('input', function () { dirty = true; });
+    form.addEventListener('submit', function () { dirty = false; });
+    window.addEventListener('beforeunload', function (e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+    // ── the address follows the name until edited by hand ──
+    var slugTouched = !!slug.value;
+    slug.addEventListener('input', function () { slugTouched = slug.value !== ''; });
+    name.addEventListener('input', function () {
+      if (slugTouched) return;
+      slug.placeholder = name.value.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 150) || 'made-from-the-name';
+    });
+
+    function say(text, isError) {
+      status.textContent = text;
+      status.classList.toggle('is-error', !!isError);
+      if (!isError) setTimeout(function () { status.innerHTML = statusHtml; status.classList.remove('is-error'); }, 4000);
+    }
+    function upload(file) {
+      var data = new FormData();
+      data.append('file', file);
+      return fetch(form.dataset.uploadUrl, { method: 'POST', credentials: 'same-origin', body: data,
+                                             headers: { Accept: 'application/json', 'X-CSRF-Token': token } })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) {
+          if (!r.ok || d.error) throw new Error(d.error || 'The upload failed (' + r.status + ').');
+          return d.url;
+        }); });
+    }
+
+    // ── story toolbar ──
+    function surround(before, after, fallback) {
+      var s = body.selectionStart, e = body.selectionEnd, v = body.value;
+      var chosen = v.slice(s, e) || fallback;
+      body.setRangeText(before + chosen + after, s, e, 'end');
+      if (s === e) body.setSelectionRange(s + before.length, s + before.length + chosen.length);
+      body.focus();
+      body.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    function prefixLines(prefix) {
+      var v = body.value, s = body.selectionStart, e = body.selectionEnd;
+      var start = v.lastIndexOf('\n', s - 1) + 1;
+      var endIdx = v.indexOf('\n', e); if (endIdx === -1) endIdx = v.length;
+      var n = 0;
+      var block = v.slice(start, endIdx).split('\n').map(function (line) {
+        n += 1;
+        var p = typeof prefix === 'function' ? prefix(n) : prefix;
+        return line.indexOf(p) === 0 ? line.slice(p.length) : p + line;
+      }).join('\n');
+      body.setRangeText(block, start, endIdx, 'select');
+      body.focus();
+      body.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    function insertBlock(text) {
+      var v = body.value, s = body.selectionStart;
+      var before = v.slice(0, s), lead = !before || /\n\n$/.test(before) ? '' : (/\n$/.test(before) ? '\n' : '\n\n');
+      body.setRangeText(lead + text + '\n\n', s, body.selectionEnd, 'end');
+      body.focus();
+      body.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    var actions = {
+      h2: function () { prefixLines('## '); }, h3: function () { prefixLines('### '); },
+      bold: function () { surround('**', '**', 'bold text'); },
+      italic: function () { surround('*', '*', 'italic text'); },
+      link: function () {
+        var url = window.prompt('Link address (https://…)', 'https://');
+        if (url && url !== 'https://') surround('[', '](' + url.trim() + ')', 'link text');
+      },
+      ul: function () { prefixLines('- '); },
+      ol: function () { prefixLines(function (n) { return n + '. '; }); },
+      quote: function () { prefixLines('> '); },
+      image: function () { q('[data-client-image-file]').click(); }
+    };
+    var toolbar = q('[data-client-toolbar]');
+    toolbar.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-md]');
+      if (b && actions[b.dataset.md]) actions[b.dataset.md]();
+    });
+    body.addEventListener('keydown', function (e) {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      var k = e.key.toLowerCase();
+      if (k === 'b' || k === 'i' || k === 'k') { e.preventDefault(); actions[{ b: 'bold', i: 'italic', k: 'link' }[k]](); }
+    });
+    function uploadIntoBody(file) {
+      var mark = '![Uploading ' + file.name + '…]()';
+      insertBlock(mark);
+      say('Uploading ' + file.name + '…');
+      upload(file).then(function (url) {
+        var caption = file.name.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' ');
+        body.value = body.value.replace(mark, '![' + caption + '](' + url + ')');
+        dirty = true;
+        say('Image added. Edit the text in [ ] to change its caption.');
+      }).catch(function (err) {
+        body.value = body.value.replace(mark + '\n\n', '').replace(mark, '');
+        say(err.message, true);
+      });
+    }
+    q('[data-client-image-file]').addEventListener('change', function (e) {
+      if (e.target.files[0]) uploadIntoBody(e.target.files[0]);
+      e.target.value = '';
+    });
+    body.addEventListener('paste', function (e) {
+      var item = Array.prototype.find.call((e.clipboardData || {}).items || [], function (i) { return i.kind === 'file' && /^image\//.test(i.type); });
+      if (item) { e.preventDefault(); uploadIntoBody(item.getAsFile()); }
+    });
+    body.addEventListener('dragover', function (e) { if (e.dataTransfer && Array.prototype.some.call(e.dataTransfer.types, function (t) { return t === 'Files'; })) e.preventDefault(); });
+    body.addEventListener('drop', function (e) {
+      var file = e.dataTransfer && e.dataTransfer.files[0];
+      if (file && /^image\//.test(file.type)) { e.preventDefault(); uploadIntoBody(file); }
+    });
+
+    // ── logo and cover boxes ──
+    document.querySelectorAll('[data-client-image]').forEach(function (box) {
+      var url = box.querySelector('[data-image-url]'), img = box.querySelector('[data-image-preview]');
+      var empty = box.querySelector('[data-image-empty]'), clear = box.querySelector('[data-image-clear]');
+      var file = box.querySelector('[data-image-file]'), uploadBtn = box.querySelector('[data-image-upload]');
+      var emptyText = empty.textContent;
+      function show() {
+        var v = url.value.trim();
+        empty.textContent = emptyText;
+        img.hidden = !v; empty.hidden = !!v; clear.hidden = !v;
+        if (v) img.src = v; else img.removeAttribute('src');
+      }
+      url.addEventListener('change', show);
+      uploadBtn.addEventListener('click', function () { file.click(); });
+      file.addEventListener('change', function () {
+        var chosen = file.files[0];
+        file.value = '';
+        if (!chosen) return;
+        uploadBtn.disabled = true;
+        empty.hidden = false; img.hidden = true; empty.textContent = 'Uploading…';
+        upload(chosen).then(function (u) { url.value = u; dirty = true; show(); })
+          .catch(function (err) { show(); empty.textContent = err.message; empty.hidden = false; img.hidden = true; })
+          .finally(function () { uploadBtn.disabled = false; });
+      });
+      clear.addEventListener('click', function () { url.value = ''; dirty = true; show(); });
+    });
+
+    // ── Write / Preview ──
+    form.querySelectorAll('[data-client-tab]').forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        var showPreview = tab.dataset.clientTab === 'preview';
+        form.querySelectorAll('[data-client-tab]').forEach(function (t) {
+          var on = t === tab; t.classList.toggle('is-active', on); t.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        body.hidden = showPreview; toolbar.hidden = showPreview; preview.hidden = !showPreview;
+        if (!showPreview) { body.focus(); return; }
+        preview.textContent = 'Loading preview…';
+        fetch(form.dataset.previewUrl, { method: 'POST', credentials: 'same-origin',
+                                         headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+                                         body: JSON.stringify({ body: body.value }) })
+          .then(function (r) { return r.json(); })
+          .then(function (d) { preview.innerHTML = d.html || '<p><em>Nothing written yet.</em></p>'; })
+          .catch(function () { preview.textContent = 'The preview could not be loaded.'; });
+      });
+    });
+  })();
+</script>

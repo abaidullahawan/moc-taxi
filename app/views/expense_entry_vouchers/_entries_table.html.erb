@@ -1,0 +1,90 @@
+<%#
+  Voucher entries table.
+
+  Replaces the bootstrap-table (data-toggle="table" data-search="true") and its
+  own second search box with the crm table plus one labelled row filter, the
+  same pairing every converted index uses: the bar above re-queries, this one
+  narrows what is already on screen.
+
+  Columns changed in three ways:
+
+    * Credit and Debit are shown. They are columns on this model and the parent
+      voucher form writes them — the old table showed only `amount`, so a debit
+      entry and a credit entry of the same size were indistinguishable here.
+    * The parent voucher is shown and links back to it. The row was previously
+      an orphan: nothing on it said which voucher it belonged to.
+    * The Date cell keeps the created/updated split the old one had, but as a
+      second muted line instead of a pipe-separated run-on.
+
+  The old actions cell was a .icon-container-1 > .my-tooltip-1 > .icon-container
+  hover stack of three icon links. It is shared/crm_row_menu's <details> now —
+  rendered inline here rather than via that partial, which builds its paths with
+  send("..._v2_#{sys}_...") and this is a v1 controller with no v2 counterpart.
+
+  Show and Edit still hit the same remote endpoints; what changed is where the
+  response lands — see _entry_dialogs.
+%>
+<% collection = @expense_entry_vouchers %>
+
+<% if collection.any? %>
+  <%# shared/crm_toolbar's own markup, but not that partial: its left half is
+      bulk Delete / Restore wired to the v2 endpoints, which this v1 controller
+      does not have. Only the row filter applies here. %>
+  <div class="crm-toolbar">
+    <div class="crm-toolbar-filter">
+      <label class="crm-filter">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        <input type="search" data-crm-filter placeholder="Filter these results"
+               aria-label="Filter the rows shown below">
+      </label>
+    </div>
+  </div>
+
+  <div class="crm-table-wrap">
+    <table class="crm-table crm-table--wide" data-crm-table>
+      <thead>
+        <tr>
+          <th class="crm-col-id" scope="col">ID <%= crm_sort_link(@q, :id) %></th>
+          <th scope="col">Expense type <%= crm_sort_link(@q, :expense_type_title) %></th>
+          <th scope="col">Voucher</th>
+          <th class="crm-col-num" scope="col">Amount <%= crm_sort_link(@q, :amount) %></th>
+          <th class="crm-col-num" scope="col">Credit <%= crm_sort_link(@q, :credit) %></th>
+          <th class="crm-col-num" scope="col">Debit <%= crm_sort_link(@q, :debit) %></th>
+          <th scope="col">Comment <%= crm_sort_link(@q, :comment) %></th>
+          <th scope="col">Date <%= crm_sort_link(@q, :created_at) %></th>
+          <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+        </tr>
+      </thead>
+
+      <tbody>
+        <%= render partial: "expense_entry_vouchers/row", collection: collection, as: :entry %>
+      </tbody>
+
+      <%# Labelled "this page" — @page_totals sums the rows listed, not the
+          whole result set. The strip above the panel carries that. %>
+      <tfoot>
+        <tr>
+          <td colspan="3">Total (this page)</td>
+          <td class="crm-col-num"><%= number_with_delimiter(@page_totals[:amount].round(2)) %></td>
+          <td class="crm-col-num"><%= number_with_delimiter(@page_totals[:credit].round(2)) %></td>
+          <td class="crm-col-num"><%= number_with_delimiter(@page_totals[:debit].round(2)) %></td>
+          <td colspan="3"></td>
+        </tr>
+      </tfoot>
+    </table>
+
+    <div class="crm-nofilter" data-crm-empty hidden>
+      <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+      No rows match that filter.
+    </div>
+  </div>
+
+  <%= render "v2/zerobase/shared/crm_pagination",
+        collection: collection, entry_name: "entry" %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-receipt", title: "No voucher entries",
+        subtitle: "Entries are booked from inside an expense voucher — raise one, or widen the filters above.",
+        new_path: (check_can_create(@module_permission) ? new_expense_voucher_path : nil),
+        new_label: "Raise a voucher" %>
+<% end %>

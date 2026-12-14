@@ -1,0 +1,223 @@
+<%#
+  Follow-up / note popup for the leads list.
+
+  Each row's follow-up and note chip (partials/_model_object) carries
+  data-lead-activity + data-kind + data-panel-url. Clicking one opens this
+  <dialog> on that kind's tab and fetches LeadsController#activity_panel into
+  it: a composer and the lead's history. The tabs switch to the row's other
+  chip's panel. The form posts to #add_activity, which answers with the
+  refreshed panel; ticking "Mark done" PATCHes #toggle_follow_up and reloads
+  the panel. Both the tab counts and the row's chips follow the panel's
+  data-count.
+
+  Native <dialog> + fetch, no jQuery/Bootstrap: neither is loaded on this
+  (Tailwind) shell. Must stay inside .crm-page or it renders unstyled.
+  Ctrl/Cmd-click on a chip still opens the lead's page in a new tab.
+%>
+<dialog id="leadActivityDialog" class="crm-dialog crm-dialog--activity" aria-labelledby="leadActivityTitle">
+  <header class="crm-act-head">
+    <div class="crm-act-head-top">
+      <span class="crm-act-badge" aria-hidden="true"><i class="fas fa-user"></i></span>
+      <div class="crm-act-titles">
+        <h2 class="crm-act-title" id="leadActivityTitle" data-activity-lead>Lead</h2>
+        <p class="crm-act-sub">Follow ups &amp; notes</p>
+      </div>
+      <button type="button" class="crm-act-close" data-dz-close aria-label="Close">
+        <i class="fas fa-xmark" aria-hidden="true"></i>
+      </button>
+    </div>
+    <div class="crm-act-tabs" role="tablist" aria-label="Activity type">
+      <button type="button" class="crm-act-tab" role="tab" data-activity-tab="follow_ups" aria-selected="true">
+        <i class="fas fa-bell" aria-hidden="true"></i>Follow ups <span class="crm-act-tabcount" data-activity-tabcount="follow_ups">0</span>
+      </button>
+      <button type="button" class="crm-act-tab" role="tab" data-activity-tab="notes" aria-selected="false">
+        <i class="fas fa-note-sticky" aria-hidden="true"></i>Notes <span class="crm-act-tabcount" data-activity-tabcount="notes">0</span>
+      </button>
+    </div>
+  </header>
+  <div class="crm-act-body" data-activity-body role="tabpanel" aria-live="polite"></div>
+</dialog>
+
+<script>
+(function () {
+  'use strict';
+  if (window.__leadActivityBound) return;
+  window.__leadActivityBound = true;
+
+  var LOADING = '<div class="crm-act-loading"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i>Loading…</div>';
+  // The open lead's two row chips, keyed by kind, and the tab showing.
+  var chips = {};
+  var kind = 'follow_ups';
+
+  function dialog() { return document.getElementById('leadActivityDialog'); }
+  function body() { var d = dialog(); return d && d.querySelector('[data-activity-body]'); }
+  function csrf() { var m = document.querySelector('meta[name="csrf-token"]'); return m ? m.content : ''; }
+  function chipCount(chip) { return chip ? (parseInt(chip.textContent.replace(/\D+/g, ''), 10) || 0) : 0; }
+
+  function setTabCount(k, n) {
+    var el = dialog().querySelector('[data-activity-tabcount="' + k + '"]');
+    if (el) el.textContent = n;
+  }
+
+  function selectTab(k) {
+    kind = k;
+    dialog().querySelectorAll('[data-activity-tab]').forEach(function (t) {
+      var on = t.getAttribute('data-activity-tab') === k;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.classList.toggle('is-active', on);
+    });
+  }
+
+  function showError(msg) {
+    var b = body();
+    if (!b) return;
+    b.innerHTML = '<div class="crm-act-flash" role="alert"><i class="fas fa-circle-exclamation" aria-hidden="true"></i><span></span></div>';
+    b.querySelector('span').textContent = msg;
+  }
+
+  // Put a panel's HTML in the dialog and bring the tab + row chip in line.
+  function load(html) {
+    var b = body();
+    if (!b) return;
+    b.innerHTML = html;
+    var panel = b.querySelector('[data-activity-panel]');
+    if (!panel) return;
+    var n = parseInt(panel.getAttribute('data-count'), 10) || 0;
+    setTabCount(kind, n);
+    if (chips[kind]) updateChip(chips[kind], n);
+    var saved = panel.getAttribute('data-saved');
+    if (saved && window.crmToast) window.crmToast(saved + '.', 'ok');
+    if (kind === 'notes' && !saved) {
+      var ta = b.querySelector('textarea');
+      if (ta) ta.focus();
+    }
+  }
+
+  function updateChip(chip, count) {
+    var notes = chip.getAttribute('data-kind') === 'notes';
+    var icon = notes ? 'fa-sticky-note' : (count > 0 ? 'fa-bell' : 'fa-plus');
+    chip.classList.toggle('crm-followup-chip--add', count === 0);
+    chip.innerHTML = '<i class="fas ' + icon + '" aria-hidden="true"></i>' + (count > 0 ? count : '');
+    chip.title = count === 0 ? (notes ? 'Add note' : 'Add follow up') : (notes ? 'Notes' : 'Follow ups');
+  }
+
+  function fetchPanel(url, opts) {
+    opts = opts || {};
+    opts.credentials = 'same-origin';
+    opts.headers = Object.assign({ 'Accept': 'text/html', 'X-Requested-With': 'XMLHttpRequest',
+                                   'X-CSRF-Token': csrf() }, opts.headers || {});
+    return fetch(url, opts).then(function (res) {
+      // 422 carries the panel with its validation message; anything else
+      // non-2xx (403, 404, 500) has no panel to show.
+      if (!res.ok && res.status !== 422) throw new Error('HTTP ' + res.status);
+      return res.text();
+    });
+  }
+
+  // quiet: keep the current panel up while reloading (after "Mark done"), so
+  // the list does not flash a spinner and lose its scroll position.
+  function show(k, quiet) {
+    var chip = chips[k];
+    if (!chip) return;
+    selectTab(k);
+    var b = body();
+    var scroll = b.scrollTop;
+    if (!quiet) b.innerHTML = LOADING;
+    fetchPanel(chip.getAttribute('data-panel-url'))
+      .then(function (html) { if (kind === k) { load(html); if (quiet) b.scrollTop = scroll; } })
+      .catch(function () { showError('Could not load this lead\'s ' + (k === 'notes' ? 'notes' : 'follow ups') + '. Please try again.'); });
+  }
+
+  function open(chip) {
+    var d = dialog();
+    if (!d) return;
+    var row = chip.closest('tr') || document;
+    chips = {
+      follow_ups: row.querySelector('[data-lead-activity][data-kind="follow_ups"]'),
+      notes: row.querySelector('[data-lead-activity][data-kind="notes"]')
+    };
+    d.querySelector('[data-activity-lead]').textContent = chip.getAttribute('data-lead-name') || 'Lead';
+    setTabCount('follow_ups', chipCount(chips.follow_ups));
+    setTabCount('notes', chipCount(chips.notes));
+    if (!d.open) d.showModal();
+    show(chip.getAttribute('data-kind') === 'notes' ? 'notes' : 'follow_ups');
+  }
+
+  document.addEventListener('click', function (e) {
+    var chip = e.target.closest('[data-lead-activity]');
+    if (chip && dialog()) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return; // new tab -> lead page
+      e.preventDefault();
+      open(chip);
+      return;
+    }
+    var tab = e.target.closest('#leadActivityDialog [data-activity-tab]');
+    if (tab) {
+      var k = tab.getAttribute('data-activity-tab');
+      if (k !== kind) show(k);
+      return;
+    }
+    var quick = e.target.closest('#leadActivityDialog [data-activity-due]');
+    if (quick) {
+      var input = quick.closest('.crm-act-group').querySelector('input[type="datetime-local"]');
+      if (input) input.value = quick.getAttribute('data-activity-due');
+      quick.parentNode.querySelectorAll('[data-activity-due]').forEach(function (b) {
+        b.classList.toggle('is-active', b === quick);
+      });
+    }
+  });
+
+  // Arrow keys move between the two tabs, as a tablist should.
+  document.addEventListener('keydown', function (e) {
+    var tab = e.target.closest('#leadActivityDialog [data-activity-tab]');
+    if (!tab || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    var other = dialog().querySelector('[data-activity-tab]:not([data-activity-tab="' + tab.getAttribute('data-activity-tab') + '"])');
+    if (other) { e.preventDefault(); other.focus(); other.click(); }
+  });
+
+  // Typing a date by hand clears the quick pick it no longer matches.
+  document.addEventListener('input', function (e) {
+    if (!e.target.matches('#leadActivityDialog input[type="datetime-local"]')) return;
+    e.target.closest('.crm-act-group').querySelectorAll('[data-activity-due]').forEach(function (b) {
+      b.classList.toggle('is-active', b.getAttribute('data-activity-due') === e.target.value);
+    });
+  });
+
+  document.addEventListener('submit', function (e) {
+    var form = e.target.closest('#leadActivityDialog [data-activity-form]');
+    if (!form) return;
+    e.preventDefault();
+    var btn = form.querySelector('[data-activity-submit]');
+    if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+    var k = kind;
+    fetchPanel(form.action, { method: 'POST', body: new FormData(form) })
+      .then(function (html) { if (kind === k) load(html); })
+      .catch(function () {
+        if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+        if (window.crmToast) window.crmToast('Could not save. Please try again.', 'bad');
+      });
+  });
+
+  document.addEventListener('change', function (e) {
+    var box = e.target.closest('#leadActivityDialog [data-activity-toggle]');
+    if (!box) return;
+    var data = new FormData();
+    data.append('follow_up_id', box.getAttribute('data-activity-toggle'));
+    box.disabled = true;
+    fetch(box.getAttribute('data-url'), {
+      method: 'PATCH', body: data, credentials: 'same-origin',
+      headers: { 'Accept': 'application/json', 'X-CSRF-Token': csrf(), 'X-Requested-With': 'XMLHttpRequest' }
+    }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }).then(function () {
+      // Reload so the item's state (Overdue -> Done) and label re-render.
+      show('follow_ups', true);
+    }).catch(function () {
+      box.checked = !box.checked;
+      box.disabled = false;
+      if (window.crmToast) window.crmToast('Could not update that follow up.', 'bad');
+    });
+  });
+})();
+</script>

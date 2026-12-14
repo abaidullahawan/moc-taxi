@@ -1,0 +1,119 @@
+<% today = Time.zone.today %>
+<% week_of_month = ((today.day - 1) / 7) + 1 %>
+<% week_start = today.beginning_of_week %>
+<% week_end = today.end_of_week %>
+<div class="card p-2 h-100">
+  <h6 class="mb-0">Week</h6>
+  <small class="text-muted d-block font-weight-normal mt-1">
+    Week <%= week_of_month %> of <%= today.strftime('%B') %> · <%= week_start.strftime('%d %b') %>–<%= week_end.strftime('%d %b') %>
+  </small>
+  <div id="weekChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initWeekChart(payload) {
+    var el = document.querySelector("#weekChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+    el.innerHTML = "";
+
+    var categories = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    var receivableValues = [0, 0, 0, 0, 0, 0, 0];
+    var payableValues = [0, 0, 0, 0, 0, 0, 0];
+    if (payload && payload.recovery && payload.recovery.week) {
+      var w = payload.recovery.week;
+      if (w.categories) categories = w.categories;
+      if (w.receivable) receivableValues = w.receivable;
+      if (w.payable) payableValues = w.payable;
+    } else if (typeof StaffPageV2 !== "undefined" && StaffPageV2.isV2 && StaffPageV2.isV2()) {
+      receivableValues = [0, 0, 0, 0, 0, 0, 0];
+      payableValues = [0, 0, 0, 0, 0, 0, 0];
+    }
+
+    var periodKey = "week";
+
+    window.ComparisonSummaryData = window.ComparisonSummaryData || {};
+    window.ComparisonSummaryData[periodKey] = {
+      categories: categories,
+      receivable: receivableValues,
+      payable: payableValues
+    };
+
+    var areaFill = {
+      type: "gradient",
+      gradient: { shadeIntensity: 0.4, opacityFrom: 0.55, opacityTo: 0.12, stops: [0, 90, 100] }
+    };
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 260,
+        stacked: false,
+        toolbar: { show: false },
+        zoom: { enabled: false },
+        redrawOnParentResize: true,
+        events: {
+          dataPointSelection: function (_event, _chartContext, config) {
+            if (!window.SalesSummary) return;
+            var i = config.dataPointIndex;
+            if (i < 0) return;
+            window.SalesSummary.set("comparison-summary", {
+              label: categories[i],
+              metrics: { receivable: receivableValues[i], payable: payableValues[i] }
+            });
+          }
+        }
+      },
+      series: [
+        { name: "Receivable", data: receivableValues },
+        { name: "Payable", data: payableValues }
+      ],
+      colors: ["#17a2b8", "#ffc107"],
+      stroke: { curve: "smooth", width: 2 },
+      plotOptions: { area: { fillTo: "origin" } },
+      legend: { show: true, position: "top", horizontalAlign: "right" },
+      grid: { borderColor: "#e9ecef", strokeDashArray: 4 },
+      xaxis: { categories: categories },
+      yaxis: { min: 0, labels: { formatter: function (v) { return Math.round(v); } } },
+      markers: { size: 0, hover: { size: 5 } },
+      dataLabels: { enabled: false },
+      fill: areaFill,
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val, ctx) {
+            var seriesIndex = ctx.seriesIndex;
+            var i = ctx.dataPointIndex;
+            var r = receivableValues[i] || 0;
+            var p = payableValues[i] || 0;
+            var total = r + p;
+            var pct = total > 0 ? ((val / total) * 100).toFixed(1) : "0.0";
+            if (seriesIndex === 0 || seriesIndex === 1) return val + " (" + pct + "%)";
+            return val;
+          }
+        }
+      }
+    };
+
+    if (typeof ApexCharts !== "undefined") {
+      var chart = new ApexCharts(el, options);
+      chart.render();
+      window.ComparisonCharts = window.ComparisonCharts || {};
+      window.ComparisonCharts.week = chart;
+    }
+
+    if (window.setComparisonSummaryByPeriod) window.setComparisonSummaryByPeriod(periodKey);
+  }
+
+  (function () {
+    if (typeof StaffPageV2 !== "undefined" && StaffPageV2.onReady) {
+      StaffPageV2.onReady(function (p) { initWeekChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initWeekChart(null); });
+      document.addEventListener("turbolinks:load", function () { initWeekChart(null); });
+    }
+  })();
+</script>

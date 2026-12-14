@@ -1,0 +1,75 @@
+<%# Sales Performance — the primary visualisation. Revenue line (dominant) over
+    unit columns (recessive), against the previous period drawn faintly. The
+    series are handed to the chart as JSON rather than interpolated into the
+    ApexCharts config, so the view stays readable and the data stays escaped. %>
+<%
+  current_series = @daily.map { |d| d[:value].round }
+  prev_series    = @daily_prev.map { |d| d[:value].round }
+  labels         = @daily.map { |d| d[:date].strftime('%-d %b') }
+
+  period_total = current_series.sum
+  prev_total   = prev_series.sum
+  best         = @daily.max_by { |d| d[:value] }
+  daily_avg    = @daily.any? ? period_total / @daily.size.to_f : 0
+%>
+
+<section class="ss-panel">
+  <div class="ss-panel-head">
+    <div>
+      <h3 class="ss-panel-title">Sales Performance</h3>
+      <p class="ss-panel-sub">Revenue over time, against the previous period</p>
+    </div>
+    <div class="ss-panel-tools">
+      <button type="button" class="ss-btn is-on" id="ssCompareToggle" aria-pressed="true">
+        Compare
+      </button>
+    </div>
+  </div>
+
+  <div class="ss-panel-body">
+    <div id="ssPerformanceChart"
+         class="ss-chart"
+         data-current="<%= current_series.to_json %>"
+         data-previous="<%= prev_series.to_json %>"
+         data-labels="<%= labels.to_json %>"
+         data-average="<%= daily_avg.round %>"></div>
+
+    <div class="ss-legend">
+      <span class="ss-legend-item"><i class="ss-legend-sw"></i>This period</span>
+      <span class="ss-legend-item"><i class="ss-legend-sw ss-legend-sw--dash"></i>Previous period</span>
+      <span class="ss-legend-item"><i class="ss-legend-sw ss-legend-sw--avg"></i>Daily average</span>
+    </div>
+  </div>
+
+  <%# Loaded here rather than in the layout: only this page draws the chart. %>
+  <%= javascript_include_tag 'sales_summary_charts', defer: true %>
+
+  <div class="ss-panel-foot">
+    <div>
+      <span class="ss-f-label">Period total</span>
+      <span class="ss-f-value ss-f-value--sm"><%= sales_money(period_total) %></span>
+    </div>
+    <div>
+      <span class="ss-f-label">Previous</span>
+      <span class="ss-f-value ss-f-value--sm ss-f-value--muted"><%= sales_money(prev_total) %></span>
+    </div>
+    <div>
+      <span class="ss-f-label">Change</span>
+      <span class="ss-f-value ss-f-value--sm">
+        <%= sales_delta_tag(sales_growth(prev_total, period_total)) %>
+      </span>
+    </div>
+    <div>
+      <span class="ss-f-label">Daily average</span>
+      <span class="ss-f-value ss-f-value--sm"><%= sales_money(daily_avg) %></span>
+    </div>
+    <% if best %>
+      <div>
+        <span class="ss-f-label">Best day</span>
+        <span class="ss-f-value ss-f-value--sm">
+          <%= best[:date].strftime('%-d %b') %> · <%= sales_money(best[:value]) %>
+        </span>
+      </div>
+    <% end %>
+  </div>
+</section>

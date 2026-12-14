@@ -1,0 +1,101 @@
+<%#
+  Server-side (Ransack) filter bar for expense entries.
+
+  The old bar had two date modes behind a PosSetting flag: `old_date_format`
+  rendered two Bootstrap datepicker inputs, and otherwise a moment.js
+  daterangepicker attached to #reportrange — a display-only text input whose
+  values were copied into two hidden Ransack fields by an on-change handler.
+  Neither plugin is loaded on this shell, and moment.js is not either.
+
+  shared/crm_date_range replaces both branches with one control: two native
+  date inputs plus the same preset list the daterangepicker offered (Today,
+  Yesterday, Last 7/30 days, This/Last month, This/Last year, 1/5 years), and
+  crm_scaffold.js writes the SAME two hidden fields in the same format. So the
+  query side is unchanged and the two modes collapse into one — the flag only
+  ever chose between two ways of setting the same pair of params.
+
+  Chosen is not loaded here either, so the two pickers carry data-crm-multi.
+  Both moved from _eq to _in so they can stay multi-selects like every other
+  filter on these pages; a single selection posts the same rows.
+
+  The comment search is new: there was no server-side text search at all —
+  bootstrap-table's box only filtered the rows already on the page.
+
+  locals:
+    f: the shared search_form_for builder (see index.html.erb for why it is
+       shared with the table)
+%>
+<%
+  raw_q = params[:q]
+  date_part = lambda do |key, fallback|
+    raw = raw_q&.dig(key.to_s).presence || fallback
+    next '' if raw.blank?
+    begin
+      (raw.respond_to?(:strftime) ? raw : Time.zone.parse(raw.to_s)).strftime('%Y-%m-%d')
+    rescue StandardError
+      ''
+    end
+  end
+%>
+
+<div class="crm-filter-grid">
+  <div class="crm-field">
+    <label class="crm-label">Expense type</label>
+    <%= f.select :expense_type_id_in,
+          options_for_select(@expense_types.map { |t| [arrow_label(t.title, t.code), t.id] },
+                             f.object.expense_type_id_in),
+          {},
+          { multiple: true, class: "crm-select",
+            data: { crm_multi: true, placeholder: "All expense types" } } %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label">Account</label>
+    <%= f.select :account_id_in,
+          options_for_select(@accounts.map { |a| [a.title, a.id] }, f.object.account_id_in),
+          {},
+          { multiple: true, class: "crm-select",
+            data: { crm_multi: true, placeholder: "All accounts" } } %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label">Search</label>
+    <%= f.search_field :comment_cont, class: "crm-input", placeholder: "Comment text" %>
+  </div>
+
+  <%# Seeded from @start_date / @end_date, which the controller defaults to the
+      current month when no q is given — so the widget shows the range the list
+      is actually filtered by, rather than coming up blank over a filtered set. %>
+  <%= render "v2/zerobase/shared/crm_date_range",
+        label: "Entry date", id_prefix: "expense_entry_range",
+        gteq_id: "q_created_at_gteq", lteq_id: "q_created_at_lteq",
+        from_value: date_part.call(:created_at_gteq, @start_date),
+        to_value: date_part.call(:created_at_lteq, @end_date) %>
+
+  <%# The fields Ransack actually reads; the range widget above writes them.
+      Same two ids the daterangepicker's handler used to write into. %>
+  <div class="crm-hidden">
+    <%= f.search_field :created_at_gteq, id: "q_created_at_gteq" %>
+    <%= f.search_field :created_at_lteq, id: "q_created_at_lteq" %>
+  </div>
+
+  <div class="crm-field crm-field--narrow">
+    <label class="crm-label" for="pagination-limit-records">Per page</label>
+    <%# 25 up, not 5 up. The old list started at 5 and topped out at 100, so the
+        default page showed five rows of a 693-row table and the only way to
+        review a period was to page through it. The stored per-controller
+        setting (PosSetting#custom_pagination) still wins when it is set, and it
+        is added to the list if it is not one of these, so an existing choice is
+        never silently changed. %>
+    <%= select_tag :limit,
+          options_for_select(crm_per_page_options(@custom_pagination), selected: @custom_pagination.to_i),
+          class: "crm-input crm-input--select", id: "pagination-limit-records" %>
+  </div>
+
+  <div class="crm-field crm-field--action">
+    <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+      <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+    </button>
+    <%= link_to "Reset", expense_entries_path, class: "crm-btn crm-btn--ghost" %>
+  </div>
+</div>

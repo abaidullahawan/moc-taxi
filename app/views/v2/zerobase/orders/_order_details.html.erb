@@ -1,0 +1,233 @@
+<script>
+  (function () {
+    function fmt(n) {
+      return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+    }
+    function fillNameValueList(ulId, rows) {
+      var ul = document.getElementById(ulId);
+      if (!ul) return;
+      ul.innerHTML = "";
+      if (!rows || !rows.length) {
+        var li0 = document.createElement("li");
+        li0.className = "ss-empty";
+        li0.textContent = "No orders recorded for this period.";
+        ul.appendChild(li0);
+        return;
+      }
+
+      var grand = 0, max = 0;
+      for (var g = 0; g < rows.length; g++) {
+        var gv = Number(rows[g].value) || 0;
+        grand += gv;
+        if (gv > max) max = gv;
+      }
+
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var value = Number(row.value) || 0;
+        var share = grand > 0 ? (value / grand * 100) : 0;
+        var width = max > 0 ? (value / max * 100) : 0;
+        var op = i === 0 ? 1 : Math.max(0.30, 0.80 - i * 0.11);
+
+        var li = document.createElement("li");
+        li.className = "ss-bar ss-bar--static";
+
+        var name = document.createElement("span");
+        name.className = "ss-bar-name";
+        name.textContent = String(i + 1).padStart(2, "0") + "  " + (row.name != null ? String(row.name) : "");
+
+        var figs = document.createElement("span");
+        figs.className = "ss-bar-figs";
+        var val = document.createElement("b");
+        val.className = "ss-bar-value ss-nums";
+        val.textContent = fmt(value);
+        var sh = document.createElement("span");
+        sh.className = "ss-bar-share ss-nums";
+        sh.textContent = share.toFixed(1) + "%";
+        figs.appendChild(val);
+        figs.appendChild(sh);
+
+        var track = document.createElement("span");
+        track.className = "ss-bar-track";
+        var fill = document.createElement("i");
+        fill.className = "ss-bar-fill";
+        fill.style.width = width.toFixed(1) + "%";
+        fill.style.opacity = op;
+        track.appendChild(fill);
+
+        // name + figs before track: .ss-bar is a two-row grid whose track spans
+        // both columns.
+        li.appendChild(name);
+        li.appendChild(figs);
+        li.appendChild(track);
+        ul.appendChild(li);
+      }
+    }
+    function fillTopProducts(tbodyId, rows) {
+      var tb = document.getElementById(tbodyId);
+      if (!tb) return;
+      tb.innerHTML = "";
+      if (!rows || !rows.length) {
+        var tr0 = document.createElement("tr");
+        var td0 = document.createElement("td");
+        td0.colSpan = 4;
+        td0.className = "text-muted";
+        td0.textContent = "No data";
+        tr0.appendChild(td0);
+        tb.appendChild(tr0);
+        return;
+      }
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        var tr = document.createElement("tr");
+        tr.innerHTML = "<td>" + (i + 1) + "</td><td class=\"text-left\">" + escapeHtml(r.name != null ? String(r.name) : "") + "</td><td>" + fmt(r.quantity) + "</td><td>" + fmt(r.value) + "</td>";
+        tb.appendChild(tr);
+      }
+    }
+    function escapeHtml(s) {
+      var d = document.createElement("div");
+      d.textContent = s;
+      return d.innerHTML;
+    }
+    function fillOverviewRows(tbodyId, rows, labelKey) {
+      var tb = document.getElementById(tbodyId);
+      if (!tb) return;
+      tb.innerHTML = "";
+      if (!rows || !rows.length) {
+        var tr0 = document.createElement("tr");
+        var td0 = document.createElement("td");
+        td0.colSpan = 4;
+        td0.className = "text-muted";
+        td0.textContent = "No data";
+        tr0.appendChild(td0);
+        tb.appendChild(tr0);
+        return;
+      }
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        var idx = r.index != null ? r.index : (i + 1);
+        var lab = r[labelKey] != null ? String(r[labelKey]) : "";
+        var tr = document.createElement("tr");
+        tr.innerHTML = "<td>" + idx + "</td><td class=\"text-left\">" + escapeHtml(lab) + "</td><td>" + fmt(r.qty) + "</td><td>" + fmt(r.amount) + "</td>";
+        tb.appendChild(tr);
+      }
+    }
+    // Every table here is for the Sales page's one date range (p.range). The
+    // headline figures sit in the Orders analytics strip.
+    function applyV2SalesReport(p) {
+      if (!p) return;
+      fillNameValueList("orders-report-categories", p.orders_by_category);
+      fillNameValueList("orders-report-subcategories", p.orders_by_subcategory);
+      fillTopProducts("orders-report-top-day", p.top_products || []);
+      // Newest bucket first, buckets with no order left out.
+      var rows = (p.orders_overview || []).filter(function (r) { return (Number(r.amount) || 0) > 0 || (Number(r.qty) || 0) > 0; })
+                                          .slice().reverse()
+                                          .map(function (r, i) { return Object.assign({}, r, { index: i + 1 }); });
+      fillOverviewRows("orders-report-overview-by-day", rows, "label");
+    }
+    // Exposed under its OWN name. This partial used to assign
+    // window.applyV2SalesReport, the same global that sales/_sale_details and
+    // product_summaries/_product_details also assign — whichever loaded last
+    // won and the other two silently never ran.
+    window.applyV2OrdersReport = applyV2SalesReport;
+
+    // Fed from the ORDERS payload, not the sales one. Every field read below
+    // (report.today_orders, orders_by_category, orders_overview …) exists only
+    // in V2::Analytics::OrdersDashboardPayload; wiring this to
+    // SalesPageV2.onReady handed it the sales payload, so the tab rendered
+    // blanks where those keys were missing and sales figures where the key
+    // names happened to collide.
+    //
+    // v2_sales_analytics.js fetches that payload lazily when the Orders pane is
+    // first revealed and dispatches this event once it lands.
+    document.addEventListener("v2orders:dashboard", function (e) {
+      applyV2SalesReport((e && e.detail) || window.ordersDashboardPayload);
+    });
+    if (window.ordersDashboardPayload) applyV2SalesReport(window.ordersDashboardPayload);
+  })();
+</script>
+<%# The list ids are orders-report-* to match what applyV2OrdersReport()
+    writes. They previously read sales-report-categories /
+    sales-report-subcategories — the SAME ids the Sales Reports panel uses, and
+    both partials sit in the DOM together, so getElementById() returned the
+    sales lists and these two panels stayed permanently empty. %>
+<div class="ss-grid-2 ss-grid-2--7-5">
+    <section class="ss-panel" aria-labelledby="orders-report-cat-title">
+        <header class="ss-panel-head">
+            <div>
+                <h2 class="ss-panel-title" id="orders-report-cat-title">Orders by Category</h2>
+                <p class="ss-panel-sub">Ordered value by product category.</p>
+            </div>
+            <span class="ss-chip"><%= @range.label %></span>
+        </header>
+        <div class="ss-panel-body">
+            <ul id="orders-report-categories" class="ss-bars"></ul>
+        </div>
+    </section>
+
+    <section class="ss-panel" aria-labelledby="orders-report-sub-title">
+        <header class="ss-panel-head">
+            <div>
+                <h2 class="ss-panel-title" id="orders-report-sub-title">Orders by Subcategory</h2>
+                <p class="ss-panel-sub">Ordered value by subcategory.</p>
+            </div>
+            <span class="ss-chip"><%= @range.label %></span>
+        </header>
+        <div class="ss-panel-body">
+            <ul id="orders-report-subcategories" class="ss-bars"></ul>
+        </div>
+    </section>
+</div>
+<%# Most Ordered Products for the Sales page's one date range — one table in
+    place of three switched ones (today / this month / this year). %>
+<section class="ss-panel" aria-labelledby="orders-report-top-title">
+    <header class="ss-panel-head">
+        <div>
+            <h2 class="ss-panel-title" id="orders-report-top-title">Most Ordered Products</h2>
+            <p class="ss-panel-sub">Products accounting for the most ordered value, <%= @range.phrase %>.</p>
+        </div>
+        <span class="ss-chip"><%= @range.label %></span>
+    </header>
+    <div class="ss-panel-body ss-panel-body--flush">
+        <div class="ss-tablewrap ss-scroll">
+            <table class="ss-table">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Product</th>
+                        <th>Qty</th>
+                        <th>Price</th>
+                    </tr>
+                </thead>
+                <tbody id="orders-report-top-day"></tbody>
+            </table>
+        </div>
+    </div>
+</section>
+
+<%# Orders Overview: one row per bucket of the range, newest first — in place
+    of three switched tables (by day, by month, by year). %>
+<section class="ss-panel" aria-labelledby="orders-report-overview-title">
+    <header class="ss-panel-head">
+        <div>
+            <h2 class="ss-panel-title" id="orders-report-overview-title">Orders Overview</h2>
+            <p class="ss-panel-sub">Ordered value and units per <%= @range.bucket %>, <%= @range.phrase %>.</p>
+        </div>
+        <span class="ss-chip"><%= @range.label %></span>
+    </header>
+    <div class="ss-panel-body ss-panel-body--flush">
+        <div class="ss-tablewrap ss-scroll">
+            <table class="ss-table">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th><%= @range.bucket.to_s.capitalize %></th>
+                        <th>Qty</th>
+                        <th>Price</th>
+                    </tr>
+                </thead>
+                <tbody id="orders-report-overview-by-day"></tbody>
+            </table>
+        </div>
+    </div>
+</section>

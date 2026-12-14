@@ -1,0 +1,133 @@
+<%#
+  POS sale line item (parity with app/views/pos/purchase_sale_details/_purchase_sale_items_fields_new.html.erb).
+  Fields: product/item, quantity, sale_price (rate), total_sale_price, and — in GST mode — gst% / gst_amount.
+
+  JS contract: pos uses costUpdateReturn() (common.js) reading .quantity-price + .cost-price,
+  writing .total-cost-price. Element IDs keep the legacy
+  "purchase_sale_detail_purchase_sale_items_attributes_<index>_..." prefix so
+  set_sale / set_raw_cost can auto-fill price/stock. Form `name`s stay sale[...].
+%>
+<% gst_mode = local_assigns.fetch(:gst_mode, false) %>
+<% id_prefix = "purchase_sale_detail_purchase_sale_items_attributes_#{f.index}" %>
+<div class="nested-fields" style="border: none !important;">
+  <%= f.hidden_field :sale_return_id %>
+  <%= f.hidden_field :id %>
+  <%= f.hidden_field :kind, value: "SaleReturn" %>
+  <%= f.hidden_field :purchase_sale_type, value: "Return_type" %>
+  <div class="row">
+    <%# Product / Item %>
+    <div class="col-lg-4 float-left">
+      <%# A sales invoice sells items, so a return of one arrives with item
+          lines (new?return_id=); only a product select here meant it could
+          not be saved. %>
+      <% if f.object.item_id.present? %>
+        <div class="d-lg-none d-sm-block">Item</div>
+        <%= f.collection_select :item_id, @items, :id, :title,
+              { hide_label: true, prompt: "Select the Item" },
+              onchange: 'set_raw_cost(this.value,this.id); return false;',
+              class: "chosen-select product",
+              id: "#{id_prefix}_item_id",
+              required: true %>
+      <% else %>
+        <div class="d-lg-none d-sm-block">Product</div>
+        <%= f.select :product_id,
+              options_from_collection_for_select(@products, 'id', ->(st) { arrow_label(st.title, st.code) }, f.object.product_id),
+              { hide_label: true, prompt: "Select the Product" },
+              onchange: 'set_sale(this.value,this.id); return false;',
+              class: "chosen-select product product-select",
+              id: "#{id_prefix}_product_id",
+              required: true %>
+      <% end %>
+    </div>
+
+    <%# stock (hidden) + cost swatch %>
+    <div class="col-lg-1 float-left">
+      <div class="hidden">
+        <%= f.number_field :comment, step: :any, class: 'stock', hide_label: true, placeholder: :Stock, readonly: true, id: "#{id_prefix}_comment" %>
+      </div>
+      <span class="product-stock"><%= f.object.comment %></span>
+      <br>
+      <span class="span-cost-price px-1 set-cost-colors"></span>
+    </div>
+
+    <%# Quantity %>
+    <div class="col-lg-2 float-left">
+      <div class="d-lg-none d-sm-block">Quantity</div>
+      <%= f.number_field :quantity, step: :any, class: 'quantity-price', hide_label: true, placeholder: :quantity, onchange: "costUpdateReturn()", onkeyup: "costUpdateReturn()", id: "#{id_prefix}_quantity", required: true %>
+    </div>
+
+    <%# Sale Price (rate) %>
+    <div class="col-lg-2 float-left">
+      <div class="d-lg-none d-sm-block">Sale Price</div>
+      <%= f.number_field :sale_price, step: :any, class: 'cost-price', hide_label: true, placeholder: :sale_price, onchange: "costUpdateReturn()", onkeyup: "costUpdateReturn()", id: "#{id_prefix}_sale_price", required: true, min: 0 %>
+      <% if gst_mode %>
+        <%= f.number_field :gst, step: :any, class: 'gst-price', hide_label: true, placeholder: 'GST %', onchange: "costUpdateReturn()", onkeyup: "costUpdateReturn()", id: "#{id_prefix}_gst", min: 0 %>
+      <% end %>
+    </div>
+
+    <%# Total Sale Price %>
+    <div class="col-lg-2 float-left">
+      <div class="d-lg-none d-sm-block">Total Sale Price</div>
+      <%= f.number_field :total_sale_price, step: :any, class: 'total-cost-price enter_to_add', hide_label: true, placeholder: :total_sale, onchange: "costUpdateReturn()", onkeyup: "costUpdateReturn()", id: "#{id_prefix}_total_sale_price", required: true %>
+      <% if gst_mode %>
+        <%= f.number_field :gst_amount, step: :any, class: 'gst-amount', hide_label: true, placeholder: 'GST Amount', readonly: true, id: "#{id_prefix}_gst_amount" %>
+      <% end %>
+    </div>
+
+    <%# hidden bookkeeping %>
+    <div class="hidden">
+      <%= f.number_field :discount_price, step: :any, class: 'discount-price', hide_label: true, placeholder: :discount, value: (f.object.discount_price || 0), onchange: "costUpdateReturn()", onkeyup: "costUpdateReturn()", id: "#{id_prefix}_discount_price" %>
+      <%= f.number_field :extra_quantity, value: 0, step: :any, class: 'extra-quantity', hide_label: true, id: "#{id_prefix}_extra_quantity" %>
+      <%= f.number_field :cost_price, step: :any, class: 'sale-price', hide_label: true, id: "#{id_prefix}_cost_price" %>
+      <%= f.number_field :total_cost_price, step: :any, class: 'total-sale-price', hide_label: true, id: "#{id_prefix}_total_cost_price" %>
+      <%= f.select :purchase_sale_type,
+            options_for_select([['Sale Type', 'Sale_type'], ['Return Type', 'Return_type']], f.object.purchase_sale_type),
+            {}, class: 'form-control', id: "#{id_prefix}_purchase_sale_type" %>
+    </div>
+
+    <%# remove row %>
+    <% if f.object.id.nil? || check_can_delete(@module_permission) %>
+      <div class="col-lg-1 float-left text-xs font-weight-bold text-danger text-uppercase">
+        <%= link_to_remove_association f, class: "return btn btn-danger", onclick: "costUpdateReturn()", onkeyup: "costUpdateReturn()", style: "width: 50px;" do %>
+          <i class="fa fa-minus-circle"></i>
+        <% end %>
+        <span class="span-line text-danger">1</span>
+      </div>
+    <% end %>
+  </div>
+</div>
+
+<% if pos_setting_sys_type.to_s.eql?('POS') %>
+  <script>
+    // Barcode scan-to-select (ported from legacy pos line item).
+    document.addEventListener('keydown', function(event) {
+      if (event.code === 'Enter' && event.target.tagName === 'BODY') {
+        var barcode = event.target.value;
+        var product = <%= raw @products.to_json(only: [:id, :code, :title]) %>.find(function(p) { return p.code === barcode; });
+        if (product && $(event.target).hasClass('chosen-search-input')) {
+          var focusedSelectField = $(event.target).parent().parent().parent().parent().find('.product-select');
+          if ($(focusedSelectField).hasClass('product-select')) {
+            $(focusedSelectField).val(product.id);
+            $('.new_product').click();
+            $(event.target).parent().parent().parent().find('.chosen-single').find('span').text(product.title + " -> " + product.code);
+          }
+        }
+      }
+    });
+  </script>
+<% end %>
+
+<script>
+  $(document).ready(function() {
+    if (typeof FontAwesome !== 'undefined') { FontAwesome.dom.i2svg(); }
+    var products = $(".product.chosen-select");
+    if (products.length) {
+      var lastId = products[products.length - 1].id;
+      var $mySelect = $("#" + lastId);
+      setTimeout(function() { $mySelect.chosen(); $mySelect.trigger('chosen:activate'); }, 50);
+      setTimeout(function() { $(".chosen-select").chosen({ allow_single_deselect: true, width: '100%' }); }, 60);
+      $('.span-line:last').text(products.length);
+      $("#total_product_quantity").text(products.length - 1);
+    }
+  });
+</script>

@@ -1,0 +1,229 @@
+<%
+  # Everything in Reports is for the page's one date range (@range), the
+  # same window as the Analytics panels and the strip above both.
+  window = @range.time_range
+  purchase_overview_per_page = 10
+
+  monthly_category_product_purchases = PurchaseItem
+    .joins(:purchase)
+    .left_outer_joins(product: :product_category)
+    .where(kind: PurchaseItem.kinds[:Purchase])
+    .where(purchases: { kind: Purchase.kinds[:Purchase], created_at: window })
+    .where.not(product_id: nil)
+    .group('products.id', 'products.title', 'product_categories.title')
+    .select("products.title AS product_title, COALESCE(product_categories.title, 'Uncategorized') AS category_title, SUM(COALESCE(purchase_items.total_cost_price, purchase_items.cost_price * purchase_items.quantity, 0)) AS purchase_amount")
+    # Ordered by the EXPRESSION, not the `purchase_amount` alias.
+    #
+    # Kaminari's total_count re-runs this relation as a COUNT. That query
+    # replaces the SELECT list but KEEPS the ORDER BY, so the alias it referred
+    # to no longer exists and MySQL raises "Unknown column 'purchase_amount' in
+    # 'order clause'" — which 500'd the whole page. Repeating the SUM resolves
+    # in both forms of the query.
+    .order(Arel.sql("SUM(COALESCE(purchase_items.total_cost_price, purchase_items.cost_price * purchase_items.quantity, 0)) DESC"))
+    .page(params[:purchase_category_page])
+    .per(purchase_overview_per_page)
+
+  monthly_subcategory_product_purchases = PurchaseItem
+    .joins(:purchase)
+    .left_outer_joins(product: :product_sub_category)
+    .where(kind: PurchaseItem.kinds[:Purchase])
+    .where(purchases: { kind: Purchase.kinds[:Purchase], created_at: window })
+    .where.not(product_id: nil)
+    .group('products.id', 'products.title', 'product_sub_categories.title')
+    .select("products.title AS product_title, COALESCE(product_sub_categories.title, 'No Subcategory') AS subcategory_title, SUM(COALESCE(purchase_items.total_cost_price, purchase_items.cost_price * purchase_items.quantity, 0)) AS purchase_amount")
+    # Same alias-in-COUNT problem as the category query above.
+    .order(Arel.sql("SUM(COALESCE(purchase_items.total_cost_price, purchase_items.cost_price * purchase_items.quantity, 0)) DESC"))
+    .page(params[:purchase_subcategory_page])
+    .per(purchase_overview_per_page)
+
+  purchase_items_scope = PurchaseItem
+    .joins(:purchase)
+    .where(kind: PurchaseItem.kinds[:Purchase])
+    .where(purchases: { kind: Purchase.kinds[:Purchase] })
+
+  # One row per bucket of the range (days for a month, months for a year, …),
+  # newest first, skipping empty buckets.
+  amount_sql = 'COALESCE(SUM(COALESCE(purchase_items.total_cost_price, purchase_items.cost_price * purchase_items.quantity, 0)), 0)'
+  bucket_amounts = @range.series(purchase_items_scope, 'purchases.created_at', amount_sql)
+  bucket_units   = @range.series(purchase_items_scope, 'purchases.created_at', 'COALESCE(SUM(COALESCE(purchase_items.quantity, 0)), 0)')
+  overview_rows = @range.buckets.each_with_index
+                        .map { |b, i| { label: b[:label], from: b[:from], amount: bucket_amounts[i], units: bucket_units[i] } }
+                        .reject { |r| r[:amount].zero? && r[:units].zero? }
+                        .reverse
+  overview_rows = Kaminari.paginate_array(overview_rows).page(params[:purchase_overview_page]).per(purchase_overview_per_page)
+%>
+<%# Reports panel — the row-level view behind the Analytics charts.
+
+    Rebuilt on the ss-* summary system to match the Analytics panel and the
+    rest of the summary screens. What it replaces and why:
+
+    * Four hand-rolled KPI cards duplicating the Analytics exec strip, in
+      Bootstrap .card markup that renders unstyled on the Tailwind shell. The
+      strip is the same figures, so this panel now opens on the rows instead
+      of restating the headline a second time.
+    * .badge-success / .badge-info pills on every value, which painted a solid
+      green or blue block behind each number. Colour there carried no meaning —
+      every row got one — and it made the figures harder to scan, not easier.
+      Values are now plain tabular numerals with a share bar for comparison.
+    * .table-bordered grids, replaced by the ss-table rules (hairline row
+      separators, right-aligned numerics).
+
+    The .filter-btn / data-target contract at the foot of this file is
+    unchanged: the script keys off those attributes and toggles style.display,
+    so the three table wrappers keep their ids and their inline display state. %>
+<div class="ss-grid-2">
+  <section class="ss-panel" aria-labelledby="v2pr-cat-title">
+    <header class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2pr-cat-title">Purchase by Category</h2>
+        <p class="ss-panel-sub">Products grouped by category, <%= @range.phrase %>.</p>
+      </div>
+      <span class="ss-chip"><%= @range.label %></span>
+    </header>
+
+    <div class="ss-panel-body ss-panel-body--flush">
+      <% if monthly_category_product_purchases.total_count.positive? %>
+        <% cat_max = monthly_category_product_purchases.map { |r| r.purchase_amount.to_f }.max.to_f %>
+        <div class="ss-tablewrap">
+          <table class="ss-table">
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Category / product</th>
+                <th scope="col" class="ss-t-num">Purchase</th>
+                <th scope="col">Share</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% monthly_category_product_purchases.each_with_index do |purchase_row, index| %>
+                <%
+                  amount = purchase_row.purchase_amount.to_f
+                  width = cat_max.positive? ? (amount / cat_max * 100) : 0
+                %>
+                <tr>
+                  <td class="ss-t-rank"><%= (monthly_category_product_purchases.current_page - 1) * monthly_category_product_purchases.limit_value + index + 1 %></td>
+                  <td>
+                    <span class="ss-t-name"><%= purchase_row.product_title %></span>
+                    <span class="ss-t-sub"><%= purchase_row.category_title %></span>
+                  </td>
+                  <td class="ss-t-num ss-t-strong"><%= number_with_delimiter(amount.round(2)) %></td>
+                  <td class="ss-t-share">
+                    <span class="ss-ibar"><i style="width:<%= format('%.1f', width) %>%"></i></span>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% else %>
+        <p class="ss-empty">No purchases found <%= @range.phrase %>.</p>
+      <% end %>
+    </div>
+
+    <footer class="ss-panel-foot">
+      <span class="ss-period-note"><%= page_entries_info monthly_category_product_purchases %></span>
+      <span class="ss-panel-foot-end dz-pagination"><%= paginate monthly_category_product_purchases, param_name: :purchase_category_page, outer_window: 0, window: 1 %></span>
+    </footer>
+  </section>
+
+  <section class="ss-panel" aria-labelledby="v2pr-sub-title">
+    <header class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2pr-sub-title">Purchase by Subcategory</h2>
+        <p class="ss-panel-sub">Products grouped by subcategory, <%= @range.phrase %>.</p>
+      </div>
+      <span class="ss-chip"><%= @range.label %></span>
+    </header>
+
+    <div class="ss-panel-body ss-panel-body--flush">
+      <% if monthly_subcategory_product_purchases.total_count.positive? %>
+        <% sub_max = monthly_subcategory_product_purchases.map { |r| r.purchase_amount.to_f }.max.to_f %>
+        <div class="ss-tablewrap">
+          <table class="ss-table">
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Subcategory / product</th>
+                <th scope="col" class="ss-t-num">Purchase</th>
+                <th scope="col">Share</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% monthly_subcategory_product_purchases.each_with_index do |purchase_row, index| %>
+                <%
+                  amount = purchase_row.purchase_amount.to_f
+                  width = sub_max.positive? ? (amount / sub_max * 100) : 0
+                %>
+                <tr>
+                  <td class="ss-t-rank"><%= (monthly_subcategory_product_purchases.current_page - 1) * monthly_subcategory_product_purchases.limit_value + index + 1 %></td>
+                  <td>
+                    <span class="ss-t-name"><%= purchase_row.product_title %></span>
+                    <span class="ss-t-sub"><%= purchase_row.subcategory_title %></span>
+                  </td>
+                  <td class="ss-t-num ss-t-strong"><%= number_with_delimiter(amount.round(2)) %></td>
+                  <td class="ss-t-share">
+                    <span class="ss-ibar"><i style="width:<%= format('%.1f', width) %>%"></i></span>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% else %>
+        <p class="ss-empty">No subcategory purchases found <%= @range.phrase %>.</p>
+      <% end %>
+    </div>
+
+    <footer class="ss-panel-foot">
+      <span class="ss-period-note"><%= page_entries_info monthly_subcategory_product_purchases %></span>
+      <span class="ss-panel-foot-end dz-pagination"><%= paginate monthly_subcategory_product_purchases, param_name: :purchase_subcategory_page, outer_window: 0, window: 1 %></span>
+    </footer>
+  </section>
+</div>
+
+<%# Purchase Overview — the range broken into its buckets, one row each,
+    newest first. It replaces three switched tables (this month by day, this
+    year by month, all years), which the date range now covers on its own. %>
+<section class="ss-panel" aria-labelledby="v2pr-overview-title">
+  <header class="ss-panel-head">
+    <div>
+      <h2 class="ss-panel-title" id="v2pr-overview-title">Purchase Overview</h2>
+      <p class="ss-panel-sub">Purchase value and quantity per <%= @range.bucket %>, <%= @range.phrase %>.</p>
+    </div>
+    <span class="ss-chip"><%= @range.label %></span>
+  </header>
+
+  <div class="ss-panel-body ss-panel-body--flush">
+    <div class="ss-tablewrap">
+      <table class="ss-table">
+        <thead>
+          <tr>
+            <th scope="col">#</th>
+            <th scope="col"><%= @range.bucket.to_s.capitalize %></th>
+            <th scope="col" class="ss-t-num">Purchase</th>
+            <th scope="col" class="ss-t-num">Qty</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% if overview_rows.total_count.positive? %>
+            <% overview_rows.each_with_index do |row, index| %>
+              <tr>
+                <td class="ss-t-rank"><%= (overview_rows.current_page - 1) * overview_rows.limit_value + index + 1 %></td>
+                <td class="ss-t-name"><%= row[:label] %><%= " #{row[:from].year}" if %i[month week].include?(@range.bucket) && @range.from.year != @range.to.year && row[:label] !~ /'\d\d/ %></td>
+                <td class="ss-t-num ss-t-strong"><%= number_with_delimiter(row[:amount].round(2)) %></td>
+                <td class="ss-t-num ss-t-muted"><%= number_with_delimiter(row[:units].round(2)) %></td>
+              </tr>
+            <% end %>
+          <% else %>
+            <tr><td colspan="4" class="ss-t-muted" style="text-align:center">No purchases found <%= @range.phrase %>.</td></tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <footer class="ss-panel-foot">
+    <span class="ss-period-note"><%= page_entries_info overview_rows, entry_name: @range.bucket.to_s %></span>
+    <span class="ss-panel-foot-end dz-pagination"><%= paginate overview_rows, param_name: :purchase_overview_page, outer_window: 0, window: 1 %></span>
+  </footer>
+</section>

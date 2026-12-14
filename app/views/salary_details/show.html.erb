@@ -1,0 +1,173 @@
+<%#
+  One salary entry. Batha tenants get this page on the Tailwind shell; every
+  other tenant keeps the previous page (_show_legacy).
+
+  The old page listed Staff / Total Amount / Remarks / Comment / Quantity /
+  Wage Rate in a Bootstrap collapse, whatever the entry was. A line written
+  by a daily book is a Pathair, Khakar or Nakasi line with its own figures
+  (moulded and broken; picked, set down and where; grades unloaded), so
+  those are shown for its stage, with a link to the book it came from.
+%>
+<% unless pos_setting_sys_type == "batha" %>
+  <%= render 'show_legacy' %>
+<% else %>
+<%
+  l       = @salary_detail
+  worker  = l.staff
+  depts   = Department.order(:id).limit(4).to_a
+  stage   = l.daily_book ? [:pathair, :khakar, :nakasi][depts.index { |d| d.id == l.daily_book.department_id } || 3] : nil
+  stage   = :khakar if stage.nil? && l.khakar_quanity.to_i.positive?
+  book_p  = salary_line_book_path(l)
+  wages   = l.amount.to_f + (stage == :khakar ? l.khakar_credit.to_f : 0)
+  debit   = stage == :khakar ? l.khakar_debit.to_f : l.wage_debit.to_f
+  loc_label = { 'bhari' => 'Kiln (Bharai)', 'stock' => 'Yard (Stock)', 'chapa' => 'Chapa' }
+  grades  = stage == :nakasi ? l.salary_detail_product_quantities.includes(:product).select { |q| q.quantity.to_f.positive? } : []
+  history = PaperTrail::Version.where(item_type: 'SalaryDetail', item_id: l.id).order(id: :desc).limit(20).to_a
+  users   = User.where(id: history.map(&:whodunnit).compact.uniq).pluck(:id, :name).to_h.transform_keys(&:to_s)
+  stage_name = stage ? (depts[{ pathair: 0, khakar: 1, nakasi: 2 }[stage]]&.title || stage.to_s.titleize) : nil
+%>
+<div class="crm-page crm-form-page dbk-page wsb-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+  <%= render "daily_books/page_head", icon: "fa-receipt",
+        title: "#{worker&.name || 'Salary entry'} · #{l.created_at&.strftime('%-d %b %Y')}",
+        list_path: stage ? wage_book_path(stage) : salary_details_path,
+        list_label: stage ? "#{stage_name} wage book" : "Wage books",
+        crumb: "Entry ##{l.id}",
+        actions: capture {
+          concat(link_to(book_p, class: "crm-btn crm-btn--ghost") { tag.i(nil, class: "fas fa-book-open", aria: { hidden: true }) + "Daily book" }) if book_p
+          if can?(:update, :all)
+            concat(link_to(salary_line_edit_path(l), class: "crm-btn crm-btn--primary") {
+              tag.i(nil, class: "fas fa-pen", aria: { hidden: true }) + (book_p ? "Edit daily book" : "Edit")
+            })
+          end
+        } %>
+
+  <div class="crm-stats crm-stats--4up">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-cubes"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label"><%= { pathair: 'Moulded', khakar: 'Set down', nakasi: 'Unloaded' }[stage] || 'Quantity' %></span>
+        <span class="crm-stat-hint"><%= stage_name || 'Standalone entry' %></span></div>
+      <span class="crm-stat-count"><%= number_with_delimiter((stage == :khakar ? l.khakar_remaning : l.quantity).to_f.round) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-tag"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Rate</span>
+        <span class="crm-stat-hint"><%= stage == :khakar ? 'Per 1,000' : 'Per piece' %></span></div>
+      <span class="crm-stat-count"><%= wage_amount(l.wage_rate) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-coins"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Amount</span>
+        <span class="crm-stat-hint">Credited to the worker</span></div>
+      <span class="crm-stat-count"><%= wage_amount(wages) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--rose">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-arrow-down"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Debit</span>
+        <span class="crm-stat-hint">Charged against the worker</span></div>
+      <span class="crm-stat-count"><%= wage_amount(debit) %></span>
+    </div>
+  </div>
+
+  <div class="crm-cols crm-cols--even dbk-top">
+    <section class="crm-card">
+      <div class="crm-card-head"><h2 class="crm-card-title">Entry</h2></div>
+      <div class="crm-card-body">
+        <dl class="crm-kv">
+          <div class="crm-kv-row"><dt class="crm-kv-key">Worker</dt>
+            <dd class="crm-kv-val">
+              <%= worker&.name %> <span class="crm-muted"><%= [worker&.code, worker&.father.presence].compact.join(' · ') %></span>
+              <% if worker %><br><%= link_to "Open ledger", staff_ledger_books_path('q[staff_id_eq]': worker.id) %><% end %>
+            </dd></div>
+          <div class="crm-kv-row"><dt class="crm-kv-key">Department</dt>
+            <dd class="crm-kv-val"><%= worker&.department&.title || '—' %></dd></div>
+          <div class="crm-kv-row"><dt class="crm-kv-key">Date</dt>
+            <dd class="crm-kv-val"><%= l.created_at&.strftime('%A, %-d %B %Y') %></dd></div>
+          <div class="crm-kv-row"><dt class="crm-kv-key">Source</dt>
+            <dd class="crm-kv-val"><%= book_p ? link_to("#{stage_name} daily book ##{l.daily_book_id}", book_p) : 'Entered directly (credit / return)' %></dd></div>
+          <% if l.remarks.present? && book_p.nil? %>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Balance after</dt>
+              <dd class="crm-kv-val"><%= wage_amount(l.remarks) %></dd></div>
+          <% end %>
+          <div class="crm-kv-row"><dt class="crm-kv-key">Comment</dt>
+            <dd class="crm-kv-val urdu-font"><%= l.comment.presence || tag.span('—', class: 'crm-muted') %></dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="crm-card">
+      <div class="crm-card-head"><h2 class="crm-card-title"><%= stage_name ? "#{stage_name} figures" : 'Figures' %></h2></div>
+      <div class="crm-card-body">
+        <dl class="crm-kv">
+          <% case stage %>
+          <% when :pathair %>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Item</dt><dd class="crm-kv-val"><%= l.raw_product&.title %></dd></div>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Moulded</dt><dd class="crm-kv-val"><%= number_with_delimiter(l.quantity.to_f.round) %></dd></div>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Broken</dt><dd class="crm-kv-val"><%= number_with_delimiter(l.extra.to_i) %></dd></div>
+            <div class="crm-kv-row"><dt class="crm-kv-key">On ground</dt><dd class="crm-kv-val"><%= number_with_delimiter(l.pather_remaning_quanity.to_i) %></dd></div>
+          <% when :khakar %>
+            <div class="crm-kv-row"><dt class="crm-kv-key">From</dt><dd class="crm-kv-val"><%= l.staff_pathera&.name || 'The yard' %> · <%= l.raw_product&.title %></dd></div>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Set down at</dt><dd class="crm-kv-val"><%= loc_label[l.transaction_location] || l.transaction_location.to_s.humanize %></dd></div>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Picked</dt><dd class="crm-kv-val"><%= number_with_delimiter(l.khakar_quanity.to_i) %></dd></div>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Broken</dt><dd class="crm-kv-val"><%= number_with_delimiter(l.khakar_wast.to_i) %></dd></div>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Set down</dt><dd class="crm-kv-val"><%= number_with_delimiter(l.khakar_remaning.to_i) %></dd></div>
+          <% when :nakasi %>
+            <% if grades.any? %>
+              <% grades.each do |q| %>
+                <div class="crm-kv-row"><dt class="crm-kv-key"><%= q.product&.title %></dt><dd class="crm-kv-val"><%= number_with_delimiter(q.quantity.to_f.round) %></dd></div>
+              <% end %>
+            <% else %>
+              <div class="crm-kv-row"><dt class="crm-kv-key">Unloaded</dt><dd class="crm-kv-val"><%= number_with_delimiter(l.quantity.to_f.round) %></dd></div>
+            <% end %>
+          <% else %>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Quantity</dt><dd class="crm-kv-val"><%= wage_amount(l.quantity) %></dd></div>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Rate</dt><dd class="crm-kv-val"><%= wage_amount(l.wage_rate) %></dd></div>
+          <% end %>
+        </dl>
+        <% if l.payments.any? %>
+          <h3 class="wsb-subhead">Paid from</h3>
+          <dl class="crm-kv">
+            <% l.payments.each do |pay| %>
+              <div class="crm-kv-row"><dt class="crm-kv-key"><%= pay.account&.title || 'Account' %></dt>
+                <dd class="crm-kv-val"><%= wage_amount(pay.credit.to_f + pay.debit.to_f) %><% if pay.comment.present? %> · <span class="urdu-font"><%= pay.comment %></span><% end %></dd></div>
+            <% end %>
+          </dl>
+        <% end %>
+      </div>
+    </section>
+  </div>
+
+  <section class="crm-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">History</h2>
+      <%= link_to "Full change log", salary_details_path(tab: 'logs', log_id: l.id), class: "crm-btn crm-btn--ghost crm-btn--sm" %>
+    </div>
+    <% if history.any? %>
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead><tr><th scope="col">Change</th><th scope="col">When</th><th scope="col">By</th><th scope="col">What changed</th></tr></thead>
+          <tbody>
+            <% history.each do |v| %>
+              <% ch = log_changeset(v).except('updated_at', 'created_at') %>
+              <tr>
+                <td><%= { 'create' => 'Created', 'update' => 'Updated', 'destroy' => 'Deleted' }[v.event] || v.event %></td>
+                <td class="crm-t-nowrap"><%= v.created_at&.strftime('%-d %b %Y, %H:%M') %></td>
+                <td><%= users[v.whodunnit.to_s] || tag.span('—', class: 'crm-muted') %></td>
+                <td class="wsb-changes">
+                  <% if ch.any? %>
+                    <%= safe_join(ch.first(6).map { |k, pair| tag.span("#{k.humanize}: #{Array(pair).map { |x| wage_amount(x) }.uniq.join(' → ')}") }, tag.br) %>
+                  <% else %>
+                    <span class="crm-muted">—</span>
+                  <% end %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% else %>
+      <p class="crm-card-note dbk-empty-note">No recorded changes for this entry.</p>
+    <% end %>
+  </section>
+</div>
+<% end %>

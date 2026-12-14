@@ -1,0 +1,270 @@
+<%# SECTIONS 05 + 06 + 07 — Inventory, receivables and purchasing.
+    The operational half of the dashboard: money tied up in stock, money owed
+    to us, money going out to suppliers.
+
+    Receivables sits beside inventory rather than under it because both answer
+    "where is our cash", and reading them together is the point. %>
+<%
+  inv  = @financial_overview[:inventory]
+  rec  = @financial_overview[:receivables]
+  pur  = @financial_overview[:purchases]
+  agemax = rec[:aging].sum { |a| a[:value] }.to_f
+  supmax = pur[:top_suppliers].map { |x| x[:value] }.max.to_f
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Inventory &amp; receivables</h3>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <%# --- inventory ------------------------------------------------------ %>
+    <div class="dza-col-7">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Inventory</h4>
+          <span class="dza-panel-sub">by stock value</span>
+        </div>
+
+        <div class="dza-stats" style="border-top: 0;">
+          <div class="dza-stat">
+            <span class="dza-stat-label">Stock value</span>
+            <span class="dza-stat-value" title="<%= number_with_delimiter(inv[:total_value].round) %>">
+              <%= dza_money(inv[:total_value]) %>
+            </span>
+          </div>
+          <div class="dza-stat">
+            <span class="dza-stat-label">Turnover</span>
+            <span class="dza-stat-value"><%= inv[:turnover] %>×</span>
+          </div>
+          <div class="dza-stat">
+            <span class="dza-stat-label">Low stock</span>
+            <span class="dza-stat-value"><%= inv[:low_stock] %></span>
+          </div>
+          <div class="dza-stat">
+            <span class="dza-stat-label">Critical</span>
+            <span class="dza-stat-value"><%= inv[:critical] %></span>
+          </div>
+        </div>
+
+        <div class="dza-panel-body dza-panel-body--flush">
+          <% if inv[:rows].any? %>
+            <div class="dza-table-wrap">
+              <table class="dza-table" data-dza-sortable>
+                <thead>
+                  <tr>
+                    <th scope="col">Product</th>
+                    <th scope="col" class="dza-num" data-dza-sort="num">Stock</th>
+                    <th scope="col" class="dza-num" data-dza-sort="num">Sold</th>
+                    <th scope="col" class="dza-num" data-dza-sort="num">Value</th>
+                    <th scope="col" class="dza-num" data-dza-sort="num">Turn</th>
+                    <th scope="col">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% inv[:rows].each do |r| %>
+                    <tr>
+                      <td><%= r[:name] %></td>
+                      <td class="dza-num" data-sort="<%= r[:stock] %>"><%= number_with_delimiter(r[:stock]) %></td>
+                      <td class="dza-num" data-sort="<%= r[:units] %>"><%= number_with_delimiter(r[:units]) %></td>
+                      <td class="dza-num dza-strong" data-sort="<%= r[:value] %>"
+                          title="<%= number_with_delimiter(r[:value].round) %>">
+                        <%= dza_money(r[:value]) %>
+                      </td>
+                      <td class="dza-num" data-sort="<%= r[:turnover] %>"><%= r[:turnover] %>×</td>
+                      <td>
+                        <span class="dza-status dza-status--<%= r[:status].downcase %>"><%= r[:status] %></span>
+                      </td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">No stock records.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <%# --- receivables aging --------------------------------------------- %>
+    <div class="dza-col-5">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Receivables aging</h4>
+          <span class="dza-panel-sub"><%= rec[:avg_collection_days] %>d average age</span>
+        </div>
+
+        <div class="dza-stats" style="border-top: 0;">
+          <div class="dza-stat">
+            <span class="dza-stat-label">Receivable</span>
+            <span class="dza-stat-value" title="<%= number_with_delimiter(rec[:total].round) %>">
+              <%= dza_money(rec[:total]) %>
+            </span>
+          </div>
+          <div class="dza-stat">
+            <span class="dza-stat-label">Overdue</span>
+            <span class="dza-stat-value" title="<%= number_with_delimiter(rec[:overdue].round) %>">
+              <%= dza_money(rec[:overdue]) %>
+            </span>
+          </div>
+          <div class="dza-stat">
+            <span class="dza-stat-label">Payable</span>
+            <span class="dza-stat-value" title="<%= number_with_delimiter(rec[:payable].round) %>">
+              <%= dza_money(rec[:payable]) %>
+            </span>
+          </div>
+        </div>
+
+        <div class="dza-panel-body">
+          <% if agemax.positive? %>
+            <div class="dza-aging-bar" role="img"
+                 aria-label="Receivables by age: <%= rec[:aging].map { |a| "#{a[:bucket]} #{a[:share]}%" }.join(', ') %>">
+              <% rec[:aging].each_with_index do |a, i| %>
+                <% next if a[:share].zero? %>
+                <span class="dza-aging-seg dza-aging-seg--<%= i %>" style="width: <%= a[:share] %>%"></span>
+              <% end %>
+            </div>
+
+            <div class="dza-aging-list">
+              <% rec[:aging].each_with_index do |a, i| %>
+                <div class="dza-aging-row">
+                  <span class="dza-aging-dot dza-aging-seg--<%= i %>"></span>
+                  <span class="dza-aging-label"><%= a[:bucket] %></span>
+                  <span class="dza-aging-amt" title="<%= number_with_delimiter(a[:value].round) %>">
+                    <%= dza_money(a[:value]) %>
+                  </span>
+                  <span class="dza-aging-share"><%= a[:share] %>%</span>
+                </div>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="dza-empty">No outstanding receivables.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Purchasing</h3>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <%# --- purchase vs sales --------------------------------------------- %>
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Purchases vs sales</h4>
+        </div>
+        <div class="dza-panel-body">
+          <div class="dza-figure-row" style="flex-direction: column; gap: 0.9rem; padding-bottom: 0.5rem;">
+            <div class="dza-figure">
+              <span class="dza-figure-label">Purchases</span>
+              <span class="dza-figure-value" title="<%= number_with_delimiter(pur[:total][:value].round) %>">
+                <i>Rs</i><%= dza_money(pur[:total][:value]) %>
+              </span>
+              <span class="dza-figure-meta"><%= dza_delta(pur[:total][:change], invert: true) %></span>
+            </div>
+            <div class="dza-figure">
+              <span class="dza-figure-label">Sales</span>
+              <span class="dza-figure-value" title="<%= number_with_delimiter(pur[:sales_total].round) %>">
+                <i>Rs</i><%= dza_money(pur[:sales_total]) %>
+              </span>
+            </div>
+            <div class="dza-figure">
+              <span class="dza-figure-label">Difference</span>
+              <span class="dza-figure-value"><i>Rs</i><%= dza_money(pur[:difference]) %></span>
+              <span class="dza-figure-meta">
+                <%# Purchases as a share of sales: over 100% means buying faster
+                    than selling, which shows up in stock before it shows up in
+                    cash. %>
+                <span>Purchases are <%= pur[:ratio] %>% of sales</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <%# --- supplier spend ------------------------------------------------ %>
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Supplier spend</h4>
+        </div>
+        <div class="dza-panel-body">
+          <% if pur[:top_suppliers].any? %>
+            <div class="dza-bars">
+              <% pur[:top_suppliers].each do |sup| %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name" title="<%= sup[:name] %>"><%= sup[:name] %></span>
+                  <span class="dza-bar-value" title="<%= number_with_delimiter(sup[:value].round) %>">
+                    <%= dza_money(sup[:value]) %>
+                    <span class="dza-bar-share"><%= sup[:share] %>%</span>
+                  </span>
+                  <span class="dza-bar-track">
+                    <span class="dza-bar-fill dza-bar-fill--muted"
+                          style="width: <%= dza_bar_width(sup[:value], supmax) %>%"></span>
+                  </span>
+                </div>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="dza-empty">No supplier purchases in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <%# --- top customers -------------------------------------------------- %>
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Top customers</h4>
+          <span class="dza-panel-sub">by revenue</span>
+        </div>
+        <div class="dza-panel-body dza-panel-body--flush">
+          <% if rec[:top_customers].any? %>
+            <div class="dza-table-wrap">
+              <table class="dza-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Customer</th>
+                    <th scope="col" class="dza-num">Revenue</th>
+                    <th scope="col" class="dza-num">Balance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% rec[:top_customers].each do |c| %>
+                    <tr>
+                      <td><%= c[:name] %></td>
+                      <td class="dza-num dza-strong" title="<%= number_with_delimiter(c[:revenue].round) %>">
+                        <%= dza_money(c[:revenue]) %>
+                      </td>
+                      <%# Negative balance = they owe us. Shown as a positive
+                          "owes" figure, because "-4,200" reads as a credit. %>
+                      <td class="dza-num">
+                        <% if c[:balance].negative? %>
+                          <span style="color: var(--dz-danger);"><%= dza_money(c[:balance].abs) %></span>
+                        <% else %>
+                          <span style="color: var(--dz-faint);">—</span>
+                        <% end %>
+                      </td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">No customer sales in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

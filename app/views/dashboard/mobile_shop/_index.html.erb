@@ -1,0 +1,66 @@
+<%# The mobile-shop dashboard body.
+
+    Reached from dashboard/index.html.erb when dashboard_view_scope resolves
+    to 'mobile_shop' (DashboardHelper::DASHBOARD_SCOPE_BY_SYS_TYPE). Before
+    this partial existed the scope had no _index, so the shop fell back to the
+    POS body.
+
+    For a shop that sells serial-tracked goods: phones, or on the live tenant
+    (EWS) CCTV cameras, DVRs and routers. It uses the same frame as
+    dashboard/pos/_index, with the money cards on top because every sale is an
+    invoice. Below them is what the shop runs on:
+
+      Sales             the period's takings and gross profit against the one
+                        before, by day (or hour, or month)
+      Brands & models   which brands and models bring the money in, and at
+                        what margin
+      On the shelf      the serials in stock, what they cost, and how long
+                        they have sat. Slow stock is cash tied up in models
+                        that are going out of date.
+      Serials           units in and out in the period, products whose serials
+                        no longer match their stock, models selling but sold out
+
+    @shop is built by DashboardMobileShop#mobile_shop_dashboard_payload for
+    HTML requests only. It is nil when the tenant database has no
+    serial_numbers table, and the page then shows the POS body.
+
+    The shared analytics below are trimmed the way the fast-food body trims
+    them. analytics_sales is left out because its revenue by category and top
+    products repeat Brands & models. Inventory & receivables stays: a shop
+    selling to installers on credit watches who owes it. %>
+<div class="<%= 'm-1 m-sm-3' unless tailwind_shell? %> dashboard-page">
+  <%= render 'dashboard/pos/summary_cards' %>
+  <%# Stats bar sits under the KPI cards (same place as POS), not after the
+      shop sections — otherwise Today Paid / Payable is buried below the fold. %>
+  <% stats_partial = dashboard_stats_partial_name('pos') %>
+  <%= render_dashboard_partial(stats_partial, scope: 'pos') if stats_partial %>
+
+  <% if @shop.present? %>
+    <%= render 'dashboard/mobile_shop/sales', shop: @shop %>
+    <%= render 'dashboard/mobile_shop/brands', shop: @shop %>
+    <%= render 'dashboard/mobile_shop/shelf', shop: @shop %>
+    <%= render 'dashboard/mobile_shop/serials', shop: @shop %>
+    <%= render 'dashboard/mobile_shop/chart_scripts' %>
+
+    <div class="dz-switch-panes min-w-0">
+      <% if @financial_overview.present? %>
+        <%= render 'dashboard/shared/module_search' %>
+        <%= render 'dashboard/shared/analytics_overview' %>
+        <%= render 'dashboard/shared/analytics_profit' if dashboard_shows_profit? %>
+        <%= render 'dashboard/shared/analytics_operations' %>
+        <%= render 'dashboard/shared/analytics_insights' %>
+      <% end %>
+      <%= render 'dashboard/shared/financial_calendar' %>
+      <% if @financial_overview.present? %>
+        <%= render 'dashboard/shared/analytics_scripts' %>
+      <% end %>
+      <%= render 'dashboard/shared/financial_calendar_scripts' %>
+    </div>
+  <% else %>
+    <%= render 'dashboard/shared/analytics_stats_tabs', scope: 'pos', skip_stats: true %>
+  <% end %>
+</div>
+
+<% unless tailwind_shell? %>
+  <%= render 'dashboard/shared/dashboard_index_scripts' %>
+<% end %>

@@ -1,0 +1,110 @@
+<%#
+  Pools index, rebuilt on the shared CRM scaffold
+  (v2/zerobase/shared/_crm_*) so it matches every other CRM list.
+
+  What it replaced: an Alpine tab strip (x-data / x-show), a bootstrap-table
+  with its own second search box, Chosen selects and a per-row Alpine dropdown —
+  none of which load on the Bootstrap-free shell this page now runs on (see
+  ApplicationController::TAILWIND_CRM_ACTIONS). crm_scaffold.js drives the
+  replacements. Every route, Ransack predicate and export endpoint is unchanged.
+
+  Pools keep their own table and row menu (partials/_pools_table,
+  partials/_row_menu): they have columns and actions the settings modules do not.
+%>
+<% i18n_scope = "system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}" %>
+<% label_text = t("#{i18n_scope}.title", default: "Lead Pools") %>
+<% crumb      = t("#{i18n_scope}.breadcrumb", default: "Pools") %>
+<% active_tab = (params[:tab].presence || 'records') %>
+
+<div class="crm-page crm-index-page">
+<%# Target for the flash messages crm_scaffold.js raises (bulk delete/restore). %>
+<p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+<%= render "v2/zerobase/shared/crm_page_header",
+      icon: "fa-layer-group",
+      title: label_text,
+      crumb: crumb,
+      new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") : nil),
+      new_label: "New Lead Pool" %>
+
+<div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab == 'archived' ? 'archived' : 'records' %>">
+  <%= render "v2/zerobase/shared/crm_tabs",
+        active: (active_tab == 'archived' ? 'archived' : 'records'),
+        help: @help,
+        tabs: [
+          { key: 'records',  label: 'All records', count: @model_listing_total },
+          { key: 'archived', label: 'Archived',    count: @deleted_total },
+          { key: 'reports',  label: 'Reports' },
+          { key: 'analytics',label: 'Analytics' },
+          ( check_can_import_export(@module_permission) ? { key: 'import', label: 'Import / Export' } : nil ),
+          { key: 'logs',     label: 'Logs' },
+          { key: 'templates',label: 'Templates' },
+          { key: 'links',    label: 'Related links' }
+        ].compact %>
+
+  <%# --- Records ---------------------------------------------------------- %>
+  <section data-crm-pane="records" role="tabpanel">
+    <%= render "v2/zerobase/shared/crm_filter_bar",
+          search: @q, options: @options_for_select, label_text: label_text,
+          name_attr: :name, placeholder: "Name, comment or ID" %>
+    <%= render "v2/zerobase/pools/partials/pools_table",
+          collection: @model_listing, search: @q, label_text: label_text %>
+  </section>
+
+  <%# --- Archived --------------------------------------------------------- %>
+  <section data-crm-pane="archived" role="tabpanel" hidden>
+    <%= render "v2/zerobase/shared/crm_filter_bar",
+          search: @deleted, as: :d, options: @options_for_archive_select,
+          label_text: label_text, archived: true,
+          name_attr: :name, placeholder: "Name, comment or ID" %>
+    <%= render "v2/zerobase/pools/partials/pools_table",
+          collection: @deleted_data, search: @deleted,
+          label_text: label_text, archived: true %>
+  </section>
+
+  <%# --- Reports ---------------------------------------------------------- %>
+  <section data-crm-pane="reports" role="tabpanel" hidden>
+    <%= render partial: "/v2/zerobase/pools/partials/index_reports" %>
+  </section>
+
+  <%# --- Analytics (loaded on first open) --------------------------------- %>
+  <section data-crm-pane="analytics" role="tabpanel" hidden>
+    <%= link_to 'Load analytics',
+          v2_route("v2_#{@pos_setting_sys_type_downcase}_analytics_path", model: @model_name),
+          remote: true, id: "analytics-content", class: "crm-lazy-link",
+          data: { turbo: false, crm_lazy: true } %>
+    <div id="show-analytics"></div>
+    <div class="loader mx-auto hidden"></div>
+  </section>
+
+  <%# --- Import / Export -------------------------------------------------- %>
+  <% if check_can_import_export(@module_permission) %>
+    <section data-crm-pane="import" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/pools/partials/index_import_export" %>
+    </section>
+  <% end %>
+
+  <%# --- Logs (loaded on first open) -------------------------------------- %>
+  <section data-crm-pane="logs" role="tabpanel" hidden>
+    <%= link_to 'Load history',
+          v2_route("v2_#{@pos_setting_sys_type_downcase}_logs_path",
+               q: { item_type_in: ["", @model_name], item_id_eq: params.dig(:q, :item_id_eq) }.compact),
+          remote: true, id: "item-type-logs", class: "crm-lazy-link",
+          data: { turbo: false, crm_lazy: true } %>
+    <div id="show-logs"></div>
+    <div class="loader mx-auto hidden"></div>
+  </section>
+
+  <%# --- Templates -------------------------------------------------------- %>
+  <section data-crm-pane="templates" role="tabpanel" hidden>
+    <%= render partial: "/v2/zerobase/pools/partials/index_templates" %>
+  </section>
+
+  <%# --- Related links ---------------------------------------------------- %>
+  <section data-crm-pane="links" role="tabpanel" hidden>
+    <%= render partial: "/v2/zerobase/pools/partials/related_links" %>
+  </section>
+</div>
+
+<%= render partial: "/v2/zerobase/shared/download_files" %>
+</div>

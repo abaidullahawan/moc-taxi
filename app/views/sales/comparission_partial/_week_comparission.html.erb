@@ -1,0 +1,116 @@
+<div class="card p-2 h-full">
+  <h6 class="mb-0">Week Comparison</h6>
+  <div id="weekCompareAreaChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initWeekCompareAreaChart() {
+    var el = document.querySelector("#weekCompareAreaChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+
+    const categories = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+    const previousWeekSales = [120, 150, 100, 170, 200, 90, 130];
+    const currentWeekSales = [150, 180, 120, 200, 220, 100, 160];
+
+    const periodKey = "week";
+
+    window.ComparisonSummaryData = window.ComparisonSummaryData || {};
+    window.ComparisonSummaryData[periodKey] = {
+      categories: categories,
+      previous: previousWeekSales,
+      current: currentWeekSales
+    };
+
+    const options = {
+      chart: {
+        type: 'area',
+        height: 260,
+        stacked: false,
+        toolbar: { show: false },
+        zoom: { enabled: false },
+        events: {
+          dataPointSelection: function (_event, _chartContext, config) {
+            if (!window.SalesSummary) return;
+            const i = config.dataPointIndex;
+            if (i < 0) return;
+
+            window.SalesSummary.set("comparison-summary", {
+              label: categories[i],
+              metrics: {
+                previous_sales: previousWeekSales[i],
+                current_sales: currentWeekSales[i]
+              }
+            });
+          }
+        }
+      },
+
+      series: [
+        { name: 'Previous Week', data: previousWeekSales },
+        { name: 'Current Week', data: currentWeekSales }
+      ],
+
+      colors: ['#94a3b8', '#2563eb'],
+
+      stroke: {
+        curve: 'smooth',
+        width: 3
+      },
+
+      xaxis: {
+        categories: categories
+      },
+
+      markers: {
+        size: 0
+      },
+
+      dataLabels: {
+        enabled: false
+      },
+
+      fill: {
+        type: 'gradient',
+        gradient: {
+          shadeIntensity: 0.4,
+          opacityFrom: 0.5,
+          opacityTo: 0.1,
+          stops: [0, 90, 100]
+        }
+      },
+
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function(val, opts) {
+
+            let seriesIndex = opts.seriesIndex;
+            let series = opts.w.globals.series[seriesIndex];
+
+            let total = series.reduce((a, b) => a + b, 0);
+
+            let percentage = ((val / total) * 100).toFixed(2);
+
+            return val + " (" + percentage + "%)";
+          }
+        }
+      }
+
+    };
+
+    const chart = new ApexCharts(el, options);
+    chart.render();
+
+    if (window.setComparisonSummaryByPeriod) {
+      window.setComparisonSummaryByPeriod(periodKey);
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", initWeekCompareAreaChart);
+  document.addEventListener("turbolinks:load", initWeekCompareAreaChart);
+</script>

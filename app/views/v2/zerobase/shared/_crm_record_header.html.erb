@@ -1,0 +1,85 @@
+<%#
+  Header for the record screens (show / new / edit), matching the one the index
+  pages get from crm_page_header. It differs in two ways only: the breadcrumb
+  is a trail rather than a single crumb, and the right-hand side takes a list of
+  actions instead of one fixed "Create" button.
+
+  locals:
+    icon:    font-awesome class for the badge (default: fa-folder-open)
+    title:   page title
+    badge:   optional pill after the title (used for "#42")
+    title_extra: optional HTML after the badge (the lead page's "came in 2×" pill)
+    head_class:  optional extra class on the <header> (crm-head--dup flags it)
+    sub:     optional line under the title
+    crumbs:  [{ label:, path: }] — the last entry renders as the current page
+    actions: [{ label:, path:, icon:, style:, method:, data:, target: }]
+             style is the crm-btn modifier: primary (default), ghost, danger-ghost
+             icon_family defaults to fas; brand icons (WhatsApp) need fab
+%>
+<% crumbs  = local_assigns[:crumbs]  || [] %>
+<% actions = local_assigns[:actions] || [] %>
+
+<header class="crm-head <%= local_assigns[:head_class] %>">
+  <div class="crm-head-main">
+    <span class="crm-head-icon" aria-hidden="true">
+      <i class="fas <%= local_assigns[:icon] || 'fa-folder-open' %>"></i>
+    </span>
+    <div class="crm-head-text">
+      <h1 class="crm-head-title">
+        <%= title %><% if local_assigns[:badge].present? %><span class="crm-head-id"><%= badge %></span><% end %><%= local_assigns[:title_extra] %>
+      </h1>
+      <%# `sub` was in the documented locals but never emitted, so every caller
+          passing one (follow_ups' due date, contracts' expiry) silently lost
+          it. %>
+      <% if local_assigns[:sub].present? %>
+        <p class="crm-head-sub"><%= sub %></p>
+      <% end %>
+      <% if crumbs.any? %>
+        <nav class="crm-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><%= link_to "Dashboard", root_path %></li>
+            <% crumbs.each_with_index do |crumb, i| %>
+              <% last = (i == crumbs.size - 1) %>
+              <li<%= ' aria-current="page"'.html_safe if last %>>
+                <% if crumb[:path].present? && !last %>
+                  <%= link_to crumb[:label], crumb[:path] %>
+                <% else %>
+                  <%= crumb[:label] %>
+                <% end %>
+              </li>
+            <% end %>
+          </ol>
+        </nav>
+      <% end %>
+    </div>
+  </div>
+
+  <% if actions.any? %>
+    <div class="crm-head-actions">
+      <% actions.each do |action| %>
+        <%# An action with no :path is a trigger, not a destination (sys_users
+            and staffs open their profile modal from here). link_to would give
+            it href="", which navigates to the current page as well as firing
+            the handler. %>
+        <% if action[:path].present? %>
+          <%= link_to action[:path],
+                class: "crm-btn crm-btn--#{action[:style] || 'primary'}",
+                method: action[:method],
+                target: action[:target],
+                rel: ("noopener" if action[:target].present?),
+                data: action[:data] do %>
+            <% if action[:icon].present? %><i class="<%= action[:icon_family] || 'fas' %> <%= action[:icon] %>" aria-hidden="true"></i><% end %>
+            <%= action[:label] %>
+          <% end %>
+        <% else %>
+          <%= content_tag :button, type: "button",
+                class: "crm-btn crm-btn--#{action[:style] || 'primary'}",
+                data: action[:data] do %>
+            <% if action[:icon].present? %><i class="<%= action[:icon_family] || 'fas' %> <%= action[:icon] %>" aria-hidden="true"></i><% end %>
+            <%= action[:label] %>
+          <% end %>
+        <% end %>
+      <% end %>
+    </div>
+  <% end %>
+</header>

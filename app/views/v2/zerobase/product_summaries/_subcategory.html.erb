@@ -1,0 +1,88 @@
+<div class="card p-3">
+  <h6 class="mb-0">Top 10 by current stock quantity</h6>
+  <div id="subcategorySalesChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  var SUBCATEGORY_CHART_COLORS = ["#4a5759", "#005f73", "#414833", "#3a5a40", "#001d3d", "#669bbc", "#33415c", "#5e6472", "#99c2e7", "#6c757d", "#240046", "#656d4a", "#373d20", "#134074", "#780116"];
+
+  function v2SubcategoryBarSeries(payload) {
+    var isV2 = typeof SalesPageV2 !== "undefined" && SalesPageV2.isV2 && SalesPageV2.isV2();
+    if (!isV2) {
+      return { categories: ["—"], quantities: [0], empty: true };
+    }
+    if (payload == null) {
+      return { categories: ["Loading…"], quantities: [0], loading: true };
+    }
+    var rows = payload.stock_by_subcategory;
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return { categories: ["No stock data"], quantities: [0], empty: true };
+    }
+    var top = rows.slice(0, 10);
+    return {
+      categories: top.map(function (r) { return r.name; }),
+      quantities: top.map(function (r) { return r.value; })
+    };
+  }
+
+  function initSubcategorySalesChart(payload) {
+    var el = document.querySelector("#subcategorySalesChart");
+    if (!el) return;
+
+    if (el._v2SubcategoryApex) {
+      try { el._v2SubcategoryApex.destroy(); } catch (e) {}
+      el._v2SubcategoryApex = null;
+    }
+    el.innerHTML = "";
+
+    var series = v2SubcategoryBarSeries(payload);
+    if (series.loading) {
+      el.innerHTML = '<p class="text-muted small mb-0 text-center py-5">Loading subcategory data…</p>';
+      return;
+    }
+    if (series.empty && (series.quantities[0] === 0 || series.quantities.length === 0)) {
+      el.innerHTML = '<p class="text-muted small mb-0 text-center py-5">' + series.categories[0] + '</p>';
+      return;
+    }
+
+    var categories = series.categories;
+    var quantities = series.quantities;
+    var barColors = [];
+    for (var i = 0; i < quantities.length; i++) {
+      barColors.push(SUBCATEGORY_CHART_COLORS[i % SUBCATEGORY_CHART_COLORS.length]);
+    }
+
+    var options = {
+      chart: { type: "bar", height: 400, toolbar: { show: false } },
+      series: [{ name: "Stock quantity", data: quantities }],
+      xaxis: { categories: categories },
+      colors: barColors,
+      plotOptions: {
+        bar: {
+          distributed: true,
+          columnWidth: "30%",
+          dataLabels: { position: "top" }
+        }
+      },
+      dataLabels: {
+        enabled: true,
+        formatter: function (val) { return val; },
+        offsetY: -17,
+        style: { fontSize: "12px", colors: ["#000"] }
+      }
+    };
+    var chart = new ApexCharts(el, options);
+    el._v2SubcategoryApex = chart;
+    chart.render();
+  }
+
+  (function () {
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.onReady) {
+      SalesPageV2.onReady(function (payload) { initSubcategorySalesChart(payload); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initSubcategorySalesChart(null); });
+      document.addEventListener("turbolinks:load", function () { initSubcategorySalesChart(null); });
+    }
+  })();
+</script>

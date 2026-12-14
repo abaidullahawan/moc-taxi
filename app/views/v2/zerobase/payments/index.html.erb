@@ -1,0 +1,147 @@
+<%#
+  payments index, on the Tailwind shell.
+
+  Was the standard Alpine + bootstrap-table scaffold. What it used and what
+  replaces it, all in crm_scaffold.js:
+
+    Alpine x-data/x-show      -> data-crm-tabs
+    the Alpine "Filter by"     -> a native <details> menu
+      menu
+    the jQuery that clicked    -> [data-crm-lazy] inside each pane
+      the hidden load links
+    bootstrap-table            -> the crm table plus one labelled row filter
+    Chosen                     -> data-crm-multi
+    the daterangepicker        -> shared/crm_date_range, writing the same hidden
+                                  q[created_at_gteq/lteq] values
+    the inline $.ajax balance  -> initBalanceUpdate
+
+  Every endpoint is unchanged. Only credit and Only debit still answer with
+  their own .js.erb, which now re-renders the pane in place.
+%>
+<% sys        = @pos_setting_sys_type_downcase %>
+<% i18n_scope = "system_type.#{sys}.#{@model_name.downcase}" %>
+<% label_text = t("#{i18n_scope}.title") %>
+<% active_tab = (params[:tab].to_s == 'archived' ? 'archived' : 'records') %>
+<% can_create = check_can_create(@module_permission) %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <header class="crm-head">
+    <div class="crm-head-main">
+      <span class="crm-head-icon" aria-hidden="true"><i class="fas fa-money-bill-transfer"></i></span>
+      <div class="crm-head-text">
+        <h1 class="crm-head-title"><%= label_text %></h1>
+        <nav class="crm-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><%= link_to "Dashboard", root_path %></li>
+            <li aria-current="page"><%= t("#{i18n_scope}.breadcrumb", default: label_text) %></li>
+          </ol>
+        </nav>
+      </div>
+    </div>
+
+    <% if can_create %>
+      <div class="crm-head-actions">
+        <%= link_to v2_route("new_v2_#{sys}_#{@object_name}_path"), class: "crm-btn crm-btn--primary" do %>
+          <i class="fas fa-plus" aria-hidden="true"></i>Create
+        <% end %>
+        <% if current_user.company_type != 'jr' %>
+          <%= link_to transfer_payments_path, class: "crm-btn crm-btn--ghost" do %>
+            <i class="fas fa-right-left" aria-hidden="true"></i>Transfer payments
+          <% end %>
+        <% end %>
+        <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_accounts_path"), class: "crm-btn crm-btn--ghost" do %>
+          <i class="fas fa-building-columns" aria-hidden="true"></i>Accounts
+        <% end %>
+      </div>
+    <% end %>
+  </header>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          tabs: [
+            { key: 'records',     label: 'All records', count: @model_listing_total },
+            { key: 'only_credit', label: 'Only credit', count: @credit_only_total },
+            { key: 'only_debit',  label: 'Only debit',  count: @debit_only_total },
+            { key: 'archived',    label: 'Archived',    count: @deleted_total },
+            { key: 'reports',     label: 'Reports' },
+            { key: 'analytics',   label: 'Analytics' },
+            ( check_can_import_export(@module_permission) ? { key: 'import', label: 'Import / Export' } : nil ),
+            { key: 'logs',        label: 'Logs' },
+            { key: 'templates',   label: 'Templates' },
+            { key: 'links',       label: 'Related links' }
+          ].compact %>
+
+    <%# --- All records ------------------------------------------------------ %>
+    <section data-crm-pane="records" role="tabpanel">
+      <%= render "v2/zerobase/payments/partials/index_search" %>
+    </section>
+
+    <%# --- Only credit (loaded on first open) ------------------------------- %>
+    <section data-crm-pane="only_credit" role="tabpanel" hidden>
+      <%= link_to "Load credits", v2_route("only_credit_v2_#{sys}_#{@table_name}_path"),
+            remote: true, id: "only-credit-content", class: "crm-lazy-link",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-only-credit"></div>
+    </section>
+
+    <%# --- Only debit (loaded on first open) -------------------------------- %>
+    <section data-crm-pane="only_debit" role="tabpanel" hidden>
+      <%= link_to "Load debits", v2_route("only_debit_v2_#{sys}_#{@table_name}_path"),
+            remote: true, id: "only-debit-content", class: "crm-lazy-link",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-only-debit"></div>
+    </section>
+
+    <%# --- Archived --------------------------------------------------------- %>
+    <section data-crm-pane="archived" role="tabpanel" hidden>
+      <%= render "v2/zerobase/payments/partials/index_archived" %>
+    </section>
+
+    <%# --- Reports ---------------------------------------------------------- %>
+    <section data-crm-pane="reports" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/payments/partials/index_reports" %>
+    </section>
+
+    <%# --- Analytics (loaded on first open) --------------------------------- %>
+    <section data-crm-pane="analytics" role="tabpanel" hidden>
+      <%= link_to 'Load analytics', v2_route("v2_#{sys}_analytics_path", model: @model_name),
+            remote: true, id: "analytics-content", class: "crm-lazy-link",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-analytics"></div>
+      <div class="loader mx-auto hidden"></div>
+    </section>
+
+    <%# --- Import / Export -------------------------------------------------- %>
+    <% if check_can_import_export(@module_permission) %>
+      <section data-crm-pane="import" role="tabpanel" hidden>
+        <%= render partial: "/v2/zerobase/payments/partials/index_import_export" %>
+      </section>
+    <% end %>
+
+    <%# --- Logs (loaded on first open) -------------------------------------- %>
+    <section data-crm-pane="logs" role="tabpanel" hidden>
+      <%= link_to 'Load history',
+            v2_route("v2_#{sys}_logs_path",
+                 q: { item_type_in: ["", @model_name], item_id_eq: params.dig(:q, :item_id_eq) }.compact),
+            remote: true, id: "item-type-logs", class: "crm-lazy-link",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-logs"></div>
+      <div class="loader mx-auto hidden"></div>
+    </section>
+
+    <%# --- Templates -------------------------------------------------------- %>
+    <section data-crm-pane="templates" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/payments/partials/index_templates" %>
+    </section>
+
+    <%# --- Related links ---------------------------------------------------- %>
+    <section data-crm-pane="links" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/payments/partials/related_links" %>
+    </section>
+  </div>
+
+  <%= render partial: "/v2/zerobase/shared/download_files" %>
+</div>

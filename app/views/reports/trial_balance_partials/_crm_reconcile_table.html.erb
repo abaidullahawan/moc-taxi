@@ -1,0 +1,131 @@
+<%#
+  A Trial Balance reconciliation listing: a record's stored balance beside the
+  debit/credit it should equal, with the difference as the Check column.
+
+  Shared by the sys-user and staff sections, which were three near-identical
+  111-line copies each. Everything Bootstrap-only is replaced:
+
+    * `data-toggle="table"`      -> crm-table + data-crm-table
+    * `chosen-select` selects    -> crm-input (Chosen is not loaded here, so
+                                    those rendered as bare unstyled boxes)
+    * `.row`/`.col-lg-*` floats  -> crm-filter-grid
+    * `.follow_up_color` rows    -> crm-row--warn (that class lives in
+                                    common.scss, the Bootstrap bundle, so the
+                                    mismatch highlight was lost entirely)
+
+  THE "UPDATE BALANCE" TOOLTIP LEAKED INTO EVERY CODE CELL. It was a plain
+  <div> shown only because Bootstrap's CSS positioned and hid it; with that
+  gone the words rendered inline beside each code. It is the button's own
+  title/aria-label now, so it appears on hover and for screen readers without
+  occupying the cell.
+
+  The trash icon in the Check column was a STATUS marker for "does not
+  reconcile", not a delete action — it read as a destructive button. It is a
+  warning triangle with the difference beside it.
+
+  locals:
+    records:   rows to list
+    columns:   [{ label:, value: (callable), num: (bool) }] before the money
+    debits / credits:  Hash of record id => amount
+    balance_of:        callable returning the record's stored balance
+    update_path:       callable returning the PATCH url, or nil for no button
+    id_prefix:         unique per section, for the cell ids the updater targets
+    totals:    { debit:, credit:, balance: }
+    filters:   optional captured block of filter controls
+%>
+<% records    = local_assigns[:records] || [] %>
+<% columns    = local_assigns[:columns] || [] %>
+<% debits     = local_assigns[:debits] || {} %>
+<% credits    = local_assigns[:credits] || {} %>
+<% balance_of = local_assigns[:balance_of] || ->(r) { r.balance } %>
+<% id_prefix  = local_assigns[:id_prefix] %>
+<% totals     = local_assigns[:totals] || {} %>
+
+<% if local_assigns[:filters].present? %>
+  <%= local_assigns[:filters] %>
+<% end %>
+
+<% if records.blank? %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-scale-balanced",
+        title: local_assigns[:empty_text] || "Nothing to reconcile",
+        subtitle: "No record falls into this section." %>
+<% else %>
+  <div class="crm-table-wrap">
+    <table class="crm-table crm-table--wide crm-tb-table" data-crm-table>
+      <thead>
+        <tr>
+          <% columns.each do |col| %>
+            <th scope="col" class="<%= 'crm-col-num' if col[:num] %>"><%= col[:label] %></th>
+          <% end %>
+          <th class="crm-col-num" scope="col">Debit</th>
+          <th class="crm-col-num" scope="col">Credit</th>
+          <th class="crm-col-num" scope="col">Balance</th>
+          <th class="crm-col-num" scope="col">Check</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% records.each do |record| %>
+          <% debit  = debits[record.id].to_d %>
+          <% credit = credits[record.id].to_d %>
+          <% expected = credit - debit %>
+          <% balance  = balance_of.call(record).to_d %>
+          <% agrees   = (balance == expected) %>
+          <%# The row is flagged when the stored balance and the ledger
+              disagree — the whole point of the statement. %>
+          <tr class="<%= 'crm-row--warn' unless agrees %>">
+            <% columns.each_with_index do |col, idx| %>
+              <td class="<%= 'crm-col-num' if col[:num] %>">
+                <% if idx.zero? && local_assigns[:update_path] %>
+                  <span class="crm-cell-inline">
+                    <span><%= col[:value].call(record) %></span>
+                    <%# title + aria-label, not a visible div: the old tooltip
+                        markup printed "Update Balance" into the cell. %>
+                    <%# The class, data-* names and the cell id below are
+                        crm_scaffold's initBalanceUpdate contract — matching it
+                        rather than inventing new hooks means the PATCH, the
+                        JSON and the settled-tick swap all work already. %>
+                    <a href="#" class="model-object-balance crm-balance-btn"
+                       data-model-object-id="<%= record.id %>"
+                       data-url="<%= local_assigns[:update_path].call(record) %>"
+                       title="Recalculate this balance from the ledger"
+                       aria-label="Recalculate balance">
+                      <i class="fas fa-rotate" aria-hidden="true"></i>
+                    </a>
+                  </span>
+                <% else %>
+                  <%= col[:value].call(record) %>
+                <% end %>
+              </td>
+            <% end %>
+            <td class="crm-col-num"><%= crm_amount(debit) %></td>
+            <td class="crm-col-num"><%= crm_amount(credit) %></td>
+            <td class="crm-col-num" id="updated-model-object-balance-<%= record.id %>">
+              <%= crm_amount(balance) %>
+            </td>
+            <td class="crm-col-num">
+              <% if agrees %>
+                <i class="fas fa-check crm-fig-ok" aria-hidden="true"></i>
+                <span class="crm-sr">Reconciled</span>
+              <% else %>
+                <span class="crm-fig-neg">
+                  <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                  <%= crm_amount(balance - expected) %>
+                </span>
+              <% end %>
+            </td>
+          </tr>
+        <% end %>
+      </tbody>
+      <tfoot>
+        <tr class="crm-tb-total-row">
+          <td colspan="<%= columns.size %>">Total</td>
+          <td class="crm-col-num"><%= crm_amount(totals[:debit].to_f) %></td>
+          <td class="crm-col-num"><%= crm_amount(totals[:credit].to_f) %></td>
+          <td class="crm-col-num"><%= crm_amount(totals[:balance].to_f) %></td>
+          <td></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+<% end %>

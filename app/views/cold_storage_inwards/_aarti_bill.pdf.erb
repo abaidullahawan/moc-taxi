@@ -1,0 +1,280 @@
+<%
+  per_peti_mazdoori = 15
+  if @pos_setting&.extra_settings.present? && @pos_setting&.extra_settings['in_mzdoori'].present?
+    @pos_setting&.extra_settings['in_mzdoori'].each do |mazdoori|
+      if @outward_items_data_list.last.closed_date >= DateTime.parse(mazdoori.first)
+        per_peti_mazdoori = mazdoori.last
+      end
+    end
+  else
+    per_peti_mazdoori =  @outward_items_data_list.last.closed_date >= DateTime.new(2024, 8, 10) ? 21 : @outward_items_data_list.last.closed_date >= DateTime.new(2023, 8, 1) ? 18 : 15
+  end
+%>
+<html>
+    <body>
+       <table width="100%" style="border-collapse: collapse;">
+            <tr>
+                <td class="left text-md urdu-font">
+                   <b><%= copy_type %></b>
+                </td>
+                <td class="right text-md urdu-font">
+                  <b> Report by / رپورٹ:</b> <%=current_user.name%>
+                </td>
+            </tr>
+        </table>
+        <hr class="margin">
+           <h3 class="text-md center" style="margin:0px;">Dispatch Details / <span class="urdu-font"> ڈسپیچ تفصیلات</span></h3>
+        </div>
+        <table class="inner-table">
+            <thead class="t_bg">
+               <th class="urdu-font"> گیٹ پاس نمبر </th>
+               <th class="urdu-font"> گاڑی </th>
+               <th class="urdu-font">تاریخِ وصولی</th>
+               <th class="urdu-font"> پروڈکٹ </th>
+               <th class="urdu-font"> پارٹی </th>
+               <th  class="urdu-font"> مارکہ نمبر</th>
+            </thead>
+            <tbody>
+                <tr class="urdu-font">
+                   <td class="text-lg"><%= data.first['id']%></td>
+                   <td class="text-lg"><%= data.first['items'].first['vehicle_no']%></td>
+                   <td class="text-lg"><%= indate = data.first['date'] %></td>
+                   <td class="text-lg"><%= data.first['items'].first['product']%></td>
+                   <td class="text-lg"><%= data.first['name']%></td>
+                   <td class="text-lg"><%= data.first['items'].first['marka']%></td>
+                </tr>
+            </tbody
+        </table>
+           <h3 class="text-md center" style="margin:0px;">Inventory & Billing Summary / <span class="urdu-font">انوینٹری اور بلنگ کا خلاصہ</h3>
+        <div>
+            <table class="inner-table">
+                <thead class="t_bg">
+                  <th class="urdu-font"> تاریخِ اختتام </th>
+                  <th class="urdu-font"> کل پنڈری </th>
+                  <th class="urdu-font"> پروڈکٹ کی مقدار </th>
+                  <th class="urdu-font"> 1/ پیٹی مزدوری  </th>
+                  <th class="urdu-font"> کل مزدوری  </th>
+                  <th class="urdu-font"> پنڈری کرایہ </th>
+                  <th class="urdu-font"> اسٹور بل </th>
+                  <th class="urdu-font"> کل اسٹور بل </th>
+                </thead>
+                <tbody>
+                  
+                  <% total_quantity = 0%>
+                  <% quntity = 0%>
+                  <% periods = 0%>
+                  <% total_rent = 0%>
+                  <% total_mazdoori = 0%>
+                  <% total_price = 0%>                    
+                  <% @outward_items_data.each do |format| %>
+                    <% date = format.first %>
+                    <% size = format.last %>
+                    <% rent = @pos_setting&.extra_settings['rent_pandri'] %>
+                    <% mazdoori = per_peti_mazdoori %>
+                    <% total_quantity += size.to_i%>
+                    <%start_date = @purchase_sale_detail.created_at.to_date + 1.day %>
+                    <%end_date = date.to_date %>
+                    <%difference_in_days = (end_date - start_date).to_i %>
+                   
+                    <%# Alternative simpler approach: count months based on same day number %>
+                    <%start_day = start_date.day %>
+                    <%end_day = end_date.day %>
+                    <%in_months = (end_date.year - start_date.year) * 12 + end_date.month - start_date.month %>
+                    <%in_days = end_date.day - (start_date.day - 1)%>
+                    <%in_result =  in_months * 30 + in_days %>
+                    <%panelty = ((in_result).to_f/15).ceil() %>
+                    <%panelty = panelty < 0 ? 0 : panelty %> 
+                  
+                    <%row_rent = (panelty.to_i * rent.to_i * size.to_i).to_i%>
+                    <%row_mazdoori = (mazdoori.to_i * size.to_i).to_i%>
+                    <%total_rent = total_rent.to_i + row_rent.to_i %>
+                    <%total_mazdoori = total_mazdoori + row_mazdoori%>
+                    
+                    <%total_price = total_price + row_mazdoori + row_rent%>
+                    <tr class="urdu-font">                  
+                      <td class="text-lg"><%=date&.strftime("%d %b %y") %></td>
+                      <td class="text-lg"><%=panelty %></td>
+                      <td class="text-lg"><%=size %></td>
+                      <td class="text-lg"><%=per_peti_mazdoori %></td>
+                      <td class="text-lg"><%=row_mazdoori %></td>
+                      <td class="text-lg"><%=rent %></td>
+                      <td class="text-lg"><%=row_rent %></td>
+                      <td class="text-lg"><%=(row_rent + row_mazdoori)%></td>
+                    </tr>
+                  <%end%>
+                  <tr class="urdu-font">
+                    <td colspan="8" class="light-bg text-lg" style="margin:0px; padding:0px;"> Stock Present in the Store</td>
+                  </tr>
+                  <% i=@inward_items.order(closed_date: :asc).group(:closed_date).sum(:size_9) %>
+                  <% o=@outward_items_data_list.order(closed_date: :asc).group(:closed_date).sum(:size_9) %>
+                  <%o.except(*i.keys).each do |inward_item| %>
+
+                    <% date = inward_item.first %>
+                    <% size = inward_item.last.to_f - @outward_items_data[inward_item.first].to_f %>
+                    <% rent = @pos_setting&.extra_settings['rent_pandri'] %>
+                    <% mazdoori = per_peti_mazdoori %>
+                    <% total_quantity += size.to_i%>
+                    <%start_date = @purchase_sale_detail.created_at.to_date + 1.day %>
+                    <%end_date = date.to_date %>
+                    <%difference_in_days = (end_date - start_date).to_i %>
+                    <%# Alternative simpler approach: count months based on same day number %>
+                    <%start_day = start_date.day %>
+                    <%end_day = end_date.day %>
+                    <%in_months = (end_date.year - start_date.year) * 12 + end_date.month - start_date.month %>
+                    <%in_days = end_date.day - (start_date.day - 1)%>
+                    <%in_result =  in_months * 30 + in_days %>
+                    <%panelty = ((in_result).to_f/15).ceil() %>
+                    <%panelty = panelty < 0 ? 0 : panelty %> 
+                  
+                    <%row_rent = (panelty.to_i * rent.to_i * size.to_i).to_i%>
+                    <%row_mazdoori = (mazdoori.to_i * size.to_i).to_i%>
+                    <%total_rent = total_rent.to_i + row_rent.to_i %>
+                    <%total_mazdoori = total_mazdoori + row_mazdoori%>
+                    
+                    <%total_price = total_price + row_mazdoori + row_rent%>
+                  <tr class="urdu-font">                  
+                    <td class="text-lg"><%=inward_item.first&.strftime("%d %b %y") %></td>
+                    <td class="text-lg"><%=panelty %></td>
+                    <td class="text-lg"><%=size %></td>
+                    <td class="text-lg"><%=per_peti_mazdoori %></td>
+                    <td class="text-lg"><%=row_mazdoori %></td>
+                    <td class="text-lg"><%=rent %></td>
+                    <td class="text-lg"><%=row_rent %></td>
+                    <td class="text-lg"><%=(row_rent + row_mazdoori)%></td>
+                  </tr>
+                <% end %>
+                  <tr class="urdu-font">
+                    <th colspan="2" class="light-bg text-lg">Total: </th>
+                    <th class="light-bg text-lg"><%= total_quantity %></th>
+                    <th></th>
+                    <th class="light-bg text-lg"><%= total_mazdoori %></th>
+                    <th></th>
+                    <th class="light-bg text-lg"><%= total_rent %></th>
+                    <th class="light-bg text-lg"><%= total_price %></th>
+                  </tr>                      
+                </tbody>
+            </table>
+        </div>
+        <div class="text-lg urdu-font" style="margin:0px; padding:0px;"><p style="margin:0px; padding:0px;"> <%= @pos_setting.in_Ward_note %> </p></div>
+        <div class="text-bold text-md " style='margin-top: 20px; margin-bottom: 10px;'>
+          <span> Manager Signature:____________________________</span>
+        </div>
+        <div class="cutter margin"></div>
+  </body>
+</html>
+<%if @pos_setting&.multi_language.present?%>
+
+<style>
+  @font-face {
+    font-family: 'JameelNooriNastaleeqKasheeda';
+    src: url('<%= pdf_font_src("JameelNooriNastaleeqKasheeda.ttf") %>') format('truetype');
+    font-weight: normal;
+    font-style: normal;
+  }
+  .urdu-font {
+    font-family: 'JameelNooriNastaleeqKasheeda';
+    font-style: normal;
+    font-weight: 700;
+    font-size:18px;
+    unicode-bidi: isolate;
+  }
+</style>
+<%end%>
+<!--
+        
+<html>
+  <head>
+    <style>
+      .border-bottom{
+        border-bottom: double 4px;
+      }
+      .text-center{
+        text-align: center;
+      }
+      .text-right{
+        text-align: right;
+      }
+      .col-3{
+        -webkit-box-flex: 0;
+        flex: 0 0 25%;
+        max-width: 25%;
+        width: 25%;
+      }
+      .sig-bottom{
+        border-bottom: 1px solid black;
+      }
+    </style>
+  </head>
+  <body>
+    <% @date = Date.today  %>
+    <% @time = DateTime.now %>
+    <% @time = Time.zone.now %>
+
+    <div>
+      <p class="border-bottom"></p>
+      <h2 class= "text-right">Gate Pass No: <%= data.first['id']%></h2>
+      <h3>Party: <%= data.first['name']%></h3>
+      <h3>Marka No: <%= data.first['items'].first['marka']%></h3>
+      <h3>Vehicle: <%= data.first['items'].first['vehicle_no']%></h3>
+      <h3>Inward date: <%= indate = data.first['date'] %></h3>
+      <h3>Product: <%= data.first['items'].first['product']%></h3>
+      <p class="border-bottom"></p>
+      <p class="text-center">Report by: <%=current_user.name%></p>
+    </div>
+    <div>
+      <table>
+        <thead class="lite-gray">
+          <th class="text-center">Close Date</th>
+          <th class="text-center">Total Pandri</th>
+          <th class="text-center">Product Qty</th>
+          <th class="text-center">1/peti Mazdoori</th>
+          <th class="text-center">Total Mazdoori</th>
+          <th class="text-center">Pandri Rent</th>
+          <th class="text-center">Store Bill</th>
+          <th class="text-center">Total Store Bill</th>
+        </thead>
+        <tbody>
+          <% grouped_data = data[0]['items'].group_by { |item| item['close_date'] } %>
+          <% grouped_data.each do |close_date, items| %>
+            <% total_panelty_pandri = items.sum { |item| item['panelty_pandri'].to_f } %>
+            <% total_quantity = items.sum { |item| item['quantity'].to_f } %>
+            <% total_mzdoori = items.sum { |item| item['total_mazdoori'].to_f } %>
+            <% total_pandri_bill = items.sum { |item| item['total_pandri_bill'].to_f } %>
+            <% total_amount = total_mzdoori + total_pandri_bill %>
+            <tr>
+              <td class="text-center"><%= close_date %></td>
+              <td class="text-center"><%= items.first['panelty_pandri'] %></td>
+              <td class="text-center"><%= total_quantity %></td>
+              <td class="text-center"><%= (total_mzdoori/total_quantity).to_f %></td>
+              <td class="text-center"><%= total_mzdoori %></td>
+              <td class="text-center"><%= items[0]['rent_pandri'] %></td>
+              <td class="text-center"><%= total_pandri_bill %></td>
+              <td class="text-center"><%= total_amount %></td>
+            </tr>
+          <% end %>
+          <tr>
+            <th>Total: </th>
+            <th></th>
+            <th><%= data.first['total_quantity'] %></th>
+            <th></th>
+            <th><%= t_m = data.first['total_mazdoori'] %></th>
+            <th></th>
+            <th><%= t_b = data.first['total_bill'] %></th>
+            <th><%= t_m.to_f + t_b.to_f %></th>
+          </tr>
+        </tbody>
+      </table>
+
+    </div>
+    <div class='d-flex' style='margin-top: 100px;'>
+      <div class='col-3 sig-bottom'></div>
+      <div class='col-3 px-20'><h3>Manager</h3></div>
+    </div>
+    <div class='d-flex' style='margin-top: 30px;'>
+      <div><p> <%= @pos_setting.in_Ward_note %> </p></div>
+    </div>
+
+  </body>
+</html>
+
+-->

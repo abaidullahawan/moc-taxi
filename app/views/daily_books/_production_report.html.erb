@@ -1,0 +1,360 @@
+<%#
+  Kiln production report, on the Tailwind shell. Serves both
+  daily_books#production_report (mode: :daily — a row per day per stage) and
+  #total_production_report (mode: :totals — the same figures for the period).
+
+  What the pages were: Bootstrap, hidden until jQuery un-hid them, with
+  bootstrap-table search boxes, datepickers this shell does not load, sort
+  links that sorted nothing (most sorted the Pathair query by "department"),
+  and 25 per-cell DailyBook#salary_details_* calls per row. The totals page
+  was the daily page with every cell's output tag swapped for a silent one
+  (no "=") — so its rows were empty <tr>s above one "Total" row. The Khakar
+  "Wast" cell had the same slip on the daily page and was always blank.
+
+  Changes in substance:
+    * Nakasi reads the Nakasi daily books (grades unloaded, rohra). The old
+      section read "nakasi" production cycles, which nothing records now.
+    * Bharai / Jalai / Nakasi cycle tables became one "Firing cycles" table
+      with a status column, shown only when the tenant has cycles. The old
+      split was by current status, so a finished firing left the Jalai
+      totals the day it moved on.
+    * Kachi (raw_quantity) columns only appear if the period has any; the
+      field is no longer entered and they were columns of zeros.
+    * Rows run oldest → newest, so the week reads down to its total.
+
+  Unchanged: q[book_date_gteq/lteq], the default window (since last
+  Thursday) and the submit_pdf export (name/value as before).
+
+  locals: mode: :daily or :totals
+%>
+<%
+  daily  = mode == :daily
+  from   = daily_book_date_value(@book_date_gteq)
+  to     = daily_book_date_value(@book_date_lteq)
+  data   = production_report_data(@daily_books, @khakar_daily_books, from.presence || Date.current, to.presence || Date.current)
+  pa, kh, na, cycles = data.values_at(:pathair, :khakar, :nakasi, :cycles)
+  depts  = @departments.to_a
+  t_pa, t_kh, t_na = (0..2).map { |i| depts[i]&.title.presence || %w[Pathair Khakar Nakasi][i] }
+  raw_t  = daily_book_raw_titles
+  n      = ->(v) { v.to_f.zero? ? tag.span('—', class: 'crm-muted') : number_with_delimiter(v.to_f.round) }
+  show_kachi = pa[:totals]['raw_quantity'].positive?
+  broken_pct = pa[:totals]['quantity'].positive? ? (pa[:totals]['extra'] / pa[:totals]['quantity'] * 100).round(1) : nil
+  window_q = { q: { book_date_gteq: from, book_date_lteq: to }.compact_blank }
+  crew_q   = { q: { created_at_gteq: from, created_at_lteq: to }.compact_blank }
+  path     = daily ? production_report_daily_books_path : total_production_report_daily_books_path
+  day_lbl  = ->(d) { d ? d.strftime('%a %-d %b') : '—' }
+  status_pill = { 'bhari' => ['Loading', 'crm-pill--info'], 'jalai' => ['Firing', 'crm-pill--warn'], 'nakasi' => ['Unloading', 'crm-pill--ok'] }
+%>
+
+<div class="crm-page crm-index-page dbk-page wsb-page dbk-report">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-industry", title: (daily ? "Production report" : "Production totals"),
+        crumb: "Daily books" %>
+
+  <div class="crm-stats crm-stats--4up">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-hands"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Moulded</span>
+        <span class="crm-stat-hint"><%= t_pa %> · <%= broken_pct ? "#{broken_pct}% broken" : 'nothing moulded' %></span></div>
+      <span class="crm-stat-count"><%= number_with_delimiter(pa[:totals]['quantity'].round) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-truck"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Set down</span>
+        <span class="crm-stat-hint"><%= t_kh %> · <%= number_with_delimiter(kh[:totals]['to_bhari'].round) %> into the kiln</span></div>
+      <span class="crm-stat-count"><%= number_with_delimiter(kh[:totals]['khakar_remaning'].round) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--rose">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-fire"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Fired</span>
+        <span class="crm-stat-hint"><%= cycles ? "#{cycles.size} #{'cycle'.pluralize(cycles.size)} started" : 'No firing cycles recorded' %></span></div>
+      <span class="crm-stat-count"><%= cycles ? number_with_delimiter(cycles.sum { |c| c[:fired] }.round) : '—' %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-boxes-stacked"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Unloaded</span>
+        <span class="crm-stat-hint"><%= t_na %> · graded</span></div>
+      <span class="crm-stat-count"><%= number_with_delimiter(na[:totals]['quantity'].round) %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel">
+    <nav class="wsb-subtabs" aria-label="Report view">
+      <%= link_to "By day", production_report_daily_books_path(window_q), class: "wsb-subtab#{' is-active' if daily}", 'aria-current': (daily ? 'page' : nil) %>
+      <%= link_to "Period totals", total_production_report_daily_books_path(window_q), class: "wsb-subtab#{' is-active' unless daily}", 'aria-current': (daily ? nil : 'page') %>
+    </nav>
+    <%= search_form_for @q, url: path, class: "crm-filters", method: "get" do |f| %>
+      <%= render "daily_books/filters", f: f, gteq: :book_date_gteq, lteq: :book_date_lteq,
+            from: from, to: to, label: "Period", reset_path: path,
+            exports: [{ name: 'submit_pdf', value: 'Daily Production Details PDF A4', label: 'PDF', icon: 'fa-file-pdf' }] %>
+    <% end %>
+  </div>
+
+  <%# ── Pathair ─────────────────────────────────────────────────────────── %>
+  <section class="crm-card dbk-report-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title"><span class="dbk-step">1</span><%= t_pa %> <span class="crm-muted dbk-report-sub">moulding</span></h2>
+      <%= link_to "Open books", daily_books_path(window_q), class: "crm-btn crm-btn--ghost crm-btn--sm" %>
+    </div>
+    <% if pa[:days].empty? %>
+      <p class="crm-card-note dbk-empty-note">Nothing moulded in this period.</p>
+    <% elsif daily %>
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead><tr>
+            <th scope="col">Day</th>
+            <% if show_kachi %><th class="crm-col-num" scope="col" title="Kachi count (legacy)">Kachi</th><% end %>
+            <% pa[:split_keys].each do |rid| %><th class="crm-col-num" scope="col"><%= raw_t[rid] || 'Other' %></th><% end %>
+            <th class="crm-col-num" scope="col">Moulded</th>
+            <th class="crm-col-num" scope="col">Broken</th>
+            <th class="crm-col-num" scope="col" title="Not yet collected by Khakar">On ground</th>
+            <th class="crm-col-num" scope="col">Wages</th>
+          </tr></thead>
+          <tbody>
+            <% pa[:days].each do |d| %>
+              <tr>
+                <td class="crm-t-nowrap"><%= day_lbl.(d[:date]) %><span class="crm-note-line"><%= pluralize(d[:books], 'book') %></span></td>
+                <% if show_kachi %><td class="crm-col-num"><%= n.(d['raw_quantity']) %></td><% end %>
+                <% pa[:split_keys].each do |rid| %><td class="crm-col-num"><%= n.(d[:split][rid]) %></td><% end %>
+                <td class="crm-col-num crm-t-strong"><%= n.(d['quantity']) %></td>
+                <td class="crm-col-num"><%= n.(d['extra']) %></td>
+                <td class="crm-col-num"><%= n.(d['pather_remaning_quanity']) %></td>
+                <td class="crm-col-num"><%= n.(d['amount']) %></td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot><tr>
+            <td>Total</td>
+            <% if show_kachi %><td class="crm-col-num"><%= n.(pa[:totals]['raw_quantity']) %></td><% end %>
+            <% pa[:split_keys].each do |rid| %><td class="crm-col-num"><%= n.(pa[:split_totals][rid]) %></td><% end %>
+            <td class="crm-col-num"><%= n.(pa[:totals]['quantity']) %></td>
+            <td class="crm-col-num"><%= n.(pa[:totals]['extra']) %></td>
+            <td class="crm-col-num"><%= n.(pa[:totals]['pather_remaning_quanity']) %></td>
+            <td class="crm-col-num"><%= n.(pa[:totals]['amount']) %></td>
+          </tr></tfoot>
+        </table>
+      </div>
+    <% else %>
+      <div class="crm-card-body dbk-report-grid">
+        <dl class="crm-kv">
+          <% pa[:split_keys].each do |rid| %>
+            <div class="crm-kv-row"><dt class="crm-kv-key"><%= raw_t[rid] || 'Other' %></dt><dd class="crm-kv-val"><%= n.(pa[:split_totals][rid]) %></dd></div>
+          <% end %>
+          <div class="crm-kv-row dbk-kv-total"><dt class="crm-kv-key">Moulded</dt><dd class="crm-kv-val"><%= n.(pa[:totals]['quantity']) %></dd></div>
+          <% if show_kachi %><div class="crm-kv-row"><dt class="crm-kv-key">Kachi</dt><dd class="crm-kv-val"><%= n.(pa[:totals]['raw_quantity']) %></dd></div><% end %>
+        </dl>
+        <dl class="crm-kv">
+          <div class="crm-kv-row"><dt class="crm-kv-key">Broken</dt><dd class="crm-kv-val"><%= n.(pa[:totals]['extra']) %><%= " (#{broken_pct}%)" if broken_pct %></dd></div>
+          <div class="crm-kv-row"><dt class="crm-kv-key">On ground</dt><dd class="crm-kv-val"><%= n.(pa[:totals]['pather_remaning_quanity']) %></dd></div>
+          <div class="crm-kv-row"><dt class="crm-kv-key">Wages</dt><dd class="crm-kv-val"><%= n.(pa[:totals]['amount']) %></dd></div>
+          <div class="crm-kv-row"><dt class="crm-kv-key">Books</dt><dd class="crm-kv-val"><%= pa[:totals][:books] %> over <%= pluralize(pa[:days].size, 'day') %></dd></div>
+        </dl>
+      </div>
+    <% end %>
+  </section>
+
+  <%# ── Khakar ──────────────────────────────────────────────────────────── %>
+  <section class="crm-card dbk-report-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title"><span class="dbk-step">2</span><%= t_kh %> <span class="crm-muted dbk-report-sub">carrying</span></h2>
+      <%= link_to "Open books", khakar_daily_books_path(window_q), class: "crm-btn crm-btn--ghost crm-btn--sm" %>
+    </div>
+    <% if kh[:days].empty? %>
+      <p class="crm-card-note dbk-empty-note">Nothing carried in this period.</p>
+    <% elsif daily %>
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-table--wide">
+          <thead>
+            <tr class="dbk-group-row">
+              <th scope="col"></th>
+              <th class="crm-col-num" scope="colgroup" colspan="3">Picked up</th>
+              <th class="crm-col-num" scope="colgroup" colspan="<%= 4 + kh[:split_keys].size %>">Set down</th>
+              <th scope="col" colspan="2"></th>
+            </tr>
+            <tr>
+              <th scope="col">Day</th>
+              <th class="crm-col-num" scope="col"><%= t_pa %></th>
+              <th class="crm-col-num" scope="col">Yard</th>
+              <th class="crm-col-num" scope="col">Total</th>
+              <% kh[:split_keys].each do |rid| %><th class="crm-col-num" scope="col"><%= raw_t[rid] || 'Other' %></th><% end %>
+              <th class="crm-col-num" scope="col">Kiln</th>
+              <th class="crm-col-num" scope="col">Yard</th>
+              <th class="crm-col-num" scope="col">Chapa</th>
+              <th class="crm-col-num" scope="col">Total</th>
+              <th class="crm-col-num" scope="col">Broken</th>
+              <th class="crm-col-num" scope="col">Wages</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% kh[:days].each do |d| %>
+              <tr>
+                <td class="crm-t-nowrap"><%= day_lbl.(d[:date]) %><span class="crm-note-line"><%= pluralize(d[:books], 'book') %></span></td>
+                <td class="crm-col-num"><%= n.(d['from_pathair']) %></td>
+                <td class="crm-col-num"><%= n.(d['from_yard']) %></td>
+                <td class="crm-col-num"><%= n.(d['khakar_quanity']) %></td>
+                <% kh[:split_keys].each do |rid| %><td class="crm-col-num"><%= n.(d[:split][rid]) %></td><% end %>
+                <td class="crm-col-num"><%= n.(d['to_bhari']) %></td>
+                <td class="crm-col-num"><%= n.(d['to_stock']) %></td>
+                <td class="crm-col-num"><%= n.(d['to_chapa']) %></td>
+                <td class="crm-col-num crm-t-strong"><%= n.(d['khakar_remaning']) %></td>
+                <td class="crm-col-num"><%= n.(d['khakar_wast']) %></td>
+                <td class="crm-col-num"><%= n.(d['amount'] + d['khakar_credit']) %></td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot><tr>
+            <td>Total</td>
+            <td class="crm-col-num"><%= n.(kh[:totals]['from_pathair']) %></td>
+            <td class="crm-col-num"><%= n.(kh[:totals]['from_yard']) %></td>
+            <td class="crm-col-num"><%= n.(kh[:totals]['khakar_quanity']) %></td>
+            <% kh[:split_keys].each do |rid| %><td class="crm-col-num"><%= n.(kh[:split_totals][rid]) %></td><% end %>
+            <td class="crm-col-num"><%= n.(kh[:totals]['to_bhari']) %></td>
+            <td class="crm-col-num"><%= n.(kh[:totals]['to_stock']) %></td>
+            <td class="crm-col-num"><%= n.(kh[:totals]['to_chapa']) %></td>
+            <td class="crm-col-num"><%= n.(kh[:totals]['khakar_remaning']) %></td>
+            <td class="crm-col-num"><%= n.(kh[:totals]['khakar_wast']) %></td>
+            <td class="crm-col-num"><%= n.(kh[:totals]['amount'] + kh[:totals]['khakar_credit']) %></td>
+          </tr></tfoot>
+        </table>
+      </div>
+    <% else %>
+      <div class="crm-card-body dbk-report-grid">
+        <dl class="crm-kv">
+          <div class="crm-kv-row"><dt class="crm-kv-key">Picked up from <%= t_pa %></dt><dd class="crm-kv-val"><%= n.(kh[:totals]['from_pathair']) %></dd></div>
+          <div class="crm-kv-row"><dt class="crm-kv-key">Picked up from the yard</dt><dd class="crm-kv-val"><%= n.(kh[:totals]['from_yard']) %></dd></div>
+          <div class="crm-kv-row dbk-kv-total"><dt class="crm-kv-key">Picked up</dt><dd class="crm-kv-val"><%= n.(kh[:totals]['khakar_quanity']) %></dd></div>
+          <div class="crm-kv-row"><dt class="crm-kv-key">Broken</dt><dd class="crm-kv-val"><%= n.(kh[:totals]['khakar_wast']) %></dd></div>
+        </dl>
+        <dl class="crm-kv">
+          <div class="crm-kv-row"><dt class="crm-kv-key">Into the kiln (Bharai)</dt><dd class="crm-kv-val"><%= n.(kh[:totals]['to_bhari']) %></dd></div>
+          <div class="crm-kv-row"><dt class="crm-kv-key">To the yard (Stock)</dt><dd class="crm-kv-val"><%= n.(kh[:totals]['to_stock']) %></dd></div>
+          <div class="crm-kv-row"><dt class="crm-kv-key">To the Chapa</dt><dd class="crm-kv-val"><%= n.(kh[:totals]['to_chapa']) %></dd></div>
+          <% kh[:split_keys].each do |rid| %>
+            <div class="crm-kv-row"><dt class="crm-kv-key"><%= raw_t[rid] || 'Other' %></dt><dd class="crm-kv-val"><%= n.(kh[:split_totals][rid]) %></dd></div>
+          <% end %>
+          <div class="crm-kv-row dbk-kv-total"><dt class="crm-kv-key">Set down</dt><dd class="crm-kv-val"><%= n.(kh[:totals]['khakar_remaning']) %></dd></div>
+          <div class="crm-kv-row"><dt class="crm-kv-key">Wages</dt><dd class="crm-kv-val"><%= n.(kh[:totals]['amount'] + kh[:totals]['khakar_credit']) %></dd></div>
+        </dl>
+      </div>
+    <% end %>
+  </section>
+
+  <%# ── Firing cycles (only when any exist) ─────────────────────────────── %>
+  <% if cycles %>
+    <section class="crm-card dbk-report-card">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title"><span class="dbk-step"><i class="fas fa-fire" aria-hidden="true"></i></span>Firing cycles <span class="crm-muted dbk-report-sub">Bharai · Jalai</span></h2>
+      </div>
+      <% if cycles.empty? %>
+        <p class="crm-card-note dbk-empty-note">No cycle started in this period.</p>
+      <% else %>
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--wide">
+            <thead><tr>
+              <th scope="col">Cycle</th>
+              <th scope="col">Status</th>
+              <th class="crm-col-num" scope="col">Loaded bricks</th>
+              <th class="crm-col-num" scope="col">Loaded tiles</th>
+              <th class="crm-col-num" scope="col">Lines</th>
+              <th class="crm-col-num" scope="col">Fired</th>
+              <th class="crm-col-num" scope="col">Fuel</th>
+              <th class="crm-col-num" scope="col">Cost</th>
+              <th class="crm-col-num" scope="col">Cost / 1,000</th>
+              <th class="crm-col-num" scope="col">Bricks / ton</th>
+            </tr></thead>
+            <tbody>
+              <% cycles.each do |c| %>
+                <% cy = c[:cycle]; lbl, cls = status_pill[cy.status] || [cy.status.to_s.humanize, 'crm-pill--muted'] %>
+                <tr>
+                  <td class="crm-t-nowrap"><span class="crm-t-strong"><%= cy.code.presence || "##{cy.id}" %></span>
+                    <span class="crm-note-line"><%= cy.start_date&.strftime('%-d %b') %><%= " – #{cy.end_date.strftime('%-d %b')}" if cy.end_date %></span></td>
+                  <td><span class="crm-pill <%= cls %>"><%= lbl %></span></td>
+                  <td class="crm-col-num"><%= n.(c[:loaded_bricks]) %></td>
+                  <td class="crm-col-num"><%= n.(c[:loaded_tiles]) %></td>
+                  <td class="crm-col-num"><%= n.(c[:lines]) %></td>
+                  <td class="crm-col-num crm-t-strong"><%= n.(c[:fired]) %></td>
+                  <td class="crm-col-num"><%= n.(c[:fuel]) %></td>
+                  <td class="crm-col-num"><%= n.(c[:cost]) %></td>
+                  <td class="crm-col-num"><%= c[:per_thousand] ? number_with_delimiter(c[:per_thousand].round) : tag.span('—', class: 'crm-muted') %></td>
+                  <td class="crm-col-num"><%= c[:per_ton] ? number_with_delimiter(c[:per_ton].round) : tag.span('—', class: 'crm-muted') %></td>
+                </tr>
+              <% end %>
+            </tbody>
+            <% fired_t = cycles.sum { |c| c[:fired] }; cost_t = cycles.sum { |c| c[:cost] } %>
+            <tfoot><tr>
+              <td colspan="2">Total</td>
+              <td class="crm-col-num"><%= n.(cycles.sum { |c| c[:loaded_bricks] }) %></td>
+              <td class="crm-col-num"><%= n.(cycles.sum { |c| c[:loaded_tiles] }) %></td>
+              <td class="crm-col-num"><%= n.(cycles.sum { |c| c[:lines] }) %></td>
+              <td class="crm-col-num"><%= n.(fired_t) %></td>
+              <td class="crm-col-num"><%= n.(cycles.sum { |c| c[:fuel] }) %></td>
+              <td class="crm-col-num"><%= n.(cost_t) %></td>
+              <td class="crm-col-num"><%= fired_t.positive? ? number_with_delimiter((cost_t / fired_t * 1000).round) : '—' %></td>
+              <td></td>
+            </tr></tfoot>
+          </table>
+        </div>
+      <% end %>
+    </section>
+  <% end %>
+
+  <%# ── Nakasi ──────────────────────────────────────────────────────────── %>
+  <% grade_ids = na[:grade_totals].select { |_, q| q.positive? }.keys.sort_by { |pid| -na[:grade_totals][pid] } %>
+  <section class="crm-card dbk-report-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title"><span class="dbk-step">3</span><%= t_na %> <span class="crm-muted dbk-report-sub">unloading</span></h2>
+      <%= link_to "Open books", nakasi_daily_books_path(crew_q), class: "crm-btn crm-btn--ghost crm-btn--sm" %>
+    </div>
+    <% if na[:days].empty? %>
+      <p class="crm-card-note dbk-empty-note">Nothing unloaded in this period.</p>
+    <% elsif daily %>
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-table--wide">
+          <thead><tr>
+            <th scope="col">Day</th>
+            <% grade_ids.each do |pid| %><th class="crm-col-num" scope="col"><%= na[:grade_titles][pid] || 'Other' %></th><% end %>
+            <th class="crm-col-num" scope="col">Unloaded</th>
+            <th class="crm-col-num" scope="col" title="Broken pieces, sold by volume">Rohra</th>
+            <th class="crm-col-num" scope="col">Wages</th>
+          </tr></thead>
+          <tbody>
+            <% na[:days].each do |d| %>
+              <tr>
+                <td class="crm-t-nowrap"><%= day_lbl.(d[:date]) %><span class="crm-note-line"><%= pluralize(d[:books], 'book') %></span></td>
+                <% grade_ids.each do |pid| %><td class="crm-col-num"><%= n.(d[:grades][pid]) %></td><% end %>
+                <td class="crm-col-num crm-t-strong"><%= n.(d['quantity']) %></td>
+                <td class="crm-col-num"><%= n.(d['rohra']) %></td>
+                <td class="crm-col-num"><%= n.(d['amount']) %></td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot><tr>
+            <td>Total</td>
+            <% grade_ids.each do |pid| %><td class="crm-col-num"><%= n.(na[:grade_totals][pid]) %></td><% end %>
+            <td class="crm-col-num"><%= n.(na[:totals]['quantity']) %></td>
+            <td class="crm-col-num"><%= n.(na[:totals]['rohra']) %></td>
+            <td class="crm-col-num"><%= n.(na[:totals]['amount']) %></td>
+          </tr></tfoot>
+        </table>
+      </div>
+    <% else %>
+      <div class="crm-card-body dbk-report-grid">
+        <dl class="crm-kv">
+          <% grade_ids.each do |pid| %>
+            <% q = na[:grade_totals][pid]; share = na[:totals]['quantity'].positive? ? (q / na[:totals]['quantity'] * 100).round(1) : nil %>
+            <div class="crm-kv-row"><dt class="crm-kv-key"><%= na[:grade_titles][pid] || 'Other' %></dt>
+              <dd class="crm-kv-val"><%= n.(q) %><% if share %> <span class="crm-muted">· <%= share %>%</span><% end %></dd></div>
+          <% end %>
+          <div class="crm-kv-row dbk-kv-total"><dt class="crm-kv-key">Unloaded</dt><dd class="crm-kv-val"><%= n.(na[:totals]['quantity']) %></dd></div>
+        </dl>
+        <dl class="crm-kv">
+          <div class="crm-kv-row"><dt class="crm-kv-key">Rohra</dt><dd class="crm-kv-val"><%= n.(na[:totals]['rohra']) %></dd></div>
+          <div class="crm-kv-row"><dt class="crm-kv-key">Wages</dt><dd class="crm-kv-val"><%= n.(na[:totals]['amount']) %></dd></div>
+          <div class="crm-kv-row"><dt class="crm-kv-key">Books</dt><dd class="crm-kv-val"><%= na[:totals][:books] %> over <%= pluralize(na[:days].size, 'day') %></dd></div>
+        </dl>
+      </div>
+    <% end %>
+  </section>
+</div>

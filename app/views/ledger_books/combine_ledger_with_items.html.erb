@@ -1,0 +1,403 @@
+<div id="custom-alert" class="alert alert-danger d-none">
+  <span class="custom-alert-text"></span>
+  <button type="button" class="close" data-bs-dismiss="alert" aria-label="Close">
+    <span aria-hidden="true">×</span>
+  </button>
+</div>
+<div class="m-4">
+  <div class="row-lg-12 ">
+    <div class="float-left">
+      <h3 class="ml-2 logo-back"><i class="fa fa-clone mr-2"></i>Combine Ledger Book</h3>
+      <ol class="breadcrumb">
+        <li class="breadcrumb-item">
+          <a href="<%= root_path %>">Dashboard</a>
+        </li>
+        <li class="breadcrumb-item active">
+          <a href="<%= combine_ledger_books_path %>"> Combine Ledger Book with Marka and Chalan</a>
+        </li>
+      </ol>
+    </div>
+  </div>
+  <div class="clearfix"></div>
+  <div class="float-right">
+    <div class="dropdown ml-auto ">
+      <span class="btn btn-outline-info btn-sm mt-4" title= "About This page"><i class="fa fa-question-circle mr-1"></i>Help</span>
+      <div class="dropdown-content">
+        <% if @help.present? %>
+        <% @help&.help_links.each do |link| %>
+        <a type="button" class="" target="_blank" href="<%= link[1] %>" >Help in <%= link[0] %></a>
+        <% end %>
+        <% end %>
+      </div>
+    </div>
+  </div>
+  <div class="row">
+    <ul class="nav nav-tabs mb-2 mt-2" role="tablist">
+      <li class="nav-item">
+        <a class="nav-link tab-label ledger-search-exp-tab active" data-bs-toggle="tab" href="#search" role="tab"><i class="fa fa-search mr-2"></i>Search</a>
+      </li>
+    </ul>
+  </div>
+	<div class="tab-content mb-2">
+    <div class="tab-pane active mb-4 card shadow mt-2 p-4 " id="search" role="tabpanel">
+      <%= search_form_for @q, url: combine_ledger_with_items_ledger_books_path, class: "admin-controls mt-3", method: "get" do |f| %>
+        <div class="row d-flex">
+          <div class="col-lg-3 form-group float-left">
+            <%= f.select :purchase_sale_detail_sys_user_id_eq, options_from_collection_for_select(@sys_users, "id", ->(st){"#{arrow_label(st.name, st.code)} "}, f.object.purchase_sale_detail_sys_user_id_eq), {:include_blank => "Select Name/Code"},{:class=>"form-control chosen-select", :data => {:placeholder => "Select Name/Code"} } %>
+          </div>
+          <% if @pos_setting.try(:extra_settings).try(:[], 'old_date_format').present? %>              
+            <div class="ml-1">
+              <p>From:</p>
+            </div>
+            <div class="col-lg-2 form-group float-left">
+              <%= f.search_field :created_at_gteq, value: @start_date, class: 'form-control input-sm datepicker', 'datepicker' => true, placeholder: "YYYY-MM-DD" %>
+            </div>
+            <div class="ml-1">
+              <p>To:</p>
+            </div>
+            <div class="col-lg-2 form-group float-left">
+              <%= f.search_field :created_at_lteq, value: @end_date, class: 'form-control input-sm datepicker', 'datepicker' => true, placeholder: "YYYY-MM-DD" %>
+            </div>
+          <% else %>
+            <div class="col-lg-3 form-group float-left d-flex">
+              <%= f.search_field :created_at, id: "reportrange", class: 'form-control' %>
+            </div>
+            <div class="d-none">
+              <%= f.search_field :created_at_gteq, value: @start_date, class: 'form-control input-sm datepicker',placeholder: "YYYY-MM-DD" %>
+              <%= f.search_field :created_at_lteq, value: @end_date, class: 'form-control input-sm datepicker' ,placeholder: "YYYY-MM-DD"%>
+            </div>
+          <% end %>
+          <div class="col-lg-1 form-group float-left">
+            <button class="form-control btn btn-primary" name="search_submit" type="submit" value="Search" style="width:100px"><i class="fa fa-search"></i></button>
+            <button type='submit' class='dynamic-submit-btn d-none' formtarget='_blank'></button>
+          </div>
+        </div>
+
+      <% end %>
+    </div>
+	</div>
+
+
+
+
+
+
+
+
+
+
+  <%if params.dig(:q, :purchase_sale_detail_sys_user_id_eq).present?%>
+	  <div class="card shadow p-4">
+	    <div class="mt-3">
+
+        <ul class="nav nav-pills mt-4" role="tablist">
+          <li class="nav-item">
+            <a class="nav-link tab-label active " data-bs-toggle="tab" href="#type_1" role="tab">LedgerBook</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link tab-label " data-bs-toggle="tab" href="#type_2" role="tab">Billable LedgerBook</a>
+          </li>
+        </ul>
+
+        <div class="tab-content">
+          <div class="tab-pane active mb-3 card shadow mt-2 p-4 border-radius-1" id="type_1" role="tabpanel">
+            <div class="row mt-3 ml-4">
+              <button class="col-3 form-control btn btn-danger file-btn-color files-download-btn" style="width: 80px;" name="pdf" type="submit" value="pdf" formtarget="_blank">LedgerBook PDF</button>
+            </div>
+            <div>
+              <table  data-search="true" >
+                <thead>
+                <tr class="text-center">
+                <th>In Date</th>
+                <th>Products</th>
+                <th>Marka</th>
+                <th class="text-center">challan</th>      
+                <th class="text-center">In Qty</th>
+                <th class="text-center">Out Qty</th>
+                <th class="text-center">Balance Qty</th>
+                </tr>
+                </thead>
+                <tbody>
+                  <% @total_quntity = 0 %>
+                  <% @out_quntity = 0 %>
+                  <% @in_quntity = 0 %>
+                  
+                  <% @inward.each do |psd| %>
+                    <% quntity = 0%>
+                    <% out_quntity = 0%>
+                    <tr >
+                      <td>
+                        <%= psd.purchase_sale_detail.created_at.strftime("%d %b %y") %>
+                      </td>
+                      <td>
+                          <b><%= psd.product&.title%></b> : <%= psd.quantity.to_f %> <br>
+                      </td>
+                      <td>
+                          <b><%= psd.size_13 %> </b>
+                      </td>
+                      <td>
+                          <b> <%= psd.size_10 %> </b>
+                      </td>
+                      <td>
+                        <%= psd.quantity.to_f %>
+                      </td>
+                      <td>
+                        <% out_scope = PurchaseSaleItem.outwards_for_inward(psd, @outward.where(size_13:psd.size_13,product_id: psd.product_id,size_10:psd.size_10), @inward_receipt_counts[PurchaseSaleItem.cold_storage_key(psd.product_id, psd.size_13, psd.size_10)]) %>
+                        <% records = out_scope.pluck(:closed_date,:size_9) %>
+                        <% formatted = records.map do |date, size| %>
+                          <%=[date&.strftime("%d %b %y"), size.to_i] %>
+                          <% quntity =  quntity + size.to_i %>
+                        <%end%>                  
+                      </td>
+                      <td>   
+                        <%= out_quntity = (psd.quantity.to_i - quntity.to_i).to_i %>
+
+                        <% @in_quntity  = @in_quntity.to_i + psd.quantity.to_i %>
+                        <% @out_quntity  = @out_quntity.to_i + out_quntity.to_i %>
+                        <% @total_quntity  = @total_quntity.to_i + quntity.to_i %>
+                      </td>
+                    </tr>
+                  <% end %>
+                  <tr class="text-center">
+                  <th><h4>Total</h4></th>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td><h4><%= number_with_delimiter(@in_quntity) %></h4></td>
+                  <td><h4><%= number_with_delimiter(@total_quntity) %></h4></td>
+                  <td><h4><%= number_with_delimiter(@in_quntity-@total_quntity) %></h4></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div class="tab-pane mb-3 card shadow mt-2 p-3 border-radius-1" id="type_2" role="tabpanel">
+            <div class="row mt-3 ml-4">
+              <button class="col-3 form-control btn btn-danger file-btn-color files-download-btn" style="width: 80px;" name="pdfbill" type="submit" value="pdfbill" formtarget="_blank">Billable LedgerBook PDF</button>
+            </div>
+            <div>
+                <table  data-search="true" >
+                <thead>
+                  <tr class="text-center">
+                  <th>In Date</th>
+                  <th>Products</th>
+                  <th>Marka</th>
+                  <th class="text-center">challan</th>      
+                  <th class="text-center">In Qty</th>
+                  <th class="">Out Qty</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% @total_quntity = 0%>
+                  <% @inward.each do |psd| %>
+                  <% quntity = 0%>
+                  <% periods = 0%>
+                  <% total_rent = 0%>
+                  <% total_mazdoori = 0%>
+                  <% total_price = 0%>
+                  <% out_scope = PurchaseSaleItem.outwards_for_inward(psd, @outward.where(size_13:psd.size_13,product_id: psd.product_id,size_10:psd.size_10), @inward_receipt_counts[PurchaseSaleItem.cold_storage_key(psd.product_id, psd.size_13, psd.size_10)]) %>
+                  <% records = out_scope.pluck(:closed_date,:size_9) %>
+                    <% formatted = records.map do |date, size| %>
+                      <%[date&.strftime("%d %b %y"), size] %>
+                      <% quntity =  quntity + size.to_i %>
+                    <%end%>  
+                    <% quntity = (psd.quantity.to_i - quntity.to_i).abs %> 
+                    <%if quntity==0%>  
+                      <tr>
+                        <td> 
+                          <%= link_to "Inward",edit_cold_storage_inward_path(psd.purchase_sale_detail.id)%> | 
+                          <%= psd.purchase_sale_detail.created_at.strftime("%d %b %y") %>
+                          <%= link_to "PDF",show_combine_ledger_with_items_ledger_book_path(psd.purchase_sale_detail.id,marka:psd.size_13),class: "btn-danger btn", target: "_blank"%>
+                          <%= link_to "Monthly PDF",show_combine_ledger_with_items_ledger_book_path(psd.purchase_sale_detail.id,marka:psd.size_13, monthly: 1, format: :pdf),class: "btn-warning btn", target: "_blank"%>
+                        </td>
+                        <td><b><%= psd.product&.title%></b> : <%= psd.quantity.to_f %> <br></td>
+                        <td><b><%= psd.size_13 %> </b></td>
+                        <td><b> <%= psd.size_10 %> </b></td>
+                        <td><%= psd.quantity.to_f %></td>
+                        <td>
+                          <% outward_records = PurchaseSaleItem.outwards_for_inward(psd, @outward.where(size_13:psd.size_13,product_id: psd.product_id,size_10:psd.size_10), @inward_receipt_counts[PurchaseSaleItem.cold_storage_key(psd.product_id, psd.size_13, psd.size_10)]) %>
+                          <% outward_ids = outward_records.pluck(:id) %>
+                          <%= form_tag update_mazdoori_rent_ledger_books_path, method: :post, class: "mb-2" do %>
+                            <div class="row mb-2">
+                              <div class="col-4">
+                                <label>Thakadar Mazdoori</label>
+                                <input type="text" class="form-control" name="thakadar_mazdoori" placeholder="Thakadar Mazdoori">
+                              </div>
+                              <div class="col-4">
+                                <label>Rent Pandri</label>
+                                <input type="text" class="form-control" name="rent_pandri" placeholder="Rent Pandri">
+                              </div>
+                              <div class="col-4">
+                                <label>&nbsp;</label>
+                                <% outward_ids.each do |oid| %>
+                                  <input type="hidden" name="outward_ids[]" value="<%= oid %>">
+                                <% end %>
+                                <input type="hidden" name="product_id" value="<%= psd.product_id %>">
+                                <button type="submit" class="btn btn-primary form-control">Update</button>
+                              </div>
+                            </div>
+                          <% end %>
+                          <% records = outward_records.pluck(:closed_date,:size_9,:rent_pandri, :purchase_sale_detail_id,:thakadar_mazdoori) %>
+                          <% formatted = records.map do |date, size, rent, out_id, thakadar_mazdoori| %>
+                            <%mazdoori = thakadar_mazdoori.to_i%>
+                            <b>Qty </b>: <%=size %>
+                            <b>Date </b>: <%=date&.strftime("%d %b %y") %>
+                            <b>Rent </b>: <%=rent %>
+                            <b>Mazdoori </b>: <%=mazdoori %>
+                            
+                            <%start_date = psd.purchase_sale_detail.created_at.to_date + 1.day %>
+                            <%end_date = date.to_date %>
+                            <%difference_in_days = (end_date - start_date).to_i %>
+                            
+                            <%# Alternative simpler approach: count months based on same day number %>
+                            <%start_day = start_date.day %>
+                            <%end_day = end_date.day %>
+                            <%months_diff = (end_date.year - start_date.year) * 12 + (end_date.month - start_date.month) %>
+
+                            <%if months_diff == 0 %>
+                              <%# Same month: if end_date is on or after start_day, count as 1 month %>
+                              <%periods = end_date.day >= start_day ? 1 : 0 %>
+                            <%else %>
+                              <%# Different months: count full months + check if end month should be counted %>
+                              <%periods = months_diff %>
+                              <%if end_day >= start_day %>
+                                <%periods += 1 %>
+                              <%end %>
+                            <%end %>
+                            <%periods = periods < 1 ? 1 : periods %>
+                            <%row_rent = (periods.to_i * rent.to_i * size.to_i).to_i%>
+                            <%row_mazdoori = (mazdoori.to_i * size.to_i).to_i%>
+                            <%total_rent = total_rent.to_i + row_rent.to_i %>
+                            <%total_mazdoori = total_mazdoori + row_mazdoori%>
+                            
+                            <%total_price = total_price + row_mazdoori + row_rent%>
+                            <b>Days </b>: <%=difference_in_days %>
+                            <b>Month </b>: <%=periods %>
+                            <b>Payable </b>: <%=(row_rent + row_mazdoori)%>
+                            <%= link_to "edit",edit_cold_storage_outward_path(out_id)%>
+                            <br>
+                          <%end%>
+                          <h4>Total: <b><%= total_price %> </b></h4>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td colspan="6">
+                          <div class="row">
+                            <% rent = LedgerBook.find_by(purchase_sale_detail_id: psd.purchase_sale_detail.id,bank_detail:"Rent")%>
+                            <%if rent.present? %>
+                             <div class="col-3  btn btn-success">Rent Added = <%=rent.debit%></div>
+                            <%else%>
+                              <%=link_to "Rent Ledger", new_ledger_book_path(purchase_sale_detail_id: psd.purchase_sale_detail.id ,comment:'Rent',sys_user_id:psd.purchase_sale_detail.sys_user_id,debit: total_rent,Sbenam:true), class: "col-3 form-control btn btn-danger file-btn-color files-download-btn", target: "_blank"%>
+                            <%end%>
+                            <% labour = LedgerBook.find_by(purchase_sale_detail_id: psd.purchase_sale_detail.id,bank_detail:"Labour")%>
+                            <%if labour.present? %>
+                             <div class="col-3  btn btn-success">Labour/ Mazdoori = <%=labour.debit%> </div>
+                            <%else%>
+                              <%=link_to "Labour/ Mazdoori", new_ledger_book_path(purchase_sale_detail_id: psd.purchase_sale_detail.id,comment:'Labour',sys_user_id:psd.purchase_sale_detail.sys_user_id,debit: total_mazdoori,Sbenam:true), class: "col-3 form-control btn btn-danger file-btn-color files-download-btn", target: "_blank"%>
+                            <%end%>
+                            <% weighting = LedgerBook.find_by(purchase_sale_detail_id: psd.purchase_sale_detail.id,bank_detail:"Weighting")%>
+                            <%if weighting.present? %>
+                             <div class="col-3  btn btn-success">Weighting/ Tali = <%=weighting.debit%> </div>
+                            <%else%>
+                              <%=link_to "Weighting/ Tali", new_ledger_book_path(purchase_sale_detail_id: psd.purchase_sale_detail.id,comment:'Weighting',sys_user_id:psd.purchase_sale_detail.sys_user_id,Sbenam:true), class: "col-3 form-control btn btn-danger file-btn-color files-download-btn", target: "_blank"%>
+                            <%end%>
+                            <% sorting = LedgerBook.find_by(purchase_sale_detail_id: psd.purchase_sale_detail.id,bank_detail:"Sorting")%>
+                            <%if sorting.present? %>
+                             <div class="col-3  btn btn-success">Sorting/ Shanti = <%=sorting.debit%> </div>
+                            <%else%>
+                              <%=link_to "Sorting/ Shanti ", new_ledger_book_path(purchase_sale_detail_id: psd.purchase_sale_detail.id,comment:'Sorting',sys_user_id:psd.purchase_sale_detail.sys_user_id,Sbenam:true), class: "col-3 form-control btn btn-danger file-btn-color files-download-btn", target: "_blank"%>
+                            <%end%>
+
+                          </div>
+                        </td>
+                      </tr>
+                    <%end%>
+                  <% end %> 
+                  <tr class="text-center">
+                    <th><h4>Total</h4></th>
+                    <td></td>
+                    <td></td>
+                    <td><h4><%= number_with_delimiter(@in_quntity) %></h4></td>
+                    <td><h4><%= number_with_delimiter(@total_quntity) %></h4></td>
+                    <td><h4><%= number_with_delimiter(@in_quntity-@total_quntity) %></h4></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+    </div>
+  <%else%>
+  <p class="text-danger ml-2" >Please select a customer to view the combined ledger book</p>  <%end%>
+</div>
+<script>
+ $('.files-download-btn').on('click', function(){
+      var name_btn = $(this).attr('name')
+      $('.dynamic-submit-btn').attr('name', name_btn)
+      $('.dynamic-submit-btn').val($(this).val())
+      $('.dynamic-submit-btn').click()
+  })
+ $(function() {
+
+    // Activate a tab if its id is present in the URL hash
+    if (window.location.hash) {
+      var hashTab = $('.nav-pills a[href="' + window.location.hash + '"]');
+      if (hashTab.length) {
+        hashTab.tab('show');
+      }
+    }
+
+    var start = moment();
+    var end = moment();
+
+    function cb(start, end) {
+      $('#reportrange span').html(start.format('YYYY-MM-DD') + ' - ' + end.format('YYYY-MM-DD'));
+    }
+
+    var gteq = $('#q_created_at_gteq').val()
+    var lteq = $('#q_created_at_lteq').val()
+    if (gteq !== ''){
+      start = moment(new Date(gteq))
+    }
+    if(lteq !== ''){
+      end = moment(new Date(lteq))
+    }
+
+    $('#reportrange').daterangepicker({
+        startDate: start,
+        endDate: end,
+      ranges: {
+          'Select Date Range':[],
+           'Today': [moment(), moment()],
+           'Yesterday': [moment().subtract(1, 'days'), moment().subtract(1, 'days')],
+           'Last 7 Days': [moment().subtract(6, 'days'), moment()],
+           'Last 30 Days': [moment().subtract(29, 'days'), moment()],
+           '1 Year': [moment().subtract(1, 'years')],
+           '5 Year': [moment().subtract(5, 'years')],
+           'This Month': [moment().startOf('month'), moment().endOf('month')],
+           'Last Month': [moment().subtract(1, 'month').startOf('month'), moment().subtract(1, 'month').endOf('month')],
+           'This Month Last Year': [moment().subtract(1, 'years').startOf('month'), moment().subtract(1, 'years').endOf('month')],
+           'This Year': [moment().startOf('year'), moment().endOf('year')],
+           'Last Year': [moment().subtract(1, 'year').startOf('year'), moment().subtract(1, 'year').endOf('year')]
+        },
+        locale: {
+          format: 'YYYY-MM-DD'
+        }
+    }, cb);
+    cb(start, end);
+
+    $('#reportrange').on('change', function(){
+      var value = $(this).val()
+      var greater_eq = value.split(' - ')[0]
+      var less_eq = value.split(' - ')[1]
+      $('#q_created_at_gteq').val(greater_eq)
+      $('#q_created_at_lteq').val(less_eq)
+    })
+
+  });
+</script>
+
+
+
+

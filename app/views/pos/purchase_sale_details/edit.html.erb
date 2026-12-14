@@ -1,0 +1,127 @@
+<%# Edit Voucher / Delivery (pos/purchase_sale_details#edit). Same chrome as
+    new.html.erb — read the notes there and in _form.html.erb; both variants
+    of the form partial are shared with #new unchanged.
+
+    SHELL: registered in TAILWIND_PAGES ('pos/purchase_sale_details' =>
+    %w[index new edit]). Before that this page was the same hybrid #new used
+    to be: the partials already carried .crm-* markup, but the page served
+    application.css, so nothing styled them — raw full-width inputs, the four
+    running totals overprinted on one line, and the sidebar drawn half-way down
+    the form. If that look ever comes back, check the registry entry first.
+
+    Unlike #new, an edit opens with line items already on it. Their totals are
+    NOT server-rendered: billing_totals.js primes costUpdateReturn() on load,
+    which is what fills the tiles below. The class names on the tiles are the
+    JS binding — restyle freely, never rename. %>
+
+<input class="hidden" value=<%=pos_setting_sys_type%> id="pos_setting_sys_type">
+<input class="hidden" value=<%=@purchase_sale_detail.id%> id="purchase_sale_detail_id">
+
+<% record     = @purchase_sale_detail %>
+<% sale_view  = record.transaction_type == 'Sale' %>
+<% list_path  = pos_purchase_sale_details_path(sale_view ? { sale: true } : {}) %>
+<% party      = record.sys_user&.name %>
+<% sub_line   = [party, record.created_at&.strftime("%d %b %Y")].compact.join(" · ") %>
+
+<div class="crm-page crm-form-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: sale_view ? "fa-cash-register" : "fa-shopping-basket",
+        title: sale_view ? "Edit sale" : "Edit purchase",
+        badge: "##{record.id}",
+        sub: sub_line.presence,
+        crumbs: [
+          { label: sale_view ? "Sale of the Day" : "Purchases", path: list_path },
+          { label: "Edit ##{record.id}" }
+        ],
+        actions: [
+          ({ label: "View voucher", icon: "fa-eye", style: "ghost", target: "_blank",
+             path: pos_purchase_sale_detail_path(record, pdf: true) } if @module_permission && check_can_read(@module_permission)),
+          { label: "Back to list", icon: "fa-arrow-left", style: "ghost", path: list_path }
+        ].compact %>
+
+  <%# Running totals, written by remaingUpdateAmount() / costUpdateReturn().
+      #new hides the Total bill tile; here it is shown, because on an edit the
+      gap between the line-item sum and the payable-after-discount figure is
+      exactly what the operator is checking before they save. %>
+  <div class="crm-stats crm-live-totals">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-wallet"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">New balance</span>
+        <span class="crm-stat-hint"><%= sale_view ? "Customer" : "Supplier" %> after this voucher</span>
+      </div>
+      <span class="crm-stat-count crm-t-num newBalance1" data-format="money">0.00</span>
+    </div>
+    <div class="crm-stat crm-stat--static">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-file-invoice-dollar"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Total bill</span>
+        <span class="crm-stat-hint">Sum of line items</span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_detail_total_bill totalBill" data-format="money">0.00</span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-tag"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Total</span>
+        <span class="crm-stat-hint">Payable after discount</span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_discount_amount" data-format="money">0.00</span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-scale-balanced"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Remaining</span>
+        <span class="crm-stat-hint">Balance after paid</span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_detail_amount" data-format="money">0.00</span>
+    </div>
+  </div>
+
+  <%# Form builder, url and locals untouched (PATCH to #update). Wrapped in
+      .crm-legacy-form exactly as #new is, so both actions render the shared
+      partials under the same scoped rules. %>
+  <div class="crm-legacy-form">
+    <% if params[:with_gst].present? %>
+      <%= bootstrap_form_for(record, url: pos_purchase_sale_detail_path) do |f| %>
+        <%= render 'form_with_gst', purchase_sale_detail: record, f: f %>
+      <% end %>
+    <% else %>
+      <%= bootstrap_form_for(record, url: pos_purchase_sale_detail_path) do |f| %>
+        <%= render 'form', purchase_sale_detail: record, f: f %>
+      <% end %>
+    <% end %>
+  </div>
+</div>
+
+<%if current_user.superAdmin.company_type=="batamega" or current_user.superAdmin.company_type=="upsi" or current_user.superAdmin.company_type=="atom"%>
+  <script>
+    document.addEventListener("turbolinks:load", function() {
+      costAtomUpdateReturn();
+      $('#return_links').on("cocoon:after-remove", function() {
+        costAtomUpdateReturn();
+      });
+      $('#new_links').on("cocoon:after-remove", function() {
+        costAtomUpdateReturn();
+      });
+      $('#data_list').on("cocoon:after-remove", function() {
+        costAtomUpdateReturn();
+      });
+    });
+  </script>
+<%else%>
+  <script>
+    document.addEventListener("turbolinks:load", function() {
+      costUpdateReturn();
+      $('#return_links').on("cocoon:after-remove", function() {
+        costUpdateReturn();
+      });
+      $('#new_links').on("cocoon:after-remove", function() {
+        costUpdateReturn();
+      });
+      $('#data_list').on("cocoon:after-remove", function() {
+        costUpdateReturn();
+      });
+    });
+  </script>
+<%end%>

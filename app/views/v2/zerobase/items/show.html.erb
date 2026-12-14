@@ -1,0 +1,63 @@
+<%#
+  item detail page, on the Tailwind shell.
+
+  Was two Bootstrap cards whose bodies were `collapse show` panels — a jQuery
+  plugin the Tailwind shell does not load, so those bodies would have rendered
+  blank (see the .collapse note in application.tailwind.css). They are plain
+  crm cards now, matching every other converted record screen.
+
+  The ~70-line hand-rolled PaperTrail timeline (inline SVGs, hard-coded
+  #00ab55 / #e2a03f circles) is the shared crm_activity_log, which the other
+  converted record screens already render. Same @versions, same @user_list,
+  same "View All" link into this module's Logs tab.
+%>
+<% sys         = @pos_setting_sys_type_downcase %>
+<% i18n_scope  = "system_type.#{sys}.#{@model_name.downcase}" %>
+<% label_text  = t("#{i18n_scope}.title") %>
+<% index_path  = v2_route("v2_#{sys}_#{@table_name}_path") %>
+<% record_name = @model_object.title.presence || @model_object.code.presence || "##{@model_object.id}" %>
+<% can_edit    = check_can_update(@module_permission) %>
+<% edit_path   = v2_route("edit_v2_#{sys}_#{@model_name.underscore}_path", @model_object) if can_edit %>
+
+<div class="crm-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-boxes-stacked",
+        title: record_name,
+        badge: "##{@model_object.id}",
+        sub: @model_object.comment.presence,
+        crumbs: [{ label: t("#{i18n_scope}.breadcrumb", default: label_text), path: index_path },
+                 { label: record_name }],
+        actions: [
+          ({ label: "Edit", path: edit_path, icon: "fa-edit" } if can_edit),
+          { label: "Back to list", path: index_path, icon: "fa-arrow-left", style: "ghost" }
+        ].compact %>
+
+  <div class="crm-cols">
+    <div class="crm-col">
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title"><%= t("#{i18n_scope}.show.detail", default: "Details") %></h2>
+          <% if can_edit %>
+            <%= link_to edit_path, class: "crm-btn crm-btn--ghost crm-btn--sm" do %>
+              <i class="fas fa-edit" aria-hidden="true"></i>Edit
+            <% end %>
+          <% end %>
+        </div>
+        <div class="crm-card-body">
+          <%= render partial: "/v2/zerobase/items/partials/show",
+                     locals: { model_object: @model_object, model_name: @model_name.downcase } %>
+        </div>
+      </section>
+
+      <%= render "v2/zerobase/shared/stock_history", record: @model_object, logs: @stock_logs %>
+    </div>
+
+    <div class="crm-col">
+      <%= render "v2/zerobase/shared/crm_activity_log",
+            versions: @versions,
+            user_list: @user_list,
+            view_all_path: v2_route("v2_#{sys}_#{@table_name}_path",
+                                q: { item_id_eq: params[:id] }, tab: "logs") %>
+    </div>
+  </div>
+</div>

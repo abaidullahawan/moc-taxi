@@ -1,0 +1,127 @@
+<div class="card">
+  <h6 class="mb-0 p-2">Current month (by day)</h6>
+  <div id="expenseTypesDaysChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  var EXPENSE_TYPE_DAYS_COLORS = ["#bf0603", "#001427", "#414833", "#f85e00", "#3a5a40", "#005f73", "#669bbc", "#33415c", "#5e6472", "#780116"];
+
+  function defaultExpenseTypeDaysDemo() {
+    var daysIn = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
+    var categories = [];
+    for (var d = 1; d <= daysIn; d++) categories.push(String(d));
+    return {
+      categories: categories,
+      series: [
+        { name: "Sample Type A", data: categories.map(function (_, i) { return (i % 5) * 120 + 80; }) },
+        { name: "Sample Type B", data: categories.map(function (_, i) { return (i % 4) * 90 + 50; }) }
+      ]
+    };
+  }
+
+  function expenseTypeDaysFromPayload(payload) {
+    if (payload && payload.expense_by_type_days) {
+      return payload.expense_by_type_days;
+    }
+    return defaultExpenseTypeDaysDemo();
+  }
+
+  function formatExpenseAmount(val) {
+    return "Rs " + Number(val).toLocaleString();
+  }
+
+  function initExpenseTypesDaysChart(payload) {
+    var el = document.querySelector("#expenseTypesDaysChart");
+    if (!el) return;
+
+    if (el._v2ExpenseTypesDaysApex) {
+      try { el._v2ExpenseTypesDaysApex.destroy(); } catch (e) {}
+      el._v2ExpenseTypesDaysApex = null;
+    }
+    el.innerHTML = "";
+
+    var chartData;
+    if (typeof ExpensePageV2 !== "undefined" && ExpensePageV2.isV2 && ExpensePageV2.isV2()) {
+      chartData = expenseTypeDaysFromPayload(payload);
+    } else {
+      chartData = defaultExpenseTypeDaysDemo();
+    }
+
+    var categories = chartData.categories || [];
+    var series = (chartData.series || []).map(function (s) {
+      return {
+        name: s.name,
+        data: (s.data || []).map(function (v) { return Number(v) || 0; })
+      };
+    });
+
+    if (series.length === 0) {
+      series = [{ name: "No expense", data: categories.map(function () { return 0; }) }];
+    }
+
+    var options = {
+      chart: {
+        type: "bar",
+        height: 360,
+        stacked: true,
+        toolbar: { show: false },
+        zoom: { enabled: false }
+      },
+      series: series,
+      xaxis: {
+        categories: categories,
+        title: { text: "Day of month" },
+        labels: { rotate: -45, rotateAlways: categories.length > 15 }
+      },
+      yaxis: {
+        labels: {
+          formatter: function (val) { return formatExpenseAmount(val); }
+        }
+      },
+      colors: EXPENSE_TYPE_DAYS_COLORS,
+      plotOptions: {
+        bar: {
+          horizontal: false,
+          columnWidth: "55%"
+        }
+      },
+      dataLabels: { enabled: false },
+      legend: {
+        position: "top",
+        horizontalAlign: "left",
+        fontSize: "12px"
+      },
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val) { return formatExpenseAmount(val); }
+        }
+      },
+      noData: {
+        text: "No expense data for this month",
+        align: "center",
+        verticalAlign: "middle"
+      }
+    };
+
+    var chart = new ApexCharts(el, options);
+    el._v2ExpenseTypesDaysApex = chart;
+    chart.render();
+  }
+
+  (function () {
+    if (typeof ExpensePageV2 !== "undefined" && ExpensePageV2.onReady) {
+      ExpensePageV2.onReady(function (payload) { initExpenseTypesDaysChart(payload); });
+    } else {
+      var run = function () { initExpenseTypesDaysChart(null); };
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", run);
+      } else {
+        run();
+      }
+      document.addEventListener("turbolinks:load", run);
+    }
+  })();
+</script>

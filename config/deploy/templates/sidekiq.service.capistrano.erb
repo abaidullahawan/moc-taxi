@@ -1,0 +1,55 @@
+# Overrides capistrano-sidekiq 3.2.0's built-in template
+# (lib/capistrano/templates/sidekiq.service.capistrano.erb).
+#
+# Identical to the gem's version except for TimeoutStartSec below -- see the
+# comment there. Re-diff against the gem's copy when upgrading capistrano-sidekiq.
+#
+# Applied to the server with `cap production sidekiq:install`; a plain deploy
+# does NOT rewrite the unit file.
+#
+[Unit]
+Description=Sidekiq for <%= "#{fetch(:application)} (#{fetch(:stage)})" %>
+# start us only once the network and logging subsystems are available,
+# consider adding redis-server.service if Redis is local and systemd-managed.
+After=syslog.target network.target
+
+[Service]
+Type=notify
+# If your Sidekiq process locks up, systemd's watchdog will restart it within seconds.
+WatchdogSec=10
+
+# Type=notify means systemd waits for Sidekiq to boot the whole Rails app before
+# it signals READY=1. That boot takes ~90s on this box, which sat right on
+# systemd's 90s default and eventually crossed it -- every start was killed at
+# the deadline and Restart=on-failure retried into the same wall forever.
+TimeoutStartSec=300
+
+<%="User=#{sidekiq_user}" if fetch(:sidekiq_systemctl_user) == :system %>
+WorkingDirectory=<%= current_path %>
+<% if fetch(:sidekiq_use_login_shell) %>
+ExecStart=/bin/bash -lc '<%= expanded_bundle_command %> exec <%= fetch(:sidekiq_command) %> <%= fetch(:sidekiq_command_args) %> <%= sidekiq_config %>'
+<% else %>
+ExecStart=<%= expanded_bundle_command %> exec <%= fetch(:sidekiq_command) %> <%= fetch(:sidekiq_command_args) %> <%= sidekiq_config %>
+<% end %>
+
+# Use `systemctl kill -s TSTP <% sidekiq_service_unit_name(@config_file) %>` to quiet the Sidekiq process
+UMask=0002
+
+<%- Array(fetch(:sidekiq_service_unit_env_files)).each do |file| %>
+<%="EnvironmentFile=#{file}" %>
+<% end -%>
+<% Array(fetch(:sidekiq_service_unit_env_vars)).each do |environment_variable| %>
+<%="Environment=\"#{environment_variable}\"" %>
+<% end -%>
+
+# if we crash, restart
+RestartSec=1
+Restart=on-failure
+
+<%="StandardOutput=append:#{fetch(:sidekiq_log)}" if fetch(:sidekiq_log) -%>
+
+<%="StandardError=append:#{fetch(:sidekiq_error_log)}" if fetch(:sidekiq_error_log) -%>
+
+SyslogIdentifier=<%= sidekiq_service_unit_name(@config_file) %>
+[Install]
+WantedBy=<%=(fetch(:sidekiq_systemctl_user) == :system) ? "multi-user.target" : "default.target"%>

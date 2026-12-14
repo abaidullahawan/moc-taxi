@@ -1,0 +1,304 @@
+<%#
+  Required locals:
+  - analytics_url, root_id, dom_prefix
+  - chart_days_id, chart_months_id, chart_years_id
+  - refresh_fn, toggle_fn (noop kept for backward compatibility), init_fn
+  - calendar_event
+  From/To are <input type="date">. They used to be text inputs driven by the
+  Bootstrap datetimepicker, which only exists on the Bootstrap shell — on the
+  Tailwind one they degraded to a bare text box the user had to type YYYY-MM-DD
+  into by hand. The native control gives the same value format on both shells
+  with no plugin; ensureAnalyticsDatepickers() still upgrades them where the
+  jQuery plugin IS loaded, so the Bootstrap pages are unchanged.
+
+  Markup is on the crm_* components so the panel matches whichever shell hosts
+  it; the "Shell parity" rules in crm_components.css cover the Bootstrap side.
+%>
+<%# ApexCharts is loaded once by layouts/application.html.erb — on BOTH shells.
+    This partial used to pull a second copy from the CDN, and three of these
+    render on one page, so the page fetched and re-evaluated the library four
+    times over. %>
+<% fa = {
+  rootId: root_id,
+  ids: {
+    dateFrom: "#{dom_prefix}-date-from",
+    dateTo: "#{dom_prefix}-date-to"
+  },
+  charts: { days: chart_days_id, months: chart_months_id, years: chart_years_id },
+  refreshFn: refresh_fn,
+  toggleFn: toggle_fn,
+  initFn: init_fn,
+  calendarEvent: calendar_event
+}.to_json %>
+
+<div
+  class="crm-analytics"
+  id="<%= root_id %>"
+  data-analytics-url="<%= analytics_url %>"
+>
+  <div class="crm-analytics-bar">
+    <div class="crm-field">
+      <label class="crm-label" for="<%= dom_prefix %>-date-from">From</label>
+      <input type="date" id="<%= dom_prefix %>-date-from" class="crm-input datepicker"
+             autocomplete="off" placeholder="YYYY-MM-DD" data-analytics-date="from">
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="<%= dom_prefix %>-date-to">To</label>
+      <input type="date" id="<%= dom_prefix %>-date-to" class="crm-input datepicker"
+             autocomplete="off" placeholder="YYYY-MM-DD" data-analytics-date="to">
+    </div>
+    <button type="button" class="crm-btn crm-btn--sm"
+            onclick="if(window['<%= refresh_fn %>'])window['<%= refresh_fn %>'](); return false;">Apply</button>
+  </div>
+
+  <%# The ids are what the Days/Months/Years buttons switch between: the
+      initSaleCards handler on the record pages does
+      card.querySelector("#" + target). They are scoped per card by that
+      querySelector, which is why three panels on one page can share them. %>
+  <div id="days" class="sale-section">
+    <h6 class="crm-analytics-title">Days</h6>
+    <div id="<%= chart_days_id %>"></div>
+  </div>
+  <div id="months" class="sale-section d-none">
+    <h6 class="crm-analytics-title">Months</h6>
+    <div id="<%= chart_months_id %>"></div>
+  </div>
+  <div id="years" class="sale-section d-none">
+    <h6 class="crm-analytics-title">Years</h6>
+    <div id="<%= chart_years_id %>"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var FA = <%= raw fa %>;
+
+  function apexAreaOptions(categories, debit, credit) {
+    return {
+      chart: {
+        type: "area",
+        height: 230,
+        toolbar: { show: false },
+        zoom: { enabled: false }
+      },
+      series: [
+        { name: "Debit", data: debit },
+        { name: "Credit", data: credit }
+      ],
+      xaxis: { categories: categories },
+      stroke: { curve: "smooth", width: 3 },
+      fill: {
+        type: "gradient",
+        gradient: { opacityFrom: 0.7, opacityTo: 0.4 }
+      },
+      colors: ["#dc3545", "#17a2b8"],
+      dataLabels: { enabled: false },
+      legend: { position: "top" },
+      tooltip: { shared: true, intersect: false }
+    };
+  }
+
+  function pad2(n) {
+    return String(n).padStart(2, "0");
+  }
+
+  function defaultMonthRangeValues() {
+    var now = new Date();
+    var y = now.getFullYear();
+    var mo = now.getMonth();
+    var first = y + "-" + pad2(mo + 1) + "-01";
+    var lastDay = new Date(y, mo + 1, 0).getDate();
+    var last = y + "-" + pad2(mo + 1) + "-" + pad2(lastDay);
+    return { first: first, last: last };
+  }
+
+  function pickersAvailable() {
+    return typeof jQuery !== "undefined" && jQuery.fn.datetimepicker && typeof moment !== "undefined";
+  }
+
+  function ensureAnalyticsDatepickers() {
+    if (!pickersAvailable()) return;
+    var ids = FA.ids;
+    jQuery("#" + ids.dateFrom + ",#" + ids.dateTo).each(function () {
+      var $i = jQuery(this);
+      if (!$i.data("DateTimePicker")) {
+        $i.datetimepicker({ format: "YYYY-MM-DD" });
+      }
+    });
+  }
+
+  function setDateFieldValue(id, iso) {
+    if (!iso) return;
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.value = iso;
+    if (pickersAvailable()) {
+      var dp = jQuery(el).data("DateTimePicker");
+      if (dp) dp.date(moment(iso, "YYYY-MM-DD"));
+    }
+  }
+
+  function applyDateInputBounds(meta) {
+    if (!pickersAvailable()) return;
+    var ids = FA.ids;
+    var $from = jQuery("#" + ids.dateFrom);
+    var $to = jQuery("#" + ids.dateTo);
+    if (!$from.length || !$to.length) return;
+    var pf = $from.data("DateTimePicker");
+    var pt = $to.data("DateTimePicker");
+    if (meta.min_date) {
+      var minM = moment(meta.min_date, "YYYY-MM-DD");
+      if (pf) pf.minDate(minM);
+      if (pt) pt.minDate(minM);
+    }
+    if (meta.max_date) {
+      var maxM = moment(meta.max_date, "YYYY-MM-DD");
+      if (pf) pf.maxDate(maxM);
+      if (pt) pt.maxDate(maxM);
+    }
+  }
+
+  function readState(root) {
+    var ids = FA.ids;
+    var fromEl = document.getElementById(ids.dateFrom);
+    var toEl = document.getElementById(ids.dateTo);
+    return {
+      date_from: fromEl && fromEl.value ? fromEl.value : null,
+      date_to: toEl && toEl.value ? toEl.value : null,
+      calendar_year: root._calYear,
+      calendar_month: root._calMonth
+    };
+  }
+
+  function destroyCharts(root) {
+    ["_dayChart", "_monthChart", "_yearChart"].forEach(function (k) {
+      if (root[k]) {
+        try {
+          root[k].destroy();
+        } catch (e) {}
+        root[k] = null;
+      }
+    });
+  }
+
+  function renderOrUpdateChart(root, key, elId, payload) {
+    if (typeof ApexCharts === "undefined") return;
+    var el = document.getElementById(elId);
+    if (!el || !payload || !payload.labels) return;
+    var opts = apexAreaOptions(payload.labels, payload.debit, payload.credit);
+    if (root[key]) {
+      root[key].updateSeries(opts.series, true);
+      root[key].updateOptions({ xaxis: { categories: payload.labels } }, false, true);
+    } else {
+      root[key] = new ApexCharts(el, opts);
+      root[key].render();
+    }
+  }
+
+  function applyResponse(root, data) {
+    var m = data.meta || {};
+    var ids = FA.ids;
+    var chIds = FA.charts;
+
+    applyDateInputBounds(m);
+
+    if (m.date_from) setDateFieldValue(ids.dateFrom, m.date_from);
+    if (m.date_to) setDateFieldValue(ids.dateTo, m.date_to);
+
+    root._calYear = m.calendar_year;
+    root._calMonth = m.calendar_month;
+
+    var ch = data.charts || {};
+    renderOrUpdateChart(root, "_dayChart", chIds.days, ch.days);
+    renderOrUpdateChart(root, "_monthChart", chIds.months, ch.months);
+    renderOrUpdateChart(root, "_yearChart", chIds.years, ch.years);
+
+    document.dispatchEvent(
+      new CustomEvent(FA.calendarEvent, { detail: data })
+    );
+  }
+
+  window[FA.toggleFn] = function () {};
+
+  window[FA.refreshFn] = function (calendarOverride) {
+    var root = document.getElementById(FA.rootId);
+    if (!root || !root.dataset.analyticsUrl) return Promise.resolve();
+
+    if (calendarOverride && calendarOverride.calendar_year != null) {
+      root._calYear = calendarOverride.calendar_year;
+    }
+    if (calendarOverride && calendarOverride.calendar_month != null) {
+      root._calMonth = calendarOverride.calendar_month;
+    }
+
+    var p = readState(root);
+    if (root._calYear == null || root._calMonth == null) {
+      var now = new Date();
+      root._calYear = root._calYear != null ? root._calYear : now.getFullYear();
+      root._calMonth = root._calMonth != null ? root._calMonth : now.getMonth() + 1;
+    }
+    p.calendar_year = root._calYear;
+    p.calendar_month = root._calMonth;
+
+    var qs = new URLSearchParams();
+    Object.keys(p).forEach(function (k) {
+      if (p[k] != null && p[k] !== "") qs.set(k, p[k]);
+    });
+
+    return fetch(root.dataset.analyticsUrl + "?" + qs.toString(), {
+      headers: { Accept: "application/json" },
+      credentials: "same-origin"
+    })
+      .then(function (r) {
+        return r.json();
+      })
+      .then(function (data) {
+        applyResponse(root, data);
+      })
+      .catch(function () {});
+  };
+
+  var initFn = function () {
+    var root = document.getElementById(FA.rootId);
+    if (!root) return;
+
+    destroyCharts(root);
+    ensureAnalyticsDatepickers();
+
+    var ids = FA.ids;
+    var fromEl = document.getElementById(ids.dateFrom);
+    var toEl = document.getElementById(ids.dateTo);
+    if (fromEl && toEl && !fromEl.value && !toEl.value) {
+      var dr = defaultMonthRangeValues();
+      setDateFieldValue(ids.dateFrom, dr.first);
+      setDateFieldValue(ids.dateTo, dr.last);
+    }
+
+    var now = new Date();
+    root._calYear = now.getFullYear();
+    root._calMonth = now.getMonth() + 1;
+
+    setTimeout(function () {
+      window[FA.refreshFn]();
+    }, 0);
+  };
+
+  window[FA.initFn] = initFn;
+
+  document.addEventListener("turbolinks:before-cache", function () {
+    var root = document.getElementById(FA.rootId);
+    if (!root) return;
+    destroyCharts(root);
+    if (pickersAvailable()) {
+      var ids = FA.ids;
+      jQuery("#" + ids.dateFrom + ",#" + ids.dateTo).each(function () {
+        var d = jQuery(this).data("DateTimePicker");
+        if (d) d.destroy();
+      });
+    }
+  });
+
+  document.addEventListener("DOMContentLoaded", initFn);
+  document.addEventListener("turbolinks:load", initFn);
+})();
+</script>

@@ -1,0 +1,93 @@
+<%# Purchased items, ranked by spend.
+
+    The column that earns its place here is Unit Cost and its movement: a total
+    can rise simply because you bought more, but a rising unit cost is the
+    supplier quietly repricing you, and it is invisible in every other figure on
+    this page. %>
+<%
+  max_spend = @products.map { |p| p[:spend] }.max.to_f
+  total = @products.sum { |p| p[:spend] }
+  units = @products.sum { |p| p[:units] }
+%>
+
+<section class="ss-panel">
+  <div class="ss-panel-head">
+    <div>
+      <h3 class="ss-panel-title">Purchased Items</h3>
+      <p class="ss-panel-sub">Ranked by spend, with unit cost movement</p>
+    </div>
+    <div class="ss-panel-tools">
+      <%= link_to purchase_summaries_path(period: params[:period], from: params[:from],
+                                          to: params[:to], tab: 'reports', view: 'product'),
+                  class: 'ss-btn' do %>
+        Open in Reports
+      <% end %>
+    </div>
+  </div>
+
+  <div class="ss-panel-body ss-panel-body--flush">
+    <% if @products.empty? %>
+      <p class="ss-empty">No itemised purchases in this period.</p>
+    <% else %>
+      <div class="ss-tablewrap">
+        <table class="ss-table">
+          <thead>
+            <tr>
+              <th class="ss-t-rank">#</th>
+              <th>Item</th>
+              <th class="ss-t-num">Units</th>
+              <th class="ss-t-num">Spend</th>
+              <th class="ss-t-num">Unit cost</th>
+              <th class="ss-t-num">Cost change</th>
+              <th class="ss-t-num ss-t-share">Share</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @products.each_with_index do |product, i| %>
+              <tr>
+                <td class="ss-t-rank"><%= format('%02d', i + 1) %></td>
+                <td>
+                  <span class="ss-t-name"><%= product[:name] %></span>
+                  <span class="ss-t-sub"><%= product[:code] %> · <%= product[:category] %></span>
+                </td>
+                <td class="ss-t-num"><%= sales_number(product[:units]) %></td>
+                <td class="ss-t-num ss-t-strong"><%= sales_money(product[:spend]) %></td>
+                <td class="ss-t-num"><%= sales_money(product[:unit_cost]) %></td>
+                <td class="ss-t-num">
+                  <%# A rising unit cost is bad news for a buyer, so the sign is
+                      inverted against the usual reading: up is red here. %>
+                  <% change = sales_growth(product[:unit_cost_prev], product[:unit_cost]) %>
+                  <% if change.nil? %>
+                    <span class="ss-delta ss-delta--flat">—</span>
+                  <% else %>
+                    <span class="ss-delta ss-delta--<%= change > 0 ? 'down' : 'up' %>">
+                      <%= change >= 0 ? '+' : '−' %><%= number_with_precision(change.abs, precision: 1) %>%
+                    </span>
+                  <% end %>
+                </td>
+                <td class="ss-t-num">
+                  <span class="ss-ibar">
+                    <i style="width: <%= max_spend.positive? ? (product[:spend] / max_spend * 100).round : 0 %>%"></i>
+                  </span><%= number_with_precision(product[:share], precision: 1) %>%
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td></td>
+              <td class="ss-t-lab"><%= pluralize(@products.size, 'item') %> shown</td>
+              <td class="ss-t-num"><%= sales_number(units) %></td>
+              <td class="ss-t-num"><%= sales_money(total) %></td>
+              <td class="ss-t-num"></td>
+              <td class="ss-t-num"></td>
+              <td class="ss-t-num">
+                <%= number_with_precision(@products.sum { |p| p[:share] }, precision: 1) %>%
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    <% end %>
+  </div>
+</section>

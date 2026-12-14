@@ -1,0 +1,277 @@
+<%# .crm-page is what every crm-* rule is scoped under. The CRM index
+    pages already provide it, but this pane is also injected into the ~27 older
+    index pages that still render on the Bootstrap shell, which have no such
+    wrapper - without it the whole pane arrives unstyled there. Nesting one
+    inside another on the CRM pages is harmless. %>
+<div class="crm-page crm-index-page">
+  <%= render "/v2/zerobase/analytics/partials/analytics", model_details: @model_details %>
+</div>
+
+<script>
+  // Runs as the markup is injected into #show-analytics, so the DOM it needs is
+  // already here - no $(document).ready wrapper (this pane loads long after
+  // ready has fired, so that callback would never run).
+  (function () {
+    var pane = document.getElementById('analytics-pane');
+    if (!pane) return;
+
+    // ---- remote links / forms ------------------------------------------------
+    // rails-ujs is NOT loaded on the Tailwind shell (see the note in
+    // app/assets/dashboard/crm_scaffold.js), so `remote: true` is inert here and
+    // every period button, report card and Search submit navigated away to the
+    // bare endpoint instead of refreshing this pane. Do what rails-ujs did:
+    // fetch the .js.erb and run it. Listeners are bound to the pane element,
+    // which this response replaces wholesale, so they cannot accumulate.
+    function loadInto(url) {
+      pane.classList.add('is-loading');
+      fetch(url, {
+        credentials: 'same-origin',
+        headers: {
+          'Accept': 'text/javascript, application/javascript, */*;q=0.01',
+          'X-Requested-With': 'XMLHttpRequest'
+        }
+      })
+        .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
+        .then(function (js) { (0, eval)(js); })
+        .catch(function () { pane.classList.remove('is-loading'); });
+    }
+
+    pane.addEventListener('click', function (e) {
+      var a = e.target.closest('a[data-remote="true"]');
+      if (!a) return;
+      e.preventDefault();
+      loadInto(a.getAttribute('href'));
+    });
+
+    pane.addEventListener('submit', function (e) {
+      var form = e.target.closest('form[data-remote="true"]');
+      if (!form) return;
+      e.preventDefault();
+      var qs = new URLSearchParams(new FormData(form)).toString();
+      loadInto(form.getAttribute('action') + (qs ? '?' + qs : ''));
+    });
+
+    // ---- reports <-> charts toggle ------------------------------------------
+    var reports = document.getElementById('reports-section');
+    var charts  = document.getElementById('charts-section');
+    var back    = document.getElementById('cancel-charts-btn');
+
+    if (back && reports && charts) {
+      back.addEventListener('click', function () {
+        charts.hidden = true;
+        reports.hidden = false;
+      });
+    }
+    // Reveal the chart pane the moment a card is clicked, so the switch is
+    // immediate rather than waiting on the round trip.
+    if (reports && charts) {
+      reports.addEventListener('click', function (e) {
+        if (!e.target.closest('a[data-remote="true"]')) return;
+        reports.hidden = true;
+        charts.hidden = false;
+      });
+    }
+
+    // ---- charts --------------------------------------------------------------
+    // Re-rendering the pane drops the old nodes; tear the previous ApexCharts
+    // down so they stop observing detached DOM.
+    (window.__analyticsCharts || []).forEach(function (c) {
+      try { c.destroy(); } catch (e) { /* already gone */ }
+    });
+    window.__analyticsCharts = [];
+
+    // Status / Group / credit / debit refuse to draw into a hidden container
+    // (offsetParent === null), so they need a kick once the pane is on screen.
+    function initDeferredCharts() {
+      ['initUserStatusChart', 'initUserGroupChart',
+       'initWeekDaysLeadsChart', 'initMonthDaysLeadsChart', 'initYearlyCreditsChart',
+       'initWeekDaysDebitChart', 'initMonthDaysDebitChart', 'initYearlyDebitChart'
+      ].forEach(function (fn) {
+        if (typeof window[fn] === 'function') {
+          try { window[fn](); } catch (e) { /* one bad chart must not stop the rest */ }
+        }
+      });
+    }
+    if (reports && charts) {
+      reports.addEventListener('click', function () { setTimeout(initDeferredCharts, 0); });
+    }
+    if (charts && !charts.hidden) setTimeout(initDeferredCharts, 0);
+
+    var host = document.getElementById('analytics-charts');
+    if (!host || typeof ApexCharts === 'undefined') return;
+
+    var series;
+    try { series = JSON.parse(host.dataset.series || '{}'); } catch (e) { return; }
+    var labels = series.labels || [];
+    var values = series.values || [];
+    if (!labels.length) return;
+
+    function draw(id, options) {
+      var el = document.getElementById(id);
+      if (!el) return;                        // never hand ApexCharts a null node
+      var chart = new ApexCharts(el, options);
+      chart.render();
+      window.__analyticsCharts.push(chart);
+    }
+
+    // Category labels collide well before the bars do - "Seller Free" and
+    // "Fresh Booking" ran together at three bars in a quarter-width card. Go
+    // horizontal once there are more than four, so every label gets its own row;
+    // below that, wrap onto two lines and cap the height instead of truncating.
+    var horizontal = labels.length > 4;
+    var total = values.reduce(function (a, b) { return a + b; }, 0);
+
+    // HEIGHT IS CAPPED. `labels.length * 38` is right for a handful of rows and
+    // absurd past a couple of dozen: a report grouped on a high-cardinality
+    // column (leads was grouped by client name - 140 groups) rendered a single
+    // 5,320px chart that pushed every other card off the page. Past MAX_BARS the
+    // chart scrolls inside its own card instead of growing the document.
+    var MAX_BARS = 24;
+    var barHeight = horizontal ? Math.min(labels.length, MAX_BARS) * 38 : 320;
+    var scrolls = horizontal && labels.length > MAX_BARS;
+
+    // The host scrolls, not the page: give the inner chart its natural height so
+    // the bars keep a readable 38px pitch, and let the card clip it.
+    if (scrolls) {
+      var hostEl = document.getElementById('productPerItem');
+      if (hostEl) {
+        hostEl.style.maxHeight = barHeight + 'px';
+        hostEl.style.overflowY = 'auto';
+      }
+    }
+
+    draw('productPerItem', {
+      series: [{ name: 'Count', data: values }],
+      chart: { type: 'bar', height: Math.max(300, horizontal ? labels.length * 38 : 320) },
+      plotOptions: {
+        bar: { horizontal: horizontal, borderRadius: 4, columnWidth: '45%', barHeight: '65%' }
+      },
+      dataLabels: { enabled: false },
+      fill: { type: 'solid', opacity: 1 },
+      xaxis: {
+        categories: labels,
+        labels: {
+          // ApexCharts wraps on an array, so split long labels at the space
+          // nearest the middle rather than letting them overlap.
+          formatter: function (v) {
+            var t = String(v == null ? '' : v);
+            if (horizontal || t.length <= 12) return t;
+            var mid = Math.floor(t.length / 2);
+            var at = t.lastIndexOf(' ', mid);
+            if (at < 1) at = t.indexOf(' ', mid);
+            return at > 0 ? [t.slice(0, at), t.slice(at + 1)] : t;
+          },
+          style: { fontSize: '11px' },
+          hideOverlappingLabels: false,
+          trim: false
+        }
+      },
+      // In HORIZONTAL mode the axes swap: the y-axis carries the category names,
+      // not the counts, and Math.round("Facebook") is NaN - every label read
+      // "NaN". Only round when this axis is actually numeric.
+      yaxis: {
+        labels: {
+          formatter: function (v) {
+            if (horizontal) return v == null ? '' : String(v);
+            return typeof v === 'number' && isFinite(v) ? Math.round(v) : v;
+          }
+        }
+      }
+    });
+
+    draw('pieChart', {
+      series: values, labels: labels,
+      chart: { type: 'pie', height: 320 },
+      stroke: { width: 0 }, fill: { type: 'solid', opacity: 1 },
+      legend: { position: 'bottom' },
+      dataLabels: { enabled: labels.length <= 8 }
+    });
+
+    draw('donutChart', {
+      series: values, labels: labels,
+      chart: { type: 'donut', height: 320 },
+      stroke: { width: 0 }, fill: { type: 'solid', opacity: 1 },
+      legend: { position: 'bottom' },
+      dataLabels: { enabled: labels.length <= 8 }
+    });
+
+    // ---- extra dimension cards (leads: time / status / project / agent) -----
+    // Each host carries its own series, so one loop covers them all. ApexCharts
+    // APPENDS its SVG rather than replacing what is in the host, so anything
+    // already inside is cleared first - on a re-render the old chart would
+    // otherwise stay stacked above the new one.
+    Array.prototype.forEach.call(
+      document.querySelectorAll('[data-extra-chart]'),
+      function (el) {
+        var d;
+        try { d = JSON.parse(el.dataset.series || '{}'); } catch (e) { return; }
+        var ls = d.labels || [], vs = d.values || [];
+        if (!ls.length) return;
+
+        el.innerHTML = '';
+
+        var kind = el.getAttribute('data-extra-chart');
+        // Same MAX_BARS rule as the headline chart: cap the growth, scroll past it.
+        var many = kind === 'bar' && ls.length > 8;
+        var h = kind === 'area'
+          ? 260
+          : Math.max(260, Math.min(ls.length, MAX_BARS) * 34);
+
+        if (kind === 'bar' && ls.length > MAX_BARS) {
+          el.style.maxHeight = h + 'px';
+          el.style.overflowY = 'auto';
+        }
+
+        var chart = new ApexCharts(el, kind === 'area'
+          ? {
+              series: [{ name: 'Leads', data: vs }],
+              chart: { type: 'area', height: h, toolbar: { show: false } },
+              xaxis: { categories: ls, labels: { style: { fontSize: '11px' } } },
+              yaxis: { labels: { formatter: function (v) { return Math.round(v); } } },
+              dataLabels: { enabled: false },
+              stroke: { curve: 'smooth', width: 2 },
+              fill: { type: 'gradient', gradient: { opacityFrom: 0.35, opacityTo: 0.05 } }
+            }
+          : {
+              series: [{ name: 'Leads', data: vs }],
+              chart: { type: 'bar', height: kind === 'bar' && ls.length > MAX_BARS ? ls.length * 34 : h,
+                       toolbar: { show: false } },
+              plotOptions: { bar: { horizontal: many, borderRadius: 4,
+                                    columnWidth: '50%', barHeight: '65%' } },
+              dataLabels: { enabled: false },
+              fill: { type: 'solid', opacity: 1 },
+              xaxis: { categories: ls, labels: { style: { fontSize: '11px' }, trim: true } },
+              // Same axis swap as the headline chart: horizontal puts the
+              // category names on y, where rounding yields NaN.
+              yaxis: {
+                labels: {
+                  formatter: function (v) {
+                    if (many) return v == null ? '' : String(v);
+                    return typeof v === 'number' && isFinite(v) ? Math.round(v) : v;
+                  }
+                }
+              }
+            });
+        chart.render();
+        window.__analyticsCharts.push(chart);
+      }
+    );
+
+    // radialBar plots percentages, not raw counts.
+    draw('radialBarChart', {
+      series: values.map(function (v) { return total ? Math.round((v / total) * 100) : 0; }),
+      labels: labels,
+      chart: { type: 'radialBar', height: 320 },
+      fill: { type: 'solid', opacity: 1 },
+      plotOptions: {
+        radialBar: {
+          dataLabels: {
+            name:  { fontSize: '13px' },
+            value: { fontSize: '15px', formatter: function (v) { return v + '%'; } },
+            total: { show: true, label: 'Total', formatter: function () { return total; } }
+          }
+        }
+      }
+    });
+  })();
+</script>

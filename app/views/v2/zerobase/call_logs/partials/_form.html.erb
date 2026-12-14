@@ -1,0 +1,70 @@
+<%# Call log form.
+
+    call_logs shares none of the settings modules' columns, so it does not go
+    through crm_settings_form — it builds the same crm-form grid directly.
+    Every field, route, required flag and submit label is unchanged.
+
+    Two things from the Bootstrap version are gone rather than restyled:
+
+      - the jQuery/Chosen initialiser at the foot of the file. Chosen is a
+        jQuery plugin and neither is loaded on this shell; crm_scaffold.js
+        upgrades every <select> on a .crm-page instead, so the contact picker
+        gets its search box without it.
+      - the #custom-alert bar, which was Bootstrap's dismissible alert. The
+        converted pages raise messages through #crm-flash.
+
+    The datetime field keeps its "now" default for a new record and the
+    round-trip format Rails expects; crm_scaffold.js draws the calendar over it. %>
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      html: { class: "crm-form" }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2><%= pluralize(model_object.errors.count, "error") %> prohibited this record from being saved:</h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="crm-form-grid">
+    <%= f.text_field :caller_name, required: true, placeholder: "Enter Caller Name" %>
+    <%= f.text_field :phone_number, required: true, placeholder: "Enter Phone Number" %>
+
+    <%= f.select :call_type,
+          @options_for_group_select.map { |key, _value| [key.humanize, key] },
+          { include_blank: "Select Call Type" },
+          { class: "crm-input crm-input--select" } %>
+
+    <%= f.number_field :duration, placeholder: "Duration (seconds)" %>
+
+    <%= f.datetime_field :called_at,
+          value: (f.object.called_at || Time.zone.now).strftime("%Y-%m-%dT%H:%M") %>
+
+    <%= f.select :sys_user_id,
+          options_from_collection_for_select(
+            SysUser.order(:name).limit(500), :id, :name, f.object.sys_user_id
+          ),
+          { include_blank: "Select Contact (optional)" },
+          { class: "crm-input crm-input--select" } %>
+
+    <div class="crm-form-full">
+      <%= f.text_area :notes, placeholder: "Enter Notes", rows: 3 %>
+    </div>
+  </div>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

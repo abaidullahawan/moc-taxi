@@ -1,0 +1,183 @@
+<%#
+  Profit & Loss, on the Tailwind shell.
+
+  What it replaced: a bare Bootstrap fragment — an <h2>, a .form-inline date
+  filter and two .table-sm tables in a .row — with no page header, no
+  breadcrumb and no empty state. It rendered on a shell that loads no
+  Bootstrap, so the grid and form-inline did nothing and the two columns
+  stacked full width.
+
+  THE FIGURES WERE ALSO ALL ZERO. The controller filtered accounts with
+  `kind: :REVENUE` in uppercase while KeeprAccount.kinds is lowercase, so the
+  query matched nothing and the statement reported no revenue and no expenses
+  against books carrying 174,500 and 83,400. See the controller and
+  KeeprAccount for that fix and the sign convention behind it.
+
+  Structure follows the Trial Balance on the same controller: filter card,
+  verdict banner, then the statement — so the accounting reports read as one
+  family.
+
+  Money is rendered with crm_amount (grouped, 2dp) rather than
+  number_to_currency, which was emitting "$" on a PKR installation.
+%>
+<% report_path = v2_route("profit_and_loss_keepr_v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path") %>
+<% has_rows = (@revenues.any? { |r| r[:balance].nonzero? } || @expenses.any? { |e| e[:balance].nonzero? }) %>
+<% profit = @net_profit >= 0 %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-chart-line",
+        title: "Profit & Loss",
+        crumb: "Profit & Loss",
+        actions: capture {
+          concat(link_to(v2_route("trial_balance_keepr_v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path"),
+                         class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-scale-balanced", aria: { hidden: true })
+            concat "Trial balance"
+          end)
+        } %>
+
+  <%# A plain GET form: these dates select journal entries, they do not filter
+      a KeeprAccount record, so Ransack has nothing to do here. %>
+  <form class="crm-filters" method="get" action="<%= report_path %>">
+    <div class="crm-filter-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="pl-from">From date</label>
+        <input type="date" id="pl-from" name="from_date" class="crm-input"
+               value="<%= @from_date&.strftime('%Y-%m-%d') %>">
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="pl-to">To date</label>
+        <input type="date" id="pl-to" name="to_date" class="crm-input"
+               value="<%= @to_date&.strftime('%Y-%m-%d') %>">
+      </div>
+      <div class="crm-field crm-field--action">
+        <button type="submit" class="crm-btn crm-btn--primary">
+          <i class="fas fa-arrows-rotate" aria-hidden="true"></i>Generate
+        </button>
+        <%= link_to "Reset", report_path, class: "crm-btn crm-btn--ghost" %>
+      </div>
+    </div>
+  </form>
+
+  <% if @date_error.present? %>
+    <div class="crm-tb-proof crm-tb-proof--off" role="alert">
+      <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+      <span><%= @date_error %></span>
+    </div>
+  <% end %>
+
+  <%# The result of the statement, stated first and in words. Profit and loss
+      are coloured by direction, not by sentiment. %>
+  <div class="crm-tb-verdict <%= profit ? 'crm-tb-verdict--ok' : 'crm-tb-verdict--off' %>" role="status">
+    <div class="crm-tb-verdict-head">
+      <i class="fas <%= profit ? 'fa-arrow-trend-up' : 'fa-arrow-trend-down' %>" aria-hidden="true"></i>
+      <span class="crm-tb-verdict-label"><%= profit ? "Net Profit" : "Net Loss" %></span>
+    </div>
+    <dl class="crm-tb-verdict-figures">
+      <div>
+        <dt>Total Revenue</dt>
+        <dd><%= crm_amount(@total_revenue) %></dd>
+      </div>
+      <div>
+        <dt>Total Expenses</dt>
+        <dd><%= crm_amount(@total_expense) %></dd>
+      </div>
+      <div>
+        <dt><%= profit ? "Net Profit" : "Net Loss" %></dt>
+        <dd class="<%= profit ? '' : 'crm-fig-neg' %>"><%= crm_amount(@net_profit.abs) %></dd>
+      </div>
+    </dl>
+  </div>
+
+  <% unless has_rows %>
+    <%= render "v2/zerobase/shared/crm_empty",
+          icon: "fa-chart-line", title: "Nothing posted in this period",
+          subtitle: "No revenue or expense entries fall between these dates. Widen the range and generate again." %>
+  <% else %>
+    <div class="crm-panel">
+      <%# crm-panel-section supplies the padding: crm-panel itself has none and
+          clips with overflow:hidden, so a section head placed directly inside
+          it sits flush against the panel edge. %>
+      <div class="crm-panel-section">
+        <div class="crm-section-head">
+          <div>
+            <h2 class="crm-tb-title">Profit &amp; Loss</h2>
+            <p class="crm-note-line">
+              <%= @company_name %> ·
+              <%= format_report_date(@from_date) %> to <%= format_report_date(@to_date) %> ·
+              generated <%= Time.current.strftime("%d %b %Y, %H:%M") %>
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-tb-table">
+          <thead>
+            <tr>
+              <th scope="col">Code</th>
+              <th scope="col">Account</th>
+              <th class="crm-col-num" scope="col">Amount</th>
+            </tr>
+          </thead>
+
+          <%# Revenue and expenses are two sections of ONE statement, not two
+              side-by-side tables. Stacking them lets the amounts share a
+              column, so revenue and expense figures line up digit-for-digit
+              and the net at the foot is visibly their difference — which the
+              old two-column layout made impossible. %>
+          <tbody>
+            <%# A <th>, not a <td>: the .crm-tb-group-head rule is written
+                against th, so a td here renders as an ordinary body row and
+                the section band disappears entirely. %>
+            <tr class="crm-tb-group-head">
+              <th colspan="3" scope="colgroup">Revenue</th>
+            </tr>
+            <% @revenues.each do |row| %>
+              <tr>
+                <td class="crm-tb-code"><%= row[:account].code %></td>
+                <td><%= row[:account].name %></td>
+                <td class="crm-col-num<%= ' crm-fig-zero' if row[:balance].zero? %>">
+                  <%= crm_amount(row[:balance]) %>
+                </td>
+              </tr>
+            <% end %>
+            <tr class="crm-tb-subtotal">
+              <td colspan="2">Total Revenue</td>
+              <td class="crm-col-num"><%= crm_amount(@total_revenue) %></td>
+            </tr>
+
+            <tr class="crm-tb-group-head">
+              <th colspan="3" scope="colgroup">Expenses</th>
+            </tr>
+            <% @expenses.each do |row| %>
+              <tr>
+                <td class="crm-tb-code"><%= row[:account].code %></td>
+                <td><%= row[:account].name %></td>
+                <td class="crm-col-num<%= ' crm-fig-zero' if row[:balance].zero? %>">
+                  <%= crm_amount(row[:balance]) %>
+                </td>
+              </tr>
+            <% end %>
+            <tr class="crm-tb-subtotal">
+              <td colspan="2">Total Expenses</td>
+              <td class="crm-col-num"><%= crm_amount(@total_expense) %></td>
+            </tr>
+          </tbody>
+
+          <tfoot>
+            <tr class="crm-tb-total-row">
+              <td colspan="2"><%= profit ? "Net Profit" : "Net Loss" %> (revenue less expenses)</td>
+              <td class="crm-col-num<%= profit ? '' : ' crm-fig-neg' %>">
+                <%= crm_amount(@net_profit.abs) %>
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  <% end %>
+</div>

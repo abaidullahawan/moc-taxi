@@ -1,0 +1,66 @@
+<%#
+  Warranties In / Warranties Out as a PDF: the list as filtered on the
+  page, one row per serial, capped by ExportRowLimit in the controller.
+%>
+<% sale        = @side == 'sale' %>
+<% title       = sale ? 'Warranties Out' : 'Warranties In' %>
+<%# Both kinds of party on each page (see index.html.erb). %>
+<% party_label = 'Party' %>
+<% price_label = 'Price' %>
+<% today       = Time.zone.today %>
+<style>
+  .ws-title { text-align: center; margin: 0 0 4px; font-size: 20px; }
+  .ws-meta { text-align: center; margin: 0 0 10px; font-size: 11px; color: #555; }
+  .ws-table { width: 100%; border-collapse: collapse; font-size: 11px; font-family: Arial, sans-serif; }
+  .ws-table th, .ws-table td { border: 1px solid #999; padding: 3px 5px; text-align: left; }
+  .ws-table th { background: #eee; }
+  .ws-table td.num, .ws-table th.num { text-align: right; }
+  .ws-table tr { page-break-inside: avoid; }
+</style>
+
+<h1 class="ws-title"><%= title %></h1>
+<p class="ws-meta">
+  <%= number_with_delimiter(@serials.size) %> serials
+  <% if @from || @to %>
+    · <%= [@from&.strftime('%d %b %Y'), @to&.strftime('%d %b %Y') || 'today'].compact.join(' – ') %>
+  <% end %>
+  <% if @status %> · <%= @statuses[@status] %><% end %>
+  <% if @serial_query.present? %> · Serial: <%= @serial_query.truncate(80) %><% end %>
+  · Printed <%= Time.zone.now.strftime('%d %b %Y %I:%M %p') %>
+</p>
+
+<table class="ws-table">
+  <thead>
+    <tr>
+      <th>#</th>
+      <th>Serial</th>
+      <th>Product</th>
+      <th>Item type</th>
+      <th>Type</th>
+      <th>Voucher</th>
+      <th><%= party_label %></th>
+      <th>Date</th>
+      <th class="num"><%= price_label %></th>
+      <th>Status</th>
+      <th>Warranty</th>
+    </tr>
+  </thead>
+  <tbody>
+    <% @serials.each_with_index do |row, i| %>
+      <% voucher = row.voucher %>
+      <tr>
+        <td><%= i + 1 %></td>
+        <td><%= row.title %></td>
+        <td><%= row.product&.title %></td>
+        <td><%= row.product&.item_type&.title %></td>
+        <td><%= warranty_kind_label(row.serial_type) %></td>
+        <td><%= warranty_voucher_number(voucher) %><%= " / Bill #{voucher.bill_no}" if voucher.respond_to?(:bill_no) && voucher.bill_no.present? %></td>
+        <td><%= row.sys_user&.name %></td>
+        <td><%= row.voucher_date&.strftime('%d %b %y') %></td>
+        <td class="num"><%= crm_amount(row.price) unless row.price.nil? %></td>
+        <td><%= SerialNumber::STATUSES.fetch(@side, {})[row.status] %></td>
+        <td><%= warranty_expiry_text(row, today: today) %></td>
+      </tr>
+    <% end %>
+  </tbody>
+</table>

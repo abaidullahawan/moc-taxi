@@ -1,0 +1,103 @@
+<%# Stage mapping (CrmSummaryController#stages / #save_stages).
+
+    One card per role. Each lists this company's own deal statuses (or task
+    types, for visits) as tick-boxes; the ticked ones play that role in Team
+    Performance, User Performance and the daily performance email. A role
+    still on automatic matching says so, and shows what it matched. Leaving a
+    role empty saves "this company has none": its KPIs are hidden instead of
+    reading 0. See CrmStageMap. %>
+<% m = @stage_map %>
+<% roles = CrmStageMap::STAGE_ROLES.map { |role, meta| [role, meta, m.stage_ids(role), m.statuses] } %>
+<% roles << [CrmStageMap::TASK_ROLE,
+            { label: 'Visit task', hint: 'Follow-ups with these task types count as visits (Visit set / Visit done).' },
+            m.visit_task_ids, m.task_types] %>
+<% kpis_for = {
+     'sale' => 'Sale card, Lead → Sale, the score',
+     'token' => 'Token step in the funnel',
+     'visit' => 'Lead outcome: "Visited"',
+     'dead' => 'Dead Leads card, Lead → Dead',
+     'new' => 'Lead outcome: "Not contacted"',
+     CrmStageMap::TASK_ROLE => 'Visit Set and Visit Done cards'
+   } %>
+
+<div class="<%= 'm-1 m-sm-3' unless tailwind_shell? %> dashboard-page ctp-page">
+  <div class="dz-page-head ctp-hero">
+    <span class="dz-page-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M4 12h16M4 18h7"/><circle cx="17" cy="6" r="2"/><circle cx="14" cy="18" r="2"/></svg>
+    </span>
+    <div class="ctp-hero-text">
+      <h2 class="dz-page-title">Stage mapping</h2>
+      <p class="dz-page-subtitle">Tell the performance pages what your own deal statuses mean</p>
+    </div>
+    <div class="ctp-hero-tools">
+      <div class="ctp-hero-row">
+        <%= render 'crm_summary/tabs', active: :team %>
+      </div>
+    </div>
+  </div>
+
+  <%= form_with url: crm_summary_save_stages_path, method: :patch, local: true, class: 'ctp-stages-form' do %>
+    <div class="dza-panel">
+      <div class="dza-panel-head">
+        <h4 class="dza-panel-title">Your stages</h4>
+        <span class="dza-panel-sub">
+          <%= m.configured? ? 'Saved mapping' : 'Automatic — matched by the usual names until you save' %>
+        </span>
+        <div class="dza-panel-tools">
+          <%= link_to 'Back to Team Performance', crm_summary_team_path, class: 'dza-btn-ghost' %>
+        </div>
+      </div>
+
+      <div class="dza-panel-body">
+        <p class="ctp-stages-intro">
+          Team Performance, User Performance and the daily performance email count sales, tokens, visits and
+          lost leads from your deal statuses. Tick the statuses that mean each one for your business. A role
+          left empty is hidden from those pages instead of showing 0.
+        </p>
+
+        <div class="ctp-stage-grid">
+          <% roles.each do |role, meta, picked, options| %>
+            <% auto = !m.saved?(role) %>
+            <fieldset class="ctp-stage-card">
+              <legend class="ctp-stage-head">
+                <span class="ctp-stage-name"><%= meta[:label] %></span>
+                <% if auto %>
+                  <span class="ctp-stage-badge" title="Not saved yet: matched by name">Auto</span>
+                <% end %>
+              </legend>
+              <p class="ctp-stage-hint"><%= meta[:hint] %></p>
+              <p class="ctp-stage-uses">Used for: <%= kpis_for[role] %></p>
+
+              <%= hidden_field_tag "map[#{role}][]", '', id: nil %>
+              <% if options.empty? %>
+                <p class="ctp-stage-empty">
+                  No <%= role == CrmStageMap::TASK_ROLE ? 'task types' : 'deal statuses' %> are set up yet.
+                </p>
+              <% else %>
+                <div class="ctp-stage-options">
+                  <% options.each do |id, title| %>
+                    <label class="ctp-stage-option">
+                      <input type="checkbox" name="map[<%= role %>][]" value="<%= id %>" <%= 'checked' if picked.include?(id) %>>
+                      <span><%= title.to_s.strip.titleize %></span>
+                    </label>
+                  <% end %>
+                </div>
+              <% end %>
+              <% if picked.empty? %>
+                <p class="ctp-stage-none">None — <%= kpis_for[role] %> hidden.</p>
+              <% end %>
+            </fieldset>
+          <% end %>
+        </div>
+      </div>
+
+      <div class="ctp-form-foot ctp-stages-foot">
+        <% if m.configured? %>
+          <button type="submit" name="reset" value="1" class="dza-btn-ghost"
+                  title="Forget the saved mapping and match stages by their usual names again">Use automatic matching</button>
+        <% end %>
+        <button type="submit" class="ctp-save-btn">Save mapping</button>
+      </div>
+    </div>
+  <% end %>
+</div>

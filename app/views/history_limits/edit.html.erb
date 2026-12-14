@@ -1,0 +1,94 @@
+<%#
+  How far back each role, and any one user, may see sales, purchases, their
+  returns, damage / settlements and orders (HistoryLimits). Only the super
+  admin opens it (HistoryLimitsController); developers, super admins and
+  system operators always see everything, so they are not listed.
+%>
+<% role_months = @limits.role_months %>
+<% user_months = @limits.user_months %>
+<% choices     = HistoryLimits::CHOICES.map { |months, label| [label, months] } %>
+<% sees_from   = ->(months) { months ? (Time.current - months.months).to_date.strftime('%-d %b %Y') : nil } %>
+
+<div class="crm-page crm-form-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-clock-rotate-left",
+        title: "Sales & purchase history",
+        crumbs: [{ label: "History limits" }],
+        actions: [{ label: "Users", path: "/users", icon: "fa-users", style: "ghost" }] %>
+
+  <%= form_tag history_limits_path, method: :patch, class: "crm-form", id: "history-limits-form" do %>
+    <section class="crm-card crm-form-card">
+      <section class="crm-form-section">
+        <div class="crm-form-section-head">
+          <h2 class="crm-form-section-title">Role limits</h2>
+          <span class="crm-form-section-note">How far back each role sees sales, purchases, returns, damage / settlements and orders</span>
+        </div>
+        <div class="crm-form-grid">
+          <% HistoryLimits::ROLES.each do |role| %>
+            <div class="crm-field">
+              <%= label_tag "roles_#{role}", role.titleize, class: "crm-label" %>
+              <%= select_tag "roles[#{role}]", options_for_select(choices, role_months[role] || 0),
+                    id: "roles_#{role}", class: "crm-select crm-input" %>
+            </div>
+          <% end %>
+        </div>
+        <p class="crm-field-note">
+          The limit applies in lists, invoices, reports, dashboards, ledgers and exports. In ledgers, older entries
+          are folded into the balance brought forward, so balances stay the same. Stock, serials and return limits
+          always count everything. Super admins, developers and system operators always see everything.
+        </p>
+      </section>
+
+      <section class="crm-form-section">
+        <div class="crm-form-section-head">
+          <h2 class="crm-form-section-title">Users</h2>
+          <span class="crm-form-section-note">A user follows their role's limit unless you pick one for them here (or on their edit form)</span>
+        </div>
+        <% if @users.empty? %>
+          <p class="crm-muted">No users to limit: everyone in the company sees everything by role.</p>
+        <% else %>
+          <div class="crm-table-wrap">
+            <table class="crm-table">
+              <thead>
+                <tr>
+                  <th scope="col">User</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Limit</th>
+                  <th scope="col">Sees from</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% @users.each do |user| %>
+                  <% role_limit = @limits.role_months_for(user) %>
+                  <% own        = user_months[user.id] %>
+                  <% effective  = @limits.months_for(user) %>
+                  <tr>
+                    <td class="crm-cell-strong">
+                      <%= user.name.presence || user.user_name.presence || user.email %>
+                      <span class="crm-cell-sub"><%= user.user_name.presence || user.email %></span>
+                    </td>
+                    <td><%= Array(user.roles).map { |role| role.to_s.titleize }.join(", ").presence || "—" %></td>
+                    <td>
+                      <%= select_tag "users[#{user.id}]",
+                            options_for_select([["Role limit (#{HistoryLimits.label(role_limit.to_i)})", ""]] + choices, own.nil? ? "" : own),
+                            id: "users_#{user.id}", class: "crm-select crm-input",
+                            "aria-label": "History limit for #{user.name.presence || user.email}" %>
+                    </td>
+                    <td><%= sees_from.call(effective) || "Everything" %></td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        <% end %>
+      </section>
+
+      <div class="crm-form-foot">
+        <%= link_to "Cancel", root_path, class: "btn-outline-custom" %>
+        <%= submit_tag "Save", class: "update-btn" %>
+      </div>
+    </section>
+  <% end %>
+</div>

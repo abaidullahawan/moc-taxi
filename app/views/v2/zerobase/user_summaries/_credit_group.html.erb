@@ -1,0 +1,81 @@
+<div class="card p-3">
+  <h6 class="mb-0">Credit Group</h6>
+  <div id="userCreditGroupChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  function defaultCreditByGroup() {
+    return {
+      categories: ["Supplier", "Customer", "Salesman", "Other", "Own", "Investor", "Investment"],
+      amounts: [0, 0, 0, 0, 0, 0, 0]
+    };
+  }
+  function v2CreditGroupBarSeries(payload) {
+    if (!payload || !payload.credit_by_group) return defaultCreditByGroup();
+    var g = payload.credit_by_group;
+    if (!g.labels || !g.labels.length) return defaultCreditByGroup();
+    return { categories: g.labels, amounts: g.series || [] };
+  }
+  var CREDIT_GROUP_CHART_COLORS = ["#bf0603", "#001427", "#414833", "#f85e00", "#3a5a40", "#005f73", "#669bbc", "#33415c", "#5e6472", "#780116"];
+  window.initUserCreditGroupChart = function (payload) {
+    var el = document.getElementById("userCreditGroupChart");
+    if (!el || !document.getElementById("v2-user-summary-wrap")) return;
+
+    if (el._v2CreditGroupTimer) {
+      clearTimeout(el._v2CreditGroupTimer);
+      el._v2CreditGroupTimer = null;
+    }
+    if (el._v2CreditGroupApex) {
+      try { el._v2CreditGroupApex.destroy(); } catch (e) {}
+      el._v2CreditGroupApex = null;
+    }
+    el.innerHTML = "";
+
+    var series = v2CreditGroupBarSeries(payload);
+    var categories = series.categories;
+    var amounts = series.amounts;
+    var barColors = [];
+    for (var i = 0; i < amounts.length; i++) {
+      barColors.push(CREDIT_GROUP_CHART_COLORS[i % CREDIT_GROUP_CHART_COLORS.length]);
+    }
+
+    var renderGen = (el._v2CreditGroupGen = (el._v2CreditGroupGen || 0) + 1);
+
+    el._v2CreditGroupTimer = setTimeout(function () {
+      if (!document.getElementById("userCreditGroupChart") || el._v2CreditGroupGen !== renderGen) return;
+
+      var options = {
+        chart: { type: "bar", height: 400, toolbar: { show: false } },
+        series: [{ name: "Credit", data: amounts }],
+        xaxis: { categories: categories },
+        colors: barColors,
+        plotOptions: {
+          bar: {
+            distributed: true,
+            columnWidth: "30%",
+            dataLabels: { position: "top" }
+          }
+        },
+        dataLabels: {
+          enabled: true,
+          formatter: function (val) {
+            return Number(val || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+          },
+          offsetY: -17,
+          style: { fontSize: "12px", colors: ["#000"] }
+        },
+        tooltip: {
+          y: { formatter: function (val) { return Number(val || 0).toLocaleString(); } }
+        }
+      };
+      var chart = new ApexCharts(el, options);
+      el._v2CreditGroupApex = chart;
+      chart.render();
+    }, 0);
+  };
+
+  if (typeof UsersPageV2 !== "undefined" && UsersPageV2.onReady) {
+    UsersPageV2.onReady(function (payload) { window.initUserCreditGroupChart(payload); });
+  }
+</script>

@@ -1,0 +1,155 @@
+<%#
+  New / edit form for sys_users, on the Tailwind shell.
+
+  Was Alpine tabs over a Bootstrap .row/.col-lg-6 grid, Chosen selects, an
+  Alpine file widget and an inline jQuery required-field pass — none of which
+  this shell loads. Same fields, same names, same required flags, same endpoint;
+  what changed is only how they are drawn and what drives them:
+
+    Alpine x-data/x-show  -> data-crm-tabs, variant "form" (crm_scaffold.js)
+    .row / .col-lg-6      -> crm-form-grid
+    Chosen                -> data-crm-single
+    the Alpine file input -> data-crm-file (initFileField)
+    the jQuery validator  -> data-crm-validate (initRequiredGuard), which keeps
+                             the behaviour that mattered: it blocks the submit,
+                             marks the empty fields, flags the tabs holding them
+                             and opens the first one
+    .modal-footer         -> crm-form-foot
+%>
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      # novalidate hands validation to initRequiredGuard: the browser cannot
+      # focus a required field sitting on a hidden pane, so native constraint
+      # validation blocks the submit and reports it only to the console, with
+      # nothing shown on screen. The guard opens the pane first, which is what
+      # the jQuery pass it replaces did too.
+      html: { class: "crm-form", novalidate: true, data: { crm_validate: true } }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2><%= pluralize(model_object.errors.count, "error") %> prohibited this record from being saved:</h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div data-crm-tabs data-active-tab="profile">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: "profile",
+          variant: "form",
+          tabs: [
+            { key: 'profile', label: 'Profile' },
+            { key: 'custom',  label: 'Custom details' },
+            { key: 'nominee', label: 'Nominee' },
+            { key: 'contact', label: 'Contact' }
+          ] %>
+
+    <%# ---------------- Profile ---------------- %>
+    <section data-crm-pane="profile" role="tabpanel">
+      <div class="crm-form-grid">
+        <%= f.text_field :code, placeholder: "Enter Code", required: true,
+              value: (f.object.code.presence ||
+                      format("AGC-%04d", (SysUser.maximum(:id) || 0) + 1)) %>
+        <%= f.text_field :cnic, placeholder: "Enter CNIC" %>
+
+        <%= f.select :user_group,
+              SysUser.user_groups.map { |key, _| [key.humanize, key] },
+              { include_blank: "Please Select User Group" },
+              { required: true, data: { crm_single: true } } %>
+
+        <%= f.select :suffix,
+              options_for_select(%w[S/O D/O W/O], f.object.suffix),
+              { include_blank: "Please Select Relation", label: "Relation" },
+              { data: { crm_single: true } } %>
+
+        <%= f.text_field :name, required: true, placeholder: "Enter Name",
+              label: "First name", class: "urdu-font" %>
+        <%= f.text_field :father, placeholder: "Enter Father Name",
+              label: "Last name", class: "urdu-font" %>
+
+        <%= f.select :user_type_id,
+              options_from_collection_for_select(@user_types, 'id', 'title',
+                f.object.user_type_id || @user_types.first&.id),
+              { include_blank: "Please Select User Type" },
+              { required: true, class: "urdu-font", data: { crm_single: true } } %>
+
+        <%= f.select :status,
+              SysUser.statuses.map { |key, _| [key.humanize, key] },
+              { include_blank: "Please Select Status" },
+              { required: true, data: { crm_single: true } } %>
+      </div>
+    </section>
+
+    <%# ---------------- Custom details ---------------- %>
+    <section data-crm-pane="custom" role="tabpanel" hidden>
+      <div class="crm-form-grid">
+        <%= f.text_field :occupation, placeholder: "Enter Occupation" %>
+        <%= f.hidden_field :for_crms, value: false %>
+        <%= f.number_field :credit_limit %>
+
+        <%= f.select :credit_status,
+              SysUser.statuses.map { |key, _| [key.humanize, key] },
+              { include_blank: "Please Select Credit Status" },
+              { data: { crm_single: true } } %>
+
+        <%# Both are computed from the ledger, so they stay read-only here as
+            they did before. %>
+        <%= f.number_field :opening_balance, readonly: true, value: f.object.opening_balance || 0 %>
+        <%= f.number_field :balance, disabled: true %>
+
+        <div class="crm-form-full"><%= f.text_area :gst, placeholder: "Enter GST" %></div>
+        <div class="crm-form-full"><%= f.text_area :ntn, placeholder: "Enter NTN" %></div>
+      </div>
+
+      <div class="crm-form-section">
+        <h3 class="crm-form-section-title">Profile image</h3>
+        <%= render "v2/zerobase/shared/crm_upload_field",
+              f: f, attr: :profile_image, attachment: model_object.profile_image,
+              accept: "image/*", hint: "PNG or JPG" %>
+      </div>
+    </section>
+
+    <%# ---------------- Nominee ---------------- %>
+    <section data-crm-pane="nominee" role="tabpanel" hidden>
+      <div class="crm-form-grid">
+        <%= f.text_field :nom_name, placeholder: "Enter Nominee Name" %>
+        <%= f.text_field :nom_father, placeholder: "Enter Nominee Father" %>
+        <%= f.text_field :nom_cnic, placeholder: "Enter Nominee CNIC" %>
+        <%= f.text_field :nom_relation, placeholder: "Enter Relation with User" %>
+      </div>
+
+      <div class="crm-form-section">
+        <h3 class="crm-form-section-title">Nominee image</h3>
+        <%= render "v2/zerobase/shared/crm_upload_field",
+              f: f, attr: :nom_image, attachment: model_object.nom_image,
+              accept: "image/*",
+              remove_path: (model_object.nom_image.attached? ?
+                delete_image_attachment_application_path(model_object.nom_image.signed_id) : nil) %>
+      </div>
+    </section>
+
+    <%# ---------------- Contact ---------------- %>
+    <section data-crm-pane="contact" role="tabpanel" hidden>
+      <div class="crm-form-grid">
+        <%= f.fields_for :contact do |af| %>
+          <%= render "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/contact_fields", af: af %>
+        <% end %>
+      </div>
+    </section>
+  </div>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

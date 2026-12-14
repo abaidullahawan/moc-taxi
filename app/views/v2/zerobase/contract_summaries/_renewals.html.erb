@@ -1,0 +1,125 @@
+<%# Renewal pipeline — the section the old page was missing entirely.
+
+    8/4 split, not two halves: the queue is the working document and the horizon
+    buckets are the summary of it, so they are deliberately different widths.
+
+    The buckets are ranked bars in ONE accent family, ordered by urgency rather
+    than size. A hue per bucket would force a legend lookup to read an order the
+    rows already state. "Already lapsed" is the single exception — it is a
+    different kind of thing (a breach, not a deadline) and carries the danger
+    tone to say so. %>
+<div class="ss-grid-2 ss-grid-2--8-4">
+  <section class="ss-panel" aria-labelledby="v2cs-queue-title">
+    <header class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2cs-queue-title">Renewal queue</h2>
+        <p class="ss-panel-sub">
+          Active and draft contracts expiring within <%= V2::Zerobase::ContractSummariesController::RENEWAL_HORIZON %> days, soonest first.
+        </p>
+      </div>
+      <% if @renewal_queue.any? %>
+        <span class="ss-chip"><%= pluralize(@renewal_queue.size, 'contract') %></span>
+      <% end %>
+    </header>
+
+    <div class="ss-panel-body ss-panel-body--flush">
+      <% if @renewal_queue.any? %>
+        <div class="ss-tablewrap ss-scroll">
+          <table class="ss-table">
+            <thead>
+              <tr>
+                <th class="ss-t-rank">#</th>
+                <th>Contract</th>
+                <th>Type</th>
+                <th>Counterparty</th>
+                <th class="ss-t-num">Expires</th>
+                <th class="ss-t-num">Days left</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @renewal_queue.each_with_index do |contract, idx| %>
+                <% days = (contract.expires_on - @today).to_i %>
+                <tr>
+                  <td class="ss-t-rank"><%= idx + 1 %></td>
+                  <td class="ss-t-name">
+                    <%= contract.title.presence || contract.reference_code.presence || "Contract ##{contract.id}" %>
+                  </td>
+                  <td class="ss-t-muted"><%= contract.contract_type&.name || '—' %></td>
+                  <td class="ss-t-muted"><%= contract.party_b_caption %></td>
+                  <td class="ss-t-num ss-nums"><%= contract.expires_on.strftime('%d %b %Y') %></td>
+                  <td class="ss-t-num ss-nums <%= days.negative? ? 'ss-t-alert' : 'ss-t-strong' %>">
+                    <%= days.negative? ? "#{days.abs} overdue" : days %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% else %>
+        <p class="ss-empty">
+          <% if @total_contracts.zero? %>
+            No contracts have been recorded yet. Once contracts are added with an
+            expiry date, the ones approaching their end date appear here.
+          <% elsif @undated_count.positive? %>
+            Nothing expires in the next <%= V2::Zerobase::ContractSummariesController::RENEWAL_HORIZON %> days.
+            <%= pluralize(@undated_count, 'active or draft contract') %> <%= @undated_count == 1 ? 'has' : 'have' %>
+            no expiry date, so <%= @undated_count == 1 ? 'it' : 'they' %> will never appear in this queue.
+          <% else %>
+            Nothing expires in the next <%= V2::Zerobase::ContractSummariesController::RENEWAL_HORIZON %> days.
+          <% end %>
+        </p>
+      <% end %>
+    </div>
+  </section>
+
+  <section class="ss-panel" aria-labelledby="v2cs-horizon-title">
+    <header class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2cs-horizon-title">Horizon</h2>
+        <p class="ss-panel-sub">Contracts by time remaining.</p>
+      </div>
+    </header>
+
+    <div class="ss-panel-body">
+      <% if @renewals_total.positive? %>
+        <%# Track width is share of the total, NOT share of the largest bucket.
+            Scaling to the peak draws the biggest bucket full-width whatever it
+            is worth, so four buckets at 26/26/21/26% came out as one full bar
+            and three near-full ones — the figures said "evenly split", the bars
+            said "one dominates". %>
+        <div class="ss-bars">
+          <% @renewals.each do |bucket| %>
+            <div class="ss-bar ss-bar--static">
+              <span class="ss-bar-name"><%= bucket[:label] %></span>
+              <span class="ss-bar-figs">
+                <span class="ss-bar-value ss-nums"><%= number_with_delimiter(bucket[:count]) %></span>
+                <span class="ss-bar-share"><%= number_to_percentage(bucket[:count].to_f / @renewals_total * 100, precision: 0) %></span>
+              </span>
+              <span class="ss-bar-track">
+                <span class="ss-bar-fill <%= 'ss-bar-fill--alert' if bucket[:key] == 'overdue' %>"
+                      style="width: <%= (bucket[:count].to_f / @renewals_total * 100).round(1) %>%"></span>
+              </span>
+            </div>
+          <% end %>
+        </div>
+      <% else %>
+        <p class="ss-empty">
+          <% if @total_contracts.zero? %>
+            Nothing to schedule yet.
+          <% else %>
+            No active or draft contract expires within <%= V2::Zerobase::ContractSummariesController::RENEWAL_HORIZON %> days.
+          <% end %>
+        </p>
+      <% end %>
+    </div>
+
+    <%# Contracts with no expiry date are stated rather than silently dropped
+        from the pipeline — they are invisible to every window above. %>
+    <% if @undated_count.positive? %>
+      <div class="ss-panel-foot">
+        <span class="ss-f-vs">No expiry date set</span>
+        <span class="ss-f-value ss-f-value--sm ss-nums ss-panel-foot-end"><%= number_with_delimiter(@undated_count) %></span>
+      </div>
+    <% end %>
+  </section>
+</div>

@@ -1,0 +1,141 @@
+<% @time = Time.zone.now %>
+<p style="margin-top: <%=@pos_setting.pdf_margin_top%>px;"></p>
+<table width="100%" style="margin:0; border-collapse:collapse;">
+  <tr>
+    <td class="text-bold" align="left">
+      <% if @purchase_sale_detail.transaction_type == "Purchase" %>
+        
+          Purchase Order # 
+          <%= @purchase_sale_detail.voucher_id.present? ?
+            @purchase_sale_detail.voucher_id.to_s + "/" + @purchase_sale_detail.id.to_s :
+            @id.to_s + "/" + @purchase_sale_detail.id.to_s %>
+      <% else %>
+          Delivery Order # 
+          <%= @purchase_sale_detail.voucher_id.present? ?
+            @purchase_sale_detail.voucher_id.to_s + "/" + @purchase_sale_detail.id.to_s :
+            @id.to_s + "/" + @purchase_sale_detail.id.to_s %>
+      <% end %>
+    </td>
+    <td class="text-bold" align="right">
+        Customer: <b><%= @purchase_sale_detail.sys_user.name %></b>
+        P.O # <b><%= @purchase_sale_detail.bill_no.to_s %></b>
+    </td>
+  </tr>
+</table>
+<hr>
+<div>
+  <table >
+    <tr>
+      <td>Print : <span><%= @time.strftime("%d")%>-<%=@time.strftime("%b")%>-<%= @time.strftime("%y")%></span>  <span><%=@time.strftime("at %I:%M:%p")%></span> </td>
+      <td class="right">Created : <span><%= @purchase_sale_detail.created_at.strftime("%d")%>-<%=@purchase_sale_detail.created_at.strftime("%b")%>-<%= @purchase_sale_detail.created_at.strftime("%y")%></span> </td>
+    </tr>
+  </table>
+</div>
+<div>
+<table data-toggle="table" class="inner-table">
+  <tr class="left">
+    <th class="small-td t_bg">SR</th>
+    <th class="small-td t_bg">Items</th>
+    <th class="small-td t_bg">Qty</th>
+    <th class="small-td t_bg">Price</th>
+    <th class="small-td t_bg">Total</th>
+  </tr>
+  <% @total = 0 %>
+  <% @purchase_sale_detail.purchase_sale_items.each_with_index do |item, index|%>
+    <tr>
+      <td><%= index+1 %></td>
+      <td><%=item.purchase_sale_type=="Sale_type" ? "S-" : "R-"%> <%=item.product.present? ? item.product.title : item.item&.title %></td>
+      <td><%=item.quantity %></td>
+      <td><%=item.cost_price %></td>
+      <% if @pos_setting&.extra_settings&.try(:[], 'dhaga_purchase_pdf').present? %>
+        <td style="border-bottom: 1px solid #000; ">
+          <b>
+            <%=item.purchase_sale_type=="Sale_type" ? "" : "-"%>
+            <%= item.quantity.to_f*item.cost_price.to_f %>
+            <% @total += item.quantity.to_f*item.cost_price.to_f %>
+          </b>
+        </td>
+      <% else %>
+      <td><%=@purchase_sale_detail.transaction_type=="Sale" ? item.total_sale_price : item.quantity.to_f * item.cost_price.to_f%></td>
+      <% end %>
+    </tr>
+    <%if (@purchase_sale_detail.product_warranties.pluck(:product_id).include? item.product_id)%>
+      <tr>
+        <td colspan="5"><%=@purchase_sale_detail.product_warranties.where(product_id: item.product_id).pluck(:serial).first.split("\r\n")%></td>
+      </tr>
+    <%end%>
+  <% end %>
+  <% if @pos_setting&.extra_settings&.try(:[], 'dhaga_purchase_pdf').present? %>
+    <tr>
+      <td colspan="3"></td>
+      <td class="text-bold">Total Bill </td>
+      <td class="text-bold"><%= @total %></td>
+    </tr>
+  <% end %>
+  <%if PosSetting.first.sys_type != "MobileShop"%>
+    <tr>
+      <td colspan="3"></td>
+      <td class="text-bold">Loading/Unloading </td>
+      <td class="text-bold"><%=@purchase_sale_detail.loading%></td>
+    </tr>
+    <tr>
+      <td colspan="3"></td>
+      <td class="text-bold">Carriage</td>
+      <td class="text-bold"><%=@purchase_sale_detail.carriage%></td>
+    </tr>
+  <%end%>
+  <tr>
+    <td colspan="3"></td>
+    <td class="text-bold"> <%= @pos_setting&.extra_settings&.try(:[], 'dhaga_purchase_pdf').present? ? 'Grand Total:' : 'Total Bill:' %></td>
+    <td class="text-bold"><%=@purchase_sale_detail.total_bill%></td>
+  </tr>
+  <%if @purchase_sale_detail.discount_price.present?%>
+    <tr>
+      <td colspan="3"></td>
+      <td class="text-bold">Discount </td>
+      <td class="text-bold"><%=@purchase_sale_detail.discount_price.to_f%></td>
+    </tr>
+  <%end%>
+  <tr>
+    <td colspan="3"></td>
+
+    <td class="text-bold">After Discount Bill</td>
+    <td class="text-bold"><%=(@purchase_sale_detail.total_bill.to_f - @purchase_sale_detail.discount_price.to_f).to_i%></td>
+  </tr>
+  <%if @purchase_sale_detail.amount.to_f>0%>
+    <tr>
+      <td colspan="3"></td>
+      <td class="text-bold">Paid Now </td>
+      <td class="text-bold"><%=@purchase_sale_detail.amount.to_f%></td>
+    </tr>
+  <%end%>
+  <%if (@purchase_sale_detail.total_bill-(@purchase_sale_detail.amount.to_f)-(@purchase_sale_detail.discount_price.to_f))>0%>
+    <tr>
+      <td colspan="3"></td>
+      <td class="text-bold">Invoice Balance</td>
+      <td class="text-bold"><%=@purchase_sale_detail.total_bill-(@purchase_sale_detail.amount.to_f)-(@purchase_sale_detail.discount_price.to_f)%></td>
+    </tr>
+  <%end%>
+  <%if @purchase_sale_detail.sys_user.balance.present? and !@purchase_sale_detail.sys_user.balance.to_i.zero?%>
+    <% if !@pos_setting&.extra_settings&.try(:[], 'dhaga_purchase_pdf').present? %>
+      <tr>
+        <td colspan="3"></td>
+
+        <td class="text-bold">Pre Balance</td>
+        <td class="text-bold"><%=@purchase_sale_detail.sys_user.balance.to_i+@purchase_sale_detail.total_bill.to_f-@purchase_sale_detail.amount.to_f%></td>
+      </tr>
+    <% end %>
+    <tr>
+      <td colspan="3"></td>
+      <td class="text-bold">Current Balance</td>
+      <td class="text-bold"><%=@purchase_sale_detail.sys_user.balance %></td>
+    </tr>
+  <%end%>
+</table>
+</div>
+<%if @purchase_sale_detail.comment.present?%>
+  <p style="text-align: center;margin: 0;"><span>Comment: <%=@purchase_sale_detail.comment.titleize%></span></p>
+<%end%>
+<%if @pos_setting.present?%>
+  <p><b><%=simple_format(@pos_setting.invoice_note)%></b></p>
+<%end%>

@@ -1,0 +1,465 @@
+<%# Lead routing settings (CrmSummaryController#lead_routing /
+    #save_lead_routing). Stored per company in LeadRoutingSettings; acted on
+    every minute by LeadRoutingJob -> LeadRouter.
+
+    Left: the settings, one card per decision. Right (sticky): a live preview
+    of what the settings mean -- example deadlines and the hand-off chain --
+    recomputed in the browser as the form changes (the same office-minute
+    rule as LeadRoutingSettings#add_office_minutes). The save bar lights up
+    only when something changed. Field names are the controller's; without JS
+    the form still posts. %>
+<% r = @routing %>
+<% pooled = @project_count - @unpooled_projects.size %>
+<% timeout_label = ->(m) { m < 60 ? "#{m} min" : (m % 60).zero? ? "#{m / 60} h" : "#{m / 60.0} h" } %>
+<div class="<%= 'm-1 m-sm-3' unless tailwind_shell? %> dashboard-page ctp-page lr-page lrs">
+  <div class="dz-page-head ctp-hero">
+    <span class="dz-page-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+    </span>
+    <div class="ctp-hero-text">
+      <h2 class="dz-page-title">Lead routing</h2>
+      <p class="dz-page-subtitle">Never let a lead go cold: move it to the next agent when nobody answers in time</p>
+    </div>
+    <div class="ctp-hero-tools">
+      <div class="ctp-hero-row">
+        <%= render 'crm_summary/tabs', active: :response %>
+      </div>
+    </div>
+  </div>
+
+  <% unless @available %>
+    <p class="ctp-notice">
+      Lead routing needs the <code>lead_assignments</code> table, which this company's database does not have yet.
+      Run the pending migration to enable it.
+    </p>
+  <% end %>
+
+  <%= form_with url: crm_summary_save_lead_routing_path, method: :patch, local: true, class: 'lrs-form',
+                id: 'lrs-form', html: { novalidate: true } do %>
+    <div class="lrs-layout">
+      <div class="lrs-main">
+
+        <%# --- master switch ------------------------------------------------ %>
+        <section class="lrs-card lrs-master <%= 'is-on' if r.enabled? %>" data-lrs-master>
+          <label class="lrs-master-row">
+            <span class="lrs-master-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            </span>
+            <span class="lrs-master-text">
+              <span class="lrs-master-title">
+                Auto-reassign unanswered leads
+                <span class="lrs-state" data-lrs-state><%= r.enabled? ? 'Active' : 'Paused' %></span>
+              </span>
+              <span class="lrs-master-sub">
+                When the assigned agent doesn't act on a lead in time, it moves to the next agent in the pool —
+                only during office hours.
+              </span>
+            </span>
+            <span class="lr-switch">
+              <%= hidden_field_tag 'routing[enabled]', '0', id: nil %>
+              <input type="checkbox" name="routing[enabled]" value="1" <%= 'checked' if r.enabled? %> data-lrs-enabled
+                     aria-label="Auto-reassign unanswered leads">
+              <span class="lr-switch-track" aria-hidden="true"><span class="lr-switch-thumb"></span></span>
+            </span>
+          </label>
+        </section>
+
+        <div class="lrs-settings" data-lrs-settings>
+          <%# --- response time ---------------------------------------------- %>
+          <section class="lrs-card">
+            <header class="lrs-card-head">
+              <span class="lrs-step">1</span>
+              <div>
+                <h3 class="lrs-card-title">How long does an agent get?</h3>
+                <p class="lrs-card-sub">Office time to add a note or follow-up, log a call or change the lead's status.</p>
+              </div>
+            </header>
+            <div class="lrs-chips" role="radiogroup" aria-label="Response time">
+              <% LeadRoutingSettings::TIMEOUTS.each do |m| %>
+                <label class="lrs-chip">
+                  <input type="radio" name="routing[timeout_minutes]" value="<%= m %>" <%= 'checked' if r.timeout_minutes == m %> data-lrs-timeout>
+                  <span><%= timeout_label.call(m) %></span>
+                </label>
+              <% end %>
+            </div>
+          </section>
+
+          <%# --- agents per lead ------------------------------------------- %>
+          <section class="lrs-card">
+            <header class="lrs-card-head">
+              <span class="lrs-step">2</span>
+              <div>
+                <h3 class="lrs-card-title">How many agents should try?</h3>
+                <p class="lrs-card-sub">Counting the first one. After the last, the lead stays put and its pool manager is alerted.</p>
+              </div>
+            </header>
+            <div class="lrs-attempts">
+              <div class="lrs-stepper">
+                <button type="button" class="lrs-stepper-btn" data-lrs-step="-1" aria-label="Fewer agents">−</button>
+                <input type="number" name="routing[max_attempts]" value="<%= r.max_attempts %>"
+                       min="<%= LeadRoutingSettings::MAX_ATTEMPTS.min %>" max="<%= LeadRoutingSettings::MAX_ATTEMPTS.max %>"
+                       class="lrs-stepper-input" data-lrs-attempts aria-label="Agents to try per lead">
+                <button type="button" class="lrs-stepper-btn" data-lrs-step="1" aria-label="More agents">+</button>
+              </div>
+              <ol class="lrs-chain" data-lrs-chain aria-hidden="true"></ol>
+            </div>
+          </section>
+
+          <%# --- office hours ----------------------------------------------- %>
+          <section class="lrs-card">
+            <header class="lrs-card-head">
+              <span class="lrs-step">3</span>
+              <div>
+                <h3 class="lrs-card-title">When is the office open?</h3>
+                <p class="lrs-card-sub">The clock only runs in these hours (Pakistan time). Nothing moves while the office is shut.</p>
+              </div>
+            </header>
+
+            <div class="lrs-presets" role="group" aria-label="Quick pick">
+              <button type="button" class="lrs-preset" data-lrs-preset="1,2,3,4,5">Mon–Fri</button>
+              <button type="button" class="lrs-preset" data-lrs-preset="1,2,3,4,5,6">Mon–Sat</button>
+              <button type="button" class="lrs-preset" data-lrs-preset="0,1,2,3,4,5,6">Every day</button>
+            </div>
+
+            <%= hidden_field_tag 'routing[office_days][]', '', id: nil %>
+            <div class="lrs-days" role="group" aria-label="Office days">
+              <% LeadRoutingSettings::DAY_NAMES.each do |wday, name| %>
+                <label class="lrs-day">
+                  <input type="checkbox" name="routing[office_days][]" value="<%= wday %>" <%= 'checked' if r.office_days.include?(wday) %> data-lrs-day>
+                  <span><%= name %></span>
+                </label>
+              <% end %>
+            </div>
+
+            <div class="lrs-hours">
+              <label class="lrs-field">
+                <span class="lrs-label">Opens</span>
+                <input type="time" name="routing[office_start]" value="<%= r.office_start %>" class="lrs-input" required data-lrs-start>
+              </label>
+              <span class="lrs-hours-sep" aria-hidden="true">→</span>
+              <label class="lrs-field">
+                <span class="lrs-label">Closes</span>
+                <input type="time" name="routing[office_end]" value="<%= r.office_end %>" class="lrs-input" required data-lrs-end>
+              </label>
+              <span class="lrs-hours-total" data-lrs-week></span>
+            </div>
+            <p class="lrs-error" data-lrs-hours-error hidden></p>
+          </section>
+
+          <%# --- who gets it ------------------------------------------------ %>
+          <section class="lrs-card">
+            <header class="lrs-card-head">
+              <span class="lrs-step">4</span>
+              <div>
+                <h3 class="lrs-card-title">Who gets the lead next?</h3>
+                <p class="lrs-card-sub">The next member of the lead's project pool, in turn. Never someone who already missed it.</p>
+              </div>
+            </header>
+
+            <% if @project_count.positive? %>
+              <div class="lrs-coverage">
+                <div class="lrs-coverage-top">
+                  <span><strong><%= pooled %> of <%= @project_count %></strong> projects with leads have an active pool</span>
+                  <%= link_to 'Manage pools →', flattened_pools_path, class: 'lrs-link' %>
+                </div>
+                <div class="lrs-meter" aria-hidden="true">
+                  <span style="width: <%= (pooled * 100.0 / @project_count).round %>%"></span>
+                </div>
+                <% if @unpooled_projects.any? %>
+                  <details class="lrs-unpooled">
+                    <summary><%= pluralize(@unpooled_projects.size, 'project') %> without a pool</summary>
+                    <ul>
+                      <% @unpooled_projects.each do |title| %><li><%= title %></li><% end %>
+                    </ul>
+                  </details>
+                <% end %>
+              </div>
+            <% end %>
+
+            <label class="lrs-field lrs-field--full">
+              <span class="lrs-label">Leads with no project, or a project with no pool, go to</span>
+              <span class="lrs-select">
+                <%= select_tag 'routing[fallback_pool_id]',
+                               options_for_select([['Default — the active pool with no project, if any', '']] + @pools.map { |p| ["#{p.name}#{' (inactive)' unless p.active?} — #{pluralize(p.members_count, 'member')}", p.id] }, r.fallback_pool_id),
+                               class: 'lrs-input', id: 'lrs-fallback' %>
+              </span>
+            </label>
+          </section>
+
+          <%# --- which leads ------------------------------------------------ %>
+          <section class="lrs-card">
+            <header class="lrs-card-head">
+              <span class="lrs-step">5</span>
+              <div>
+                <h3 class="lrs-card-title">Which leads?</h3>
+                <p class="lrs-card-sub">Leads somebody is already working on should stay with them.</p>
+              </div>
+            </header>
+            <label class="lrs-option">
+              <%= hidden_field_tag 'routing[only_new_stage]', '0', id: nil %>
+              <input type="checkbox" name="routing[only_new_stage]" value="1" <%= 'checked' if r.only_new_stage? %>>
+              <span class="lrs-option-box" aria-hidden="true"></span>
+              <span class="lrs-option-text">
+                <strong>Only leads still in a New stage</strong>
+                <span>No deal status yet, or one mapped as New (now: <%= crm_stage_map.describe('new') %>) —
+                  <%= link_to 'change in Stage mapping', crm_summary_stages_path, class: 'lrs-link' %>.</span>
+              </span>
+            </label>
+          </section>
+        </div>
+      </div>
+
+      <%# --- live preview ------------------------------------------------- %>
+      <aside class="lrs-side">
+        <div class="lrs-card lrs-preview" data-lrs-preview
+             data-now="<%= Time.current.strftime('%Y-%m-%dT%H:%M') %>">
+          <div class="lrs-preview-head">
+            <span class="lrs-preview-dot" aria-hidden="true"></span>
+            <h3 class="lrs-card-title">What happens</h3>
+          </div>
+          <p class="lrs-preview-lead" data-lrs-summary></p>
+
+          <ul class="lrs-examples" data-lrs-examples></ul>
+
+          <div class="lrs-preview-foot">
+            <span class="lrs-label">Counts as a response</span>
+            <div class="lrs-tags">
+              <span>Note</span><span>Follow-up</span><span>Call logged</span><span>Status changed</span>
+            </div>
+            <p>Only by the assigned agent. Opening the lead doesn't count.</p>
+          </div>
+        </div>
+
+        <%= link_to crm_summary_lead_response_path, class: 'lrs-card lrs-report-link' do %>
+          <span>
+            <strong>Lead Response report</strong>
+            <span>Leads nobody answered and how fast each agent responds</span>
+          </span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+        <% end %>
+      </aside>
+    </div>
+
+    <div class="lrs-savebar" data-lrs-savebar>
+      <span class="lrs-savebar-text" data-lrs-savetext>
+        <%= r.saved? ? 'All changes saved' : 'Default settings — not saved yet' %>
+      </span>
+      <button type="button" class="lrs-btn-ghost" data-lrs-discard hidden>Discard</button>
+      <button type="submit" class="lrs-btn" data-lrs-save <%= 'disabled' unless @available %>>Save routing</button>
+    </div>
+  <% end %>
+</div>
+
+<script>
+  (function () {
+    'use strict';
+    var form = document.getElementById('lrs-form');
+    if (!form) return;
+
+    var $ = function (sel) { return form.querySelector(sel); };
+    var $$ = function (sel) { return Array.prototype.slice.call(form.querySelectorAll(sel)); };
+    var DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+    var enabled = $('[data-lrs-enabled]');
+    var attempts = $('[data-lrs-attempts]');
+    var start = $('[data-lrs-start]');
+    var end = $('[data-lrs-end]');
+    var preview = form.querySelector('[data-lrs-preview]');
+    var saveBtn = $('[data-lrs-save]');
+    var discard = $('[data-lrs-discard]');
+    var saveText = $('[data-lrs-savetext]');
+    var savedLabel = saveText.textContent.trim();
+
+    // "Pakistan time now" from the server, handled as a naive UTC date so the
+    // viewer's own time zone never shifts it.
+    var nowParts = preview.getAttribute('data-now').split(/[-T:]/).map(Number);
+    var NOW = new Date(Date.UTC(nowParts[0], nowParts[1] - 1, nowParts[2], nowParts[3], nowParts[4]));
+
+    function minutesOf(value) {
+      var p = (value || '').split(':');
+      return p.length === 2 ? Number(p[0]) * 60 + Number(p[1]) : NaN;
+    }
+
+    function read() {
+      var days = $$('[data-lrs-day]').filter(function (c) { return c.checked; }).map(function (c) { return Number(c.value); });
+      var picked = $('[data-lrs-timeout]:checked');
+      return {
+        on: enabled.checked,
+        timeout: picked ? Number(picked.value) : 15,
+        attempts: Math.min(10, Math.max(1, Number(attempts.value) || 1)),
+        days: days,
+        open: minutesOf(start.value),
+        close: minutesOf(end.value)
+      };
+    }
+
+    function dayStart(d) { return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); }
+    function plusMin(d, m) { return new Date(d.getTime() + m * 60000); }
+
+    // Same rule as LeadRoutingSettings#add_office_minutes.
+    function due(from, s) {
+      var t = from, left = s.timeout;
+      for (var i = 0; i < 30; i++) {
+        var day = dayStart(t);
+        if (s.days.indexOf(day.getUTCDay()) !== -1) {
+          var o = plusMin(day, s.open), c = plusMin(day, s.close);
+          if (t < o) t = o;
+          if (t < c) {
+            var avail = (c - t) / 60000;
+            if (left <= avail) return plusMin(t, left);
+            left -= avail;
+          }
+        }
+        t = plusMin(day, 24 * 60);
+      }
+      return null;
+    }
+
+    function clock(d) {
+      var h = d.getUTCHours(), m = d.getUTCMinutes();
+      return ((h % 12) || 12) + ':' + (m < 10 ? '0' : '') + m + ' ' + (h < 12 ? 'AM' : 'PM');
+    }
+
+    function when(d, base) {
+      var diff = Math.round((dayStart(d) - dayStart(base)) / 86400000);
+      if (diff === 0) return clock(d);
+      if (diff === 1) return 'tomorrow ' + clock(d);
+      return DAY[d.getUTCDay()] + ' ' + clock(d);
+    }
+
+    function duration(min) {
+      if (min < 60) return min + ' min';
+      var h = Math.floor(min / 60), m = min % 60;
+      return h + ' h' + (m ? ' ' + m + ' min' : '');
+    }
+
+    function el(tag, cls, text) {
+      var e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text != null) e.textContent = text;
+      return e;
+    }
+
+    function valid(s) {
+      var err = '';
+      if (isNaN(s.open) || isNaN(s.close)) err = 'Set both opening and closing times.';
+      else if (s.close <= s.open) err = 'Closing time must be after opening time.';
+      else if (!s.days.length) err = 'Pick at least one office day.';
+      var box = $('[data-lrs-hours-error]');
+      box.textContent = err;
+      box.hidden = !err;
+      return !err;
+    }
+
+    function render() {
+      var s = read();
+      var ok = valid(s);
+
+      $('[data-lrs-master]').classList.toggle('is-on', s.on);
+      $('[data-lrs-state]').textContent = s.on ? 'Active' : 'Paused';
+      form.querySelector('[data-lrs-settings]').classList.toggle('is-paused', !s.on);
+      preview.classList.toggle('is-off', !s.on);
+
+      // Hours per week
+      var perDay = ok ? (s.close - s.open) : 0;
+      $('[data-lrs-week]').textContent = ok ? duration(perDay) + ' a day · ' + Math.round(perDay * s.days.length / 60) + ' h a week' : '';
+
+      // Preset highlight
+      var key = s.days.slice().sort().join(',');
+      $$('[data-lrs-preset]').forEach(function (b) {
+        b.classList.toggle('is-active', b.getAttribute('data-lrs-preset').split(',').sort().join(',') === key);
+      });
+
+      // Hand-off chain
+      var chain = $('[data-lrs-chain]');
+      chain.textContent = '';
+      for (var i = 1; i <= s.attempts; i++) {
+        var li = el('li', 'lrs-chain-agent');
+        li.appendChild(el('span', 'lrs-avatar', String(i)));
+        li.appendChild(el('span', 'lrs-chain-time', duration(s.timeout)));
+        chain.appendChild(li);
+      }
+      var flag = el('li', 'lrs-chain-flag');
+      flag.appendChild(el('span', 'lrs-avatar lrs-avatar--flag', '!'));
+      flag.appendChild(el('span', 'lrs-chain-time', 'Flagged'));
+      chain.appendChild(flag);
+
+      // Summary + examples
+      var summary = form.querySelector('[data-lrs-summary]');
+      var list = form.querySelector('[data-lrs-examples]');
+      list.textContent = '';
+      if (!s.on) {
+        summary.textContent = 'Routing is paused. Leads stay with whoever they are assigned to — turn it on above to start the clock.';
+        return dirty();
+      }
+      summary.textContent = s.attempts === 1
+        ? 'Agents get ' + duration(s.timeout) + ' of office time. Missed leads are flagged, never moved.'
+        : 'Agents get ' + duration(s.timeout) + ' of office time. Up to ' + s.attempts + ' agents try — at most ' +
+          duration(s.timeout * s.attempts) + ' before a lead is flagged.';
+      if (!ok) return dirty();
+
+      var today = dayStart(NOW);
+      var examples = [
+        ['Arrives now', NOW],
+        ['Arrives just before closing', plusMin(today, s.close - 5)],
+        ['Arrives at night', plusMin(today, 23 * 60)]
+      ];
+      examples.forEach(function (ex) {
+        var d = due(ex[1], s);
+        var li = el('li', 'lrs-example');
+        var left = el('span', 'lrs-example-when');
+        left.appendChild(el('span', 'lrs-example-label', ex[0]));
+        left.appendChild(el('span', 'lrs-example-at', when(ex[1], NOW)));
+        li.appendChild(left);
+        li.appendChild(el('span', 'lrs-example-arrow', '→'));
+        var right = el('span', 'lrs-example-due');
+        right.appendChild(el('span', 'lrs-example-label', 'Respond by'));
+        right.appendChild(el('strong', null, d ? when(d, ex[1]) : '—'));
+        li.appendChild(right);
+        list.appendChild(li);
+      });
+      dirty();
+    }
+
+    // --- unsaved-changes bar ---------------------------------------------------
+    function snapshot() { return new URLSearchParams(new FormData(form)).toString(); }
+    var initial = snapshot();
+
+    function dirty() {
+      var changed = snapshot() !== initial;
+      var ok = valid(read());
+      form.querySelector('[data-lrs-savebar]').classList.toggle('is-dirty', changed);
+      saveText.textContent = !ok ? 'Fix the office hours to save' : (changed ? 'You have unsaved changes' : savedLabel);
+      discard.hidden = !changed;
+      if (saveBtn.getAttribute('data-unavailable') == null) saveBtn.disabled = !changed || !ok;
+    }
+    if (saveBtn.disabled) saveBtn.setAttribute('data-unavailable', '');
+
+    // --- controls ---------------------------------------------------------------
+    $$('[data-lrs-step]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        attempts.value = Math.min(10, Math.max(1, (Number(attempts.value) || 1) + Number(b.getAttribute('data-lrs-step'))));
+        render();
+      });
+    });
+    $$('[data-lrs-preset]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var want = b.getAttribute('data-lrs-preset').split(',');
+        $$('[data-lrs-day]').forEach(function (c) { c.checked = want.indexOf(c.value) !== -1; });
+        render();
+      });
+    });
+    discard.addEventListener('click', function () { form.reset(); render(); });
+    form.addEventListener('input', render);
+    form.addEventListener('change', render);
+    form.addEventListener('submit', function (e) {
+      if (!valid(read())) { e.preventDefault(); start.focus(); }
+    });
+    window.addEventListener('beforeunload', function (e) {
+      if (snapshot() !== initial && !form.dataset.submitting) { e.preventDefault(); e.returnValue = ''; }
+    });
+    form.addEventListener('submit', function () { form.dataset.submitting = '1'; });
+
+    render();
+  })();
+</script>

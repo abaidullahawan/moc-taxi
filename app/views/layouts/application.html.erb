@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+  <html lang="en">
+    <head>
+      <title><%= tab_title(@pos_setting) %></title>
+      <%# Without this a phone lays every page out at a 980px desktop width and
+          zooms it out, so no breakpoint below lg ever fires — on both shells. %>
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <%= rescued_csrf_meta_tags %>
+
+      <%# ------------------------------------------------------------------
+          THEME — must stay here, above every stylesheet link below.
+
+          Runs synchronously during head parsing, before the browser paints
+          anything. If it ran later (deferred, or from dashboard_ui.js at the
+          end of <body>) the page would paint LIGHT first and then flip to
+          dark — the white flash on every single navigation, which is worse
+          than having no dark mode at all.
+
+          It writes one attribute on <html>; all the colour work is CSS in
+          app/assets/tailwind/shared/dark_theme.css. Three states:
+
+            data-theme="dark"    explicit dark
+            data-theme="light"   explicit light, even on a dark OS
+            (absent)             follow the OS via prefers-color-scheme
+
+          so "system" is represented by writing NOTHING, which is what lets a
+          user who never touches the toggle track their OS. <html> is used
+          rather than <body> because turbolinks replaces <body> on every visit
+          and would drop the attribute mid-session.
+
+          Inline because it must not cost a blocking request; it is the one
+          script that has to beat the CSS. %>
+      <script>
+        (function () {
+          try {
+            var t = localStorage.getItem('dz-theme');
+            if (t === 'dark' || t === 'light') {
+              document.documentElement.setAttribute('data-theme', t);
+            }
+            // Sidebar, for the same reason: set before first paint so an
+            // expanded sidebar does not render as icons and then snap open.
+            // Absent = collapsed (the default).
+            // See app/assets/tailwind/shared/sidebar_modes.css.
+            if (localStorage.getItem('dz-sidebar') === 'expanded') {
+              document.documentElement.setAttribute('data-sidebar', 'expanded');
+            }
+          } catch (e) {
+            /* Private mode / blocked storage: fall through to the OS setting,
+               which needs no attribute and no JS. */
+          }
+        })();
+      </script>
+
+      <% if tailwind_shell? %>
+        <%# POS dashboard only (see ApplicationController#tailwind_shell?).
+            This page is Bootstrap-free, so it loads its own Tailwind build
+            instead of application.css/js — no Bootstrap, jQuery, select2,
+            bootstrap-table, mapbox or FontAwesome. Every other page in the app
+            takes the else-branch below and is completely unaffected.
+
+            dashboard_compat.js must come FIRST and un-deferred: the dashboard
+            partials carry inline jQuery that runs as the HTML is parsed, so a
+            deferred shim would arrive too late and every one would throw. %>
+        <%= stylesheet_link_tag "dashboard_tailwind", media: "all" %>
+        <%= javascript_include_tag "dashboard_compat" %>
+        <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+        <%# Pages on this shell whose Analytics is drawn with Chart.js, from a
+            legacy .js.erb that constructs `new Chart(...)` directly:
+
+              * /crms                        — crms/index.js.erb
+              * pos/purchase_sale_details    — analytics.js.erb, six canvases
+
+            The second was invisible until recently: its Analytics pane is
+            lazily fetched by a hidden remote link that the tab handler clicks,
+            and the jQuery shim had no .click(), so the request was never issued
+            and the pane rendered empty. With that fixed the response arrives and
+            runs — and without Chart.js here every one of its canvases would
+            throw "Chart is not defined" and the pane would still come out blank,
+            just for a different reason.
+
+            Still scoped rather than global: the rest of this shell draws with
+            ApexCharts above and does not need a second charting library. %>
+        <% if %w[crms purchase_sale_details].include?(controller_name) %>
+          <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+        <% end %>
+        <%# FontAwesome, stylesheet only. The dashboard partials were converted
+            off FA, but the shared quick-launch overlay
+            (layouts/shared/_quick_menu.html.erb) still labels its 97 entries
+            with `fas fa-*` classes; without this its icons render as blank
+            squares here while looking correct on every Bootstrap page. This is
+            the same CDN build those pages load. %>
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css">
+        <script>window.FontAwesomeConfig = { autoReplaceSvg: false };</script>
+      <% else %>
+        <%= stylesheet_link_tag    'application', media: 'all', 'data-turbolinks-track': 'reload' %>
+        <%= javascript_include_tag 'application', 'data-turbolinks-track': 'reload' %>
+        <link href="https://unpkg.com/bootstrap-table@1.17.1/dist/bootstrap-table.min.css" rel="stylesheet">
+        <link href="https://unpkg.com/bootstrap-table@1.17.1/dist/extensions/sticky-header/bootstrap-table-sticky-header.css" rel="stylesheet">
+        <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-geocoder/v5.0.0/mapbox-gl-geocoder.css" type="text/css">
+        <link href="https://api.mapbox.com/mapbox-gl-js/v2.12.0/mapbox-gl.css" rel="stylesheet">
+        <script src="https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-geocoder/v5.0.0/mapbox-gl-geocoder.min.js"></script>
+        <script src='https://api.mapbox.com/mapbox-gl-js/v1.12.0/mapbox-gl.js'></script>
+        <script src="https://unpkg.com/bootstrap-table@1.17.1/dist/bootstrap-table.min.js"></script>
+        <script src="https://unpkg.com/bootstrap-table@1.17.1/dist/extensions/sticky-header/bootstrap-table-sticky-header.min.js"></script>
+        <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+        <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+        <%# The shared Tailwind chrome (navbar + sidebar), so these pages get
+            the SAME navigation as the dashboard. This build deliberately omits
+            preflight — see app/assets/tailwind/application.tailwind.css — so it
+            styles the chrome without resetting the Bootstrap page bodies that
+            803 FontAwesome / 543 select2 / 409 bootstrap-table views rely on.
+            Loaded after application.css so its chrome rules win. %>
+        <%= stylesheet_link_tag "tailwind", media: "all" %>
+        <%# window.crmToast: the same toast the Tailwind shell raises, so a
+            message reads the same on both shells instead of a browser alert. %>
+        <%= javascript_include_tag "crm_toast", defer: true %>
+        <%# The "Last added" chips under comment fields (the order forms are
+            on this shell). %>
+        <%= javascript_include_tag "comment_history", defer: true %>
+        <%= javascript_include_tag "dashboard_ui", defer: true %>
+        <%# The navbar's Downloads tray (layouts/shared/_export_tray). %>
+        <%= javascript_include_tag "export_tray", defer: true %>
+        <%# The "Last added" chips under comment fields (CommentHistoryHelper). %>
+        <%= javascript_include_tag "comment_history", defer: true %>
+      <% end %>
+      <%= render 'layouts/shared/brand_theme' %>
+      <link rel="preconnect" href="https://fonts.googleapis.com">
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+      <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+      <script>
+        // Global ApexCharts theme: every chart inherits the brand look;
+        // per-chart options still override these defaults.
+        //
+        // ApexCharts renders to SVG and writes colour as INLINE attributes from
+        // JS, so the CSS token system in shared/dark_theme.css cannot reach any
+        // of it. The axis labels, gridlines, chart title and — most visibly —
+        // the tooltip are all set here, which is why they stayed light while
+        // everything around them went dark. They have to be branched in JS.
+        //
+        // Reads the same three states as the CSS: an explicit data-theme
+        // attribute (already set by the inline script above, which runs first),
+        // otherwise the OS preference. Charts are built after this on every
+        // page, so the values are correct by the time any chart initialises.
+        (function () {
+          var el = document.documentElement.getAttribute('data-theme');
+          var dark = el === 'dark' ||
+            (el !== 'light' &&
+             window.matchMedia &&
+             window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+          // Mirrors of the dark tokens in shared/dark_theme.css — keep in sync.
+          var ink  = dark ? '#eaf0ff' : '#0f1d59';   // titles
+          var text = dark ? '#8e9dc0' : '#64748b';   // axis labels
+          var line = dark ? '#26314d' : '#e9edf5';   // grid + axis rules
+
+          window.Apex = {
+            chart: {
+              fontFamily: "'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif",
+              foreColor: text,
+              toolbar: { show: false }
+            },
+            // Series colours are lifted on dark for the same reason the accent
+            // token is: the light navy and blue disappear against the canvas.
+            colors: dark
+              ? ['#5b8cf7', '#85aaff', '#2fbe86', '#e0a13c', '#f2686b', '#a78bfa']
+              : ['#2563eb', '#0f1d59', '#059669', '#f59e0b', '#dc2626', '#7c3aed'],
+            grid: { borderColor: line, strokeDashArray: 4 },
+            stroke: { curve: 'smooth', width: 2.5 },
+            fill: {
+              type: 'gradient',
+              gradient: { shadeIntensity: 1, opacityFrom: 0.30, opacityTo: 0.04, stops: [0, 92, 100] }
+            },
+            // The white tooltip was the most obvious break: a bright card
+            // following the cursor across a dark chart.
+            tooltip: { theme: dark ? 'dark' : 'light' },
+            dataLabels: { style: { fontSize: '11px', fontWeight: 600 } },
+            plotOptions: { bar: { borderRadius: 4, columnWidth: '55%' } },
+            title: { style: { fontSize: '14px', fontWeight: 600, color: ink } },
+            xaxis: { axisBorder: { color: line }, axisTicks: { color: line } },
+            legend: { fontSize: '12px' }
+          };
+        })();
+      </script>
+      <% unless tailwind_shell? %>
+        <%# select2 is a jQuery plugin, so it would throw on the Bootstrap-free
+            dashboard, and its stylesheet would fight Tailwind's preflight.
+            Alpine is unused there too. Both stay on every other page. %>
+        <script src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
+        <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
+        <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+      <% end %>
+      <%# The company's logo is the tab icon once it has one (Settings →
+          Branding); the app icon otherwise. rescue: see _navigation_bar. %>
+      <%# With no logo but a brand colour, the tab gets the same monogram as
+          the header. Kept in step with monogramSvg in settings_workspace.js. %>
+      <% brand_icon_path = (@pos_setting&.brand_logo && rails_blob_path(@pos_setting.brand_logo, only_path: true) rescue nil) %>
+      <% if brand_icon_path %>
+        <%# data-brand-icon: the navbar logo's onerror resets this if the blob fails to load. %>
+        <link rel="icon" href="<%= brand_icon_path %>" data-brand-icon>
+      <% elsif @pos_setting&.brand_color %>
+        <% mono = @pos_setting.brand_initials %>
+        <% mono_svg = %(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#{@pos_setting.brand_color}"/><text x="16" y="21.5" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="#{mono.length > 1 ? 14 : 18}" font-weight="800" fill="#{@pos_setting.brand_on_color}">#{ERB::Util.html_escape(mono)}</text></svg>) %>
+        <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<%= ERB::Util.url_encode(mono_svg) %>">
+      <% else %>
+        <%= favicon_link_tag 'favicon.svg', type: 'image/svg+xml' %>
+        <%= favicon_link_tag 'favicon.png', type: 'image/png' %>
+      <% end %>
+      <%= render 'layouts/shared/pwa_head' %>
+
+
+      <style>
+      /* Keep in sync with .dz-nav height (64px) in shared/_navigation_bar.html.erb */
+      .wrapper{
+        height: calc(100vh - 64px);
+      }
+
+      </style>
+    </head>
+
+    <body class="<%= 'dash-body bg-canvas text-text antialiased' if tailwind_shell? %><%= ' crm-skin' if respond_to?(:crm_skinned_shell?) && crm_skinned_shell? %>">
+      <% if !current_user.present? %>
+        <%= yield %>
+      <% else %>
+        <%# ONE shell for every authenticated page: one navigation bar, one
+            sidebar, both Tailwind. The only thing that still differs is the
+            CONTENT wrapper — the Bootstrap pages keep their .container-fluid
+            and the alerts/alert_model partials their scripts depend on, while
+            the dashboard renders straight into <main>.
+
+            The element ids below (dash-burger, dash-sidebar, dash-scrim) are
+            the contract with app/assets/dashboard/dashboard_ui.js. %>
+        <% unless tailwind_shell? %><%= render 'layouts/shared/loader' %><% end %>
+
+        <% chrome = !request.url.to_s.include?('db_backup_files') %>
+        <% if chrome %><%= render 'layouts/shared/navigation_bar' %><% end %>
+
+        <div class="flex">
+          <% if chrome %>
+            <%# Scrim sits under the drawer on small screens only. %>
+            <div id="dash-scrim" class="fixed inset-0 z-30 hidden bg-ink/40 lg:hidden" aria-hidden="true"></div>
+
+            <%# On small screens the drawer opens BELOW the navbar (top-16), not
+                over it: over it, a blank 64px band covered the burger, so the
+                only way to close the drawer was to find the scrim. %>
+            <aside id="dash-sidebar"
+                   class="fixed bottom-0 left-0 top-16 z-40 w-64 -translate-x-full overflow-y-auto border-r border-line bg-card
+                          transition-transform duration-300 dash-scroll
+                          lg:sticky lg:top-16 lg:z-0 lg:h-[calc(100vh-4rem)] lg:translate-x-0 lg:pt-0">
+              <%= render 'layouts/shared/sidebar' %>
+            </aside>
+
+            <%# The radial quick-launch overlay (#quick-circular-menu). The
+                sidebar's "Quick" row is <a class="quick-menu-trigger">, and the
+                ONLY click handler for it lives inside this partial — without
+                this render the row is inert. It is self-contained (no jQuery,
+                no Bootstrap JS; circular_menu.scss ships in application.css),
+                so it is safe on both shells. %>
+            <%= render 'layouts/shared/quick_menu' %>
+          <% end %>
+
+          <main id="content" class="min-w-0 flex-1 px-4 py-5 sm:px-6 sm:py-6">
+            <% if tailwind_shell? %>
+              <%# Server flashes ("Agent updated.", "Lead deleted") are handed to
+                  the same toast stack the JS uses, rather than rendered as a
+                  banner here. As a banner they pushed the whole page down on
+                  arrival and stayed until the next navigation, so a redirect
+                  after a CRUD action shifted the layout under the user.
+
+                  Emitted as data for crm_scaffold.js to pick up: the toast is
+                  built from textContent, so the message cannot inject markup. %>
+              <% if flash[:alert].present? || flash[:notice].present? %>
+                <div class="hidden" data-crm-flash
+                     data-alert="<%= flash[:alert] %>"
+                     data-notice="<%= flash[:notice] %>"></div>
+              <% end %>
+
+              <%= yield %>
+            <% else %>
+              <%# Bootstrap pages keep the wrapper and partials their inline
+                  scripts target (#js-msg, the alert model). %>
+              <div class="container-fluid">
+                <div id='js-msg'></div>
+                <%= render 'layouts/shared/alerts' %>
+
+                <%= yield %>
+              </div>
+              <div class="clearfix mb-5"></div>
+              <%= render 'layouts/shared/alert_model' %>
+            <% end %>
+          </main>
+        </div>
+      <% end %>
+
+      <% if tailwind_shell? %>
+        <%= javascript_include_tag "dashboard_ui", defer: true %>
+        <%# The navbar's Downloads tray (layouts/shared/_export_tray). %>
+        <%= javascript_include_tag "export_tray", defer: true %>
+        <%# Row action menus for converted pages (subscriptions). Harmless on
+            the dashboard, which renders no .dash-row-menu elements. %>
+        <%= javascript_include_tag "subscriptions", defer: true %>
+        <%= javascript_include_tag "dash_modal", defer: true %>
+        <%# Tabs, multi-selects, table filter/sort and bulk-select for the CRM
+            index pages — the replacements for Alpine, Chosen and bootstrap-table,
+            none of which load on this shell. Inert on pages without the markup. %>
+        <%# Before crm_scaffold, whose toasts are crm_toast's. %>
+        <%= javascript_include_tag "crm_toast", defer: true %>
+        <%= javascript_include_tag "crm_scaffold", defer: true %>
+        <%# The "Last added" chips under comment fields (CommentHistoryHelper). %>
+        <%= javascript_include_tag "comment_history", defer: true %>
+        <%# Invoice arithmetic (costUpdateReturn / remaingUpdateAmount /
+            discountCal / set_cost / ...), ported from common.js -- which only
+            the Bootstrap shell loads -- to vanilla DOM. Returns immediately
+            unless an invoice form is on the page. %>
+        <%= javascript_include_tag "billing_totals", defer: true %>
+        <%# A return's lines held to what is left to return (ReturnLimit). After
+            billing_totals, whose input handler it runs behind. %>
+        <%= javascript_include_tag "return_limits", defer: true %>
+        <%# A Damage / Settlement's invoice and product pickers narrowed to the
+            party chosen. %>
+        <%= javascript_include_tag "settlement_related", defer: true %>
+        <%# The daily production form's material rows and totals. %>
+        <% if controller_path == 'daily_productions' %>
+          <%= javascript_include_tag "daily_production_form", defer: true %>
+        <% end %>
+        <% if controller_path == 'stock_transfers' %>
+          <%= javascript_include_tag "stock_transfer_form", defer: true %>
+        <% end %>
+        <% if controller_path.start_with?('restaurant/') %>
+          <%= javascript_include_tag "restaurant", defer: true %>
+        <% end %>
+        <%# The sale deal forms' running balance and duplicate MS #/Form # check. %>
+        <%= javascript_include_tag "sale_deal_form", defer: true %>
+        <%# Sales / Purchase / Products Summary analytics, one per screen. %>
+        <% if controller_path == 'v2/zerobase/sales' && action_name == 'index' %>
+          <%= javascript_include_tag "v2_sales_analytics", defer: true %>
+        <% end %>
+        <% if controller_path == 'v2/zerobase/purchase_summaries' && action_name == 'index' %>
+          <%= javascript_include_tag "v2_purchase_analytics", defer: true %>
+        <% end %>
+        <% if controller_path == 'v2/zerobase/product_summaries' && action_name == 'index' %>
+          <%= javascript_include_tag "v2_product_analytics", defer: true %>
+        <% end %>
+        <%# Kiln daily-book forms' arithmetic; returns at once on pages with no
+            form[data-kiln-form]. %>
+        <% if controller_path == 'daily_books' %>
+          <%= javascript_include_tag "kiln_forms", defer: true %>
+        <% end %>
+        <%# Cold storage document forms: lot pickers, racking lines, totals. %>
+        <% if controller_path.end_with?('/order_inwards', '/order_outwards', '/cold_storage_inwards', '/cold_storage_outwards') %>
+          <%= javascript_include_tag "cold_storage_forms", defer: true %>
+        <% end %>
+        <%# Summary analytics: one file per screen, scoped to its controller,
+            binding to ids that exist only on that page. %>
+        <% if controller_path == 'v2/zerobase/expense_summaries' && action_name == 'index' %>
+          <%= javascript_include_tag "v2_expense_analytics", defer: true %>
+        <% end %>
+        <% if controller_path == 'v2/zerobase/accounts_summaries' && action_name == 'index' %>
+          <%= javascript_include_tag "v2_accounts_analytics", defer: true %>
+        <% end %>
+        <% if controller_path == 'v2/zerobase/staff_summaries' && action_name == 'index' %>
+          <%= javascript_include_tag "v2_staff_analytics", defer: true %>
+        <% end %>
+        <% if controller_path == 'v2/zerobase/user_summaries' && action_name == 'index' %>
+          <%= javascript_include_tag "v2_users_analytics", defer: true %>
+        <% end %>
+        <%# System Settings workspace: unsaved-changes tracking, the live
+            document preview, section search and the SMS disclosure. Scoped to
+            that page — it binds to markup that exists nowhere else. %>
+        <% if controller_path == 'pos_settings' && action_name == 'edit' %>
+          <%= javascript_include_tag "settings_workspace", defer: true %>
+        <% end %>
+        <%# Sticky Notes board: drag / resize / CRUD. Scoped to that page. %>
+        <% if controller_path == 'sticky_notes' %>
+          <%= javascript_include_tag "sticky_notes", defer: true %>
+        <% end %>
+      <% end %>
+      <%# A background PDF export was just queued (download_pdf_file): fetch it
+          when the job is done. Outside the shell branches, so both get it. %>
+      <% if flash[:export_token].present? %>
+        <%= render 'layouts/shared/export_poller', token: flash[:export_token], format: flash[:export_format] %>
+      <% end %>
+      <%# "Send PDF / ledger on WhatsApp": picks the number and sends from the
+          company's linked number. Vanilla JS, so it runs on both shells. %>
+      <% if user_signed_in? %>
+        <%= render 'layouts/shared/whatsapp_share' %>
+        <%# Incoming calls on official WhatsApp numbers ring on every page
+            (super admin / developer, pilot companies only). %>
+        <%= render 'layouts/shared/whatsapp_call_ringer' %>
+      <% end %>
+      <%# Active-time heartbeat for the Team Performance tab's CRM Time KPI.
+          Vanilla JS, so it runs on both shells. %>
+      <% if crm_time_tracked_page? %>
+        <%= render 'layouts/shared/crm_time_heartbeat' %>
+      <% end %>
+    </body>
+  </html>
+

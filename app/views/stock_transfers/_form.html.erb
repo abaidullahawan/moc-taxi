@@ -1,0 +1,57 @@
+<%#
+  A stock transfer: From and To branches, then the products (or raw items)
+  that move, with the serials of a product tracked by serial, one per unit.
+  Each picker shows the From branch's stock (data-branch-stock, read again
+  when From changes); saving refuses more than the branch holds. The script
+  is app/assets/dashboard/stock_transfer_form.js.
+%>
+<% transfer = @transfer %>
+<% to_choices = Branch.choices.map { |b| [b.title, b.id] } %>
+
+<%= form_for transfer, html: { class: "crm-form", id: "stock-transfer-form",
+                               data: { new_record: transfer.new_record?, transfer_id: transfer.id,
+                                       serial_check_url: serial_check_stock_transfers_path } } do |f| %>
+  <section class="crm-form-section">
+    <h2 class="crm-form-section-title">Transfer</h2>
+    <div class="crm-form-grid">
+      <%= render "v2/zerobase/shared/branch_field", f: f, field: :from_branch_id, label: "From branch", id: "stock_transfer_from_branch_id" %>
+      <div class="crm-field">
+        <label class="crm-label" for="stock_transfer_to_branch_id">To branch</label>
+        <%= f.select :to_branch_id, options_for_select(to_choices, transfer.to_branch_id),
+              { include_blank: "Select the branch" }, class: "crm-input", id: "stock_transfer_to_branch_id", required: true,
+              data: { crm_single: true } %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="stock_transfer_created_at">Date</label>
+        <%= f.datetime_field :created_at, class: "crm-input", id: "stock_transfer_created_at",
+              value: transfer.created_at&.strftime('%Y-%m-%dT%H:%M') %>
+      </div>
+      <div class="crm-field crm-form-full">
+        <label class="crm-label" for="stock_transfer_comment">Comment</label>
+        <%= f.text_field :comment, class: "crm-input", id: "stock_transfer_comment", placeholder: "Optional" %>
+      </div>
+    </div>
+  </section>
+
+  <section class="crm-form-section crm-line-rows" data-crm-nested>
+    <h2 class="crm-form-section-title">What moves</h2>
+    <div data-crm-nested-rows>
+      <%= f.fields_for :stock_transfer_items do |line| %>
+        <%= render "line_fields", f: line %>
+      <% end %>
+    </div>
+    <div class="crm-form-foot crm-form-foot--start">
+      <%= link_to_add_association f, :stock_transfer_items, partial: "stock_transfers/line_fields",
+            class: "crm-btn crm-btn--ghost crm-btn--sm add_fields" do %>
+        <i class="fas fa-plus" aria-hidden="true"></i>Add line
+      <% end %>
+    </div>
+  </section>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", transfer.persisted? ? stock_transfer_path(transfer) : stock_transfers_path, class: "btn-outline-custom" %>
+    <%= f.submit(transfer.new_record? ? "Move stock" : "Save",
+          class: transfer.new_record? ? "create-btn" : "update-btn",
+          data: { disable_with: "Saving..." }) %>
+  </div>
+<% end %>

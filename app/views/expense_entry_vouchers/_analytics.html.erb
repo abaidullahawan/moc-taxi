@@ -1,0 +1,86 @@
+<%#
+  Analytics pane: total booked per expense type.
+
+  The old version put its data into two hidden_field_tags and read them back in
+  analytics.js.erb by splitting the value on a SPACE — so any expense type whose
+  title contained a space was split into several labels and the labels stopped
+  lining up with the counts. (It tried to work around that by replacing spaces
+  with hyphens in the titles, which fixed the labels and left "Fuel-Charges" on
+  the axis, but did nothing for the mismatch when a type had no rows.) The pairs
+  go out as one JSON blob now, so nothing has to be re-split.
+
+  Its period buttons were three coloured Bootstrap buttons (danger / success /
+  warning) for Weekly / Monthly / Yearly — three different colours for three
+  peers of the same control. They are one tab strip now, with the active period
+  actually marked; the endpoints and the ?type= params are unchanged.
+
+  Chart.js is not loaded on the Tailwind shell. ApexCharts is, and the layout
+  already applies the brand theme to it — so the chart inherits the same
+  palette, gridlines and dark-mode handling as every other chart in the app.
+%>
+<%
+  pairs = (@exp_type_details || {}).map { |title, value| [title.to_s, value.to_f] }
+                                   .sort_by { |_t, v| -v }
+  active = params[:type].presence || 'daily'
+  raw_q  = params[:q]
+  date_part = lambda do |key|
+    raw = raw_q&.dig(key.to_s)
+    next '' if raw.blank?
+    begin
+      Time.zone.parse(raw.to_s).strftime('%Y-%m-%d')
+    rescue StandardError
+      ''
+    end
+  end
+%>
+
+<div class="crm-panel-section">
+  <%= render "v2/zerobase/shared/crm_tabs",
+        active: active,
+        active_scope: active,
+        variant: "form",
+        tabs: [
+          { key: 'daily',   label: 'Today',   active_when: 'daily',
+            url: analytics_expense_entry_vouchers_path, remote: true },
+          { key: 'weekly',  label: 'Weekly',  active_when: 'weekly',
+            url: analytics_expense_entry_vouchers_path(type: 'weekly'), remote: true },
+          { key: 'monthly', label: 'Monthly', active_when: 'monthly',
+            url: analytics_expense_entry_vouchers_path(type: 'monthly'), remote: true },
+          { key: 'yearly',  label: 'Yearly',  active_when: 'yearly',
+            url: analytics_expense_entry_vouchers_path(type: 'yearly'), remote: true }
+        ] %>
+
+  <%= search_form_for @q, url: analytics_expense_entry_vouchers_path,
+        class: "crm-filters", method: "get", remote: true,
+        html: { data: { turbo: false } } do |f| %>
+    <div class="crm-filter-grid">
+      <%= render "v2/zerobase/shared/crm_date_range",
+            label: "Date range", id_prefix: "entry_analytics_range",
+            gteq_id: "analytics_created_at_gteq", lteq_id: "analytics_created_at_lteq",
+            from_value: date_part.call(:created_at_gteq), to_value: date_part.call(:created_at_lteq) %>
+
+      <div class="crm-hidden">
+        <%= f.search_field :created_at_gteq, id: "analytics_created_at_gteq" %>
+        <%= f.search_field :created_at_lteq, id: "analytics_created_at_lteq" %>
+      </div>
+
+      <div class="crm-field crm-field--action">
+        <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Apply
+        </button>
+      </div>
+    </div>
+  <% end %>
+
+  <% if pairs.any? %>
+    <%# One JSON blob rather than two space-joined hidden fields — see the note
+        at the top. %>
+    <div id="entry-analytics-chart"
+         data-entry-analytics="<%= pairs.to_json %>"
+         style="min-height: 340px;"></div>
+  <% else %>
+    <%= render "v2/zerobase/shared/crm_empty",
+          icon: "fa-chart-column", title: "Nothing to chart",
+          subtitle: "No voucher entries fall in this period. Try a wider range." %>
+  <% end %>
+</div>

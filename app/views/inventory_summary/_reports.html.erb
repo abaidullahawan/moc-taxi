@@ -1,0 +1,246 @@
+<%# Reports — the investigation surface. Not "what is the stock position" but
+    "which products, exactly". %>
+<%
+  pos = @position
+  view = @report_view
+  views = [
+    ['Products',   'products', @products.size],
+    ['By Category','category', @categories.size],
+    ['Needs Order','reorder',  pos[:out] + pos[:low]],
+    ['Not Moving', 'dead',     pos[:slow] + pos[:idle]]
+  ]
+  base = { period: params[:period], from: params[:from], to: params[:to], tab: 'reports' }
+  short = pos[:out] + pos[:low]
+
+  tiles = [
+    { label: 'At Cost', hint: "#{sales_number(pos[:skus])} SKUs",
+      count: sales_money(pos[:cost_value]), icon: :coins, tone: 'indigo',
+      path: inventory_summary_index_path(base.merge(view: 'products')) },
+
+    { label: 'At Retail', hint: "#{number_with_precision(pos[:margin_pct], precision: 1)}% margin",
+      count: sales_money(pos[:retail_value]), icon: :chart, tone: 'green',
+      path: inventory_summary_index_path(base.merge(view: 'products')) },
+
+    { label: 'Units', hint: 'On hand now',
+      count: sales_number(pos[:units]), icon: :tag, tone: 'blue',
+      path: inventory_summary_index_path(base.merge(view: 'products')) },
+
+    { label: 'Needs Order', hint: pos[:out].positive? ? "#{pos[:out]} out of stock" : 'Low cover',
+      count: sales_number(short), icon: :undo,
+      tone: short.positive? ? 'amber' : 'slate',
+      path: inventory_summary_index_path(base.merge(view: 'reorder')) },
+
+    { label: 'Not Moving', hint: sales_money(pos[:slow_value]) + ' at cost',
+      count: sales_number(pos[:slow] + pos[:idle]), icon: :clock,
+      tone: (pos[:slow] + pos[:idle]).positive? ? 'amber' : 'teal',
+      path: inventory_summary_index_path(base.merge(view: 'dead')) }
+  ]
+
+  status_label = { out: 'Out', low: 'Low', slow: 'Slow', idle: 'No sales', ok: 'OK' }
+%>
+
+<%= render 'shared/summary_tiles', tiles: tiles %>
+
+<section class="ss-panel">
+  <div class="ss-viewtabs-row" role="tablist" aria-label="Report view">
+    <% views.each do |label, key, count| %>
+      <%= link_to inventory_summary_index_path(base.merge(view: key)),
+                  class: "ss-viewtab-sm #{'is-active' if view == key}",
+                  role: 'tab', 'aria-selected': (view == key).to_s do %>
+        <%= label %><i><%= sales_number(count) %></i>
+      <% end %>
+    <% end %>
+  </div>
+
+  <div class="ss-tablewrap ss-scroll">
+    <% case view
+       when 'category' %>
+      <table class="ss-table">
+        <thead>
+          <tr>
+            <th class="ss-t-rank">#</th>
+            <th>Category</th>
+            <th class="ss-t-num">SKUs</th>
+            <th class="ss-t-num">Units</th>
+            <th class="ss-t-num">At cost</th>
+            <th class="ss-t-num">At retail</th>
+            <th class="ss-t-num">Short</th>
+            <th class="ss-t-num">Share</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @categories.each_with_index do |c, i| %>
+            <tr>
+              <td class="ss-t-rank"><%= format('%02d', i + 1) %></td>
+              <td><span class="ss-t-name"><%= c[:name] %></span></td>
+              <td class="ss-t-num"><%= sales_number(c[:skus]) %></td>
+              <td class="ss-t-num"><%= sales_number(c[:units]) %></td>
+              <td class="ss-t-num ss-t-strong"><%= sales_money(c[:cost_value]) %></td>
+              <td class="ss-t-num ss-t-muted"><%= sales_money(c[:retail_value]) %></td>
+              <td class="ss-t-num"><%= c[:at_risk].positive? ? c[:at_risk] : '—' %></td>
+              <td class="ss-t-num"><%= number_with_precision(c[:share], precision: 1) %>%</td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+
+    <% when 'reorder' %>
+      <% rows = @products.select { |p| %i[out low].include?(p[:status]) }
+                         .sort_by { |p| [p[:status] == :out ? 0 : 1, p[:cover_days] || 0] } %>
+      <% if rows.empty? %>
+        <p class="ss-empty">Nothing is running short.</p>
+      <% else %>
+        <table class="ss-table">
+          <thead>
+            <tr>
+              <th class="ss-t-rank">#</th>
+              <th>Product</th>
+              <th>Category</th>
+              <th class="ss-t-num">On hand</th>
+              <th class="ss-t-num">Per day</th>
+              <th class="ss-t-num">Cover</th>
+              <th class="ss-t-num">Unit cost</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% rows.each_with_index do |p, i| %>
+              <tr>
+                <td class="ss-t-rank"><%= format('%02d', i + 1) %></td>
+                <td><span class="ss-t-name"><%= p[:name] %></span></td>
+                <td><%= p[:category] %></td>
+                <td class="ss-t-num ss-t-strong"><%= sales_number(p[:on_hand]) %></td>
+                <td class="ss-t-num"><%= number_with_precision(p[:daily_demand], precision: 1) %></td>
+                <td class="ss-t-num">
+                  <span class="ss-delta ss-delta--down">
+                    <%= p[:status] == :out ? 'Out' : "#{number_with_precision(p[:cover_days], precision: 0)}d" %>
+                  </span>
+                </td>
+                <td class="ss-t-num"><%= sales_money(p[:cost_price]) %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      <% end %>
+
+    <% when 'dead' %>
+      <% rows = @products.select { |p| %i[slow idle].include?(p[:status]) }
+                         .sort_by { |p| -p[:cost_value] } %>
+      <% if rows.empty? %>
+        <p class="ss-empty">Nothing is stalled.</p>
+      <% else %>
+        <table class="ss-table">
+          <thead>
+            <tr>
+              <th class="ss-t-rank">#</th>
+              <th>Product</th>
+              <th>Category</th>
+              <th class="ss-t-num">On hand</th>
+              <th class="ss-t-num">Capital</th>
+              <th class="ss-t-num">Cover</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% rows.each_with_index do |p, i| %>
+              <tr>
+                <td class="ss-t-rank"><%= format('%02d', i + 1) %></td>
+                <td><span class="ss-t-name"><%= p[:name] %></span></td>
+                <td><%= p[:category] %></td>
+                <td class="ss-t-num"><%= sales_number(p[:on_hand]) %></td>
+                <td class="ss-t-num ss-t-strong"><%= sales_money(p[:cost_value]) %></td>
+                <td class="ss-t-num ss-t-muted">
+                  <%= p[:cover_days].nil? ? 'No sales' : "#{number_with_precision(p[:cover_days] / 365, precision: 1)}y" %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      <% end %>
+
+    <% else %>
+      <table class="ss-table">
+        <thead>
+          <tr>
+            <th class="ss-t-rank">#</th>
+            <th>Product</th>
+            <th>SKU</th>
+            <th>Category</th>
+            <th class="ss-t-num">On hand</th>
+            <th class="ss-t-num">Unit cost</th>
+            <th class="ss-t-num">At cost</th>
+            <th class="ss-t-num">Margin</th>
+            <th class="ss-t-num">Cover</th>
+            <th class="ss-t-num">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% offset = (@transactions[:page] - 1) * @transactions[:per] %>
+          <% @transactions[:records].each_with_index do |p, i| %>
+            <tr>
+              <td class="ss-t-rank"><%= offset + i + 1 %></td>
+              <td><span class="ss-t-name"><%= p[:name] %></span></td>
+              <td class="ss-t-muted"><%= p[:code] %></td>
+              <td><%= p[:category] %></td>
+              <td class="ss-t-num"><%= sales_number(p[:on_hand]) %></td>
+              <td class="ss-t-num"><%= sales_money(p[:cost_price]) %></td>
+              <td class="ss-t-num ss-t-strong"><%= sales_money(p[:cost_value]) %></td>
+              <td class="ss-t-num"><%= number_with_precision(p[:margin], precision: 1) %>%</td>
+              <td class="ss-t-num ss-t-muted">
+                <%= p[:cover_days].nil? ? '—' : "#{number_with_precision(p[:cover_days], precision: 0)}d" %>
+              </td>
+              <td class="ss-t-num">
+                <% case p[:status]
+                   when :out, :low %>
+                  <span class="ss-delta ss-delta--down"><%= status_label[p[:status]] %></span>
+                <% when :slow, :idle %>
+                  <span class="ss-delta ss-delta--flat"><%= status_label[p[:status]] %></span>
+                <% else %>
+                  <span class="ss-t-muted">OK</span>
+                <% end %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    <% end %>
+  </div>
+
+  <% if view == 'products' && @transactions[:pages] > 1 %>
+    <div class="ss-pagefoot">
+      <span>
+        Showing
+        <%= (@transactions[:page] - 1) * @transactions[:per] + 1 %>–<%=
+          [@transactions[:page] * @transactions[:per], @transactions[:total]].min %>
+        of <%= sales_number(@transactions[:total]) %> products
+      </span>
+      <div class="ss-pager">
+        <% if @transactions[:page] > 1 %>
+          <%= link_to '‹', inventory_summary_index_path(base.merge(view: view, page: @transactions[:page] - 1)), class: 'ss-pg' %>
+        <% end %>
+        <span class="ss-pg is-active"><%= @transactions[:page] %></span>
+        <% if @transactions[:page] < @transactions[:pages] %>
+          <%= link_to '›', inventory_summary_index_path(base.merge(view: view, page: @transactions[:page] + 1)), class: 'ss-pg' %>
+        <% end %>
+        <span class="ss-pg-total">of <%= @transactions[:pages] %></span>
+      </div>
+    </div>
+  <% end %>
+
+  <div class="ss-panel-foot">
+    <div>
+      <span class="ss-f-label">SKUs</span>
+      <span class="ss-f-value ss-f-value--sm"><%= sales_number(pos[:skus]) %></span>
+    </div>
+    <div>
+      <span class="ss-f-label">Units</span>
+      <span class="ss-f-value ss-f-value--sm"><%= sales_number(pos[:units]) %></span>
+    </div>
+    <div>
+      <span class="ss-f-label">At retail</span>
+      <span class="ss-f-value ss-f-value--sm"><%= sales_money(pos[:retail_value]) %></span>
+    </div>
+    <div class="ss-panel-foot-end">
+      <span class="ss-f-label">Stock value at cost</span>
+      <span class="ss-f-value"><%= sales_money(pos[:cost_value]) %></span>
+    </div>
+  </div>
+</section>

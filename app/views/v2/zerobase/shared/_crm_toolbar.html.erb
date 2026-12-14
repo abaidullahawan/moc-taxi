@@ -1,0 +1,161 @@
+<%#
+  Table toolbar: bulk actions on the left, in-table filter on the right.
+
+  The old markup put bootstrap-table's own search box here as a SECOND input,
+  next to the server-side Ransack field above — two boxes that looked identical
+  but behaved differently (one filtered the current page, one re-queried). Now
+  there is a single search input, wired to crm_scaffold.js (initTables). Where
+  the page's Ransack form has a free-text field, the box drives it and Enter
+  searches every record; only without one does it filter the rows on screen.
+
+  The export dropdown is a native <details>, so it needs no Bootstrap dropdown
+  plugin. The links are unchanged and still hit the same export endpoints.
+
+  locals:
+    archived:          true on the archived tab (swaps bulk delete for permanent delete + restore)
+    reports:           @reports collection
+    selection_actions: optional markup for more actions on the ticked rows,
+                       shown after the delete button (the voucher lists'
+                       Export PDF / Export CSV)
+    export_table:      the index route the report links point at, when it is
+                       not the model's own plural (sales invoices list the Sale
+                       model, but their exports belong to /sales_invoices)
+    export_route:      optional full route name for the exports, when they are
+                       not the index's at all: a tab that lists its own scope
+                       (the users' Payables / Receivables) exports from its own
+                       action, as the index route exported every user
+    export_in_place:   true where a reload would lose the pane (a tab loaded
+                       by script): the exports are queued without leaving the
+                       page (crm_scaffold.js, exportInPlace)
+    report_variants:  optional [{ label:, params: }] — each report is offered
+                       once per variant, with that variant's params added to
+                       its PDF/CSV links (the products list's With stock /
+                       Without stock). A variant with `once: true` is instead
+                       ONE row after the reports, named by its label alone and
+                       run on the menu's first report (the ledger / payments
+                       lists' Opening Balance layout, which doubled every
+                       report); `pdf_only: true` leaves out its CSV link (that
+                       layout changes the PDF only, so its CSV was the plain
+                       report's).
+    bulk_actions:     optional { destroy:, restore:, really_destroy: }, each
+                       { url:, title: } -- the list's own endpoints for Delete
+                       selected / Restore / Delete permanently (data-url,
+                       crm_scaffold.js) in place of /bulk_delete_data and
+                       /bulk_restore_data, which only flag the rows (stock
+                       transfers give their stock back). restore: also takes
+                       allowed: false to leave Restore out.
+%>
+<% archived = local_assigns[:archived] || false %>
+<% bulk     = local_assigns[:bulk_actions] || {} %>
+<% in_place = local_assigns[:export_in_place] || false %>
+<% export_index = local_assigns[:export_route].presence ||
+                  "v2_#{@pos_setting_sys_type_downcase}_#{local_assigns[:export_table] || @model_name.underscore.pluralize}_path" %>
+<%# The page's own filters go along; its routing keys do not (they showed in
+    the URL as ?controller=…&action=…). %>
+<% report_params = params.to_unsafe_h.except('controller', 'action', 'ids') %>
+
+<div class="crm-toolbar">
+  <div class="crm-toolbar-actions">
+    <% if archived %>
+      <% if check_can_delete(@module_permission) %>
+        <button type="button"
+                class="crm-btn crm-btn--danger-ghost crm-btn--sm delete-selected"
+                data-crm-needs-selection
+                data-delete-type="hard"
+                <%= tag.attributes(data: { url: bulk.dig(:really_destroy, :url) }, title: bulk.dig(:really_destroy, :title)) %>
+                value="<%= @model_name %>">
+          <i class="fas fa-trash" aria-hidden="true"></i>Delete permanently
+        </button>
+      <% end %>
+      <% unless bulk.dig(:restore, :allowed) == false %>
+        <button type="button"
+                class="crm-btn crm-btn--ghost crm-btn--sm restore-selected"
+                data-crm-needs-selection
+                <%= tag.attributes(data: { url: bulk.dig(:restore, :url) }, title: bulk.dig(:restore, :title)) %>
+                value="<%= @model_name %>">
+          <i class="fas fa-rotate-left" aria-hidden="true"></i>Restore
+        </button>
+      <% end %>
+    <% else %>
+      <% if check_can_delete(@module_permission) %>
+        <button type="button"
+                class="crm-btn crm-btn--danger-ghost crm-btn--sm delete-selected"
+                data-crm-needs-selection
+                data-delete-type="soft"
+                <%= tag.attributes(data: { url: bulk.dig(:destroy, :url) }, title: bulk.dig(:destroy, :title)) %>
+                value="<%= @model_name %>">
+          <i class="fas fa-trash" aria-hidden="true"></i>Delete selected
+        </button>
+      <% end %>
+    <% end %>
+    <%# The ticked rows' Export PDF / CSV on every list that has the report
+        export route; the voucher lists pass their own as selection_actions. %>
+    <% if local_assigns[:selection_actions].present? %>
+      <%= selection_actions %>
+    <% elsif !archived && (v2_route(export_index) rescue nil) %>
+      <%= render "v2/zerobase/shared/crm_export_selected", route: export_index, in_place: in_place %>
+    <% end %>
+
+    <%# Gated on the download permissions too: with neither, every row was a
+        report name with no PDF/CSV link, a menu that did nothing. Each link is
+        the ticked rows when some are ticked, else the whole filtered list:
+        crm_scaffold.js adds ?ids= (data-crm-with-selection), and the export
+        services narrow to them (ExportSelection). Not on Archived: the
+        exports read the live list, so it printed live rows there, and ticked
+        archived rows narrowed it to nothing. %>
+    <% if !archived && local_assigns[:reports].present? && reports.any? &&
+          (check_can_download_pdf(@module_permission) || check_can_download_csv(@module_permission)) %>
+      <details class="crm-export dash-row-menu">
+        <summary class="crm-btn crm-btn--ghost crm-btn--sm">
+          <i class="fas fa-download" aria-hidden="true"></i>Download report
+        </summary>
+        <% variants = local_assigns[:report_variants].presence || [{ label: nil, params: {} }] %>
+        <% once_variants, per_report = variants.partition { |variant| variant[:once] } %>
+        <% per_report = [{ label: nil, params: {} }] if per_report.empty? %>
+        <% menu_reports = reports.to_a %>
+        <%# One report, so the variant alone names the row ("Without stock");
+            with several, each row says which report it is. %>
+        <% menu_rows = menu_reports.flat_map do |report|
+             per_report.map do |variant|
+               label = variant[:label] ? (menu_reports.size > 1 ? "#{report.title} — #{variant[:label]}" : variant[:label]) : report.title
+               { label: label, params: variant[:params].merge(report: report.id), csv: !variant[:pdf_only] }
+             end
+           end
+           once_variants.each do |variant|
+             menu_rows << { label: variant[:label], params: variant[:params].merge(report: menu_reports.first.id), csv: !variant[:pdf_only] }
+           end %>
+        <div class="crm-menu">
+          <% menu_rows.each do |row| %>
+            <% link_params = report_params.merge(row[:params]) %>
+            <div class="crm-menu-row">
+              <span class="crm-menu-label"><%= row[:label] %></span>
+              <span class="crm-menu-tags">
+                <% if check_can_download_pdf(@module_permission) %>
+                  <%= link_to "PDF",
+                        v2_route(export_index, link_params.merge(pdf: 'index')),
+                        title: "Download PDF",
+                        class: "crm-chip crm-chip--pdf",
+                        data: { crm_with_selection: true, crm_export_in_place: (in_place || nil) } %>
+                <% end %>
+                <% if row[:csv] && check_can_download_csv(@module_permission) %>
+                  <%= link_to "CSV",
+                        v2_route(export_index, link_params.merge(csv: 'index')),
+                        title: "Download CSV",
+                        class: "crm-chip crm-chip--csv",
+                        data: { crm_with_selection: true, crm_export_in_place: (in_place || nil) } %>
+                <% end %>
+              </span>
+            </div>
+          <% end %>
+        </div>
+      </details>
+    <% end %>
+  </div>
+
+  <div class="crm-toolbar-filter">
+    <label class="crm-filter">
+      <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+      <input type="search" data-crm-filter placeholder="Filter these results" aria-label="Filter the rows shown below">
+    </label>
+  </div>
+</div>

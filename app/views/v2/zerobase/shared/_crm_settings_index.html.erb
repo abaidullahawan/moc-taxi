@@ -1,0 +1,168 @@
+<%#
+  Index page for the six simple CRM settings modules.
+
+  deal_types, lead_statuses, lead_sources, lead_projects and client_statuses
+  had byte-identical index templates, and task_types differed only in its icon;
+  each now renders this one file. Everything driven off @model_name / @table_name
+  / @object_name exactly as before, so no controller changes were needed.
+
+  locals:
+    icon:      font-awesome class for the header badge
+    help_path: optional "About this page" link for the tab bar (cities and
+               countries carried one in their legacy header)
+    show_code:  passed through to the records table (default true)
+    extra_cols: passed through to the records table — extra attribute columns
+    name_attr:    the record's display attribute (default :title). Passed to
+                  both the filter bar and the table; contract_types names its
+                  `name` and call_logs its `caller_name`.
+    title_label:  header for the name column (default "Title")
+    show_comment: render the Comment column (default true) — contract_types and
+                  call_logs have no such column
+    search_attr:  full Ransack predicate for the search box, for modules whose
+                  columns differ from title/code/comment
+    name_partial: passed through to the records table — renders the name cell
+                  from a partial (product_stocks is named by its product)
+    option_label: passed through to the filter bar — attribute read for the
+                  filter's option labels when name_attr spans an association
+    placeholder:  search box placeholder
+%>
+<% table_opts = { show_code: local_assigns.fetch(:show_code, true),
+                  extra_cols: local_assigns[:extra_cols],
+                  name_attr: local_assigns[:name_attr],
+                  title_label: local_assigns[:title_label],
+                  name_partial: local_assigns[:name_partial],
+                  show_comment: local_assigns.fetch(:show_comment, true) }.compact %>
+<%# Only the keys the caller actually set are forwarded, so the filter bar keeps
+    its own defaults for everything else. %>
+<% filter_opts = { name_attr: local_assigns[:name_attr],
+                   search_attr: local_assigns[:search_attr],
+                   option_label: local_assigns[:option_label],
+                   placeholder: local_assigns[:placeholder] }.compact %>
+<%# The locale files are keyed INCONSISTENTLY, so the scope has to try both
+    spellings rather than pick one.
+
+    Most entries are written run-together, matching `@model_name.downcase`
+    ("accounttype", "ledgerbook", "sysuser"). Two — keepr_account and
+    sales_invoice — are written snake_case, matching the `@object_name` every
+    controller already sets. Switching wholesale to either form fixes one group
+    and breaks the other (checked: object_name alone would have regressed 24
+    modules to their fallback titles), so both are tried, run-together first
+    since that is what most keys use.
+
+    The miss also had NO default, so it did not degrade to the model name — it
+    rendered Rails' raw <span class="translation_missing"> markup into the page
+    title, and into the breadcrumb and New button derived from it. That is the
+    escaped HTML that shipped on screen. Every lookup below now ends in a
+    plain-text default. %>
+<% i18n_base   = "system_type.#{@pos_setting_sys_type_downcase}" %>
+<% i18n_scope  = "#{i18n_base}.#{@model_name.downcase}" %>
+<% i18n_alt    = "#{i18n_base}.#{@object_name}" %>
+<%# t(:missing, default: [:other_key, "text"]) walks the list in order. %>
+<% label_text = t("#{i18n_scope}.title",
+                  default: [:"#{i18n_alt}.title", @model_name.titleize.pluralize]) %>
+<% crumb      = t("#{i18n_scope}.breadcrumb", default: [:"#{i18n_alt}.breadcrumb", label_text]) %>
+<%# The locale files carry a singular "new" ("New Deal Type"); title is plural,
+    so building the button label from it would read "New Deal Types". %>
+<% singular   = t("#{i18n_scope}.search", default: [:"#{i18n_alt}.search", label_text]) %>
+<% new_label  = t("#{i18n_scope}.new", default: [:"#{i18n_alt}.new", "New #{singular}"]) %>
+<% active_tab = (params[:tab].presence || 'records') %>
+
+<div class="crm-page crm-index-page">
+<%# Fallback target only. Bulk actions and the row Delete/Restore responses now
+    raise the toast stack (window.crmToast in crm_scaffold.js), the same one the
+    layout uses for server flashes; this element is written to only if that file
+    has not loaded. Kept rather than deleted so a message is never lost. %>
+<p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+<%= render "v2/zerobase/shared/crm_page_header",
+      icon: local_assigns[:icon] || "fa-folder-open",
+      title: label_text,
+      crumb: crumb,
+      new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") : nil),
+      new_label: new_label %>
+
+<div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab == 'archived' ? 'archived' : 'records' %>">
+  <%= render "v2/zerobase/shared/crm_tabs",
+        active: (active_tab == 'archived' ? 'archived' : 'records'),
+        help: @help,
+        help_path: local_assigns[:help_path],
+        tabs: [
+          { key: 'records',  label: 'All records', count: @model_listing_total },
+          { key: 'archived', label: 'Archived',    count: @deleted_total },
+          { key: 'reports',  label: 'Reports' },
+          { key: 'analytics',label: 'Analytics' },
+          ( check_can_import_export(@module_permission) ? { key: 'import', label: 'Import / Export' } : nil ),
+          { key: 'logs',     label: 'Logs' },
+          { key: 'templates',label: 'Templates' },
+          { key: 'links',    label: 'Related links' }
+        ].compact %>
+
+  <%# --- Records ---------------------------------------------------------- %>
+  <section data-crm-pane="records" role="tabpanel">
+    <%= render "v2/zerobase/shared/crm_filter_bar",
+          **filter_opts,
+          search: @q, options: @options_for_select, label_text: label_text %>
+    <%= render "v2/zerobase/shared/crm_settings_table",
+          **table_opts,
+          collection: @model_listing, search: @q,
+          label_text: label_text, singular: singular, new_label: new_label %>
+  </section>
+
+  <%# --- Archived --------------------------------------------------------- %>
+  <section data-crm-pane="archived" role="tabpanel" hidden>
+    <%= render "v2/zerobase/shared/crm_filter_bar",
+          **filter_opts,
+          search: @deleted, as: :d, options: @options_for_archive_select,
+          label_text: label_text, archived: true %>
+    <%= render "v2/zerobase/shared/crm_settings_table",
+          **table_opts,
+          collection: @deleted_data, search: @deleted,
+          label_text: label_text, singular: singular, new_label: new_label, archived: true %>
+  </section>
+
+  <%# --- Reports ---------------------------------------------------------- %>
+  <section data-crm-pane="reports" role="tabpanel" hidden>
+    <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/index_reports" %>
+  </section>
+
+  <%# --- Analytics (loaded on first open) --------------------------------- %>
+  <section data-crm-pane="analytics" role="tabpanel" hidden>
+    <%= link_to 'Load analytics',
+          v2_route("v2_#{@pos_setting_sys_type_downcase}_analytics_path", model: @model_name),
+          remote: true, id: "analytics-content", class: "crm-lazy-link",
+          data: { turbo: false, crm_lazy: true } %>
+    <div id="show-analytics"></div>
+    <div class="loader mx-auto hidden"></div>
+  </section>
+
+  <%# --- Import / Export -------------------------------------------------- %>
+  <% if check_can_import_export(@module_permission) %>
+    <section data-crm-pane="import" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/index_import_export" %>
+    </section>
+  <% end %>
+
+  <%# --- Logs (loaded on first open) -------------------------------------- %>
+  <section data-crm-pane="logs" role="tabpanel" hidden>
+    <%= link_to 'Load history',
+          v2_route("v2_#{@pos_setting_sys_type_downcase}_logs_path",
+               q: { item_type_in: ["", @model_name], item_id_eq: params.dig(:q, :item_id_eq) }.compact),
+          remote: true, id: "item-type-logs", class: "crm-lazy-link",
+          data: { turbo: false, crm_lazy: true } %>
+    <div id="show-logs"></div>
+    <div class="loader mx-auto hidden"></div>
+  </section>
+
+  <%# --- Templates -------------------------------------------------------- %>
+  <section data-crm-pane="templates" role="tabpanel" hidden>
+    <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/index_templates" %>
+  </section>
+
+  <%# --- Related links ---------------------------------------------------- %>
+  <section data-crm-pane="links" role="tabpanel" hidden>
+    <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/related_links" %>
+  </section>
+</div>
+
+<%= render partial: "/v2/zerobase/shared/download_files" %>
+</div>

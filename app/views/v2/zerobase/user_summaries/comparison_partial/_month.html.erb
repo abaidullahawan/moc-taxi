@@ -1,0 +1,121 @@
+<% today = Time.zone.today %>
+<div class="card h-100 p-2">
+  <h6 class="mb-0">Month</h6>
+  <small class="text-muted d-block font-weight-normal mt-1">
+    <%= today.strftime('%B %Y') %>
+  </small>
+  <div id="monthChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initMonthChart(payload) {
+    var el = document.querySelector("#monthChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+    el.innerHTML = "";
+
+    var daysInMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
+    var monthCategories = Array.from({ length: daysInMonth }, function (_, i) {
+      return (i + 1).toString();
+    });
+    var receivableValues = Array(daysInMonth).fill(0);
+    var payableValues = Array(daysInMonth).fill(0);
+    if (payload && payload.recovery && payload.recovery.month) {
+      var m = payload.recovery.month;
+      if (m.categories) monthCategories = m.categories;
+      if (m.receivable) receivableValues = m.receivable;
+      if (m.payable) payableValues = m.payable;
+    } else if (typeof UsersPageV2 !== "undefined" && UsersPageV2.isV2 && UsersPageV2.isV2()) {
+      receivableValues = Array(monthCategories.length).fill(0);
+      payableValues = Array(monthCategories.length).fill(0);
+    }
+
+    var periodKey = "month";
+    window.ComparisonSummaryData = window.ComparisonSummaryData || {};
+    window.ComparisonSummaryData[periodKey] = {
+      categories: monthCategories,
+      receivable: receivableValues,
+      payable: payableValues
+    };
+
+    var areaFill = {
+      type: "gradient",
+      gradient: { shadeIntensity: 0.4, opacityFrom: 0.55, opacityTo: 0.12, stops: [0, 90, 100] }
+    };
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 260,
+        stacked: false,
+        toolbar: { show: false },
+        zoom: { enabled: false },
+        redrawOnParentResize: true,
+        events: {
+          dataPointSelection: function (_event, _chartContext, config) {
+            if (!window.SalesSummary) return;
+            var i = config.dataPointIndex;
+            if (i < 0) return;
+            window.SalesSummary.set("comparison-summary", {
+              label: "Day " + monthCategories[i],
+              metrics: { receivable: receivableValues[i], payable: payableValues[i] }
+            });
+          }
+        }
+      },
+      series: [
+        { name: "Receivable", data: receivableValues },
+        { name: "Payable", data: payableValues }
+      ],
+      colors: ["#17a2b8", "#ffc107"],
+      stroke: { curve: "smooth", width: 2 },
+      plotOptions: { area: { fillTo: "origin" } },
+      legend: { show: true, position: "top", horizontalAlign: "right" },
+      grid: { borderColor: "#e9ecef", strokeDashArray: 4 },
+      xaxis: { categories: monthCategories },
+      yaxis: { min: 0, labels: { formatter: function (v) { return Math.round(v); } } },
+      markers: { size: 0, hover: { size: 5 } },
+      dataLabels: { enabled: false },
+      fill: areaFill,
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val, ctx) {
+            var seriesIndex = ctx.seriesIndex;
+            var i = ctx.dataPointIndex;
+            if (i < 0) return val;
+
+            var r = receivableValues[i] || 0;
+            var p = payableValues[i] || 0;
+            var total = r + p;
+            var pct = total > 0 ? ((val / total) * 100).toFixed(1) : "0.0";
+
+            if (seriesIndex === 0 || seriesIndex === 1) return val + " (" + pct + "%)";
+            return val;
+          }
+        }
+      }
+    };
+
+    if (typeof ApexCharts !== "undefined") {
+      var chart = new ApexCharts(el, options);
+      chart.render();
+      window.ComparisonCharts = window.ComparisonCharts || {};
+      window.ComparisonCharts.month = chart;
+    }
+
+    if (window.setComparisonSummaryByPeriod) window.setComparisonSummaryByPeriod(periodKey);
+  }
+
+  (function () {
+    if (typeof UsersPageV2 !== "undefined" && UsersPageV2.onReady) {
+      UsersPageV2.onReady(function (p) { initMonthChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initMonthChart(null); });
+      document.addEventListener("turbolinks:load", function () { initMonthChart(null); });
+    }
+  })();
+</script>

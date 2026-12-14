@@ -1,0 +1,210 @@
+<%#
+  One daily production: the four figures, each raw material's estimate beside
+  what was actually used, and the run's details. Everything shown is what was
+  saved -- the formula may have changed since.
+%>
+<% run      = @daily_production %>
+<% name     = run.formula_title %>
+<% money    = ->(value) { number_with_precision(value.to_f, precision: 2, delimiter: ",") } %>
+<% qty      = ->(value) { number_with_precision(value.to_f, precision: 3, strip_insignificant_zeros: true, delimiter: ",") } %>
+<% tone     = ->(value) { value.positive? ? "dp-over" : (value.negative? ? "dp-under" : "") } %>
+<% can_edit = check_can_update(@module_permission) %>
+<%# The run's Production voucher, under Purchase -> Damage / Settlement. %>
+<% voucher_path = run.settlement && v2_route("v2_#{@pos_setting_sys_type_downcase}_purchase_settlement_path", run.settlement) %>
+
+<div class="crm-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-industry",
+        title: name,
+        badge: "##{run.id}",
+        sub: ["Daily production", run.date&.strftime("%d %b %Y"), "#{qty.call(run.quantity)} produced"].compact.join(" · "),
+        crumbs: [{ label: "Daily Production", path: daily_productions_path }, { label: "#{name} ##{run.id}" }],
+        actions: [
+          ({ label: "Edit", path: edit_daily_production_path(run), icon: "fa-edit" } if can_edit),
+          { label: "Back to list", path: daily_productions_path, icon: "fa-arrow-left", style: "ghost" }
+        ].compact %>
+
+  <%= render "totals", daily_production: run %>
+
+  <div class="crm-cols">
+    <div class="crm-col">
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">
+            Raw materials <span class="crm-card-note">(<%= @rows.size %>)</span>
+          </h2>
+        </div>
+        <div class="crm-card-body crm-card-body--flush">
+          <div class="crm-table-wrap">
+            <table class="crm-table">
+              <thead>
+                <tr>
+                  <th scope="col">Material</th>
+                  <th class="crm-col-num" scope="col">Estimated</th>
+                  <th class="crm-col-num" scope="col">Actual used</th>
+                  <th class="crm-col-num" scope="col">Difference</th>
+                  <th class="crm-col-num" scope="col">Rate</th>
+                  <th class="crm-col-num" scope="col">Estimated cost</th>
+                  <th class="crm-col-num" scope="col">Actual cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% @rows.each do |row| %>
+                  <tr>
+                    <td class="crm-cell-strong">
+                      <%= row.title %>
+                      <span class="crm-cell-sub"><%= row.kind %></span>
+                    </td>
+                    <td class="crm-col-num"><%= qty.call(row.estimated_quantity) %></td>
+                    <td class="crm-col-num"><%= qty.call(row.actual_quantity) %></td>
+                    <td class="crm-col-num <%= tone.call(row.variance_quantity) %>"><%= qty.call(row.variance_quantity) %></td>
+                    <td class="crm-col-num"><%= money.call(row.cost_price) %></td>
+                    <td class="crm-col-num"><%= money.call(row.estimated_cost) %></td>
+                    <td class="crm-col-num crm-cell-strong"><%= money.call(row.actual_cost) %></td>
+                  </tr>
+                <% end %>
+              </tbody>
+              <tfoot>
+                <tr class="crm-row-total">
+                  <td colspan="5">Raw materials cost</td>
+                  <td class="crm-col-num"><%= money.call(run.estimated_cost) %></td>
+                  <td class="crm-col-num"><%= money.call(run.actual_cost) %></td>
+                </tr>
+                <tr>
+                  <td colspan="6">Operation cost</td>
+                  <td class="crm-col-num"><%= money.call(run.operation_cost) %></td>
+                </tr>
+                <tr class="crm-row-total">
+                  <td colspan="6">Total cost</td>
+                  <td class="crm-col-num"><%= money.call(run.total_cost) %></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <%# What this run did to stock, from the Stock Logs: the raw materials
+          taken when it was saved, and each edit's adjustment. %>
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">
+            Stock movements <span class="crm-card-note">(<%= @stock_logs.size %>)</span>
+          </h2>
+        </div>
+        <% if @stock_logs.any? %>
+          <div class="crm-card-body crm-card-body--flush">
+            <div class="crm-table-wrap">
+              <table class="crm-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Material</th>
+                    <th class="crm-col-num" scope="col">Change</th>
+                    <th class="crm-col-num" scope="col">Stock</th>
+                    <th scope="col">When</th>
+                    <th scope="col">By</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% @stock_logs.each do |log| %>
+                    <tr>
+                      <td><%= stock_log_stockable_cell(log) %></td>
+                      <td class="crm-col-num"><%= stock_log_change(log) %></td>
+                      <td class="crm-col-num">
+                        <%= stock_log_figure(log.stock_before) %> → <%= stock_log_figure(log.stock_after) %>
+                      </td>
+                      <td>
+                        <%= log.created_at.strftime("%d %b %Y, %I:%M %p") %>
+                        <% if (action = stock_log_action(log)) %><span class="crm-cell-sub"><%= action %></span><% end %>
+                      </td>
+                      <td><%= log.user_name.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        <% else %>
+          <div class="crm-card-body">
+            <p class="crm-muted">
+              <% if run.settlement %>
+                No stock moved by this run.
+              <% else %>
+                Not booked yet: saving the run makes its production voucher, which
+                takes the materials out of stock and puts the quantity made in.
+              <% end %>
+            </p>
+          </div>
+        <% end %>
+      </section>
+    </div>
+
+    <div class="crm-col">
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">Details</h2>
+          <% if can_edit %>
+            <div class="crm-card-actions">
+              <%= link_to edit_daily_production_path(run), class: "crm-iconbtn", title: "Edit", "aria-label": "Edit" do %>
+                <i class="fas fa-edit" aria-hidden="true"></i>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+        <div class="crm-card-body">
+          <div class="crm-kv">
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Formula</span>
+              <span class="crm-kv-val">
+                <% if run.production %>
+                  <%= link_to name, production_path(run.production), class: "crm-link" %>
+                <% else %>
+                  <span class="crm-muted">Deleted — this run keeps its copy</span>
+                <% end %>
+              </span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Voucher</span>
+              <span class="crm-kv-val">
+                <% if voucher_path %>
+                  <%= link_to "Production ##{run.settlement.id}", voucher_path, class: "crm-link" %>
+                  <span class="crm-cell-sub">Purchase › Damage / Settlement</span>
+                <% elsif run.settlement %>
+                  Production #<%= run.settlement.id %>
+                <% else %>
+                  <span class="crm-muted">Not booked yet</span>
+                <% end %>
+              </span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Date</span>
+              <span class="crm-kv-val"><%= run.date&.strftime("%d %b %Y") %></span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Quantity produced</span>
+              <span class="crm-kv-val"><%= qty.call(run.quantity) %></span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Cost per unit</span>
+              <span class="crm-kv-val"><%= money.call(run.unit_cost) %></span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Comment</span>
+              <span class="crm-kv-val"><%= run.comment.presence || content_tag(:span, "—", class: "crm-muted") %></span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Created</span>
+              <span class="crm-kv-val"><%= run.created_at&.strftime("%d %b %Y, %I:%M %p") %></span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Updated</span>
+              <span class="crm-kv-val"><%= run.updated_at&.strftime("%d %b %Y, %I:%M %p") %></span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>

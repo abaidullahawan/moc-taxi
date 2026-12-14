@@ -1,0 +1,104 @@
+<%# Phone side of Flow 1: approve or deny a sign-in code.
+    Reached from the QR (camera app or the in-app scanner, /qr-login/a/:token)
+    or from a typed code (/qr-login/c/:code). See QrLoginsController#approval. %>
+<%
+  by_code      = params[:code].present?
+  approve_path = by_code ? qr_login_code_approve_path(code: params[:code]) : qr_login_approve_path(token: params[:token])
+  deny_path    = by_code ? qr_login_code_deny_path(code: params[:code])    : qr_login_deny_path(token: params[:token])
+%>
+<%= render layout: "qr_logins/page", locals: { back: (user_signed_in? ? dashboard_index_path : nil) } do %>
+
+  <% if @needs_session %>
+    <%# Rendered signed out. Before asking for a sign-in, the page checks the
+        session again from the browser (qr_login.js) - the request that loaded
+        it may simply not have carried the cookie. %>
+    <div data-qr-session-check data-session-url="<%= qr_login_session_path %>">
+      <div data-qr-checking class="flex flex-col items-center py-8 text-center" role="status">
+        <span class="h-9 w-9 animate-spin rounded-full border-[3px] border-sky-200 border-t-brand-500" aria-hidden="true"></span>
+        <p class="mt-4 text-[0.9rem] text-slate-body">Checking your session&hellip;</p>
+      </div>
+      <div data-qr-signin-prompt hidden>
+        <%= render "qr_logins/notice", tone: "warning",
+              title: "Sign in to approve",
+              body: "You need to be signed in on this phone to approve a new device. You'll come straight back here afterwards.",
+              action_label: "Sign in", action_path: new_user_session_path %>
+      </div>
+    </div>
+
+  <% elsif @ticket.nil? || @state == "expired" %>
+    <%= render "qr_logins/notice", tone: "warning",
+          title: "This code has expired",
+          body: "Sign-in codes last two minutes. Ask the other device for a new one and scan again.",
+          action_label: "Scan another code", action_path: qr_login_scanner_path %>
+
+  <% elsif %w[approved used].include?(@state) %>
+    <%= render "qr_logins/notice", tone: "success",
+          title: "Device approved",
+          body: (@ticket.user_id == current_user.id ?
+                  "Your other device is signing in now. You can put your phone away." :
+                  "This code has already been answered."),
+          action_label: "Back to the app", action_path: dashboard_index_path %>
+
+  <% elsif @state == "denied" %>
+    <%= render "qr_logins/notice", tone: "danger",
+          title: "Request denied",
+          body: "Nobody was signed in. If you didn't recognise the request, consider changing your password.",
+          action_label: "Back to the app", action_path: dashboard_index_path %>
+
+  <% else %>
+    <% ua = @ticket.requester_user_agent %>
+    <h1 class="text-[1.35rem] font-extrabold tracking-[-0.02em] text-ink-900">Sign in on a new device?</h1>
+    <p class="mt-1.5 text-[0.88rem] text-slate-body">A device is asking to sign in to your account.</p>
+
+    <%# Who will be signed in %>
+    <div class="mt-5 flex items-center gap-3 rounded-[14px] border border-line bg-sky-50 px-4 py-3">
+      <span class="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-gradient-to-br from-brand-400 to-brand-600
+                   text-[1rem] font-bold text-white" aria-hidden="true">
+        <%= current_user.name.to_s.strip.first&.upcase || "U" %>
+      </span>
+      <div class="min-w-0">
+        <p class="text-[0.72rem] font-semibold uppercase tracking-wider text-slate-muted">Will be signed in as</p>
+        <p class="truncate text-[0.95rem] font-bold text-ink-900"><%= current_user.name %></p>
+        <p class="truncate text-[0.78rem] text-slate-body"><%= current_user.email %></p>
+      </div>
+    </div>
+
+    <%# The requesting device %>
+    <dl class="mt-4 divide-y divide-line-soft rounded-[14px] border border-line text-[0.86rem]">
+      <% [
+           ["Browser", QrLogin::DeviceInfo.browser(ua)],
+           ["System", QrLogin::DeviceInfo.os(ua)],
+           ["Location", [@ticket.requester_location, @ticket.requester_ip].compact_blank.join(" · ").presence || "Unknown"],
+           ["Requested", "#{time_ago_in_words(@ticket.created_at)} ago · #{l(@ticket.created_at.in_time_zone, format: '%-l:%M:%S %p')}"]
+         ].each do |label, value| %>
+        <div class="flex items-start justify-between gap-4 px-4 py-2.5">
+          <dt class="shrink-0 text-slate-muted"><%= label %></dt>
+          <dd class="min-w-0 break-words text-right font-semibold text-ink-900"><%= value %></dd>
+        </div>
+      <% end %>
+    </dl>
+
+    <p class="mt-4 flex items-start gap-2 rounded-[12px] bg-amber-50 px-3.5 py-2.5 text-[0.8rem] leading-relaxed text-amber-900">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" class="mt-0.5 shrink-0" aria-hidden="true">
+        <path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L2.4 18a2 2 0 001.7 3h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/>
+      </svg>
+      <span>Only approve if you are signing in yourself, right now. Never approve a code someone sent you.</span>
+    </p>
+
+    <div class="mt-5 grid grid-cols-2 gap-3">
+      <%= button_to "Deny", deny_path, method: :post, form_class: "contents",
+            class: "w-full cursor-pointer rounded-full border border-red-200 bg-white px-4 py-3 text-[0.92rem] font-semibold text-red-700
+                    transition-colors hover:bg-red-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-red-500/25" %>
+      <%= button_to "Approve", approve_path, method: :post, form_class: "contents",
+            class: "w-full cursor-pointer rounded-full bg-brand-500 px-4 py-3 text-[0.92rem] font-semibold text-white
+                    shadow-[0_4px_16px_-4px_rgba(43,113,245,0.5)] transition-colors hover:bg-brand-600
+                    focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/30" %>
+    </div>
+    <p class="mt-3 text-center text-[0.75rem] text-slate-muted">
+      This request expires at <%= l(@ticket.expires_at.in_time_zone, format: '%-l:%M:%S %p') %>.
+    </p>
+  <% end %>
+<% end %>
+
+<%= javascript_include_tag "qr_login", defer: true if @needs_session %>

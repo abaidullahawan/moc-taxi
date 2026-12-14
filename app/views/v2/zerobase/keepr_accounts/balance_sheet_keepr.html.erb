@@ -1,0 +1,214 @@
+<%#
+  Balance Sheet, on the Tailwind shell.
+
+  What it replaced: a bare Bootstrap fragment — an <h2>, a .form-inline date
+  filter and three .table-sm tables in a .row — with no page header, no
+  breadcrumb and no empty state, rendering on a shell that loads no Bootstrap.
+
+  It also ended with two floating <h3>s reading "Total Liabilities + Equity"
+  and "Should equal Total Assets", leaving the reader to compare two numbers
+  in separate headings and work out whether the statement balanced. That is
+  the ONE question a balance sheet answers, so it is now the verdict banner at
+  the top, with the difference stated.
+
+  THREE ACCOUNTING FAULTS ARE FIXED (see the controller and KeeprAccount):
+
+    * accounts were queried with `kind: :ASSET` in UPPERCASE against a
+      lowercase enum, so every section was empty and every total zero;
+
+    * balances were computed as debit-minus-credit over a SIGNED amount
+      column, which double-counts — Cash reported 296,100 against a true
+      129,300, and total assets 512,100 against a true 165,300;
+
+    * profit for the period was missing entirely. Revenue and expense sit in
+      their own accounts until they are closed into equity, so a balance sheet
+      built from the ledger alone is short by exactly the period's profit.
+      With assets 165,300 and liabilities 74,200, the 91,100 gap IS the
+      retained profit — it is carried as its own line under equity, and the
+      two sides then agree exactly.
+
+  Money is rendered with crm_amount rather than number_to_currency, which was
+  emitting "$" on a PKR installation.
+%>
+<% report_path = v2_route("balance_sheet_keepr_v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path") %>
+<% has_rows = [@assets, @liabilities, @equity].any? { |g| g.any? { |r| r[:balance].nonzero? } } ||
+              @retained_profit.nonzero? %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-scale-balanced",
+        title: "Balance Sheet",
+        crumb: "Balance Sheet",
+        actions: capture {
+          concat(link_to(v2_route("trial_balance_keepr_v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path"),
+                         class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-scale-balanced", aria: { hidden: true })
+            concat "Trial balance"
+          end)
+        } %>
+
+  <%# A balance sheet is a POSITION at a moment, so it takes one date, not a
+      range — the old form was right about that and it is kept. %>
+  <form class="crm-filters" method="get" action="<%= report_path %>">
+    <div class="crm-filter-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="bs-to">As at</label>
+        <input type="date" id="bs-to" name="to_date" class="crm-input"
+               value="<%= @to_date&.strftime('%Y-%m-%d') %>">
+      </div>
+      <div class="crm-field crm-field--action">
+        <button type="submit" class="crm-btn crm-btn--primary">
+          <i class="fas fa-arrows-rotate" aria-hidden="true"></i>Generate
+        </button>
+        <%= link_to "Reset", report_path, class: "crm-btn crm-btn--ghost" %>
+      </div>
+    </div>
+  </form>
+
+  <% if @date_error.present? %>
+    <div class="crm-tb-proof crm-tb-proof--off" role="alert">
+      <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+      <span><%= @date_error %></span>
+    </div>
+  <% end %>
+
+  <%# Does it balance? Stated first, in words, with the three figures beside
+      it — the same shape as the Trial Balance's verdict. %>
+  <div class="crm-tb-verdict <%= @balanced ? 'crm-tb-verdict--ok' : 'crm-tb-verdict--off' %>"
+       role="<%= @balanced ? 'status' : 'alert' %>">
+    <div class="crm-tb-verdict-head">
+      <i class="fas <%= @balanced ? 'fa-circle-check' : 'fa-triangle-exclamation' %>" aria-hidden="true"></i>
+      <span class="crm-tb-verdict-label"><%= @balanced ? "Balanced" : "Not Balanced" %></span>
+    </div>
+    <dl class="crm-tb-verdict-figures">
+      <div>
+        <dt>Total Assets</dt>
+        <dd><%= crm_amount(@total_assets) %></dd>
+      </div>
+      <div>
+        <dt>Liabilities + Equity</dt>
+        <dd><%= crm_amount(@total_liabilities_equity) %></dd>
+      </div>
+      <div>
+        <dt>Difference</dt>
+        <dd class="<%= 'crm-fig-neg' unless @balanced %>"><%= crm_amount(@balance_difference) %></dd>
+      </div>
+    </dl>
+  </div>
+
+  <% unless has_rows %>
+    <%= render "v2/zerobase/shared/crm_empty",
+          icon: "fa-scale-balanced", title: "Nothing on the books at this date",
+          subtitle: "No asset, liability or equity account carries a balance as at this date." %>
+  <% else %>
+    <div class="crm-panel">
+      <%# crm-panel-section supplies the padding: crm-panel itself has none and
+          clips with overflow:hidden, so a section head placed directly inside
+          it sits flush against the panel edge. %>
+      <div class="crm-panel-section">
+        <div class="crm-section-head">
+          <div>
+            <h2 class="crm-tb-title">Balance Sheet</h2>
+            <p class="crm-note-line">
+              <%= @company_name %> ·
+              as at <%= format_report_date(@to_date) %> ·
+              generated <%= Time.current.strftime("%d %b %Y, %H:%M") %>
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <%# One stacked statement rather than the old three tables in two
+          columns: assets and the claims against them share a single amount
+          column, so the reader can see the two sides meet instead of
+          comparing figures across a gutter. %>
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-tb-table">
+          <thead>
+            <tr>
+              <th scope="col">Code</th>
+              <th scope="col">Account</th>
+              <th class="crm-col-num" scope="col">Balance</th>
+            </tr>
+          </thead>
+
+          <tbody>
+            <%# A <th>, not a <td>: the .crm-tb-group-head rule is written
+                against th, so a td here renders as an ordinary body row and
+                the section band disappears entirely. %>
+            <tr class="crm-tb-group-head"><th colspan="3" scope="colgroup">Assets</th></tr>
+            <% @assets.each do |row| %>
+              <tr>
+                <td class="crm-tb-code"><%= row[:account].code %></td>
+                <td><%= row[:account].name %></td>
+                <td class="crm-col-num<%= ' crm-fig-zero' if row[:balance].zero? %>">
+                  <%= crm_amount(row[:balance]) %>
+                </td>
+              </tr>
+            <% end %>
+            <tr class="crm-tb-subtotal">
+              <td colspan="2">Total Assets</td>
+              <td class="crm-col-num"><%= crm_amount(@total_assets) %></td>
+            </tr>
+
+            <tr class="crm-tb-group-head"><th colspan="3" scope="colgroup">Liabilities</th></tr>
+            <% @liabilities.each do |row| %>
+              <tr>
+                <td class="crm-tb-code"><%= row[:account].code %></td>
+                <td><%= row[:account].name %></td>
+                <td class="crm-col-num<%= ' crm-fig-zero' if row[:balance].zero? %>">
+                  <%= crm_amount(row[:balance]) %>
+                </td>
+              </tr>
+            <% end %>
+            <tr class="crm-tb-subtotal">
+              <td colspan="2">Total Liabilities</td>
+              <td class="crm-col-num"><%= crm_amount(@total_liabilities) %></td>
+            </tr>
+
+            <tr class="crm-tb-group-head"><th colspan="3" scope="colgroup">Equity</th></tr>
+            <% @equity.each do |row| %>
+              <tr>
+                <td class="crm-tb-code"><%= row[:account].code %></td>
+                <td><%= row[:account].name %></td>
+                <td class="crm-col-num<%= ' crm-fig-zero' if row[:balance].zero? %>">
+                  <%= crm_amount(row[:balance]) %>
+                </td>
+              </tr>
+            <% end %>
+            <%# Profit earned this year and not yet closed into equity. Named
+                rather than folded into a total, because it is the line that
+                explains why assets exceed the posted equity accounts. %>
+            <tr>
+              <td class="crm-tb-code">&mdash;</td>
+              <td>
+                Retained profit for the year
+                <span class="crm-cell-sub">revenue less expenses, not yet closed to equity</span>
+              </td>
+              <td class="crm-col-num<%= ' crm-fig-neg' if @retained_profit.negative? %>">
+                <%= crm_amount(@retained_profit) %>
+              </td>
+            </tr>
+            <tr class="crm-tb-subtotal">
+              <td colspan="2">Total Equity</td>
+              <td class="crm-col-num"><%= crm_amount(@total_equity + @retained_profit) %></td>
+            </tr>
+          </tbody>
+
+          <tfoot>
+            <tr class="crm-tb-total-row">
+              <td colspan="2">Liabilities + Equity</td>
+              <td class="crm-col-num"><%= crm_amount(@total_liabilities_equity) %></td>
+            </tr>
+            <tr class="crm-tb-total-row">
+              <td colspan="2">Total Assets</td>
+              <td class="crm-col-num"><%= crm_amount(@total_assets) %></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  <% end %>
+</div>

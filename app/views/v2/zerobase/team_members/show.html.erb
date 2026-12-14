@@ -1,0 +1,189 @@
+<%#
+  Team member detail page, rebuilt on the crm record components so it matches
+  the team members index.
+
+  Same data, same links, same permissions. The subordinates table now uses the
+  crm table and performance bar the index list already draws, rather than
+  Bootstrap's .table and .progress, so a manager's team reads identically
+  whether you reach it from the list or from this page.
+
+  This page renders leads/partials/_leads_dashboard_tile_row, whose tiles are
+  .crm-stat — they only had styling here at all because that partial was
+  already converted; the .crm-page wrapper is what scopes them.
+%>
+<% index_path = v2_route("v2_#{@pos_setting_sys_type_downcase}_team_members_path") %>
+<% perf_pct   = @perf[:performance].to_f %>
+
+<div class="crm-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-user-circle",
+        title: @member.name,
+        crumbs: [{ label: "Team Members", path: index_path }, { label: @member.name }],
+        actions: [
+          { label: "Back to team", path: index_path, icon: "fa-arrow-left", style: "ghost" }
+        ] %>
+
+  <div class="crm-cols">
+    <div class="crm-col">
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">Profile</h2>
+        </div>
+        <div class="crm-card-body">
+          <div class="crm-kv">
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Username</span>
+              <span class="crm-kv-val"><%= @member.user_name.presence || "—" %></span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Role</span>
+              <span class="crm-kv-val"><%= @member.roles.join(", ").presence || "—" %></span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Manager</span>
+              <span class="crm-kv-val"><%= @member.manager&.name.presence || "—" %></span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">Performance</h2>
+        </div>
+        <div class="crm-card-body">
+          <div class="crm-meter">
+            <div class="crm-meter-track" role="progressbar"
+                 aria-valuenow="<%= perf_pct %>" aria-valuemin="0" aria-valuemax="100">
+              <div class="crm-meter-fill crm-meter-fill--<%= perf_pct >= 75 ? 'high' : perf_pct >= 40 ? 'mid' : 'low' %>"
+                   style="width: <%= [[perf_pct, 0].max, 100].min %>%;"></div>
+            </div>
+            <span class="crm-meter-value"><%= perf_pct %>%</span>
+          </div>
+          <p class="crm-note-line">Closed / total assigned.</p>
+          <p class="crm-note-line">
+            V2 leads assigned to this team member; deal status counts match the v2 leads
+            list when filtered by this agent.
+          </p>
+        </div>
+      </section>
+    </div>
+
+    <div class="crm-col">
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">Lead metrics</h2>
+        </div>
+        <div class="crm-card-body crm-card-body--flush">
+          <%# The tile partial draws its own heading; the card head carries it here. %>
+          <%= render partial: 'v2/zerobase/leads/partials/leads_dashboard_tile_row',
+                locals: { heading: 'Lead metrics', cards: @show_dash_cards, hide_heading: true } %>
+        </div>
+      </section>
+
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">Follow-ups</h2>
+        </div>
+        <div class="crm-card-body">
+          <div class="crm-counters">
+            <div class="crm-counter">
+              <div class="crm-counter-label">Total</div>
+              <div class="crm-counter-value"><%= @follow_up_total_counts[@member.id].to_i %></div>
+            </div>
+            <div class="crm-counter">
+              <div class="crm-counter-label">Past</div>
+              <div class="crm-counter-value"><%= @follow_up_past_counts[@member.id].to_i %></div>
+            </div>
+            <div class="crm-counter">
+              <div class="crm-counter-label">Today</div>
+              <div class="crm-counter-value"><%= @follow_up_today_counts[@member.id].to_i %></div>
+            </div>
+            <div class="crm-counter">
+              <div class="crm-counter-label">Future</div>
+              <div class="crm-counter-value"><%= @follow_up_future_counts[@member.id].to_i %></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="crm-actionbar">
+        <%= link_to v2_leads_path_with_q('assigned_to_id_eq' => @member.id), class: "crm-btn crm-btn--primary" do %>
+          <i class="fas fa-list" aria-hidden="true"></i>All assigned leads
+        <% end %>
+        <%= link_to v2_route("crm_data_v2_#{@pos_setting_sys_type_downcase}_team_members_path", team_member_id: @member.id),
+              class: "crm-btn crm-btn--ghost" do %>
+          <i class="fas fa-chart-bar" aria-hidden="true"></i>CRM data
+        <% end %>
+        <%= link_to v2_route("follow_ups_v2_#{@pos_setting_sys_type_downcase}_team_members_path", team_member_id: @member.id),
+              class: "crm-btn crm-btn--ghost" do %>
+          <i class="fas fa-bell" aria-hidden="true"></i>Follow-ups
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <% if @subordinate_team_members.any? %>
+    <section class="crm-card" style="margin-top: 1rem;">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">
+          Team under <%= @member.name %>
+          <span class="crm-card-note">(<%= @subordinate_team_members.size %> people)</span>
+        </h2>
+      </div>
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-table--wide">
+          <thead>
+            <tr>
+              <th>Staff name</th>
+              <th>Direct manager</th>
+              <th class="crm-t-center">Total assigned</th>
+              <th class="crm-t-center">Active leads</th>
+              <th class="crm-t-center">In process</th>
+              <th class="crm-t-center">Closed</th>
+              <th class="crm-col-perf">Performance</th>
+              <th class="crm-t-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @subordinate_team_members.each do |sub| %>
+              <% sub_perf = @subordinate_performances[sub.id] || {} %>
+              <% pct = sub_perf[:performance].to_f %>
+              <tr>
+                <td class="crm-cell-strong">
+                  <%= link_to sub.name, v2_route("v2_#{@pos_setting_sys_type_downcase}_team_member_path", sub), class: "crm-link" %>
+                </td>
+                <td><%= sub.manager&.name.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+                <td class="crm-t-center"><%= sub_perf[:total_assigned].to_i %></td>
+                <td class="crm-t-center"><%= sub_perf[:active_leads].to_i %></td>
+                <td class="crm-t-center"><%= sub_perf[:deal_leads].to_i %></td>
+                <td class="crm-t-center"><%= sub_perf[:closed_deals].to_i %></td>
+                <td class="crm-col-perf">
+                  <div class="crm-perf">
+                    <div class="crm-perf-track" role="progressbar"
+                         aria-valuenow="<%= pct %>" aria-valuemin="0" aria-valuemax="100">
+                      <div class="crm-perf-fill crm-perf-fill--<%= pct >= 75 ? 'high' : pct >= 40 ? 'mid' : 'low' %>"
+                           style="width: <%= [[pct, 0].max, 100].min %>%;"></div>
+                    </div>
+                    <span class="crm-perf-value"><%= pct %>%</span>
+                  </div>
+                </td>
+                <td class="crm-t-right crm-t-nowrap">
+                  <%= link_to "View", v2_route("v2_#{@pos_setting_sys_type_downcase}_team_member_path", sub),
+                        class: "crm-btn crm-btn--ghost crm-btn--sm" %>
+                  <%= link_to "Leads", v2_leads_path_with_q("assigned_to_id_eq" => sub.id),
+                        class: "crm-btn crm-btn--ghost crm-btn--sm" %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+      <div class="crm-card-foot">
+        Lead metrics use the same v2 Lead rules as the team members list. Only people you
+        are allowed to see and who report under <%= @member.name %> in the hierarchy are
+        included.
+      </div>
+    </section>
+  <% end %>
+</div>

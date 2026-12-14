@@ -1,0 +1,113 @@
+<%#
+  Server-side (Ransack) filter bar for products.
+
+  One bar for both listing tabs, so the fields, order, labels and predicates are
+  identical on each; only the Ransack key (q / d) and the collection behind the
+  first select differ.
+
+  Same six filters, same predicates and the same per-page control as the
+  bootstrap-era form. Chosen is a jQuery plugin and is not loaded on this shell,
+  so the selects carry data-crm-multi instead — the real <select> stays in the
+  DOM, so the params submitted are unchanged.
+
+  @item_types / @product_categories / @product_sub_categories are plucked
+  [id, title, code] triples, which is why the option labels are built by
+  position rather than by attribute.
+
+  locals:
+    tab:     'search' or 'archived'
+    search:  the Ransack object for that tab
+    as:      nil, or :d on archived
+    options: collection for the id_in select
+%>
+<% as       = local_assigns[:as] %>
+<% archived = (tab == 'archived') %>
+<% triples  = ->(rows) { Array(rows).map { |r| [arrow_label(r.second, r.last), r.first] } } %>
+
+<%= search_form_for search,
+      **( as ? { as: as } : {} ),
+      url: v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"),
+      class: "crm-filters",
+      id: "search-form-#{tab}",
+      method: "get" do |f| %>
+
+  <%# Searching from Stock OK / Mismatch / Zero stock stays on that tab. %>
+  <% if archived %><%= hidden_field_tag :tab, 'archived' %>
+  <% elsif @stock_tab %><%= hidden_field_tag :tab, @stock_tab, id: nil %><% end %>
+
+  <div class="crm-filter-grid">
+    <%# Two or more branches the user may use: whose stock the list reads
+        (ProductsController#product_read_branch_ids). Starts on the navbar's
+        pick; not counted as a filter while it shows that. %>
+    <% if branches_enabled? && branch_choices.size > 1 %>
+      <div class="crm-field">
+        <label class="crm-label" for="branch-filter-<%= tab %>">Branch</label>
+        <%= select_tag :branch_id,
+              options_for_select(product_branch_filter_options, product_branch_filter_value),
+              id: "branch-filter-#{tab}", class: "crm-select",
+              data: { crm_single: true, placeholder: "All branches",
+                      crm_filter_ignore: (true if product_branch_filter_default?) } %>
+      </div>
+    <% end %>
+
+    <div class="crm-field">
+      <label class="crm-label">Product</label>
+      <%= f.select :id_in,
+            options_for_select(options.map { |p| [arrow_label(p.title, p.code), p.id] }, f.object.id_in),
+            {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "All products" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Search</label>
+      <%= f.search_field :title_or_comment_or_id_cont, class: "crm-input",
+            placeholder: "Title, comment or ID" %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Item type</label>
+      <%= f.select :item_type_id_in,
+            options_for_select(triples.call(@item_types), f.object.item_type_id_in),
+            {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "All item types" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Category</label>
+      <%= f.select :product_category_id_in,
+            options_for_select(triples.call(@product_categories), f.object.product_category_id_in),
+            {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "All categories" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Sub-category</label>
+      <%= f.select :product_sub_category_id_in,
+            options_for_select(triples.call(@product_sub_categories), f.object.product_sub_category_id_in),
+            {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "All sub-categories" } } %>
+    </div>
+
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit-<%= tab %>">Per page</label>
+      <%= select_tag :limit,
+            options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+            class: "crm-input crm-input--select", id: "pagination-limit-#{tab}" %>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+      <%# The export proxy that initDownloadButtons clicks. It is found with a
+          single querySelector, so exactly one may exist on the page. %>
+      <% unless archived %>
+        <button type="submit" class="dynamic-submit-btn crm-hidden" formtarget="_blank"></button>
+      <% end %>
+    </div>
+  </div>
+<% end %>

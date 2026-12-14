@@ -1,0 +1,157 @@
+<%#
+  Bulk assign / auto-assign dialogs.
+
+  Were Bootstrap modals whose open/close and AJAX both came from jQuery — the
+  source of the "bootstrap modal plugin does not appear to be loaded" error on
+  this page. They are now native <dialog> (opened by data-dz-modal, see
+  app/assets/dashboard/dash_modal.js) and the POSTs are handled by
+  crm_scaffold.js against the same endpoints, with the same params.
+%>
+
+<%# can_edit_lead_assignment? rather than the three roles spelled out: it must
+    match the toolbar button that opens this dialog, or the button renders with
+    nothing to open. %>
+<% if can_edit_lead_assignment? && @assignable_agents.present? %>
+  <dialog id="bulkAssignAgentModal" class="crm-dialog"
+          aria-labelledby="bulkAssignAgentModalLabel"
+          data-bulk-assign-url="<%= v2_route("bulk_assign_agent_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>">
+    <div class="crm-dialog-head">
+      <h2 class="crm-dialog-title" id="bulkAssignAgentModalLabel">Assign agent to selected leads</h2>
+      <button type="button" class="crm-dialog-x" data-dz-close aria-label="Close">&times;</button>
+    </div>
+    <div class="crm-dialog-body">
+      <p class="crm-note" id="selectedLeadsCount">Please select at least one lead first.</p>
+      <div class="crm-field">
+        <label class="crm-label" for="bulkAgentSelect">Agent <span class="crm-req">*</span></label>
+        <%= select_tag :agent_id,
+              options_from_collection_for_select(@assignable_agents, 'id', 'name', nil),
+              { include_blank: "Select an agent", class: "crm-input crm-input--select", id: "bulkAgentSelect", required: true } %>
+      </div>
+    </div>
+    <div class="crm-dialog-foot">
+      <button type="button" class="crm-btn crm-btn--ghost" data-dz-close>Cancel</button>
+      <button type="button" class="crm-btn crm-btn--primary" id="confirmBulkAssign">
+        <i class="fas fa-check" aria-hidden="true"></i>Assign agent
+      </button>
+    </div>
+  </dialog>
+<% end %>
+
+<%# Bulk status dialogs. Both post to the same bulk_update_status endpoint and
+    differ only in data-status-field, which picks the column server-side.
+
+    The labels follow the index filter, NOT the column names: "Deal status" is
+    lead_status_id and "Client status" is client_status_id. The single-row
+    endpoints are named the same way (update_deal_status writes lead_status_id),
+    so bulk, inline and filter all mean the same thing by the same word. %>
+<% if can_edit_lead_assignment? && @lead_statuses.present? %>
+  <dialog id="bulkDealStatusModal" class="crm-dialog"
+          aria-labelledby="bulkDealStatusModalLabel"
+          data-bulk-status-url="<%= v2_route("bulk_update_status_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>"
+          data-status-field="deal_status">
+    <div class="crm-dialog-head">
+      <h2 class="crm-dialog-title" id="bulkDealStatusModalLabel">Update deal status</h2>
+      <button type="button" class="crm-dialog-x" data-dz-close aria-label="Close">&times;</button>
+    </div>
+    <div class="crm-dialog-body">
+      <p class="crm-note" data-bulk-status-count>Please select at least one lead first.</p>
+      <div class="crm-field">
+        <label class="crm-label" for="bulkDealStatusSelect">Deal status <span class="crm-req">*</span></label>
+        <%= select_tag :status_id,
+              options_from_collection_for_select(@lead_statuses, 'id', ->(s) { s.title.to_s.titleize }, nil),
+              { include_blank: "Select a status", class: "crm-input crm-input--select", id: "bulkDealStatusSelect", required: true } %>
+      </div>
+    </div>
+    <div class="crm-dialog-foot">
+      <button type="button" class="crm-btn crm-btn--ghost" data-dz-close>Cancel</button>
+      <button type="button" class="crm-btn crm-btn--primary" data-bulk-status-confirm="bulkDealStatusSelect">
+        <i class="fas fa-check" aria-hidden="true"></i>Update status
+      </button>
+    </div>
+  </dialog>
+<% end %>
+
+<% if can_edit_lead_assignment? && @client_statuses.present? %>
+  <dialog id="bulkClientStatusModal" class="crm-dialog"
+          aria-labelledby="bulkClientStatusModalLabel"
+          data-bulk-status-url="<%= v2_route("bulk_update_status_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>"
+          data-status-field="client_status">
+    <div class="crm-dialog-head">
+      <h2 class="crm-dialog-title" id="bulkClientStatusModalLabel">Update client status</h2>
+      <button type="button" class="crm-dialog-x" data-dz-close aria-label="Close">&times;</button>
+    </div>
+    <div class="crm-dialog-body">
+      <p class="crm-note" data-bulk-status-count>Please select at least one lead first.</p>
+      <div class="crm-field">
+        <label class="crm-label" for="bulkClientStatusSelect">Client status <span class="crm-req">*</span></label>
+        <%= select_tag :status_id,
+              options_from_collection_for_select(@client_statuses, 'id', ->(s) { s.title.to_s.titleize }, nil),
+              { include_blank: "Select a status", class: "crm-input crm-input--select", id: "bulkClientStatusSelect", required: true } %>
+      </div>
+    </div>
+    <div class="crm-dialog-foot">
+      <button type="button" class="crm-btn crm-btn--ghost" data-dz-close>Cancel</button>
+      <button type="button" class="crm-btn crm-btn--primary" data-bulk-status-confirm="bulkClientStatusSelect">
+        <i class="fas fa-check" aria-hidden="true"></i>Update status
+      </button>
+    </div>
+  </dialog>
+<% end %>
+
+<%# Project rides the same bulk_update_status endpoint (field=project ->
+    lead_project_id), so it reuses the status dialog's handler and markup. %>
+<% if can_edit_lead_assignment? && @lead_projects.present? %>
+  <dialog id="bulkProjectModal" class="crm-dialog"
+          aria-labelledby="bulkProjectModalLabel"
+          data-bulk-status-url="<%= v2_route("bulk_update_status_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>"
+          data-status-field="project">
+    <div class="crm-dialog-head">
+      <h2 class="crm-dialog-title" id="bulkProjectModalLabel">Assign project to selected leads</h2>
+      <button type="button" class="crm-dialog-x" data-dz-close aria-label="Close">&times;</button>
+    </div>
+    <div class="crm-dialog-body">
+      <p class="crm-note" data-bulk-status-count>Please select at least one lead first.</p>
+      <div class="crm-field">
+        <label class="crm-label" for="bulkProjectSelect">Project <span class="crm-req">*</span></label>
+        <%= select_tag :status_id,
+              options_from_collection_for_select(@lead_projects, 'id', 'title', nil),
+              { include_blank: "Select a project", class: "crm-input crm-input--select", id: "bulkProjectSelect", required: true } %>
+      </div>
+    </div>
+    <div class="crm-dialog-foot">
+      <button type="button" class="crm-btn crm-btn--ghost" data-dz-close>Cancel</button>
+      <button type="button" class="crm-btn crm-btn--primary" data-bulk-status-confirm="bulkProjectSelect">
+        <i class="fas fa-check" aria-hidden="true"></i>Assign project
+      </button>
+    </div>
+  </dialog>
+<% end %>
+
+<% if (current_user.super_admin? || current_user.developer?) && @auto_assign_pools.present? %>
+  <dialog id="autoAssignPoolModal" class="crm-dialog"
+          aria-labelledby="autoAssignPoolModalLabel"
+          data-auto-assign-url="<%= v2_route("auto_assign_v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>">
+    <div class="crm-dialog-head">
+      <h2 class="crm-dialog-title" id="autoAssignPoolModalLabel">Auto assign leads to a pool</h2>
+      <button type="button" class="crm-dialog-x" data-dz-close aria-label="Close">&times;</button>
+    </div>
+    <div class="crm-dialog-body">
+      <p class="crm-note" id="autoAssignScope">
+        All <strong>unassigned</strong> leads will be distributed across the pool’s members.
+      </p>
+      <div class="crm-field">
+        <label class="crm-label" for="autoAssignPoolSelect">Pool <span class="crm-req">*</span></label>
+        <%= select_tag :pool_id,
+              options_for_select(@auto_assign_pools.map { |p| ["#{p.name} — #{p.rule.titleize} (#{p.members_count} members)", p.id] }),
+              { include_blank: "Select a pool", class: "crm-input crm-input--select", id: "autoAssignPoolSelect", required: true } %>
+        <p class="crm-hint">Leads are distributed using the pool’s assignment rule (round robin or random).</p>
+      </div>
+    </div>
+    <div class="crm-dialog-foot">
+      <button type="button" class="crm-btn crm-btn--ghost" data-dz-close>Cancel</button>
+      <button type="button" class="crm-btn crm-btn--primary" id="confirmAutoAssign">
+        <i class="fas fa-shuffle" aria-hidden="true"></i>Run auto assign
+      </button>
+    </div>
+  </dialog>
+<% end %>

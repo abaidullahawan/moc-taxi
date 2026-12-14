@@ -1,0 +1,79 @@
+<%#
+	Trial Balance tab, shared by the ledger modules.
+
+	Every ledger line that names an account posts a matching Payment against it.
+	This pane re-checks that invariant and groups the lines that break it, so the
+	ledger and the account can be reconciled.
+
+	Locals:
+		report      - TrialBalanceReport
+		q           - ransack object behind the filter form (@trial_balance_q)
+		url         - index path this tab lives on
+		parties     - collection for the party filter
+		accounts    - collection for the account filter
+		party_param - ransack key for the party filter, e.g. :sys_user_id_in
+		per_page    - current page size
+		remote      - true when the pane is loaded over AJAX and its own form and
+		              pagination should re-render it in place (the v2 modules);
+		              false for a plain page reload (the legacy modules)
+		route_prefix  - prefix on the row's route helpers, e.g. "v2_batha_";
+		                empty for the legacy modules
+		payment_modal - true where payments open in a remote modal (legacy has a
+		                payments/show.js.erb; v2 does not, so it links through)
+%>
+<% remote = local_assigns.fetch(:remote, false) %>
+<% route_prefix = local_assigns.fetch(:route_prefix, '') %>
+<% payment_modal = local_assigns.fetch(:payment_modal, true) %>
+<% open_bucket = params[:bucket].presence || report.buckets.first.key.to_s %>
+<div x-data="{ tbBucket: '<%= j open_bucket %>' }">
+	<%= render 'shared/trial_balance/filters',
+		q: q, url: url, parties: parties, accounts: accounts,
+		party_param: party_param, party_label: report.party_label,
+		per_page: per_page, remote: remote %>
+
+	<div class="px-3 pt-2">
+		<nav class="tabs-nav d-flex flex-wrap" id="trial-balance-buckets">
+			<% report.buckets.each do |bucket| %>
+				<button
+					type="button"
+					class="tab-btn"
+					:class="{ 'active': tbBucket === '<%= bucket.key %>' }"
+					@click="tbBucket = '<%= bucket.key %>'"
+					title="<%= bucket.hint %>">
+					<%= bucket.label %> <%= number_with_delimiter(bucket.total) %>
+				</button>
+			<% end %>
+		</nav>
+	</div>
+
+	<% report.buckets.each do |bucket| %>
+		<div x-show="tbBucket === '<%= bucket.key %>'"
+			style="<%= 'display: none;' unless bucket.key.to_s == open_bucket %>">
+			<%= render 'shared/trial_balance/table',
+				report: report, bucket: bucket, url: url, remote: remote,
+				route_prefix: route_prefix, payment_modal: payment_modal %>
+		</div>
+	<% end %>
+</div>
+
+<script>
+	// runPageSetup() is what turns a .content-table into a bootstrap-table --
+	// search box, sizing, sticky header. It only ever touches *visible* tables,
+	// and the app runs it on page load and on `.tabs-container .tab-btn` clicks.
+	//
+	// Neither covers this pane: the v2 tabs fetch it over AJAX long after page
+	// load, and the legacy pages have no .tabs-container at all. So run it once
+	// for whichever bucket opens first, and again after each bucket switch, when
+	// a table that was hidden has just become visible.
+	(function () {
+		if (typeof runPageSetup !== 'function') { return; }
+
+		$(function () { setTimeout(runPageSetup, 50); });
+
+		$(document)
+			.off('click.trialBalanceBuckets')
+			.on('click.trialBalanceBuckets', '#trial-balance-buckets .tab-btn', function () {
+				setTimeout(runPageSetup, 50);
+			});
+	})();
+</script>

@@ -1,0 +1,138 @@
+<%#
+  Contact fields, nested under the customer / supplier form.
+
+  Was twelve `.col-lg-*` divs each carrying `style="float:left"` inline. The
+  Tailwind shell loads no Bootstrap grid, so those floats collapsed and the
+  pane rendered as a ragged column.
+
+  Two label bugs fixed on the way:
+
+    * The Permanent address field's label was built from `af.label :address`
+      — the wrong attribute — so it pointed its `for` at the Address input.
+      Clicking "Permanent address" focused the field above it.
+    * Address, Permanent address and Comment each rendered a manual af.label
+      AND passed hide_label: true to the input, which bootstrap_form only
+      honours for the generated label. Both appeared, so the pane showed
+      "Address" twice, "Permanent address" twice and "Comment" twice.
+
+  Every field name and value is unchanged.
+%>
+<%# af.object_name is "sys_user[contact_attributes]", but the id Rails puts on
+    each input is the bracket-stripped form. Building `for` from the raw
+    object_name produced 12 labels pointing at ids that do not exist, so
+    clicking them focused nothing. %>
+<% cid = af.object_name.to_s.gsub(/\]\[|[^-a-zA-Z0-9:.]/, "_").sub(/_$/, "") %>
+<%= af.hidden_field :id %>
+
+<div class="crm-form-grid">
+  <div class="crm-field">
+    <label class="crm-label" for="<%= cid %>_status">Contact status</label>
+    <%= af.select :status, Contact.statuses.map { |key, _v| [key.humanize, key] },
+          { include_blank: "Please Select Contact Status", hide_label: true },
+          { class: "crm-input crm-input--select", data: { crm_single: true } } %>
+  </div>
+
+  <%# The stored city/country can point at a row that does not exist in this
+      tenant — contact 19 holds city_id 1 while City ids here start at 55. With
+      no matching <option> the select renders nothing selected, and submitting
+      the form then posts blank and NULLS the column. That silently dropped the
+      FK on every save.
+
+      The current value is kept as an option of its own when it is not in the
+      list, so the field round-trips instead of erasing itself. %>
+  <div class="crm-field">
+    <label class="crm-label" for="<%= cid %>_city_id">City</label>
+    <%
+      city_opts = @cities.map { |c| [c.title, c.id] }
+      if af.object.city_id.present? && city_opts.none? { |_t, id| id == af.object.city_id }
+        city_opts.unshift(["(kept: ##{af.object.city_id})", af.object.city_id])
+      end
+    %>
+    <%= af.select :city_id,
+          options_for_select(city_opts, af.object.city_id),
+          { include_blank: "Please Select City", hide_label: true },
+          { class: "crm-input crm-input--select", data: { crm_single: true } } %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="<%= cid %>_country_id">Country</label>
+    <%
+      country_opts = @countries.map { |c| [c.title, c.id] }
+      if af.object.country_id.present? && country_opts.none? { |_t, id| id == af.object.country_id }
+        country_opts.unshift(["(kept: ##{af.object.country_id})", af.object.country_id])
+      end
+    %>
+    <%= af.select :country_id,
+          options_for_select(country_opts, af.object.country_id),
+          { include_blank: "Please Select Country", hide_label: true },
+          { class: "crm-input crm-input--select", data: { crm_single: true } } %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="<%= cid %>_mobile">Mobile</label>
+    <%= af.text_field :mobile, placeholder: "Enter Mobile Number",
+          hide_label: true, class: "crm-input" %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="<%= cid %>_email">Email</label>
+    <%= af.text_field :email, placeholder: "Enter Email",
+          hide_label: true, class: "crm-input", type: "email" %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="<%= cid %>_date_of_birth">Date of birth</label>
+    <%= af.date_field :date_of_birth, hide_label: true, class: "crm-input" %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="<%= cid %>_home">Home phone</label>
+    <%= af.text_field :home, placeholder: "Enter Home Line Number Phone",
+          hide_label: true, class: "crm-input" %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="<%= cid %>_office">Office phone</label>
+    <%= af.text_field :office, placeholder: "Enter Office Phone",
+          hide_label: true, class: "crm-input" %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="<%= cid %>_fax">Fax</label>
+    <%= af.text_field :fax, placeholder: "Enter Fax Number",
+          hide_label: true, class: "crm-input" %>
+  </div>
+</div>
+
+<%# The three free-text blocks span the grid rather than sitting in a column:
+    an address in a third of the width wraps after four words. %>
+<div class="crm-form-grid crm-form-grid--single">
+  <div class="crm-field">
+    <label class="crm-label" for="<%= cid %>_address">
+      <%= Contact.human_attribute_name :address %>
+      <i class="fas fa-language" aria-hidden="true" title="Urdu input supported"></i>
+    </label>
+    <%= af.text_area :address, hide_label: true, placeholder: "Enter Address",
+          class: "crm-input urdu-font", rows: 2 %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label" for="<%= cid %>_permanent_address">
+      <%= Contact.human_attribute_name :permanent_address %>
+      <i class="fas fa-language" aria-hidden="true" title="Urdu input supported"></i>
+    </label>
+    <%= af.text_area :permanent_address, hide_label: true,
+          placeholder: "Enter Permanent Address", class: "crm-input urdu-font", rows: 2 %>
+  </div>
+
+  <%= crm_comment_history(Contact.where(contactable_type: 'SysUser'), class: "crm-field") do %>
+    <label class="crm-label" for="<%= cid %>_comment">
+      <%= Contact.human_attribute_name :comment %>
+      <i class="fas fa-language" aria-hidden="true" title="Urdu input supported"></i>
+    </label>
+    <%= af.text_area :comment, hide_label: true, placeholder: "Enter Comment",
+          class: "crm-input urdu-font", rows: 2, data: { crm_history_target: true } %>
+  <% end %>
+</div>
+
+<%= af.hidden_field :sys_user_id %>

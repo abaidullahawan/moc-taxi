@@ -1,0 +1,125 @@
+<%# Performance trend + individual ranking.
+
+    Trend: four count series on ONE axis (all are counts of the same unit).
+    Raw leads usually dwarfs the rest, so the legend toggles series — hiding
+    Raw leads rescales the axis to the smaller three. A table view carries the
+    same numbers for anyone who cannot, or would rather not, read the chart;
+    it is also what shows if ApexCharts never loads.
+
+    Series colours come from the validated categorical palette (slots 1-4,
+    separate light and dark steps) in crm_summary/team/_scripts, not from the
+    app-wide window.Apex.colors, whose two blues are indistinguishable in dark
+    mode. %>
+<%
+  trend  = t[:trend]
+  series = [
+    [:raw_leads, 'Raw leads'], [:dialled, 'Dialled'], [:visit_set, 'Visit set'], [:sale, 'Sale']
+  ]
+  series = ctp_used(series).map { |key, label| [key, ctp_words(label)] }
+  has_trend = trend[:series].present? && trend[:series].values.flatten.any?(&:positive?)
+
+  ranked = t[:members].first(10)
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Trend &amp; ranking</h3>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-7">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Performance trend</h4>
+          <span class="dza-panel-sub">Per <%= trend[:grain] || 'day' %></span>
+          <% if has_trend %>
+            <div class="dza-panel-tools">
+              <div class="dza-seg" role="tablist" aria-label="Trend view">
+                <button type="button" class="dza-seg-btn is-active" data-ctp-view="chart" aria-selected="true">Chart</button>
+                <button type="button" class="dza-seg-btn" data-ctp-view="table" aria-selected="false">Table</button>
+              </div>
+            </div>
+          <% end %>
+        </div>
+        <div class="dza-panel-body">
+          <% if has_trend %>
+            <div data-ctp-pane="chart">
+              <div class="dza-legend ctp-trend-legend" data-ctp-legend>
+                <% series.each_with_index do |(key, label), i| %>
+                  <button type="button" class="dza-legend-item" data-ctp-series="<%= i %>" aria-pressed="true">
+                    <span class="dza-legend-swatch ctp-series-<%= i + 1 %>"></span><%= label %>
+                  </button>
+                <% end %>
+              </div>
+              <div class="dza-chart dza-chart--tall" id="ctp-trend-chart"
+                   data-labels="<%= trend[:labels].to_json %>"
+                   data-series="<%= series.map { |key, label| { name: label, data: trend[:series][key] } }.to_json %>">
+              </div>
+            </div>
+            <%# Visible until the chart draws (the script hides it), so a
+                blocked CDN still leaves the numbers on the page. %>
+            <div class="dza-table-wrap ctp-trend-table" data-ctp-pane="table">
+              <table class="dza-table">
+                <thead>
+                  <tr>
+                    <th><%= trend[:grain] == :month ? 'Month' : 'Day' %></th>
+                    <% series.each do |_, label| %><th class="dza-num"><%= label %></th><% end %>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% trend[:labels].each_with_index do |label, i| %>
+                    <tr>
+                      <td><%= label %></td>
+                      <% series.each do |key, _| %>
+                        <td class="dza-num"><%= number_with_delimiter(trend[:series][key][i]) %></td>
+                      <% end %>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">No activity to chart in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-5">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Individual performance</h4>
+          <span class="dza-panel-sub"><%= t[:members].any? { |m| m[:score] } ? 'By score' : 'By sales, then leads' %></span>
+        </div>
+        <div class="dza-panel-body">
+          <% if ranked.any? %>
+            <ol class="ctp-rank-list">
+              <% ranked.each_with_index do |m, i| %>
+                <li class="ctp-rank-row">
+                  <span class="dza-rank"><%= i + 1 %></span>
+                  <%= link_to m[:name], crm_summary_team_path(ctp_filter_params(member: m[:id])), class: 'ctp-rank-name ctp-member-link' %>
+                  <span class="ctp-rank-meta">
+                    <%= number_with_delimiter(m[:metrics][:sale]) %> sale<% if ctp_uses?(:visit_done) %> · <%= number_with_delimiter(m[:metrics][:visit_done]) %> <%= crm_stage_map.visit_word.downcase.pluralize %><% end %>
+                  </span>
+                  <%= ctp_status(m[:status]) %>
+                  <% if m[:score] %>
+                    <span class="dza-bar-track ctp-rank-track" title="Score <%= m[:score] %>%">
+                      <span class="dza-bar-fill <%= m[:status] == :at_risk ? 'dza-bar-fill--danger' : (m[:status] == :on_track ? 'dza-bar-fill--success' : '') %>"
+                            style="width: <%= m[:score] %>%"></span>
+                    </span>
+                  <% end %>
+                </li>
+              <% end %>
+            </ol>
+            <% if t[:members].size > ranked.size %>
+              <p class="ctp-foot-note">Top <%= ranked.size %> of <%= t[:members].size %> — the full list is in the overview above.</p>
+            <% end %>
+          <% else %>
+            <p class="dza-empty">No team members are visible for this filter.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

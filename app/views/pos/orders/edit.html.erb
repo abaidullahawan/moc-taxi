@@ -1,0 +1,98 @@
+<%# Edit Order / Purchase — same chrome as new.html.erb; see the note there for
+    why this action deliberately stays on the Bootstrap shell (the billing JS is
+    real jQuery, and Cocoon + Chosen are not loaded on the Tailwind one).
+
+    Two things fixed while restyling, both pre-existing:
+      * the markup carried an orphan <tr><td></td>…</tr> with no table around it,
+        which the parser dropped on the floor.
+      * the running-total blocks were unlabelled ("Total", "Remaning") and the
+        HousingScheme branch printed an empty <h1> for a Sale booking.
+
+    UNTOUCHED ON PURPOSE (all JS-bound): #order_extra_charges and its name, the
+    .purchase_sale_detail_total_bill / .purchase_sale_discount_amount /
+    .purchase_sale_detail_amount running totals, #return_links, #new_links,
+    #data_list, and the cocoon:after-remove handlers at the foot of the file. %>
+
+<% service_charges = (@pos_setting&.extra_settings.present? && params[:service_charges].blank?) ? @pos_setting&.extra_settings["order_invoice_extra_setting"].to_f : 0 %>
+<input class="form-control" type="hidden" value="<%= service_charges %>" name="order_extra_charges" id="order_extra_charges">
+
+<% sale_view = sale_view? %>
+<% housing   = pos_setting_sys_type == "HousingScheme" %>
+<% title     = if housing
+                 sale_view ? "Booking Detail" : "Purchase Booking Detail"
+               else
+                 sale_view ? "Sale Order Detail" : "Purchase Order Detail"
+               end %>
+
+<div class="crm-page crm-form-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: sale_view ? "fa-file-invoice" : "fa-shopping-basket",
+        title: "Editing #{title}",
+        badge: (@order.try(:code).presence || "#{@order.voucher_id}##{@order.id}"),
+        sub: @order.sys_user&.name,
+        crumbs: [
+          { label: sale_view ? "Orders" : "Purchases", path: orders_list_path(sale: sale_view) },
+          { label: @order.try(:code).presence || "#{@order.voucher_id}##{@order.id}" },
+          { label: "Edit" }
+        ],
+        actions: [
+          { label: "Back to list", icon: "fa-arrow-left", style: "ghost",
+            path: orders_list_path(sale: sale_view) }
+        ] %>
+
+  <%# Running totals, written by costUpdateReturnOrder() / remaingUpdateAmountOrder()
+      as the operator types. The three class names ARE the binding — the billing
+      JS calls .text() on them — so they are carried over verbatim. %>
+  <div class="crm-stats crm-live-totals">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-file-invoice-dollar"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Total bill</span>
+        <span class="crm-stat-hint"><%= params[:with_gst].present? ? "Line items with GST" : "Sum of line items" %></span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_detail_total_bill">0.00</span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-tag"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">After discount</span>
+        <span class="crm-stat-hint">Payable by customer</span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_discount_amount">0.00</span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-scale-balanced"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Remaining</span>
+        <span class="crm-stat-hint">Balance after paid</span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_detail_amount">0.00</span>
+    </div>
+  </div>
+
+  <%# bootstrap_form_for, its url and the partial locals are untouched. %>
+  <% if params[:with_gst].present? %>
+    <%= bootstrap_form_for(@order, as: :order, url: order_record_path(@order)) do |f| %>
+      <%= render 'form_with_gst', order: @order, f: f %>
+    <% end %>
+  <% else %>
+    <%= bootstrap_form_for(@order, as: :order, url: order_record_path(@order)) do |f| %>
+      <%= render 'form', order: @order, f: f %>
+    <% end %>
+  <% end %>
+</div>
+
+<script>
+  document.addEventListener("turbolinks:load", function() {
+    costUpdateReturnOrder();
+    $('#return_links').on("cocoon:after-remove", function() {
+      costUpdateReturnOrder();
+    });
+    $('#new_links').on("cocoon:after-remove", function() {
+      costUpdateReturnOrder();
+    });
+    $('#data_list').on("cocoon:after-remove", function() {
+      costUpdateReturnOrder();
+    });
+  });
+</script>

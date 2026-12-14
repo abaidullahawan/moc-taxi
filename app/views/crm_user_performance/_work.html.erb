@@ -1,0 +1,168 @@
+<%# How the work was done: where this person moved leads to, how quickly they
+    picked up new ones, and their calls. Stage moves are dated by when the
+    move happened (PaperTrail), so "Moved to Closed" is deals closed in this
+    period — not the cohort "Sale" card above. %>
+<%
+  mv = p[:stage_moves]
+  sp = p[:speed]
+  cl = p[:calls]
+  move_max = [mv[:rows].map { |r| r[:count] }.max.to_i, 1].max
+  dur = lambda do |secs|
+    s = secs.to_i
+    next "#{s}s" if s < 60
+    next "#{s / 60}m #{s % 60}s" if s < 3600
+
+    "#{s / 3600}h #{(s % 3600) / 60}m"
+  end
+  hrs = lambda do |h|
+    next '—' if h.nil?
+    next "#{(h * 60).round} min" if h < 1
+    next "#{h.round(1)} h" if h < 48
+
+    "#{(h / 24).round(1)} days"
+  end
+%>
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">How the work got done</h3>
+    <span class="dza-section-sub"><%= ctp_range_label(@range) %></span>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Stage moves</h4>
+          <span class="dza-panel-sub"><%= number_with_delimiter(mv[:total]) %> moves</span>
+        </div>
+        <div class="dza-panel-body">
+          <div class="dza-figure-row">
+            <div class="dza-figure">
+              <span class="dza-figure-label">Moved to <%= crm_stage_map.describe('sale') %></span>
+              <span class="dza-figure-value cup-good"><%= number_with_delimiter(mv[:closed]) %></span>
+            </div>
+            <div class="dza-figure">
+              <span class="dza-figure-label">Moved to <%= crm_stage_map.describe('dead') %></span>
+              <span class="dza-figure-value"><%= number_with_delimiter(mv[:dead]) %></span>
+            </div>
+          </div>
+          <% if mv[:rows].any? %>
+            <div class="dza-bars cup-scroll">
+              <% mv[:rows].each do |r| %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name">→ <%= r[:title] %></span>
+                  <span class="dza-bar-value"><%= number_with_delimiter(r[:count]) %> <span class="cup-faint"><%= r[:share] %>%</span></span>
+                  <span class="dza-bar-track">
+                    <span class="dza-bar-fill <%= { success: 'dza-bar-fill--success', danger: 'dza-bar-fill--danger' }[r[:tone]] %>"
+                          style="width: <%= [(r[:count] * 100.0 / move_max).round(1), 1].max %>%"></span>
+                  </span>
+                </div>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="dza-empty">No stage changes made in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Speed to lead</h4>
+          <span class="dza-panel-sub">First touch on new leads</span>
+        </div>
+        <div class="dza-panel-body">
+          <% if sp[:total].positive? %>
+            <div class="dza-figure-row">
+              <div class="dza-figure">
+                <span class="dza-figure-label">Median</span>
+                <span class="dza-figure-value"><%= hrs.call(sp[:median_hours]) %></span>
+              </div>
+              <div class="dza-figure">
+                <span class="dza-figure-label">Within a day</span>
+                <span class="dza-figure-value"><%= ctp_pct_label(ctp_ratio(sp[:within_day], sp[:total])&.round) %></span>
+              </div>
+            </div>
+            <div class="ctp-outcome-bar" role="img" aria-label="<%= sp[:buckets].map { |b| "#{b[:label]} #{b[:share]}%" }.join(', ') %>">
+              <% sp[:buckets].each do |b| %>
+                <% next unless b[:count].positive? %>
+                <span class="ctp-outcome-seg cup-speed--<%= b[:key] %>" style="flex-grow: <%= b[:count] %>"
+                      title="<%= b[:label] %>: <%= number_with_delimiter(b[:count]) %> (<%= b[:share] %>%)"></span>
+              <% end %>
+            </div>
+            <ul class="ctp-outcome-list">
+              <% sp[:buckets].each do |b| %>
+                <li>
+                  <span class="ctp-swatch cup-speed--<%= b[:key] %>" aria-hidden="true"></span>
+                  <span class="ctp-outcome-label"><%= b[:label] %></span>
+                  <span class="ctp-outcome-count"><%= number_with_delimiter(b[:count]) %></span>
+                  <span class="ctp-outcome-share"><%= b[:share] %>%</span>
+                </li>
+              <% end %>
+            </ul>
+            <p class="ctp-foot-note">
+              From assignment to their first edit, follow-up, note or call on the lead.
+              <%= "Newest #{number_with_delimiter(sp[:total])} leads." if sp[:sampled] %>
+            </p>
+          <% else %>
+            <p class="dza-empty">No new leads were assigned in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Calls</h4>
+          <span class="dza-panel-sub"><%= number_with_delimiter(cl[:total]) %> logged</span>
+        </div>
+        <div class="dza-panel-body">
+          <% if cl[:total].positive? %>
+            <div class="cup-tiles">
+              <div class="cup-tile">
+                <span class="cup-tile-value"><%= number_with_delimiter(cl[:outgoing]) %></span>
+                <span class="cup-tile-label">Outgoing</span>
+              </div>
+              <div class="cup-tile">
+                <span class="cup-tile-value"><%= number_with_delimiter(cl[:incoming]) %></span>
+                <span class="cup-tile-label">Incoming</span>
+              </div>
+              <div class="cup-tile <%= 'cup-tile--low' if cl[:missed].positive? %>">
+                <span class="cup-tile-value"><%= number_with_delimiter(cl[:missed]) %></span>
+                <span class="cup-tile-label">Missed</span>
+              </div>
+            </div>
+            <div class="dza-stats cup-stats">
+              <div class="dza-stat">
+                <span class="dza-stat-label">Connect rate</span>
+                <span class="dza-stat-value"><%= ctp_pct_label(ctp_ratio(cl[:connected], cl[:outgoing])&.round) %></span>
+              </div>
+              <div class="dza-stat">
+                <span class="dza-stat-label">Talk time</span>
+                <span class="dza-stat-value"><%= dur.call(cl[:talk_seconds]) %></span>
+              </div>
+              <div class="dza-stat">
+                <span class="dza-stat-label">Avg call</span>
+                <span class="dza-stat-value"><%= cl[:avg_seconds] ? dur.call(cl[:avg_seconds]) : '—' %></span>
+              </div>
+            </div>
+          <% else %>
+            <div class="cup-empty">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>
+              <p>
+                <% if cl[:ever_logged] %>
+                  No calls logged in this period.
+                <% else %>
+                  No calls logged for this person yet. Calls appear here once their phone's call log syncs to the CRM.
+                <% end %>
+              </p>
+            </div>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

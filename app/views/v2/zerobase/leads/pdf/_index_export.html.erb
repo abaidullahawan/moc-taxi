@@ -1,0 +1,73 @@
+<%#
+  The leads list PDF. LeadsController passes this file as download_pdf_file's
+  template:, so it is used for every company instead of that company's
+  pdf_templates row (the row only supplies page size and header/footer). A
+  stale row printed the old ID/Code/CNIC/Occupation columns, which CRM leads
+  never fill, and the lookups as raw hashes.
+
+  `data` is Lead#as_json with LeadsController#prepare_pdf_export's options:
+  contact, assigned_user and the four lookups are nested hashes, or nil when
+  the lead has none -- hence dig.
+%>
+<% @time = Time.zone.now %>
+<% title = ->(it, key) { it.dig(key, 'title').to_s.titleize.presence || '—' } %>
+<%# The phone the leads table calls and messages is contact.mobile; a lead
+    keyed in with only an office or home number still gets one printed. %>
+<% phone = ->(it) { %w[mobile office home].map { |k| it.dig('contact', k).presence }.compact.first } %>
+
+<table style="width:100%; border-collapse:collapse; margin:4px 0 18px 0; border-bottom:1px solid #E5E7EB;">
+  <tr>
+    <td style="width:34%; vertical-align:middle; padding:10px 12px 12px 10px;"></td>
+    <td style="width:32%; vertical-align:middle; text-align:center; padding:10px 8px;">
+      <div style="font-size:17px; color:#111827; font-weight:600; letter-spacing:0.2px;">Leads List</div>
+    </td>
+    <td style="width:34%; vertical-align:middle; text-align:right; padding:10px 4px 12px 8px;">
+      <div style="font-size:10px; color:#6B7280;">Date &nbsp;<span style="color:#111827; font-weight:600;"><%= @time.strftime("%d/%b/%Y") %></span></div>
+      <div style="font-size:10px; color:#6B7280; margin-top:4px;">Time &nbsp;<span style="color:#111827; font-weight:600;"><%= @time.strftime("%I:%M %p") %></span></div>
+    </td>
+  </tr>
+</table>
+
+<div>
+  <table class="custom-table">
+    <thead class="t_bg">
+      <tr>
+        <th class="text-center">#</th>
+        <th class="text-center">Date</th>
+        <th class="text-left">Client</th>
+        <th class="text-center">Phone</th>
+        <th class="text-center">Agent</th>
+        <th class="text-center">Status</th>
+        <th class="text-center">Project</th>
+        <th class="text-center">Source</th>
+        <th class="text-center">Deal</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% data.each_with_index do |it, index| %>
+        <% created = (Time.zone.parse(it['created_at'].to_s) rescue nil) %>
+        <tr>
+          <td class="text-center" width="28"><%= index + 1 %></td>
+          <td class="text-center" width="62"><%= created&.strftime('%d %b %Y') %></td>
+          <td class="text-left">
+            <%= it['name'].presence || '—' %>
+            <% if it['short_details'].present? %>
+              <div style="font-size:9px; color:#6B7280;"><%= it['short_details'] %></div>
+            <% end %>
+          </td>
+          <td class="text-center" style="white-space:nowrap;">
+            <strong><%= phone.(it) || '—' %></strong>
+            <% if it.dig('contact', 'email').present? %>
+              <div style="font-size:9px; color:#6B7280; white-space:normal;"><%= it.dig('contact', 'email') %></div>
+            <% end %>
+          </td>
+          <td class="text-center"><%= it.dig('assigned_user', 'name').to_s.titleize.presence || 'Unassigned' %></td>
+          <td class="text-center"><%= title.(it, 'client_status') %></td>
+          <td class="text-center"><%= title.(it, 'lead_project') %></td>
+          <td class="text-center"><%= title.(it, 'lead_source') %></td>
+          <td class="text-center"><%= title.(it, 'lead_status') %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+</div>

@@ -1,0 +1,110 @@
+<%#
+  New / edit form for a CSV template, on the Tailwind shell.
+
+  Same fields, same names, same required flags, same endpoint. What changed:
+
+    .row / .col-lg-*     -> crm-form-grid + crm-form-full
+    .modal-footer        -> crm-form-foot (this is a page, not a modal)
+    the Load default
+      link's remote:true -> data-crm-remote (crm_scaffold.js); rails-ujs is not
+                            loaded on this shell, so the link would otherwise
+                            navigate to an endpoint that only answers JS
+    the json textareas   -> json_field_value, so `header` and `extra_settings`
+                            show real JSON instead of Ruby's `{"a"=>"b"}` inspect
+                            syntax. See the helper for why that mattered: what
+                            the textarea printed did not parse back, so editing
+                            a template flattened its json columns to a string.
+
+  The long json / instruction fields are split into their own section: they are
+  the template definition, and stacking them under the four identifying fields
+  made the form read as one undifferentiated column of boxes.
+
+  locals:
+    model_object: the record being created or edited
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{sys}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{sys}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      html: { class: "crm-form" }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prohibited this
+        <%= t("system_type.#{sys}.#{@model_name.downcase}.title") %> from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <% unless model_object.new_record? %>
+    <div class="crm-callout">
+      <i class="fas fa-rotate-left" aria-hidden="true"></i>
+      <span>
+        <strong>Load default</strong> puts the fields back to the definition this
+        template was created with, without saving. Nothing changes until you press
+        Update.
+        <%= link_to v2_route("load_defaults_v2_#{sys}_#{@object_name}_path", model_object),
+              class: "crm-btn crm-btn--ghost crm-btn--sm",
+              id: "load-default-button",
+              data: { crm_remote: true, turbo: false } do %>
+          <i class="fas fa-rotate-left" aria-hidden="true"></i>Load default
+        <% end %>
+      </span>
+    </div>
+  <% end %>
+
+  <div class="crm-form-section">
+    <h3 class="crm-form-section-title">Identity</h3>
+    <div class="crm-form-grid">
+      <%= f.text_field :code, placeholder: "Enter the code",
+            required: true,
+            value: (f.object.code.presence ||
+                    format("AGC-%04d", (@model_name.constantize.maximum(:id) || 0) + 1)) %>
+      <%= f.text_field :title, required: true, placeholder: "Enter Title", class: "urdu-font" %>
+      <%= f.text_field :method_name, label: "Method name",
+            placeholder: "Enter Method Name", required: true %>
+      <%= f.text_field :table_name, label: "Table name",
+            placeholder: "Enter Table Name", required: true %>
+      <%= crm_comment_history(f.object.class, class: "crm-form-full") do %>
+        <%= f.text_area :comment, placeholder: "Enter Comment", data: { crm_history_target: true } %>
+      <% end %>
+    </div>
+  </div>
+
+  <div class="crm-form-section">
+    <div class="crm-form-section-head">
+      <h3 class="crm-form-section-title">Template definition</h3>
+      <p class="crm-form-section-note">
+        Header and extra settings are stored as JSON — keep them valid JSON or they
+        will not be read back.
+      </p>
+    </div>
+    <div class="crm-form-grid crm-form-grid--single">
+      <%= f.text_area :header, label: "Header (JSON)",
+            placeholder: "Enter Header (JSON)", rows: 8, class: "crm-mono",
+            value: json_field_value(f.object.header) %>
+      <%= f.text_area :extra_settings, label: "Extra settings (JSON)",
+            placeholder: "Enter Extra Settings (JSON)", rows: 6, class: "crm-mono",
+            value: json_field_value(f.object.extra_settings) %>
+      <%= f.text_area :instruction, placeholder: "Enter Instructions", rows: 4 %>
+    </div>
+  </div>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", v2_route("v2_#{sys}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

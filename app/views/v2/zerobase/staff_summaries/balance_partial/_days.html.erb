@@ -1,0 +1,115 @@
+<% today = Time.zone.today %>
+<% week_of_month = ((today.day - 1) / 7) + 1 %>
+<% week_start = today.beginning_of_week %>
+<% week_end = today.end_of_week %>
+<div class="card p-2 h-100">
+  <h6 class="mb-0">Week Balance</h6>
+  <small class="text-muted d-block font-weight-normal mt-1">
+    Week <%= week_of_month %> of <%= today.strftime('%B') %> · <%= week_start.strftime('%d %b') %>–<%= week_end.strftime('%d %b') %>
+  </small>
+  <div id="weekBalanceChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initWeekBalanceChart(payload) {
+    var el = document.querySelector("#weekBalanceChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+    el.innerHTML = "";
+
+    var categories = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    var creditValues = [0, 0, 0, 0, 0, 0, 0];
+    var debitValues = [0, 0, 0, 0, 0, 0, 0];
+    if (payload && payload.recovery && payload.recovery.week) {
+      var w = payload.recovery.week;
+      if (w.categories) categories = w.categories;
+      if (w.credit) creditValues = w.credit;
+      if (w.debit) debitValues = w.debit;
+    } else if (typeof StaffPageV2 !== "undefined" && StaffPageV2.isV2 && StaffPageV2.isV2()) {
+      creditValues = [0, 0, 0, 0, 0, 0, 0];
+      debitValues = [0, 0, 0, 0, 0, 0, 0];
+    }
+    var balanceValues = creditValues.map(function (v, i) { return v - debitValues[i]; });
+
+    var periodKey = "week";
+
+    window.BalanceSummaryData = window.BalanceSummaryData || {};
+    window.BalanceSummaryData[periodKey] = {
+      categories: categories,
+      credit: creditValues,
+      debit: debitValues,
+      balance: balanceValues
+    };
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 260,
+        stacked: false,
+        toolbar: { show: false },
+        zoom: { enabled: false },
+        events: {
+          dataPointSelection: function (_event, _chartContext, config) {
+            if (!window.SalesSummary) return;
+            var i = config.dataPointIndex;
+            if (i < 0) return;
+            window.SalesSummary.set("balance-summary", {
+              label: categories[i],
+              metrics: { credit: creditValues[i], debit: debitValues[i], balance: balanceValues[i] }
+            });
+          }
+        }
+      },
+      series: [
+        { name: "Credit", data: creditValues },
+        { name: "Debit", data: debitValues },
+        { name: "Balance", data: balanceValues }
+      ],
+      colors: ["#007bff", "#dc3545", "#28a745"],
+      stroke: { curve: "smooth", width: 3 },
+      xaxis: { categories: categories },
+      markers: { size: 0 },
+      dataLabels: { enabled: false },
+      fill: {
+        type: "gradient",
+        gradient: { shadeIntensity: 0.4, opacityFrom: 0.5, opacityTo: 0.1, stops: [0, 90, 100] }
+      },
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val, ctx) {
+            var seriesIndex = ctx.seriesIndex;
+            var i = ctx.dataPointIndex;
+            var c = creditValues[i] || 0;
+            var d = debitValues[i] || 0;
+            var b = balanceValues[i] || 0;
+            var percent = c > 0 ? ((d / c) * 100).toFixed(1) : "0.0";
+            var balancePercent = c > 0 ? ((b / c) * 100).toFixed(1) : "0.0";
+            if (seriesIndex === 0) return val + " (100%)";
+            if (seriesIndex === 1) return val + " (" + percent + "%)";
+            if (seriesIndex === 2) return val + " (" + balancePercent + "%)";
+            return val;
+          }
+        }
+      }
+    };
+
+    if (typeof ApexCharts !== "undefined") {
+      new ApexCharts(el, options).render();
+    }
+
+    if (window.setBalanceSummaryByPeriod) window.setBalanceSummaryByPeriod(periodKey);
+  }
+
+  (function () {
+    if (typeof StaffPageV2 !== "undefined" && StaffPageV2.onReady) {
+      StaffPageV2.onReady(function (p) { initWeekBalanceChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initWeekBalanceChart(null); });
+      document.addEventListener("turbolinks:load", function () { initWeekBalanceChart(null); });
+    }
+  })();
+</script>

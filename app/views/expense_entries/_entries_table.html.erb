@@ -1,0 +1,124 @@
+<%#
+  Expense entries table.
+
+  Replaces the bootstrap-table (data-toggle="table" data-search="true") and its
+  second search box with the crm table plus one labelled row filter — the bar
+  above re-queries, this one narrows what is already on screen.
+
+  The two PDF buttons live here rather than in a floating .dropdown positioned
+  with `style="position: absolute"` over the table's top-left corner, which is
+  what the old markup did — it overlapped the first header cell at narrow
+  widths. They are still submit buttons on the same shared form, still carry
+  the same names (submit_pdf_a4 / submit_pdf_a8) and the same
+  formtarget="_blank", so both PDFs honour whatever the filter bar currently
+  holds, exactly as before.
+
+  Column changes:
+
+    * Credit and Debit now render `credit` and `debit`. The old table headed
+      two columns "Credit" and "Debit" and rendered `credit` and `amount` —
+      `debit` was never shown at all, and Amount had no column of its own.
+      Amount gets one now.
+    * Credit is only rendered when the filtered set actually has credit on it.
+      `credit` is nil on all 691 live rows, so on current data the column was a
+      full height of em-dashes taking width from the figures beside it. Same
+      call as the Credit tile in _summary — see the note there. It comes back
+      on its own the moment any row in view carries credit.
+    * The Account cell was `"#{account.title} ------ #{payment}"`, so the
+      paid-from figure read as part of the account's name. The payment is its
+      own column, and the running total moved to the strip above the table.
+    * The Date cell keeps the created/updated split, as a second muted line
+      rather than a pipe-separated run-on.
+
+  The old actions cell was a nested .icon-container-1 > .my-tooltip-1 hover
+  stack of three icon links; it is a <details> row menu now, keeping the Edit
+  branch that sends you to the parent Expense when the entry has one.
+
+  locals:
+    f: the shared search_form_for builder (see index.html.erb)
+%>
+<% collection = @expense_entries %>
+<%# Driven by the whole filtered set, not just this page, so the column does not
+    appear and disappear as you page through a set that has credit on some
+    pages and not others. %>
+<% show_credit = @summary_credit.to_f.nonzero? %>
+
+<div class="crm-toolbar">
+  <div class="crm-toolbar-actions">
+    <% if check_can_download_pdf(@module_permission) %>
+      <button class="crm-btn crm-btn--ghost crm-btn--sm" name="submit_pdf_a4"
+              type="submit" value="Total Expense PDF A4" formtarget="_blank">
+        <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF A4
+      </button>
+      <button class="crm-btn crm-btn--ghost crm-btn--sm" name="submit_pdf_a8"
+              type="submit" value="Total Expense PDF A8" formtarget="_blank">
+        <i class="fas fa-receipt" aria-hidden="true"></i>PDF A8
+      </button>
+    <% end %>
+  </div>
+
+  <div class="crm-toolbar-filter">
+    <label class="crm-filter">
+      <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+      <input type="search" data-crm-filter placeholder="Filter these results"
+             aria-label="Filter the rows shown below">
+    </label>
+  </div>
+</div>
+
+<% if collection.any? %>
+  <div class="crm-table-wrap">
+    <table class="crm-table crm-table--wide" data-crm-table>
+      <thead>
+        <tr>
+          <th class="crm-col-id" scope="col">ID <%= crm_sort_link(@q, :id) %></th>
+          <th scope="col">Expense type <%= crm_sort_link(@q, :expense_type_title) %></th>
+          <th scope="col">Account <%= crm_sort_link(@q, :account_title) %></th>
+          <th class="crm-col-num" scope="col">Amount <%= crm_sort_link(@q, :amount) %></th>
+          <% if show_credit %>
+            <th class="crm-col-num" scope="col">Credit <%= crm_sort_link(@q, :credit) %></th>
+          <% end %>
+          <th class="crm-col-num" scope="col">Debit <%= crm_sort_link(@q, :debit) %></th>
+          <th class="crm-col-num" scope="col">Paid</th>
+          <th scope="col">Comment <%= crm_sort_link(@q, :comment) %></th>
+          <th scope="col">Date <%= crm_sort_link(@q, :created_at) %></th>
+          <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+        </tr>
+      </thead>
+
+      <tbody>
+        <%= render partial: "expense_entries/row", collection: collection, as: :entry,
+              locals: { show_credit: show_credit } %>
+      </tbody>
+
+      <%# Labelled "this page" — @page_totals sums the rows listed. The whole
+          result set is summed in the strip above the panel. %>
+      <tfoot>
+        <tr>
+          <td colspan="3">Total (this page)</td>
+          <td class="crm-col-num"><%= number_with_delimiter(@page_totals[:amount].round(2)) %></td>
+          <% if show_credit %>
+            <td class="crm-col-num"><%= number_with_delimiter(@page_totals[:credit].round(2)) %></td>
+          <% end %>
+          <td class="crm-col-num"><%= number_with_delimiter(@page_totals[:debit].round(2)) %></td>
+          <td class="crm-col-num"><%= number_with_delimiter(@expense_payment_total.to_f.round(2)) %></td>
+          <td colspan="3"></td>
+        </tr>
+      </tfoot>
+    </table>
+
+    <div class="crm-nofilter" data-crm-empty hidden>
+      <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+      No rows match that filter.
+    </div>
+  </div>
+
+  <%= render "v2/zerobase/shared/crm_pagination",
+        collection: collection, entry_name: "entry" %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-receipt", title: "No expense entries",
+        subtitle: "Nothing falls in this date range — widen the filters above, or book a new expense.",
+        new_path: (check_can_create(@module_permission) ? new_expense_path : nil),
+        new_label: "Create" %>
+<% end %>

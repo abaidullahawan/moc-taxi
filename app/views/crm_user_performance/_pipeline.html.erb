@@ -1,0 +1,121 @@
+<%# Pipeline and follow-up discipline, AS OF TODAY (the period does not apply,
+    except to "completed on schedule", which reads the follow-ups that fell due
+    in the part of the period already past). %>
+<%
+  pl = p[:pipeline]
+  fu = p[:follow_ups]
+  stage_max = [pl[:stages].map { |s| s[:count] }.max.to_i, 1].max
+  rate = fu[:rate]
+  rate_tone = rate.nil? ? 'none' : (rate >= 80 ? 'good' : (rate >= 50 ? 'mid' : 'low'))
+%>
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Pipeline &amp; follow-ups</h3>
+    <span class="dza-section-sub">As of today</span>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Leads held, by stage</h4>
+          <span class="dza-panel-sub"><%= number_with_delimiter(pl[:total]) %> total · <%= number_with_delimiter(pl[:open]) %> open</span>
+        </div>
+        <div class="dza-panel-body">
+          <% if pl[:stages].any? %>
+            <div class="dza-bars cup-scroll">
+              <% pl[:stages].each do |s| %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name"><%= s[:title] %></span>
+                  <span class="dza-bar-value"><%= number_with_delimiter(s[:count]) %> <span class="cup-faint"><%= s[:share] %>%</span></span>
+                  <span class="dza-bar-track">
+                    <span class="dza-bar-fill <%= { success: 'dza-bar-fill--success', danger: 'dza-bar-fill--danger' }[s[:tone]] %>"
+                          style="width: <%= [(s[:count] * 100.0 / stage_max).round(1), 1].max %>%"></span>
+                  </span>
+                </div>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="dza-empty">No leads are assigned to this person.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Open leads by temperature</h4>
+          <span class="dza-panel-sub">Client status</span>
+        </div>
+        <div class="dza-panel-body">
+          <% if pl[:temperature].any? %>
+            <div class="ctp-outcome-bar cup-temp-bar" role="img"
+                 aria-label="<%= pl[:temperature].map { |r| "#{r[:title]} #{r[:share]}%" }.join(', ') %>">
+              <% pl[:temperature].each do |r| %>
+                <span class="ctp-outcome-seg cup-temp--<%= r[:tone] %>" style="flex-grow: <%= r[:count] %>"
+                      title="<%= r[:title] %>: <%= number_with_delimiter(r[:count]) %> (<%= r[:share] %>%)"></span>
+              <% end %>
+            </div>
+            <ul class="ctp-outcome-list">
+              <% pl[:temperature].each do |r| %>
+                <li>
+                  <span class="ctp-swatch cup-temp--<%= r[:tone] %>" aria-hidden="true"></span>
+                  <span class="ctp-outcome-label"><%= r[:title] %></span>
+                  <span class="ctp-outcome-count"><%= number_with_delimiter(r[:count]) %></span>
+                  <span class="ctp-outcome-share"><%= r[:share] %>%</span>
+                </li>
+              <% end %>
+            </ul>
+          <% else %>
+            <p class="dza-empty">No open leads.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Follow-up discipline</h4>
+          <span class="dza-panel-sub"><%= number_with_delimiter(fu[:open]) %> open</span>
+        </div>
+        <div class="dza-panel-body">
+          <div class="cup-tiles">
+            <%# Not a link to the Dangerous Zone's overdue list: that one
+                counts 30+ days overdue, this counts any. %>
+            <div class="cup-tile <%= 'cup-tile--low' if fu[:overdue].positive? %>" title="Open follow-ups dated before today">
+              <span class="cup-tile-value"><%= number_with_delimiter(fu[:overdue]) %></span>
+              <span class="cup-tile-label">Overdue</span>
+            </div>
+            <div class="cup-tile <%= 'cup-tile--mid' if fu[:due_today].positive? %>">
+              <span class="cup-tile-value"><%= number_with_delimiter(fu[:due_today]) %></span>
+              <span class="cup-tile-label">Due today</span>
+            </div>
+            <div class="cup-tile">
+              <span class="cup-tile-value"><%= number_with_delimiter(fu[:next_week]) %></span>
+              <span class="cup-tile-label">Next 7 days</span>
+            </div>
+          </div>
+
+          <h5 class="cup-subhead">Completed on schedule <span>due so far this period</span></h5>
+          <div class="cup-meter">
+            <span class="cup-meter-value cup-<%= rate_tone %>"><%= rate ? "#{rate.round}%" : '—' %></span>
+            <span class="cup-meter-text">
+              <% if fu[:due].positive? %>
+                <%= number_with_delimiter(fu[:done]) %> of <%= number_with_delimiter(fu[:due]) %> done ·
+                <%= number_with_delimiter(fu[:missed]) %> still open
+              <% else %>
+                Nothing fell due in this period yet.
+              <% end %>
+            </span>
+            <span class="dza-bar-track cup-meter-track">
+              <span class="dza-bar-fill cup-fill-<%= rate_tone %>" style="width: <%= rate.to_f.clamp(0, 100) %>%"></span>
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

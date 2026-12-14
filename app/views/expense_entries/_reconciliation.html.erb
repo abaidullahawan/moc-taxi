@@ -1,0 +1,351 @@
+<%#
+  Expense entries reconciled against their payments.
+
+  THIS is the trial balance for this module. Every ExpenseEntry writes a
+  Payment (ExpenseEntry#modify_account_balance), so expense_entries and
+  payments are two records of the same money; setting them side by side and
+  proving they agree is exactly what a trial balance does.
+
+  This is the ONLY thing on the Trial balance tab. A Keepr general-ledger
+  trial balance used to render underneath; it reports on the chart of accounts,
+  which belongs to the accounting module, and two tables headed "trial balance"
+  with unrelated totals on one screen was the confusing part.
+
+  On the live data the two tables do NOT agree, and neither discrepancy is
+  visible anywhere else in the app — see the service for the causes.
+%>
+<% rec = @reconciliation %>
+<%# Hoisted: the detail sections below each need their row's count and total,
+    and re-running the find in every interpolation made the markup hard to
+    read. %>
+<% unpaid_row = rec.rows.find { |r| r.status == :missing_payment } %>
+<% orphan_row = rec.rows.find { |r| r.status == :orphan_payment } %>
+<% mismatch_row = rec.rows.find { |r| r.status == :amount_mismatch } %>
+
+<div class="crm-tb crm-tb--recon">
+  <div class="crm-section-head">
+    <div>
+      <h3 class="crm-tb-title">Trial balance — entries vs payments</h3>
+      <p class="crm-note-line">
+        Every expense entry posts a payment to an account. This checks that the
+        two tables still agree for
+        <%= @start_date.to_date.strftime("%d %b %Y") %> to
+        <%= @end_date.to_date.strftime("%d %b %Y") %>.
+      </p>
+    </div>
+  </div>
+
+  <%# The verdict. Unlike the ledger trial balance, this one genuinely fails on
+      current data, so the unbalanced branch is the one users will normally
+      see. %>
+  <div class="crm-tb-verdict <%= rec.balanced? ? 'crm-tb-verdict--ok' : 'crm-tb-verdict--off' %>"
+       role="<%= rec.balanced? ? 'status' : 'alert' %>">
+    <div class="crm-tb-verdict-head">
+      <i class="fas <%= rec.balanced? ? 'fa-circle-check' : 'fa-triangle-exclamation' %>"
+         aria-hidden="true"></i>
+      <span class="crm-tb-verdict-label"><%= rec.balanced? ? "Reconciled" : "Out of balance" %></span>
+    </div>
+    <dl class="crm-tb-verdict-figures">
+      <div>
+        <dt>Expense entries</dt>
+        <dd><%= crm_amount(rec.entry_total) %></dd>
+      </div>
+      <div>
+        <dt>Payments posted</dt>
+        <dd><%= crm_amount(rec.payment_total) %></dd>
+      </div>
+      <div>
+        <dt>Difference</dt>
+        <dd class="<%= 'crm-fig-neg' unless rec.balanced? %>"><%= crm_amount(rec.difference) %></dd>
+      </div>
+    </dl>
+  </div>
+
+  <div class="crm-table-wrap">
+    <table class="crm-table crm-table--wide" data-crm-table>
+      <%# Both sides of both tables. An expense entry carries amount (debit)
+          and credit; its payment carries debit and credit. Showing one column
+          per table hid a whole class of drift — see the service. %>
+      <thead>
+        <tr>
+          <th rowspan="2" scope="col">Status</th>
+          <th rowspan="2" class="crm-col-num" scope="col">Rows</th>
+          <th colspan="2" class="crm-col-num crm-recon-group" scope="colgroup">Expense entries</th>
+          <th colspan="2" class="crm-col-num crm-recon-group" scope="colgroup">Payments</th>
+          <th colspan="2" class="crm-col-num crm-recon-group" scope="colgroup">Difference</th>
+        </tr>
+        <tr>
+          <th class="crm-col-num crm-recon-sub" scope="col">Debit</th>
+          <th class="crm-col-num crm-recon-sub" scope="col">Credit</th>
+          <th class="crm-col-num crm-recon-sub" scope="col">Debit</th>
+          <th class="crm-col-num crm-recon-sub" scope="col">Credit</th>
+          <th class="crm-col-num crm-recon-sub" scope="col">Debit</th>
+          <th class="crm-col-num crm-recon-sub" scope="col">Credit</th>
+        </tr>
+      </thead>
+
+      <tbody>
+        <% rec.rows.each do |row| %>
+          <tr>
+            <td>
+              <span class="crm-recon-status">
+                <span class="crm-pill <%= row.status == :ok ? 'crm-pill--ok' : 'crm-pill--danger' %>">
+                  <%= row.label %>
+                </span>
+                <%# The hint is the finding, not decoration: a count on its own
+                    does not tell anyone why the row exists or what to do. %>
+                <span class="crm-note-line"><%= row.hint %></span>
+              </span>
+            </td>
+            <td class="crm-col-num"><%= number_with_delimiter(row.count) %></td>
+            <% [row.entry_debit, row.entry_credit, row.payment_debit, row.payment_credit].each do |fig| %>
+              <td class="crm-col-num<%= ' crm-fig-none' if fig.zero? %>">
+                <%= fig.zero? ? "—" : crm_amount(fig) %>
+              </td>
+            <% end %>
+            <%# The two difference columns are the point of the table, so a zero
+                here reads as "this side agrees" rather than being greyed out
+                like an absent figure. %>
+            <% [row.debit_difference, row.credit_difference].each do |diff| %>
+              <td class="crm-col-num<%= ' crm-fig-neg' if diff.abs >= 0.005 %>">
+                <%= crm_amount(diff) %>
+              </td>
+            <% end %>
+          </tr>
+        <% end %>
+      </tbody>
+
+      <tfoot>
+        <tr class="crm-tb-total-row">
+          <td>Total</td>
+          <td class="crm-col-num"><%= number_with_delimiter(rec.entry_count) %></td>
+          <td class="crm-col-num"><%= crm_amount(rec.entry_debit) %></td>
+          <td class="crm-col-num"><%= crm_amount(rec.entry_credit) %></td>
+          <td class="crm-col-num"><%= crm_amount(rec.payment_debit) %></td>
+          <td class="crm-col-num"><%= crm_amount(rec.payment_credit) %></td>
+          <td class="crm-col-num<%= ' crm-fig-neg' if rec.debit_difference.abs >= 0.005 %>">
+            <%= crm_amount(rec.debit_difference) %>
+          </td>
+          <td class="crm-col-num<%= ' crm-fig-neg' if rec.credit_difference.abs >= 0.005 %>">
+            <%= crm_amount(rec.credit_difference) %>
+          </td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+
+  <%# --- The offending rows themselves ------------------------------------
+      The summary above says HOW MUCH is wrong; these say WHICH ROWS, which is
+      what anyone actually has to have to fix it. Both lists are capped by the
+      service (DETAIL_LIMIT) and say so when there are more.
+
+      In <details> rather than always open: on a reconciled period there is
+      nothing to show, and on a broken one the summary should be readable
+      before the reader chooses to go through the rows. %>
+
+  <%# The disagreeing pairs first: unlike the other two, both records still
+      exist, so these are the ones somebody can actually go and correct. %>
+  <% if rec.mismatch_details.any? %>
+    <details class="crm-recon-detail" open>
+      <summary>
+        <span class="crm-pill crm-pill--danger">Posted but disagreeing</span>
+        <span class="crm-recon-detail-label">
+          <%= pluralize(mismatch_row.count, 'entry', plural: 'entries') %>
+          whose payment carries different figures
+        </span>
+      </summary>
+
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-table--wide" data-crm-table>
+          <thead>
+            <tr>
+              <th rowspan="2" class="crm-col-id" scope="col">Entry</th>
+              <th rowspan="2" scope="col">Payment</th>
+              <th rowspan="2" scope="col">Booked</th>
+              <th rowspan="2" scope="col">Account</th>
+              <th colspan="2" class="crm-col-num crm-recon-group" scope="colgroup">Entry</th>
+              <th colspan="2" class="crm-col-num crm-recon-group" scope="colgroup">Payment</th>
+              <th colspan="2" class="crm-col-num crm-recon-group" scope="colgroup">Difference</th>
+            </tr>
+            <tr>
+              <th class="crm-col-num crm-recon-sub" scope="col">Debit</th>
+              <th class="crm-col-num crm-recon-sub" scope="col">Credit</th>
+              <th class="crm-col-num crm-recon-sub" scope="col">Debit</th>
+              <th class="crm-col-num crm-recon-sub" scope="col">Credit</th>
+              <th class="crm-col-num crm-recon-sub" scope="col">Debit</th>
+              <th class="crm-col-num crm-recon-sub" scope="col">Credit</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% rec.mismatch_details.each do |d| %>
+              <tr>
+                <td class="crm-col-id">
+                  <%= link_to "##{d.id}", expense_entry_path(d.id), class: "crm-id-link" %>
+                </td>
+                <td class="crm-cell-muted">#<%= d.payment_id %></td>
+                <td class="crm-cell-muted"><%= d.created_at&.strftime("%d %b %Y") %></td>
+                <td class="<%= urdu_class(d.account) %>">
+                  <%= d.account.presence || content_tag(:span, "—", class: "crm-muted") %>
+                </td>
+                <% [d.entry_debit, d.entry_credit, d.payment_debit, d.payment_credit].each do |fig| %>
+                  <td class="crm-col-num<%= ' crm-fig-none' if fig.zero? %>">
+                    <%= fig.zero? ? "—" : crm_amount(fig) %>
+                  </td>
+                <% end %>
+                <%# Only the side that actually drifted is highlighted, so the
+                    eye goes straight to which column is wrong. %>
+                <% [d.debit_difference, d.credit_difference].each do |diff| %>
+                  <td class="crm-col-num<%= ' crm-fig-neg' if diff.abs >= 0.005 %>">
+                    <%= crm_amount(diff) %>
+                  </td>
+                <% end %>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+
+      <% if mismatch_row.count > rec.mismatch_details.size %>
+        <p class="crm-note-line crm-recon-more">
+          Showing the <%= rec.mismatch_details.size %> largest of <%= number_with_delimiter(mismatch_row.count) %>.
+        </p>
+      <% end %>
+    </details>
+  <% end %>
+
+  <% if rec.unpaid_details.any? %>
+    <details class="crm-recon-detail" open>
+      <summary>
+        <span class="crm-pill crm-pill--danger">Booked but never posted</span>
+        <span class="crm-recon-detail-label">
+          <%= pluralize(unpaid_row.count, 'entry', plural: 'entries') %>
+          with no payment row — <%= crm_amount(unpaid_row.entry_total) %> never reached an account
+        </span>
+      </summary>
+
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-table--wide" data-crm-table>
+          <thead>
+            <tr>
+              <th class="crm-col-id" scope="col">Entry</th>
+              <th scope="col">Booked</th>
+              <th scope="col">Expense type</th>
+              <th scope="col">Account</th>
+              <th scope="col">Comment</th>
+              <th class="crm-col-num" scope="col">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% rec.unpaid_details.each do |d| %>
+              <tr>
+                <td class="crm-col-id">
+                  <%= link_to "##{d.id}", expense_entry_path(d.id), class: "crm-id-link" %>
+                </td>
+                <td class="crm-cell-muted"><%= d.created_at&.strftime("%d %b %Y") %></td>
+                <td class="<%= urdu_class(d.expense_type) %>">
+                  <%= d.expense_type.presence || content_tag(:span, "Not set", class: "crm-pill crm-pill--warn") %>
+                </td>
+                <%# The account is the cause, so its absence is labelled rather
+                    than left as an empty cell. %>
+                <td>
+                  <%= d.account.presence || content_tag(:span, "Missing", class: "crm-pill crm-pill--danger") %>
+                </td>
+                <td class="crm-cell-comment <%= urdu_class(d.comment) %>">
+                  <%= d.comment.presence || content_tag(:span, "—", class: "crm-muted") %>
+                </td>
+                <td class="crm-col-num"><%= crm_amount(d.amount.nonzero? || d.credit) %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+
+      <% shown = rec.unpaid_details.size %>
+      <% total = unpaid_row.count %>
+      <% if total > shown %>
+        <p class="crm-note-line crm-recon-more">
+          Showing the <%= shown %> largest of <%= number_with_delimiter(total) %>.
+          These are the entries with no account — filter the All entries tab to see them in context.
+        </p>
+      <% end %>
+    </details>
+  <% end %>
+
+  <% if rec.orphan_details.any? %>
+    <details class="crm-recon-detail" open>
+      <summary>
+        <span class="crm-pill crm-pill--danger">Posted with no entry</span>
+        <span class="crm-recon-detail-label">
+          <%= pluralize(orphan_row.count, 'payment') %>
+          on accounts with nothing to explain them — <%= crm_amount(orphan_row.payment_total) %>
+        </span>
+      </summary>
+
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-table--wide" data-crm-table>
+          <thead>
+            <tr>
+              <th class="crm-col-id" scope="col">Payment</th>
+              <th scope="col">Posted</th>
+              <th scope="col">Account</th>
+              <th scope="col">Missing entry</th>
+              <th scope="col">Comment</th>
+              <th class="crm-col-num" scope="col">Debit</th>
+              <th class="crm-col-num" scope="col">Credit</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% rec.orphan_details.each do |d| %>
+              <tr>
+                <td class="crm-col-id">#<%= d.id %></td>
+                <td class="crm-cell-muted"><%= d.created_at&.strftime("%d %b %Y") %></td>
+                <td class="<%= urdu_class(d.account) %>">
+                  <%= d.account.presence || content_tag(:span, "—", class: "crm-muted") %>
+                </td>
+                <%# The id the payment still points at, linked to that entry's
+                    audit trail.
+
+                    NOT to expense_entries#show: these rows are gone from the
+                    table outright — not acts_as_paranoid soft-deleted —
+                    so /expense_entries/550 is a 404. Checked: all 8 ids in the
+                    September window return nothing from expense_entries, but
+                    every one has a PaperTrail `create` version, and the Logs
+                    tab already filters on item_id_eq. That history is the only
+                    surviving record of the row, which makes it the only honest
+                    destination for this link.
+
+                    Kept struck through: the entry itself really is gone, and
+                    the link goes to what is left of it rather than to the
+                    record. %>
+                <td>
+                  <%= link_to logs_expense_entries_path("q[item_id_eq]": d.entry_id),
+                        class: "crm-recon-missing",
+                        title: "Entry ##{d.entry_id} no longer exists — open its history" do %>
+                    #<%= d.entry_id %>
+                  <% end %>
+                </td>
+                <td class="crm-cell-comment <%= urdu_class(d.comment) %>">
+                  <%= d.comment.presence || content_tag(:span, "—", class: "crm-muted") %>
+                </td>
+                <td class="crm-col-num<%= ' crm-fig-none' if d.debit.zero? %>">
+                  <%= d.debit.zero? ? "—" : crm_amount(d.debit) %>
+                </td>
+                <td class="crm-col-num<%= ' crm-fig-none' if d.credit.zero? %>">
+                  <%= d.credit.zero? ? "—" : crm_amount(d.credit) %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+
+      <% shown = rec.orphan_details.size %>
+      <% total = orphan_row.count %>
+      <% if total > shown %>
+        <p class="crm-note-line crm-recon-more">
+          Showing the <%= shown %> largest of <%= number_with_delimiter(total) %>.
+        </p>
+      <% end %>
+    </details>
+  <% end %>
+</div>

@@ -1,0 +1,79 @@
+<%# Stock movement over the selected period.
+
+    This is the one panel on the screen governed by the period selector, so it
+    says so in the subtitle. Everything above it is a position as of today.
+
+    Two series, not one: units in and units out. A single "net" line would hide
+    the case that matters most — heavy inflow and heavy outflow netting to zero
+    looks identical to a dormant month. %>
+<%
+  in_series  = @daily.map { |d| d[:in_units].round }
+  out_series = @daily.map { |d| d[:out_units].round }
+  labels     = @daily.map { |d| d[:date].strftime('%-d %b') }
+
+  f = @flow
+  net = f[:net_units]
+  avg_out = @daily.any? ? out_series.sum / @daily.size.to_f : 0
+%>
+
+<section class="ss-panel">
+  <div class="ss-panel-head">
+    <div>
+      <h3 class="ss-panel-title">Stock Movement</h3>
+      <p class="ss-panel-sub">Units in and out — <%= @period_label %></p>
+    </div>
+    <div class="ss-panel-tools">
+      <button type="button" class="ss-btn is-on" id="ssCompareToggle" aria-pressed="true">
+        Compare
+      </button>
+    </div>
+  </div>
+
+  <div class="ss-panel-body">
+    <%# The chart component takes a current and a previous series. Here they are
+        not two periods but the two directions of flow, which is the comparison
+        that matters on a stock screen. %>
+    <div id="ssPerformanceChart"
+         class="ss-chart"
+         data-current="<%= out_series.to_json %>"
+         data-previous="<%= in_series.to_json %>"
+         data-labels="<%= labels.to_json %>"
+         data-average="<%= avg_out.round %>"></div>
+
+    <div class="ss-legend">
+      <span class="ss-legend-item"><i class="ss-legend-sw"></i>Units out (sold)</span>
+      <span class="ss-legend-item"><i class="ss-legend-sw ss-legend-sw--dash"></i>Units in (received)</span>
+      <span class="ss-legend-item"><i class="ss-legend-sw ss-legend-sw--avg"></i>Average out</span>
+    </div>
+  </div>
+
+  <%= javascript_include_tag 'sales_summary_charts', defer: true %>
+
+  <div class="ss-panel-foot">
+    <div>
+      <span class="ss-f-label">Units in</span>
+      <span class="ss-f-value ss-f-value--sm"><%= sales_number(f[:units_in]) %></span>
+    </div>
+    <div>
+      <span class="ss-f-label">Units out</span>
+      <span class="ss-f-value ss-f-value--sm"><%= sales_number(f[:units_out]) %></span>
+    </div>
+    <div>
+      <span class="ss-f-label">Net movement</span>
+      <span class="ss-f-value ss-f-value--sm">
+        <%# Sign is information here: negative means the shelf shrank. %>
+        <span class="ss-delta ss-delta--<%= net >= 0 ? 'up' : 'down' %>">
+          <%= net >= 0 ? '+' : '−' %><%= sales_number(net.abs) %>
+        </span>
+      </span>
+    </div>
+    <div>
+      <span class="ss-f-label">Received at cost</span>
+      <span class="ss-f-value ss-f-value--sm"><%= sales_money(f[:cost_in]) %></span>
+    </div>
+    <div class="ss-panel-foot-end">
+      <span class="ss-f-label">Sold at cost</span>
+      <span class="ss-f-value ss-f-value--sm"><%= sales_money(f[:cost_out]) %></span>
+    </div>
+  </div>
+</section>

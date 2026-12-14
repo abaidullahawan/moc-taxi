@@ -1,0 +1,104 @@
+<%#
+  Expense entry detail, as the BODY of the shared <dialog> in _entry_dialogs.
+
+  The old version carried its own .modal.fade shell and printed two of its five
+  values by interpolating the ASSOCIATION rather than a field:
+
+    <%%= @expense_entry.expense %>        and   <%%= @expense_entry.expense_type %>
+
+  Neither model overrides #to_s, so both cells rendered Ruby's default inspect
+  string — `#<Expense:0x00007f...>` — in the UI. They name the record now.
+
+  It also omitted the account, the credit/debit split and both timestamps, so
+  opening an entry told you less than the row you opened it from. And `status`
+  was printed raw; it is an integer column with no enum on the model, so it is
+  shown only when set, as the number it is.
+%>
+<% entry = @expense_entry %>
+
+<dl class="crm-kv">
+  <div class="crm-kv-row">
+    <dt class="crm-kv-key">Expense type</dt>
+    <dd class="crm-kv-val"><%= entry.expense_type&.title || content_tag(:span, "Not set", class: "crm-kv-empty") %></dd>
+  </div>
+
+  <div class="crm-kv-row">
+    <dt class="crm-kv-key">Account</dt>
+    <dd class="crm-kv-val"><%= entry.account&.title || content_tag(:span, "Not set", class: "crm-kv-empty") %></dd>
+  </div>
+
+  <div class="crm-kv-row">
+    <dt class="crm-kv-key">Expense</dt>
+    <dd class="crm-kv-val">
+      <% if entry.expense.present? %>
+        <%= link_to "##{entry.expense.id}", expenses_path('q[id_eq]': entry.expense.id), class: "crm-code" %>
+      <% else %>
+        <span class="crm-kv-empty">Not linked</span>
+      <% end %>
+    </dd>
+  </div>
+
+  <div class="crm-kv-row">
+    <dt class="crm-kv-key">Amount</dt>
+    <dd class="crm-kv-val"><%= number_with_delimiter(entry.amount.to_f.round(2)) %></dd>
+  </div>
+
+  <div class="crm-kv-row">
+    <dt class="crm-kv-key">Credit / Debit</dt>
+    <dd class="crm-kv-val crm-kv-inline">
+      <% if entry.credit.to_f.positive? %>
+        <span class="crm-pill crm-pill--ok">Cr <%= number_with_delimiter(entry.credit.to_f.round(2)) %></span>
+      <% end %>
+      <% if entry.debit.to_f.positive? %>
+        <span class="crm-pill crm-pill--danger">Dr <%= number_with_delimiter(entry.debit.to_f.round(2)) %></span>
+      <% end %>
+      <% unless entry.credit.to_f.positive? || entry.debit.to_f.positive? %>
+        <span class="crm-kv-empty">Neither side booked</span>
+      <% end %>
+    </dd>
+  </div>
+
+  <% if entry.status.present? %>
+    <div class="crm-kv-row">
+      <dt class="crm-kv-key">Status</dt>
+      <dd class="crm-kv-val"><%= entry.status %></dd>
+    </div>
+  <% end %>
+
+  <div class="crm-kv-row">
+    <dt class="crm-kv-key">Comment</dt>
+    <dd class="crm-kv-val urdu-font">
+      <%= entry.comment.presence || content_tag(:span, "No comment", class: "crm-kv-empty") %>
+    </dd>
+  </div>
+
+  <div class="crm-kv-row">
+    <dt class="crm-kv-key">Created</dt>
+    <dd class="crm-kv-val"><%= entry.created_at&.strftime("%A, %d %b %Y at %H:%M") %></dd>
+  </div>
+
+  <div class="crm-kv-row">
+    <dt class="crm-kv-key">Last updated</dt>
+    <dd class="crm-kv-val"><%= entry.updated_at&.strftime("%A, %d %b %Y at %H:%M") %></dd>
+  </div>
+</dl>
+
+<%# show.html.erb renders this body on a full page, where a Close button that
+    closes a dialog has nothing to close — it passes in_dialog: false. %>
+<div class="crm-dialog-foot">
+  <% unless local_assigns[:in_dialog] == false %>
+    <button type="button" class="crm-btn crm-btn--ghost" data-dz-close>Close</button>
+  <% end %>
+  <% if check_can_update(@module_permission) %>
+    <% if entry.expense.present? %>
+      <%= link_to edit_expense_path(entry.expense), class: "crm-btn crm-btn--primary" do %>
+        <i class="fas fa-pen" aria-hidden="true"></i>Edit in expense
+      <% end %>
+    <% else %>
+      <%= link_to edit_expense_entry_path(entry), class: "crm-btn crm-btn--primary",
+                  data: { crm_remote: true, turbo: false } do %>
+        <i class="fas fa-pen" aria-hidden="true"></i>Edit
+      <% end %>
+    <% end %>
+  <% end %>
+</div>

@@ -1,0 +1,101 @@
+<%#
+  Result-set totals, above the table.
+
+  These sum the WHOLE filtered result set. The old page had nothing like them:
+  its only totals were in the table's last row, computed from the PAGINATED
+  relation while labelled "Total" (see the controller). The per-page figures are
+  still shown, in the table footer, labelled "this page".
+
+  The Credit tile renders only when the filtered set actually has credit on it.
+  `credit` is nil on all 691 live rows — every expense entry is a debit — so on
+  current data a Credit tile would always read 0.00 next to three real figures,
+  which reads as a finding rather than an absent dimension. Same call, and the
+  same reasoning, as the paid/unpaid split left out of v2_expense_analytics.js
+  (doc/design.md §5: "don't render a dimension the data doesn't have").
+  Checked 2026-09-07: credit_nonzero = 0 of 691. If credit starts being
+  populated the tile appears on its own.
+
+  Static tiles: there is one listing here, and the filter bar owns the querying.
+%>
+<% show_credit = @summary_credit.to_f.nonzero? %>
+<%# How many rows the listing's inner join drops, and what they carry.
+    These tiles count the LISTING's scope (joins expense_type + account); the
+    trial balance pane counts every row. On live data that is 493 vs 693 and
+    2,267,236 vs 5,495,898, and with both on the same screen the difference
+    reads as a bug unless the tiles say where it comes from. So the hint names
+    it and points at the tab that includes them. %>
+<% tb          = @trial_balance %>
+<% hidden_rows = tb ? tb[:totals][:count] - @summary_count.to_i : 0 %>
+<% hidden_amt  = tb ? tb[:totals][:debit] - @summary_amount.to_f : 0.0 %>
+
+<div class="crm-stats">
+  <div class="crm-stat crm-stat--static crm-stat--accent">
+    <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-list-ol"></i></span>
+    <div class="crm-stat-body">
+      <span class="crm-stat-label">Entries</span>
+      <%# Short enough to sit on one line in a tile. The full explanation is the
+          title attribute: a stat tile is a glanceable figure, and the sentence
+          this used to carry squeezed the label column until "Amount" broke
+          mid-word into "Amo / unt". %>
+      <% if hidden_rows.positive? %>
+        <span class="crm-stat-hint"
+              title="<%= number_with_delimiter(hidden_rows) %> further entries carry no expense type or account, so they cannot appear in this list. They are counted on the Breakdown tab.">
+          <span class="crm-nowrap">+<%= number_with_delimiter(hidden_rows) %></span> unassigned
+        </span>
+      <% else %>
+        <span class="crm-stat-hint">Matching the current filters</span>
+      <% end %>
+    </div>
+    <span class="crm-stat-count"><%= number_with_delimiter(@summary_count.to_i) %></span>
+  </div>
+
+  <div class="crm-stat crm-stat--static crm-stat--amber">
+    <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-coins"></i></span>
+    <div class="crm-stat-body">
+      <span class="crm-stat-label">Amount</span>
+      <% if hidden_amt.round(2).positive? %>
+        <span class="crm-stat-hint"
+              title="A further <%= number_with_delimiter(hidden_amt.round(2)) %> is booked on entries with no expense type or account, which cannot appear in this list. See the Breakdown tab.">
+          <%# The figure is one token: without nowrap it broke after the decimal
+              point ("+3,228,662. / 0 / unassigned"), which reads as two
+              different numbers. Rounded to whole units too — the tile is a
+              glance, and the pennies were costing a line. %>
+          <span class="crm-nowrap">+<%= number_with_delimiter(hidden_amt.round) %></span> unassigned
+        </span>
+      <% else %>
+        <span class="crm-stat-hint">Total booked</span>
+      <% end %>
+    </div>
+    <span class="crm-stat-count"><%= number_with_delimiter(@summary_amount.to_f.round(2)) %></span>
+  </div>
+
+  <% if show_credit %>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-arrow-up"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Credit</span>
+        <span class="crm-stat-hint">Sum of credit entries</span>
+      </div>
+      <span class="crm-stat-count"><%= number_with_delimiter(@summary_credit.to_f.round(2)) %></span>
+    </div>
+  <% end %>
+
+  <div class="crm-stat crm-stat--static crm-stat--rose">
+    <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-arrow-down"></i></span>
+    <div class="crm-stat-body">
+      <span class="crm-stat-label">Debit</span>
+      <span class="crm-stat-hint">Sum of debit entries</span>
+    </div>
+    <span class="crm-stat-count"><%= number_with_delimiter(@summary_debit.to_f.round(2)) %></span>
+  </div>
+
+  <%# A "Paid (this page)" tile used to sit here, summing the linked Payment
+      rows for the entries listed. Removed: it was the only tile in the strip
+      scoped to the current PAGE while the four beside it sum the whole
+      filtered set, so it changed as you paged through a search and sat under
+      the same heading as figures that did not. The per-entry Paid column and
+      its footer total stay on the table, where "this page" is what the
+      surrounding figures mean anyway, and the entries-vs-payments
+      reconciliation on the Trial balance tab is where the two tables are
+      actually compared. %>
+</div>

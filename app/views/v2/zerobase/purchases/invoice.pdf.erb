@@ -1,0 +1,62 @@
+<%#
+  The printed invoice for the split vouchers (purchases, sales invoices and
+  their returns): partials/_invoice_document, on partials/_invoice_styles.
+
+  Three variants keep a company- or feature-specific layout, as on the
+  legacy show.pdf.erb: ?gatepass=true (pos/ has the only gate pass), the
+  bcfm company's own sale receipt (VoucherPersistence#bcfm_receipt?), and
+  the asons Bill To invoice for sales and purchases
+  (VoucherPersistence#asons_invoice?). VoucherHeader#purchase_sale_items /
+  #transaction_type are what let the legacy partials read a Sale or Purchase.
+
+  A GST invoice (?with_gst=true, or a voucher saved as one) prints on
+  _invoice_document with GST columns. It used to take the legacy
+  order_show_with_gst, a sale-only layout: a purchase came out titled "Sale
+  Order" with a Customer, sale prices, an empty Total column, the discount's
+  label and figure swapped and Pre Balance added the wrong way.
+
+  A sales invoice also lists its "Add Deposit" payments, a purchase its "Add
+  payment" ones (ledger rows tagged sale_deposit_id / purchase_deposit_id; see
+  DepositsForVoucher), as the legacy sale print did.
+
+  ?print=true is "Save with Print": the page opens the print dialog, then goes
+  back to a fresh voucher form, the legacy point-of-sale loop. When
+  wkhtmltopdf draws it instead (the record's "Print invoice"), partials/
+  _invoice_styles zooms it to the Save with Print sizes (@pdf_zoom,
+  BrowserMatchedInvoicePdf).
+%>
+<% @purchase_sale_detail = @model_object %>
+<%= render partial: "v2/zerobase/purchases/partials/invoice_styles" %>
+<% legacy_partial = if params[:gatepass].present?
+                      "pos/purchase_sale_details/order_show_gate_pass"
+                    elsif bcfm_receipt? && !voucher_gst_mode?
+                      "purchase_sale_details/create_order_show_bcfm"
+                    end %>
+<% if asons_invoice? %>
+  <%= render partial: "v2/zerobase/purchases/partials/asons_sale_invoice", locals: { doc: @model_object } %>
+<% elsif legacy_partial %>
+  <%= render partial: legacy_partial, locals: { purchase_sale_detail: @model_object } %>
+  <% if @deposits.present? && !params[:gatepass].present? %>
+    <%= render partial: "v2/zerobase/purchases/partials/deposits", locals: { deposits: @deposits } %>
+  <% end %>
+<% else %>
+  <%= render partial: "v2/zerobase/purchases/partials/invoice_document", locals: { doc: @model_object } %>
+<% end %>
+<% if @pos_setting&.is_qr.present? && @pos_setting&.website.present? && @qr_svg_base64.present? %>
+  <div class="inv-qr">
+    <img class="figure" src="data:image/svg+xml;base64,<%= @qr_svg_base64 %>">
+  </div>
+<% end %>
+<% if params[:print].present? %>
+  <% next_path = if %w[purchases sales_invoices].include?(@table_name)
+                   v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", **(@model_object.line_items.any?(&:product_id?) ? { product: true } : {}))
+                 else
+                   v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path")
+                 end %>
+  <% print_delay    = @pos_setting&.extra_settings.present? ? @pos_setting.extra_settings["printfun"].to_f : 100 %>
+  <% redirect_delay = @pos_setting&.extra_settings.present? ? @pos_setting.extra_settings["redirectfun"].to_f : 1200 %>
+  <script type="text/javascript">
+    window.setTimeout(function () { window.print(); }, <%= print_delay.positive? ? print_delay : 100 %>);
+    window.setTimeout(function () { window.location.replace(<%= raw next_path.to_json %>); }, <%= redirect_delay.positive? ? redirect_delay : 1200 %>);
+  </script>
+<% end %>

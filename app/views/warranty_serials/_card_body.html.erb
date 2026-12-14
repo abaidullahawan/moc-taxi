@@ -1,0 +1,103 @@
+<%# One reconciliation card's contents (warranty_serials/_cards): a row per
+    product -- its serials (the newest PRODUCT_SERIAL_LIMIT, the rest a link
+    to that product's rows on Records) and its count -- then the card's total.
+    On Remaining each product also shows its recorded stock, to set against
+    the serials still in stock; for a product tracked by serial whose serials
+    in stock on every date (in_stock, WarrantySerialSearch#remaining_cell) are
+    not its stock, a warning mark whose card says by how much.
+    Beside the serials, a button copies all of them (crm_scaffold.js): the
+    listed ones, or when the row holds more, its Records filter as text.
+
+    Locals: key (the card), cell (warranty_cards), empty, records_url
+    ->(key, product_id = nil, format: nil), serial_cell, stock_note
+    (Remaining). %>
+<% columns = stock_note ? 4 : 3 %>
+<% total_url = records_url.call(key) %>
+<div class="crm-wcard-body">
+  <div class="crm-table-wrap">
+    <table class="crm-table crm-wcard-table">
+      <thead>
+        <tr>
+          <th scope="col">Product</th>
+          <th scope="col">Serials</th>
+          <% if stock_note %><th class="crm-col-num" scope="col">Recorded stock</th><% end %>
+          <th class="crm-col-num" scope="col">Count</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if cell[:products].empty? %>
+          <tr>
+            <td colspan="<%= columns %>"><span class="crm-muted"><%= empty.presence || "No serials." %></span></td>
+          </tr>
+        <% end %>
+        <% cell[:products].each do |product| %>
+          <% url = records_url.call(key, product[:id]) %>
+          <tr>
+            <td class="crm-cell-strong">
+              <%= product[:title].presence || content_tag(:span, "—", class: "crm-muted") %>
+              <% if product[:code].present? %><span class="crm-cell-sub"><%= product[:code] %></span><% end %>
+            </td>
+            <% more = product[:count] > product[:serials].size %>
+            <td class="crm-serials">
+              <div class="crm-recon-serials">
+                <%# A box that scrolls: a table cell ignores max-height. %>
+                <div class="crm-recon-list">
+                  <%= safe_join(product[:serials].map { |s| serial_cell.call(s) }, tag.br) %>
+                  <% if more && url %>
+                    <br>
+                    <%= link_to "and #{number_with_delimiter(product[:count] - product[:serials].size)} more in Records", url %>
+                  <% end %>
+                </div>
+                <% copy_url = records_url.call(key, product[:id], format: "txt") if more %>
+                <% if product[:serials].any? && (!more || copy_url) %>
+                  <% copy_label = "Copy all #{pluralize(number_with_delimiter(product[:count]), 'serial')}" %>
+                  <%= tag.button type: "button", class: "crm-copy-btn", title: copy_label, aria: { label: copy_label },
+                        data: { crm_copy_serials: true, url: copy_url } do %>
+                    <i class="fas fa-copy" aria-hidden="true"></i>
+                  <% end %>
+                <% end %>
+              </div>
+            </td>
+            <% if stock_note %>
+              <td class="crm-col-num">
+                <% if product[:in_stock] && serial_stock_off?(product[:in_stock], product[:stock]) %>
+                  <%= tag.span class: "crm-breakdown-trigger crm-stock-flag", tabindex: 0,
+                        aria: { label: "Serials do not match stock" },
+                        data: { crm_breakdown: serial_stock_check_card(product[:in_stock], product[:stock]) } do %>
+                    <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                  <% end %>
+                <% end %>
+                <%= product[:stock].nil? ? content_tag(:span, "—", class: "crm-muted") :
+                      number_with_precision(product[:stock], precision: 2, strip_insignificant_zeros: true, delimiter: ",") %>
+                <% if product[:in_stock] && serial_stock_off?(product[:in_stock], product[:stock]) && SerialAdjustment.table_exists? %>
+                  <%= link_to "Count shelf", new_serial_adjustment_path(product_id: product[:id]), class: "crm-cell-sub" %>
+                <% end %>
+              </td>
+            <% end %>
+            <td class="crm-col-num">
+              <% if url %>
+                <%= link_to number_with_delimiter(product[:count]), url, title: "List these in Records" %>
+              <% else %>
+                <%= number_with_delimiter(product[:count]) %>
+              <% end %>
+            </td>
+          </tr>
+        <% end %>
+      </tbody>
+      <% if cell[:products].size > 1 %>
+        <tfoot>
+          <tr class="crm-row-total">
+            <td colspan="<%= columns - 1 %>">Total · <%= pluralize(number_with_delimiter(cell[:products].size), "product") %></td>
+            <td class="crm-col-num">
+              <% if total_url %>
+                <%= link_to number_with_delimiter(cell[:count]), total_url, title: "List these in Records" %>
+              <% else %>
+                <%= number_with_delimiter(cell[:count]) %>
+              <% end %>
+            </td>
+          </tr>
+        </tfoot>
+      <% end %>
+    </table>
+  </div>
+</div>

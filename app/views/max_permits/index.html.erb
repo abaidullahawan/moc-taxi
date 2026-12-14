@@ -1,0 +1,350 @@
+<%#
+  Max Amount — the approval queue, on the Tailwind shell.
+
+  What this page is: entries whose amount exceeded a permitted cap are held
+  rather than posted. While held, the figure sits in max_amount / max_credit /
+  max_debit and the REAL column is zeroed, so the money is deliberately absent
+  from balances and account totals (ExpenseEntry#create_max_expense,
+  LedgerBook:43, Payment:26). Approving copies the held figure into the real
+  column and nulls the max; rejecting destroys the row.
+
+  That is the whole point of the screen and the old design never said it. It
+  opened on a bare table headed "Debit"/"Credit" — the same words the posted
+  ledger uses — so a held figure was indistinguishable from a real one, and
+  nothing indicated the money was currently excluded from every balance.
+
+  What it replaced: a Bootstrap page (.nav-tabs, data-toggle="table",
+  bootstrap-table search, jQuery + FontAwesome.dom.i2svg()). None of that JS
+  loads on this shell — see the bootstrap-bundle note — so the tabs, the search
+  box and the icon rendering were all dead. Replaced with crm_scaffold's
+  equivalents: data-crm-tabs / data-crm-table.
+
+  Fixed here:
+
+    * The tab strip showed no counts, so you could not tell which queue had
+      anything in it without clicking all three.
+
+    * The Ledger Books "ID" cell printed the id immediately followed by the raw
+      payment_ids ARRAY — `12[45, 46]` — three times over, once per branch of an
+      if/elsif/else whose three arms differed only in which association supplied
+      the same link.
+
+    * The Ledger "Comment" cell ran to 50 lines and rendered an entire nested
+      order/invoice breakdown — line items, quantities, rates, GST, PO number —
+      inside one table cell. It is a disclosure now, so the row stays readable
+      and the detail is still one click away.
+
+    * Approve/Reject were bare <i> icons whose only label was a title
+      attribute; with FontAwesome's JS dead they were invisible clickable gaps.
+      They are labelled buttons.
+
+    * Both actions are GET links behind a confirm() — approving MUTATES money
+      and rejecting DESTROYS the row. Left as-is deliberately: the routes are
+      `resources :max_permits, only: [:index, :show]`, so making them non-GET
+      would need a route change, which is beyond a redesign. Flagged, not
+      silently altered.
+%>
+<% expenses = @expenses.to_a %>
+<% ledgers  = @ledger_books.to_a %>
+<% payments = @payments.to_a %>
+<% active_tab = params[:tab].presence ||
+     (expenses.any? ? 'expenses' : ledgers.any? ? 'ledgers' : 'payments') %>
+
+<%# Each held row's value, for the totals above. A held entry has its real
+    column zeroed, so max_* IS the amount at stake. %>
+<% exp_total = expenses.sum { |e| e.max_amount.to_f + e.max_credit.to_f } %>
+<% led_total = ledgers.sum  { |l| l.max_debit.to_f + l.max_credit.to_f } %>
+<% pay_total = payments.sum { |p| p.max_debit.to_f + p.max_credit.to_f } %>
+<% pending_count = expenses.size + ledgers.size + payments.size %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-shield-halved",
+        title: "Max Amount Approvals",
+        crumb: "Max Amount" %>
+
+  <%# The app's own flash, rendered here because this controller redirects back
+      with flash[:notice] / flash[:alert] after every approve and reject — the
+      only feedback the action gives, and the Bootstrap shell's alert markup
+      that used to show it is gone. %>
+  <% if flash[:notice].present? || flash[:alert].present? %>
+    <div class="crm-tb-verdict <%= flash[:alert].present? ? 'crm-tb-verdict--off' : 'crm-tb-verdict--ok' %>"
+         role="status">
+      <div class="crm-tb-verdict-head">
+        <i class="fas <%= flash[:alert].present? ? 'fa-circle-xmark' : 'fa-circle-check' %>"
+           aria-hidden="true"></i>
+        <strong><%= flash[:alert].presence || flash[:notice] %></strong>
+      </div>
+    </div>
+  <% end %>
+
+  <%# What is actually at stake. The old page stated no total anywhere, so the
+      size of the queue was invisible until you counted rows by eye. %>
+  <div class="crm-stats">
+    <div class="crm-stat crm-stat--static <%= pending_count.zero? ? 'crm-stat--teal' : 'crm-stat--amber' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-hourglass-half"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Awaiting approval</span>
+        <span class="crm-stat-hint">Across all three queues</span>
+      </div>
+      <span class="crm-stat-count"><%= pending_count %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--rose">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-money-bill-wave"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Value held</span>
+        <span class="crm-stat-hint">Excluded from balances until approved</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(exp_total + led_total + pay_total) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-layer-group"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Largest queue</span>
+        <span class="crm-stat-hint">Needs attention first</span>
+      </div>
+      <span class="crm-stat-count">
+        <% biggest = { "Expenses" => expenses.size, "Ledger" => ledgers.size,
+                       "Payments" => payments.size }.max_by(&:last) %>
+        <%= biggest.last.zero? ? "—" : biggest.first %>
+      </span>
+    </div>
+  </div>
+
+  <%# Says plainly what approving and rejecting do, because both are
+      irreversible and the old page explained neither. %>
+  <p class="crm-note-line crm-note-line--lead">
+    A held entry's amount is kept out of every balance and account total until
+    it is approved. <strong>Approving</strong> posts the amount and updates the
+    balance; <strong>rejecting</strong> deletes the entry permanently.
+  </p>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          tabs: [
+            { key: 'expenses', label: 'Expenses', count: expenses.size },
+            { key: 'ledgers',  label: 'Ledger Books', count: ledgers.size },
+            { key: 'payments', label: 'Payments', count: payments.size }
+          ] %>
+
+    <%# ── Expenses ──────────────────────────────────────────────────────── %>
+    <div class="crm-panel-section" data-crm-pane="expenses">
+      <% if expenses.empty? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-money-bill",
+              title: "No expenses awaiting approval",
+              subtitle: "Expense entries over the permitted cap appear here." %>
+      <% else %>
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--wide" data-crm-table>
+            <thead>
+              <tr>
+                <th class="crm-col-id" scope="col">ID</th>
+                <th scope="col">Expense type</th>
+                <th scope="col">Account</th>
+                <th class="crm-col-num" scope="col">Held amount</th>
+                <th class="crm-col-num" scope="col">Held credit</th>
+                <th scope="col">Comment</th>
+                <th scope="col">Recorded</th>
+                <th class="crm-col-action" scope="col">Decision</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% expenses.each do |entry| %>
+                <tr id="expense_<%= entry.id %>" class="crm-row--warn">
+                  <td class="crm-col-id"><%= entry.id %></td>
+                  <td class="crm-cell-strong"><%= entry.expense_type&.title || "—" %></td>
+                  <td><%= entry.account&.title || "—" %></td>
+                  <td class="crm-col-num<%= ' crm-fig-zero' if entry.max_amount.to_f.zero? %>">
+                    <%= crm_amount(entry.max_amount.to_f) %>
+                  </td>
+                  <td class="crm-col-num<%= ' crm-fig-zero' if entry.max_credit.to_f.zero? %>">
+                    <%= crm_amount(entry.max_credit.to_f) %>
+                  </td>
+                  <td class="crm-cell-comment <%= urdu_class(entry.comment) %>">
+                    <span title="<%= entry.comment %>"><%= entry.comment.presence || "—" %></span>
+                  </td>
+                  <td class="crm-cell-muted"><%= max_permit_stamp(entry) %></td>
+                  <td class="crm-col-action">
+                    <%= render "decision_buttons", record: entry, table: "ExpenseEntry" %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+            <tfoot>
+              <tr class="crm-tb-total-row">
+                <td colspan="3">Total held</td>
+                <td class="crm-col-num"><%= crm_amount(expenses.sum { |e| e.max_amount.to_f }) %></td>
+                <td class="crm-col-num"><%= crm_amount(expenses.sum { |e| e.max_credit.to_f }) %></td>
+                <td colspan="3"></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      <% end %>
+    </div>
+
+    <%# ── Ledger books ──────────────────────────────────────────────────── %>
+    <div class="crm-panel-section" data-crm-pane="ledgers" hidden>
+      <% if ledgers.empty? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-book",
+              title: "No ledger entries awaiting approval",
+              subtitle: "Ledger postings over the permitted cap appear here." %>
+      <% else %>
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--wide" data-crm-table>
+            <thead>
+              <tr>
+                <th class="crm-col-id" scope="col">ID</th>
+                <th scope="col">Customer / Supplier</th>
+                <th class="crm-col-num" scope="col">Held debit</th>
+                <th class="crm-col-num" scope="col">Held credit</th>
+                <th scope="col">Reference</th>
+                <th scope="col">Recorded</th>
+                <th class="crm-col-action" scope="col">Decision</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% ledgers.each do |book| %>
+                <tr id="ledger_<%= book.id %>" class="crm-row--warn">
+                  <td class="crm-col-id">
+                    <%# One link, not three near-identical branches. The old cell
+                        printed the id followed by the raw payment_ids array —
+                        "12[45, 46]" — because #payment_ids returns an Array and
+                        was interpolated straight into the output. %>
+                    <% pid = max_permit_receipt_id(book) %>
+                    <% if pid %>
+                      <%= link_to book.id, payments_path('q[id_eq]': pid),
+                            class: "crm-id-link", title: "Open the receipt" %>
+                    <% else %>
+                      <%= book.id %>
+                    <% end %>
+                  </td>
+                  <td class="crm-cell-strong <%= urdu_class(book.sys_user&.name) %>">
+                    <% if book.sys_user.present? %>
+                      <%= link_to book.sys_user.name,
+                            sys_users_path('q[id_eq]': book.sys_user_id),
+                            class: "crm-id-link" %>
+                    <% else %>
+                      —
+                    <% end %>
+                  </td>
+                  <td class="crm-col-num<%= ' crm-fig-zero' if book.max_debit.to_f.zero? %>">
+                    <%= crm_amount(book.max_debit.to_f) %>
+                  </td>
+                  <td class="crm-col-num<%= ' crm-fig-zero' if book.max_credit.to_f.zero? %>">
+                    <%= crm_amount(book.max_credit.to_f) %>
+                  </td>
+                  <td class="crm-cell-comment">
+                    <span class="<%= urdu_class(book.comment) %>"><%= book.comment.presence || "—" %></span>
+                    <% if book.account.present? %>
+                      <span class="crm-note-line"><%= book.account.title %></span>
+                    <% end %>
+                    <%# The old cell rendered the whole order/invoice breakdown
+                        inline — every line item, rate and total — which made a
+                        single row taller than the rest of the table put
+                        together. Behind a disclosure now. %>
+                    <% lines = max_permit_reference_lines(book) %>
+                    <% if lines.any? %>
+                      <details class="crm-row-detail">
+                        <summary><%= pluralize(lines.size, "line") %> on this document</summary>
+                        <ul class="crm-detail-list">
+                          <% lines.each do |line| %>
+                            <li><%= line %></li>
+                          <% end %>
+                        </ul>
+                      </details>
+                    <% end %>
+                  </td>
+                  <td class="crm-cell-muted"><%= max_permit_stamp(book) %></td>
+                  <td class="crm-col-action">
+                    <%= render "decision_buttons", record: book, table: "LedgerBook" %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+            <tfoot>
+              <tr class="crm-tb-total-row">
+                <td colspan="2">Total held</td>
+                <td class="crm-col-num"><%= crm_amount(ledgers.sum { |l| l.max_debit.to_f }) %></td>
+                <td class="crm-col-num"><%= crm_amount(ledgers.sum { |l| l.max_credit.to_f }) %></td>
+                <td colspan="3"></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      <% end %>
+    </div>
+
+    <%# ── Payments ──────────────────────────────────────────────────────── %>
+    <div class="crm-panel-section" data-crm-pane="payments" hidden>
+      <% if payments.empty? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-coins",
+              title: "No payments awaiting approval",
+              subtitle: "Payments over the permitted cap appear here." %>
+      <% else %>
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--wide" data-crm-table>
+            <thead>
+              <tr>
+                <th class="crm-col-id" scope="col">ID</th>
+                <th scope="col">Account</th>
+                <th class="crm-col-num" scope="col">Held debit</th>
+                <th class="crm-col-num" scope="col">Held credit</th>
+                <th class="crm-col-num" scope="col">Recorded amount</th>
+                <th scope="col">Summary</th>
+                <th scope="col">Recorded</th>
+                <th class="crm-col-action" scope="col">Decision</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% payments.each do |payment| %>
+                <tr id="payment_<%= payment.id %>" class="crm-row--warn">
+                  <td class="crm-col-id"><%= payment.id %></td>
+                  <td class="crm-cell-strong <%= urdu_class(payment.account&.title) %>">
+                    <% if payment.account.present? %>
+                      <%= link_to payment.account.title,
+                            accounts_path('q[id_eq]': payment.account_id),
+                            class: "crm-id-link" %>
+                    <% else %>
+                      —
+                    <% end %>
+                  </td>
+                  <td class="crm-col-num<%= ' crm-fig-zero' if payment.max_debit.to_f.zero? %>">
+                    <%= crm_amount(payment.max_debit.to_f) %>
+                  </td>
+                  <td class="crm-col-num<%= ' crm-fig-zero' if payment.max_credit.to_f.zero? %>">
+                    <%= crm_amount(payment.max_credit.to_f) %>
+                  </td>
+                  <td class="crm-col-num<%= ' crm-fig-zero' if payment.amount.to_f.zero? %>">
+                    <%= crm_amount(payment.amount.to_f) %>
+                  </td>
+                  <td class="crm-cell-comment <%= urdu_class(payment.comment) %>">
+                    <span title="<%= payment.comment %>"><%= payment.comment.presence || "—" %></span>
+                  </td>
+                  <td class="crm-cell-muted"><%= max_permit_stamp(payment) %></td>
+                  <td class="crm-col-action">
+                    <%= render "decision_buttons", record: payment, table: "Payment" %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+            <tfoot>
+              <tr class="crm-tb-total-row">
+                <td colspan="2">Total held</td>
+                <td class="crm-col-num"><%= crm_amount(payments.sum { |p| p.max_debit.to_f }) %></td>
+                <td class="crm-col-num"><%= crm_amount(payments.sum { |p| p.max_credit.to_f }) %></td>
+                <td colspan="4"></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      <% end %>
+    </div>
+  </div>
+</div>

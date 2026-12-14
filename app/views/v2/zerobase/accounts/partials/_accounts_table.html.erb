@@ -1,0 +1,167 @@
+<%#
+  Records table for accounts, on the Tailwind shell.
+
+  One table for both listing tabs. They rendered separate copies before, and
+  only the live one had a totals row.
+
+  The balance cell keeps its recalculate control, unlike the one on
+  expense_types: Account#amount IS a stored column (db/schema.rb), so it can
+  drift from the sum of its payments, and update_balance writes the corrected
+  value back. The button is shown only when it actually differs, and the
+  tooltip now says by how much rather than just "Update Balance".
+
+  The DP cell used profile_image.service_url, which Rails 7.1 removed — it
+  would have raised NoMethodError on the first account that has an image. It is
+  url_for now, like every other converted avatar.
+
+  locals:
+    collection: paginated records
+    search:     Ransack object, for the sort links
+    tab:        'records' | 'archived'
+    totals:     { credit:, debit:, balance: } for the rows on this page
+%>
+<% archived = (tab == 'archived') %>
+<% sort_tab = archived ? 'archived' : 'search' %>
+
+<% if collection.any? %>
+  <div data-crm-bulk>
+    <%= render "v2/zerobase/shared/crm_toolbar", archived: archived, reports: @reports %>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--wide" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th class="crm-col-id" scope="col">ID <%= crm_sort_link(search, :id, tab: sort_tab) %></th>
+            <%# Logo, Code and Title were three columns describing one thing.
+                They are one "Account" cell now: the avatar identifies the row,
+                the code sits under the title as a caption. That returns the
+                width to the figures, which are what this table is read for. %>
+            <th class="crm-col-acct" scope="col">Account <%= crm_sort_link(search, :title, tab: sort_tab) %></th>
+            <th scope="col">Account type <%= crm_sort_link(search, :account_type_title, tab: sort_tab) %></th>
+            <th scope="col">Bank <%= crm_sort_link(search, :bank_name, tab: sort_tab) %></th>
+            <th class="crm-col-num" scope="col">Credit</th>
+            <th class="crm-col-num" scope="col">Debit</th>
+            <th class="crm-col-num crm-col-bal" scope="col">Balance <%= crm_sort_link(search, :amount, tab: sort_tab) %></th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+
+        <tbody>
+          <% collection.each do |record| %>
+            <% sums    = @account_sums[record.id] %>
+            <% stored  = record.amount.to_f %>
+            <% drift   = sums&.total_balance.to_f - stored %>
+            <tr id="row_<%= record.id %>">
+              <td class="crm-col-check">
+                <%= render "v2/zerobase/shared/crm_checkbox", record: record %>
+              </td>
+              <td class="crm-col-id">
+                <%# Unchanged destination: the account's payments. %>
+                <%= link_to record.id,
+                      v2_route("v2_#{@pos_setting_sys_type_downcase}_payments_path", 'q[account_id_eq]': record.id),
+                      class: "crm-id-link", title: "Payments on this account" %>
+              </td>
+              <td class="crm-col-acct">
+                <div class="crm-acct">
+                  <% if record.profile_image.attached? %>
+                    <%= image_tag url_for(record.profile_image), class: "crm-avatar", alt: "" %>
+                  <% else %>
+                    <span class="crm-avatar crm-avatar--empty" aria-hidden="true"><i class="fas fa-building-columns"></i></span>
+                  <% end %>
+                  <span class="crm-acct-text">
+                    <span class="crm-acct-title">
+                      <%= link_to record.title,
+                            v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record),
+                            class: urdu_class(record.title) %>
+                      <% if record.default_account %>
+                        <span class="crm-pill crm-pill--ok">Default</span>
+                      <% end %>
+                    </span>
+                    <% if record.code.present? %>
+                      <span class="crm-acct-code"><%= record.code %></span>
+                    <% end %>
+                  </span>
+                </div>
+              </td>
+              <td class="<%= urdu_class(record.account_type&.title) %>"><%= record.account_type&.title.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td class="<%= urdu_class(record.bank_name) %>"><%= record.bank_name.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <%# Fixed 2dp, so the column reads as a column: number_with_delimiter
+                  printed "0.0" beside "15,760,035.06" and the decimal points did
+                  not line up. A zero is greyed so the eye skips it. %>
+              <td class="crm-col-num<%= ' crm-fig-zero' if sums&.total_credit.to_f.zero? %>"><%= crm_amount(sums&.total_credit) %></td>
+              <td class="crm-col-num<%= ' crm-fig-zero' if sums&.total_debit.to_f.zero? %>"><%= crm_amount(sums&.total_debit) %></td>
+              <td class="crm-col-num crm-col-bal">
+                <span class="crm-balance">
+                  <% if stored.negative? %>
+                    <span class="crm-pill crm-pill--info" title="Jama / Payable">Payable</span>
+                  <% elsif stored.positive? %>
+                    <span class="crm-pill crm-pill--danger" title="Benam / Receivable">Receivable</span>
+                  <% else %>
+                    <span class="crm-pill crm-pill--muted">Nil</span>
+                  <% end %>
+                  <% if drift != 0 %>
+                    <a class="crm-iconbtn crm-iconbtn--warn model-object-balance"
+                       href="#"
+                       data-model-object-id="<%= record.id %>"
+                       data-url="<%= update_balance_account_path(record) %>"
+                       title="Out by <%= crm_amount(drift) %> — click to recalculate">
+                      <i class="fas fa-rotate-left" id="balance-icon-<%= record.id %>" aria-hidden="true"></i>
+                    </a>
+                  <% else %>
+                    <span class="crm-balance-ok" title="Balance is up to date" aria-hidden="true">
+                      <i class="fas fa-check"></i>
+                    </span>
+                  <% end %>
+                  <%# The figure is last so it sits on the column's right edge,
+                      under the heading, regardless of the pill's width. %>
+                  <span class="crm-balance-figure<%= ' crm-fig-neg' if stored.negative? %>"
+                        id="updated-model-object-balance-<%= record.id %>"><%= crm_amount(stored) %></span>
+                </span>
+              </td>
+              <td class="crm-col-action">
+                <%= render "v2/zerobase/shared/crm_row_menu", record: record, archived: archived %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+
+        <% if local_assigns[:totals].present? %>
+          <%# Labelled "this page": calculate_table_totals sums @account_sums
+              over the rows actually listed, not the whole result set. %>
+          <tfoot>
+            <tr>
+              <%# 5, not 7: Logo and Code folded into the Account cell. %>
+              <td colspan="5">Total (this page)</td>
+              <td class="crm-col-num"><%= crm_amount(totals[:credit]) %></td>
+              <td class="crm-col-num"><%= crm_amount(totals[:debit]) %></td>
+              <td class="crm-col-num crm-col-bal"><%= crm_amount(totals[:balance]) %></td>
+              <td></td>
+            </tr>
+          </tfoot>
+        <% end %>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination",
+          collection: collection, entry_name: "account",
+          page_params: (archived ? { tab: 'archived' } : nil) %>
+  </div>
+<% elsif archived %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-archive", title: "Nothing archived",
+        subtitle: "Deleted accounts appear here and can be restored." %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-building-columns", title: "No accounts yet",
+        subtitle: "Create your first one, or adjust the filters above.",
+        new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") : nil),
+        new_label: "Create account" %>
+<% end %>

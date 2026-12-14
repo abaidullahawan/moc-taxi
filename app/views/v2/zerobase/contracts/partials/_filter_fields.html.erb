@@ -1,0 +1,66 @@
+<%# Shared by the live and archived listings.
+
+    locals: f (Ransack form builder), records (the collection backing the
+    contract picker), pagination_limit_id (optional, must be unique per tab).
+
+    The multi-select contract picker was a Chosen widget; Chosen is a jQuery
+    plugin and is not loaded on this shell. It is a native <select multiple>
+    with the crm_select hook, which submits the same `q[id_in][]` params. %>
+<% pagination_limit_id ||= "pagination-limit" %>
+<% records ||= [] %>
+
+<div class="crm-field">
+  <label class="crm-label">Contract</label>
+  <%= f.select :id_in,
+        options_for_select(
+          records.map { |c| ["#{c.title.presence || '—'} · #{c.reference_code.presence || "##{c.id}"}", c.id] },
+          f.object.id_in
+        ),
+        {},
+        { multiple: true, class: "crm-input crm-input--select",
+          data: { crm_multi: true, placeholder: "Any contract" } } %>
+</div>
+
+<div class="crm-field">
+  <label class="crm-label">Search</label>
+  <%= f.search_field :title_or_reference_code_or_notes_or_id_cont,
+        placeholder: "Title, reference, notes or id",
+        title: "Enter your search",
+        class: "crm-input" %>
+</div>
+
+<%# status and contract_type_id are plain params rather than Ransack
+    predicates — apply_list_filters reads them directly — so they stay
+    select_tag rather than f.select. %>
+<div class="crm-field">
+  <label class="crm-label" for="<%= pagination_limit_id %>-status">Status</label>
+  <%= select_tag :status,
+        options_for_select(Contract.statuses.keys.map { |s| [s.titleize, s] }, params[:status]),
+        include_blank: 'Any status',
+        id: "#{pagination_limit_id}-status",
+        class: "crm-input crm-input--select" %>
+</div>
+
+<div class="crm-field">
+  <label class="crm-label" for="<%= pagination_limit_id %>-type">Type</label>
+  <%= select_tag :contract_type_id,
+        options_from_collection_for_select(@contract_types, :id, :name, params[:contract_type_id]),
+        include_blank: 'Any type',
+        id: "#{pagination_limit_id}-type",
+        class: "crm-input crm-input--select" %>
+</div>
+
+<div class="crm-field crm-field--narrow">
+  <label class="crm-label" for="<%= pagination_limit_id %>">Per page</label>
+  <%= select_tag :limit,
+        options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+        class: "crm-input crm-input--select",
+        id: pagination_limit_id %>
+</div>
+
+<div class="crm-field crm-field--action">
+  <button class="crm-btn crm-btn--primary" title="Search contracts" name="search_submit" type="submit" value="Search">
+    <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+  </button>
+  <button type='submit' class='dynamic-submit-btn crm-hidden' formtarget='_blank'></button>
+</div>

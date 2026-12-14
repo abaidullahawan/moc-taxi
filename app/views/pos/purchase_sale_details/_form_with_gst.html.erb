@@ -1,0 +1,501 @@
+<%# GST delivery / sale voucher form. Same rebuild as _form.html.erb (read the
+    notes there); this variant differs only in three places, all marked GST
+    below: it submits f.hidden_field :with_gst, it renders the
+    *_with_gst line-item partial, and its Sale caption strip pairs
+    Rate/GST % and Total/GST in stacked cells.
+
+    WHAT WAS WRONG (all visible on the rendered page, not guesses):
+
+    * DUPLICATE TOTALS. new.html.erb already renders New balance / Total /
+      Remaining as .crm-stat tiles, and this partial rendered a SECOND row of
+      black "neumorphic" cards carrying the same three numbers. Both were live —
+      remaingUpdateAmount() writes with .text(), which updates every matching
+      node — so the page showed each figure twice. The class names are what the
+      billing JS binds to, so the duplicates are kept in the DOM but visually
+      hidden (.crm-sr-only) rather than deleted; removing them would silently
+      break nothing today and everything the day a third writer appears.
+
+    * DEAD SECTIONS. Expense Details and Follow Up were Bootstrap
+      data-bs-toggle="collapse" panes. Bootstrap's JS does not load on this
+      shell, so they measured 0px tall and could not be opened AT ALL — two
+      whole sections of the form were unreachable. They are native <details>
+      now, which needs no JS.
+
+    * The section headers were bare .card-header strips with a stray chevron
+      glyph, and the action bar was float-right .btn-success/.btn-primary.
+
+    LOAD-BEARING, UNCHANGED: every field name/id, .chosen-select, the
+    costUpdateReturn() / remaingUpdateAmount() / discountCal() handlers on BOTH
+    onchange and onkeyup, #purchase_sale_detail_discount_price_per, the
+    .newBalance1 / .purchase_sale_detail_total_bill / .purchase_sale_discount_amount
+    / .purchase_sale_detail_amount total nodes, #sys_user_balance,
+    #ledger_user_credit_limit_cap / _remaining, .new_product, .enter_to_add,
+    #total_product_quantity, #return_links, .submit-btn, .actions, and the
+    two inline <script> blocks at the foot. %>
+
+<% sale_view = params[:transaction_type].present? || @purchase_sale_detail.transaction_type == 'Sale' %>
+<% next_id   = PurchaseSaleDetail.maximum(:id).present? ? PurchaseSaleDetail.maximum(:id).next : 1 %>
+
+<%# The running totals the billing JS writes into. new.html.erb shows these
+    figures in the page header; this copy stays in the DOM for the .text()
+    writers but is taken out of the visual flow. %>
+<div class="sticky-div crm-sr-only" aria-hidden="true">
+  <span class="newBalance1">0.00</span>
+  <span class="purchase_sale_detail_total_bill totalBill">0.00</span>
+  <span class="purchase_sale_discount_amount">0.00</span>
+  <span class="purchase_sale_detail_amount">0.00</span>
+</div>
+
+<% if purchase_sale_detail.errors.any? %>
+  <div class="crm-flash crm-flash--bad" id="error_explanation" role="alert">
+    <strong><%= pluralize(purchase_sale_detail.errors.count, "error") %> prohibited this voucher from being saved:</strong>
+    <ul>
+      <% purchase_sale_detail.errors.full_messages.each do |message| %>
+        <li><%= message %></li>
+      <% end %>
+    </ul>
+  </div>
+<% end %>
+
+<%# Customer standing: the balance and credit limit the operator needs before
+    committing a sale. #sys_user_balance and the two ledger ids are written by
+    set_sys_user_balance(); they keep their ids. %>
+<div class="crm-card crm-voucher-meta">
+  <div class="crm-card-body crm-voucher-meta-row">
+    <div class="crm-voucher-id">
+      <span class="crm-label">Voucher</span>
+      <strong>
+        <% if @purchase_sale_detail.id %>
+          <%= sale_view ? "Sale ##{@purchase_sale_detail.id}" : "Purchase ##{@purchase_sale_detail.id}" %>
+        <% else %>
+          <%= sale_view ? "New sale ##{next_id}" : "New purchase ##{next_id}" %>
+        <% end %>
+      </strong>
+    </div>
+
+    <div class="crm-voucher-kv">
+      <span class="crm-label"><%= sale_view ? "Customer" : "Supplier" %> balance</span>
+      <span class="oldBalance crm-t-num" id="sys_user_balance" data-format="money">0.00</span>
+    </div>
+
+    <div class="crm-voucher-kv ledger-user-credit-limit-row">
+      <span class="crm-label">Credit limit</span>
+      <span id="ledger_user_credit_limit_cap" class="crm-t-num">—</span>
+    </div>
+
+    <div class="crm-voucher-kv">
+      <span class="crm-label">Remaining credit</span>
+      <span id="ledger_user_credit_limit_remaining" class="crm-t-num">—</span>
+    </div>
+
+    <%# New-voucher shortcut only: on a saved voucher it opened a blank form
+        and threw the edit away. %>
+    <% unless @purchase_sale_detail.persisted? %>
+      <%= link_to new_pos_purchase_sale_detail_path(transaction_type: :sale, product: true),
+            class: "crm-btn crm-btn--ghost crm-btn--sm crm-voucher-meta-action" do %>
+        <i class="fa fa-percent" aria-hidden="true"></i> Without GST
+      <% end %>
+    <% end %>
+  </div>
+</div>
+
+<%# The linked order, when this voucher is delivering against one. Read-only
+    context, so it is a <details> the operator can fold away. %>
+<% if @purchase_sale_detail.order %>
+  <details class="crm-card crm-disclosure">
+    <summary class="crm-card-head crm-disclosure-head">
+      <h2 class="crm-card-title">
+        <%= sale_view ? "Order ##{@purchase_sale_detail.order.id}" : "Purchase order ##{@purchase_sale_detail.order.id}" %>
+      </h2>
+      <span class="crm-disclosure-meta">
+        Bill <strong class="crm-t-num"><%= number_with_delimiter @purchase_sale_detail.order.total_bill.to_i %></strong>
+        · Paid <strong class="crm-t-num"><%= number_with_delimiter @purchase_sale_detail.order.amount.to_i %></strong>
+        · Balance <strong class="crm-t-num"><%= number_with_delimiter @purchase_sale_detail.order.sys_user&.balance.to_i %></strong>
+      </span>
+    </summary>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table">
+        <thead>
+          <tr>
+            <th>Product</th>
+            <th class="crm-t-num">Quantity</th>
+            <th class="crm-t-num">Rate</th>
+            <th class="crm-t-num">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% items = @purchase_sale_detail.order.order_items_names_and_quantity %>
+          <% if items.present? && items != 0 %>
+            <% items.each do |name_quantity| %>
+              <tr>
+                <td><%= name_quantity.first %></td>
+                <td class="crm-t-num"><%= name_quantity.second %></td>
+                <td class="crm-t-num"><%= number_with_delimiter name_quantity.third %></td>
+                <td class="crm-t-num"><%= number_with_delimiter name_quantity.fourth %></td>
+              </tr>
+            <% end %>
+          <% else %>
+            <tr><td colspan="4" class="crm-t-muted">This order has no line items.</td></tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  </details>
+<% end %>
+
+<div class="crm-card">
+  <div class="crm-card-head">
+    <h2 class="crm-card-title"><%= sale_view ? "Customer and payment" : "Supplier and payment" %></h2>
+  </div>
+
+  <div class="crm-card-body crm-form-grid">
+    <%# Server-set, still submitted. Grouped in .crm-hidden so no display:none
+        element takes a grid placement slot — loose in the grid they push the
+        next real field out of its column, away from its own label. %>
+    <div class="crm-hidden">
+      <%# GST: this is what keeps the controller on the with_gst branch. %>
+      <%= f.hidden_field :with_gst, value: params[:with_gst] %>
+      <% if sale_view %>
+        <%= f.hidden_field :transaction_type, value: "Sale" %>
+      <% else %>
+        <%= f.hidden_field :transaction_type, value: PurchaseSaleDetail.transaction_types.first.first %>
+      <% end %>
+      <%# Not required: it is hidden, so the browser could only refuse the submit
+          with no message the user can see — a blank status blocked every Save on
+          this shell. The Bootstrap page posted it blank too (jQuery-validate set
+          novalidate and skipped hidden fields), so include_blank keeps that. %>
+      <%= f.select :status, PurchaseSaleDetail.statuses.map { |key, value| [key.humanize, key] }, { hide_label: true, include_blank: true }, class: "form-control" %>
+      <%= f.hidden_field :total_bill %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="purchase_sale_detail_sys_user_id"><%= sale_view ? "Customer" : "Supplier" %></label>
+      <% if sale_view %>
+        <% customer_id = @pos_setting&.extra_settings.try(:[], 'customer_sale_id').presence %>
+        <%= f.select :sys_user_id,
+              options_from_collection_for_select(@customers, 'id', 'name', (f.object.sys_user_id.nil? ? customer_id : f.object.sys_user_id)),
+              { prompt: "Select the Customer", hide_label: true },
+              required: true, 'data-rule-chosen-required': "true", class: "form-control crm-input chosen-select",
+              onchange: "set_sys_user_balance(this.value,'sys_user_balance',function(){ if (typeof newBalancePurchaseSaleDetails === 'function') newBalancePurchaseSaleDetails(); })",
+              onkeyup:  "set_sys_user_balance(this.value,'sys_user_balance',function(){ if (typeof newBalancePurchaseSaleDetails === 'function') newBalancePurchaseSaleDetails(); })" %>
+      <% else %>
+        <%= f.select :sys_user_id,
+              options_from_collection_for_select(@suppliers, 'id', 'name', f.object.sys_user_id),
+              { prompt: "Select the Supplier", hide_label: true },
+              required: true, class: "form-control crm-input chosen-select",
+              onchange: "set_sys_user_balance(this.value,'sys_user_balance',function(){ if (typeof newBalancePurchaseSaleDetails === 'function') newBalancePurchaseSaleDetails(); })",
+              onkeyup:  "set_sys_user_balance(this.value,'sys_user_balance',function(){ if (typeof newBalancePurchaseSaleDetails === 'function') newBalancePurchaseSaleDetails(); })" %>
+      <% end %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="purchase_sale_detail_order_id">Order</label>
+      <%= f.select :order_id, options_from_collection_for_select(@orders, 'id', ->(st){ arrow_label(st.id, st.total_bill) }, f.object.order_id), { prompt: "Select the Order", hide_label: true }, class: "form-control crm-input chosen-select" %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="purchase_sale_detail_account_id">Account</label>
+      <%= f.select :account_id, options_from_collection_for_select(@accounts, 'id', 'title', (f.object.account_id.present? ? f.object.account_id : @account)), { hide_label: true }, class: "form-control crm-input chosen-select" %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="purchase_sale_detail_amount">Paid amount</label>
+      <% if f.object.order_id.present? && params[:action] == 'new' %>
+        <%= f.number_field :amount, value: 0, step: :any, hide_label: true, class: "form-control crm-input crm-t-num", onchange: "remaingUpdateAmount()", onkeyup: "remaingUpdateAmount()", required: true %>
+      <% else %>
+        <%= f.number_field :amount, step: :any, hide_label: true, class: "form-control crm-input crm-t-num", onchange: "remaingUpdateAmount()", onkeyup: "remaingUpdateAmount()", required: true %>
+      <% end %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="purchase_sale_detail_discount_price">Discount</label>
+      <% if f.object.order_id.present? && params[:action] == 'new' %>
+        <%= f.number_field :discount_price, value: 0, step: :any, hide_label: true, class: "form-control crm-input crm-t-num", onchange: "remaingUpdateAmount()", onkeyup: "remaingUpdateAmount()" %>
+      <% else %>
+        <%= f.number_field :discount_price, step: :any, hide_label: true, class: "form-control crm-input crm-t-num", onchange: "remaingUpdateAmount()", onkeyup: "remaingUpdateAmount()" %>
+      <% end %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="purchase_sale_detail_discount_price_per">Discount %</label>
+      <input step="any" onchange="discountCal()" onkeyup="discountCal()" class="form-control crm-input crm-t-num" type="number" name="purchase_sale_detail_discount_price_per" id="purchase_sale_detail_discount_price_per">
+      <span class="crm-field-note">Fills the Discount amount from a percentage.</span>
+    </div>
+
+    <% if @pos_type_batha %>
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_staff_id">Loader</label>
+        <%= f.select :staff_id, options_from_collection_for_select(@staffs, 'id', 'name', f.object.staff_id), { prompt: "Select the Loader", hide_label: true }, class: "form-control crm-input" %>
+      </div>
+    <% else %>
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_bill_no">Bill no</label>
+        <%= f.text_field :bill_no, hide_label: true, class: "form-control crm-input" %>
+      </div>
+    <% end %>
+
+    <div class="crm-field">
+      <label class="crm-label" for="purchase_sale_detail_carriage">Carriage</label>
+      <%= f.text_field :carriage, onchange: "costUpdateReturn()", onkeyup: "costUpdateReturn()", hide_label: true, class: "form-control crm-input crm-t-num", required: true %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="purchase_sale_detail_loading">Loading</label>
+      <%= f.number_field :loading, onchange: "costUpdateReturn()", onkeyup: "costUpdateReturn()", hide_label: true, class: "form-control crm-input crm-t-num", required: true %>
+    </div>
+  </div>
+</div>
+
+<div class="crm-card">
+  <div class="crm-card-head">
+    <h2 class="crm-card-title"><%= params[:product].present? ? "Products" : "Items" %></h2>
+  </div>
+
+  <div class="crm-card-body crm-lineitems">
+    <%# Caption strip. Must stay in step with the cells in
+        _purchase_sale_items_fields_new.html.erb. %>
+    <% if sale_view && params[:purchase_sale_type] != "Return_type" %>
+      <div class="crm-lineitem-row crm-lineitem-head">
+        <div class="crm-lineitem-cell crm-lineitem-cell--product"><%= params[:product].present? ? "Product" : "Item" %></div>
+        <div class="crm-lineitem-cell crm-lineitem-cell--stock">Stock</div>
+        <div class="crm-lineitem-cell">Quantity</div>
+        <%# GST: each of these cells holds TWO stacked inputs (price + GST), so
+            one caption covers both. Must stay in step with
+            _purchase_sale_items_fields_new_with_gst. %>
+        <div class="crm-lineitem-cell crm-lineitem-cell--stacked">Sale price / GST %</div>
+        <div class="crm-lineitem-cell crm-lineitem-cell--stacked">Total sale / GST</div>
+        <div class="crm-lineitem-cell crm-lineitem-cell--actions"></div>
+      </div>
+    <% elsif params[:purchase_sale_type] != "Return_type" %>
+      <div class="crm-lineitem-row crm-lineitem-head">
+        <div class="crm-lineitem-cell crm-lineitem-cell--product"><%= params[:product].present? ? "Product" : "Item" %></div>
+        <div class="crm-lineitem-cell">Quantity</div>
+        <%# GST: these two cells hold stacked pairs in the row partial too. %>
+        <div class="crm-lineitem-cell crm-lineitem-cell--stacked">Cost price / GST %</div>
+        <div class="crm-lineitem-cell crm-lineitem-cell--stacked">Total cost / GST</div>
+        <div class="crm-lineitem-cell">Sale price</div>
+        <div class="crm-lineitem-cell">Extra expense</div>
+        <div class="crm-lineitem-cell crm-lineitem-cell--actions"></div>
+      </div>
+    <% end %>
+
+    <%= f.fields_for :purchase_sale_items do |purchase_sale_item| %>
+      <%= render 'purchase_sale_items_fields_new_with_gst', f: purchase_sale_item %>
+    <% end %>
+
+    <%# .links is Cocoon's anchor and .new_product is triggered by the
+        enter_to_add handler at the foot of this file — both stay. %>
+    <div class="links crm-lineitem-add">
+      <%= link_to_add_association f, :purchase_sale_items, partial: 'purchase_sale_items_fields_new_with_gst', class: "new_product crm-btn crm-btn--ghost crm-btn--sm" do %>
+        <i class="fa fa-plus" aria-hidden="true"></i> Add product (<span id="total_product_quantity"></span>)
+      <% end %>
+    </div>
+
+    <% if purchase_sale_detail.status.present? %>
+      <%= f.fields_for :purchase_sale_items do |purchase_sale_item| %>
+        <% if purchase_sale_item.object.purchase_sale_type == "Return_type" %>
+          <%= render 'purchase_sale_items_fields_new_return', f: purchase_sale_item %>
+        <% end %>
+      <% end %>
+
+      <div id="return_links" class="crm-lineitem-add">
+        <div class="return_links">
+          <%= link_to_add_association 'Return', f, :purchase_sale_items, partial: 'purchase_sale_items_fields_new_return', class: "crm-btn crm-btn--ghost crm-btn--sm" %>
+        </div>
+      </div>
+    <% end %>
+  </div>
+</div>
+
+<% if pos_setting_sys_type == "MobileShop" %>
+  <details class="crm-card crm-disclosure">
+    <summary class="crm-card-head crm-disclosure-head">
+      <h2 class="crm-card-title">Warranty</h2>
+    </summary>
+    <div class="crm-card-body">
+      <div class="crm-nested-rows">
+        <%= f.fields_for :product_warranties do |product_warranty| %>
+          <%= render 'product_warranties_fields', f: product_warranty %>
+        <% end %>
+      </div>
+      <div class="links crm-lineitem-add">
+        <%= link_to_add_association f, :product_warranties, partial: 'product_warranties_fields', class: "new_warranty crm-btn crm-btn--ghost crm-btn--sm" do %>
+          <i class="fa fa-plus" aria-hidden="true"></i> Add warranty (<span id="total_product_warranty"></span>)
+        <% end %>
+      </div>
+    </div>
+  </details>
+<% end %>
+
+<div class="crm-card">
+  <div class="crm-card-head">
+    <h2 class="crm-card-title">Attachments and notes</h2>
+  </div>
+  <div class="crm-card-body">
+    <% if f.object.persisted? && f.object.purchase_sale_images.present? %>
+      <div class="crm-kv-inline crm-attachments">
+        <% f.object.purchase_sale_images.each do |image| %>
+          <%= image_tag image, width: 160 %>
+        <% end %>
+      </div>
+    <% end %>
+
+    <div class="crm-form-grid">
+      <%# hide_label is required here: bootstrap_form_for emits its OWN label for
+          file_field otherwise, which rendered "Purchase sale images" directly
+          under this one and read as two separate fields. %>
+      <div class="crm-field crm-form-full">
+        <label class="crm-label" for="purchase_sale_detail_purchase_sale_images">Images</label>
+        <%= f.file_field :purchase_sale_images, multiple: true, 'Filelimit' => 10, accept: 'image/*,.png', placeholder: '100 MB', hide_label: true, class: "cursor-pointer upload_field crm-input" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label">Voucher date</label>
+        <div class="crm-datetime-parts">
+          <%= f.datetime_select :created_at, {}, class: "crm-input crm-input--sm" %>
+        </div>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_comment">Internal comment</label>
+        <%= f.text_area :comment, hide_label: true, rows: 3, class: "form-control crm-input", placeholder: 'Enter internal comment' %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="purchase_sale_detail_external_comments">External comment</label>
+        <%= f.text_area :external_comments, hide_label: true, rows: 3, class: "form-control crm-input", placeholder: 'Enter external comment' %>
+        <span class="crm-field-note">Shown to the customer on the printed voucher.</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<%# Expense Details and Follow Up were Bootstrap collapse panes that could not
+    be opened on this shell — both measured 0px tall. Native <details> needs no
+    JS, so these two sections are reachable again. %>
+<% if @purchase_sale_detail.transaction_type != 'Sale' || params[:transaction_type] != 'sale' %>
+  <details class="crm-card crm-disclosure">
+    <summary class="crm-card-head crm-disclosure-head">
+      <h2 class="crm-card-title">Expenses</h2>
+      <span class="crm-disclosure-meta">Total <strong id="expense_total" class="crm-t-num"></strong></span>
+    </summary>
+    <div class="crm-card-body">
+      <div class="crm-nested-rows">
+        <%= f.fields_for :expense_entries do |expense_entry| %>
+          <%= render 'expense_entries_fields', f: expense_entry %>
+        <% end %>
+      </div>
+      <div class="links crm-lineitem-add">
+        <%= link_to_add_association f, :expense_entries, partial: 'expense_entries_fields', class: 'crm-btn crm-btn--ghost crm-btn--sm' do %>
+          <i class="fa fa-plus" aria-hidden="true"></i> Add expense
+        <% end %>
+      </div>
+    </div>
+  </details>
+<% end %>
+
+<details class="crm-card crm-disclosure">
+  <summary class="crm-card-head crm-disclosure-head">
+    <h2 class="crm-card-title">Follow up</h2>
+  </summary>
+  <div class="crm-card-body">
+    <div class="crm-nested-rows">
+      <%= f.fields_for :follow_ups do |follow_up| %>
+        <%= render 'follow_ups_new', f: follow_up %>
+      <% end %>
+    </div>
+    <div class="links crm-lineitem-add">
+      <%= link_to_add_association 'Add follow up', f, :follow_ups, partial: 'follow_ups_new', class: "crm-btn crm-btn--ghost crm-btn--sm" %>
+    </div>
+  </div>
+</details>
+
+<%# Version history. Was a wall of <p> tags inside a dead collapse pane; it also
+    called #changeset directly, which returns {} under Psych 4 and rendered
+    every value blank — LogsHelper#log_changeset is the working reader. %>
+<% if @purchase_sale_detail.versions.present? %>
+  <details class="crm-card crm-disclosure">
+    <summary class="crm-card-head crm-disclosure-head">
+      <h2 class="crm-card-title">History</h2>
+      <span class="crm-disclosure-meta"><%= pluralize(@purchase_sale_detail.versions.size, "change") %></span>
+    </summary>
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--logs">
+        <thead>
+          <tr>
+            <th>When</th>
+            <th>Event</th>
+            <th>By</th>
+            <th><%= sale_view ? "Customer" : "Supplier" %></th>
+            <th class="crm-t-num">Total bill</th>
+            <th class="crm-t-num">Paid</th>
+            <th class="crm-t-num">Discount</th>
+            <th>Comment</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @purchase_sale_detail.versions.each do |version| %>
+            <% changes = log_changeset(version) %>
+            <%# log_object, not version.reify: reify raises on any version holding
+                a Time, so this page 500ed once the voucher had been saved even once. %>
+            <% before  = log_object(version) %>
+            <% pair    = ->(key) { Array(changes[key]) } %>
+            <% bill    = pair.call('total_bill') %>
+            <% event   = if version.event == 'update' && bill.size == 2 && bill.first.to_i > bill.last.to_i
+                           ['Return', 'danger']
+                         elsif version.event == 'update' && bill.size == 2 && bill.first.to_i < bill.last.to_i
+                           ['Add', 'success']
+                         else
+                           [version.event.to_s.titleize, version.event == 'destroy' ? 'danger' : 'warn']
+                         end %>
+            <tr>
+              <td><%= version.created_at&.strftime("%d %b %y at %I:%M %p") %></td>
+              <td><span class="crm-pill crm-pill--<%= event.last %>"><%= event.first %></span></td>
+              <td><%= User.find_by(id: version.whodunnit)&.name || version.whodunnit %></td>
+              <td class="urdu-font"><%= SysUser.find_by(id: pair.call('sys_user_id').presence&.last || before['sys_user_id'])&.name %></td>
+              <td class="crm-t-num"><%= bill.presence&.last || before['total_bill'] %></td>
+              <td class="crm-t-num"><%= pair.call('amount').presence&.last || before['amount'] %></td>
+              <td class="crm-t-num"><%= pair.call('discount_price').presence&.last || before['discount_price'] %></td>
+              <td class="urdu-font"><%= pair.call('comment').presence&.last || before['comment'] %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  </details>
+<% end %>
+
+<%# .actions and .submit-btn are both bound (save_sale + the submit guard). %>
+<div class="actions crm-form-foot">
+  <%= f.submit "Save with Print", class: "crm-btn crm-btn--ghost submit-btn", onclick: "return save_sale();" %>
+  <%= f.submit "Save", class: "crm-btn crm-btn--primary submit-btn", onclick: "return save_sale();" %>
+</div>
+
+<%= javascript_include_tag 'hover', 'data-turbolinks-track': 'reload' %>
+
+<script>
+  $(document).ready(function() {
+    $(document).on('keypress', '.enter_to_add', function(e) {
+      if (e.which == 13) { // 13 is the key code for Enter key
+        $('.new_product').trigger('click'); // Trigger click event on the parent element of .new_product
+        return false;
+      }
+    });
+  });
+  $(document).ready(function() {
+    $('.newBalance1, .purchase_sale_detail_total_bill, .purchase_sale_discount_amount, .purchase_sale_detail_amount').each(function() {
+      var value = $(this).text();
+      var formattedValue = parseFloat(String(value).replace(/,/g, "")).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+      $(this).text(formattedValue);
+    });
+    var psdUser = document.getElementById('purchase_sale_detail_sys_user_id');
+    if (typeof set_sys_user_balance === 'function' && psdUser && psdUser.value) {
+      set_sys_user_balance(psdUser.value, 'sys_user_balance', function () {
+        if (typeof newBalancePurchaseSaleDetails === 'function') newBalancePurchaseSaleDetails();
+      });
+    } else if (typeof updateLedgerCreditLimitRemaining === 'function') {
+      updateLedgerCreditLimitRemaining();
+    }
+  });
+</script>

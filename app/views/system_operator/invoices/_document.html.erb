@@ -1,0 +1,129 @@
+<%# One invoice sheet. Shared by the single invoice page/PDF and the bulk PDF.
+    Locals: invoice, subscription, owner. %>
+<% paid    = invoice.paid? %>
+<% partial = invoice.partial? %>
+<% stamp   = paid ? 'PAID' : (partial ? 'PARTIALLY PAID' : (invoice.overdue? ? 'OVERDUE' : 'UNPAID')) %>
+<% stamp_class = paid ? 'is-paid' : (partial ? 'is-partial' : '') %>
+
+<div class="inv-sheet">
+
+  <div class="inv-top">
+    <div>
+      <p class="inv-brand">MOC Platform</p>
+      <p class="inv-brand-sub">Software Subscription Services</p>
+    </div>
+    <div>
+      <p class="inv-title">INVOICE</p>
+      <div class="inv-meta">
+        <div>Invoice #: <b><%= invoice.invoice_no %></b></div>
+        <div>Invoice date: <b><%= invoice.invoice_date&.strftime('%d %b %Y') || '—' %></b></div>
+        <div>Due date: <b><%= invoice.due_date&.strftime('%d %b %Y') || '—' %></b></div>
+        <div><span class="inv-stamp <%= stamp_class %>"><%= stamp %></span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="inv-parties">
+    <div class="inv-party">
+      <div class="inv-label">Billed to</div>
+      <div class="inv-party-name"><%= subscription.company_type %></div>
+      <div class="inv-party-line">
+        <% if owner.present? %><%= owner %><br><% end %>
+        Plan: <%= subscription.plan.presence || 'Standard' %><br>
+        Access valid till: <%= subscription.expires_on&.strftime('%d %b %Y') || '—' %>
+      </div>
+    </div>
+    <div class="inv-party">
+      <div class="inv-label">Billing period</div>
+      <div class="inv-party-name"><%= invoice.month_label %></div>
+      <div class="inv-party-line">
+        <%= invoice.period&.beginning_of_month&.strftime('%d %b %Y') %>
+        &ndash; <%= invoice.period&.end_of_month&.strftime('%d %b %Y') %><br>
+        <% if invoice.overdue? %>
+          <span style="color:#dc3545; font-weight:700;"><%= pluralize(invoice.days_overdue, 'day') %> overdue</span>
+        <% elsif paid %>
+          <% settled_on = (invoice.paid_on.to_date.strftime('%d %b %Y') rescue invoice.paid_on) %>
+          <span style="color:#198754; font-weight:700;">Settled<%= " on #{settled_on}" if invoice.paid_on.present? %></span>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <table class="inv-items">
+    <thead>
+      <tr>
+        <th style="width:52%;">Description</th>
+        <th style="width:16%;">Period</th>
+        <th class="num" style="width:16%;">Rate</th>
+        <th class="num" style="width:16%;">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>
+          <strong>Monthly platform subscription</strong><br>
+          <span style="color:#6b7280;">
+            <%= subscription.plan.presence || 'Standard plan' %> &mdash; <%= subscription.company_type %>
+          </span>
+        </td>
+        <td><%= invoice.month_label %></td>
+        <td class="num"><%= money(invoice.amount) %></td>
+        <td class="num"><%= money(invoice.amount) %></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <table class="inv-totals">
+    <tr>
+      <td>Subtotal</td>
+      <td class="num"><%= money(invoice.amount) %></td>
+    </tr>
+    <tr class="grand">
+      <td>Total</td>
+      <td class="num"><%= money(invoice.amount) %></td>
+    </tr>
+    <tr>
+      <td>Amount paid</td>
+      <td class="num">&minus; <%= money(invoice.amount_paid) %></td>
+    </tr>
+    <tr class="bal <%= 'is-paid' if paid %>">
+      <td><%= paid ? 'Balance — PAID IN FULL' : 'Balance due' %></td>
+      <td class="num"><%= money(invoice.balance) %></td>
+    </tr>
+  </table>
+
+  <% if invoice.log.any? %>
+    <div class="inv-pay-head">Payments received</div>
+    <table class="inv-pay">
+      <thead>
+        <tr><th>Date</th><th>Method</th><th>Reference</th><th class="num">Amount</th></tr>
+      </thead>
+      <tbody>
+        <% invoice.log.each do |entry| %>
+          <tr>
+            <td><%= entry['on'].present? ? (Date.parse(entry['on']).strftime('%d %b %Y') rescue entry['on']) : '—' %></td>
+            <td><%= entry['method'].presence || '—' %></td>
+            <td><%= entry['reference'].presence || '—' %></td>
+            <td class="num"><%= money(entry['amount']) %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  <% end %>
+
+  <div class="inv-note">
+    <% if paid %>
+      This invoice has been paid in full. No further payment is required &mdash; thank you.
+    <% else %>
+      Payment is due by <strong><%= invoice.due_date&.strftime('%d %b %Y') || 'the end of the billing month' %></strong>.
+      A balance of <strong><%= money(invoice.balance) %></strong> remains outstanding.
+      Continued access to the platform depends on the subscription staying active.
+    <% end %>
+    <% if subscription.notes.present? %><br><br><%= subscription.notes %><% end %>
+  </div>
+
+  <div class="inv-foot">
+    This is a computer-generated invoice and is valid without a signature.<br>
+    Generated on <%= Date.current.strftime('%d %b %Y') %>
+  </div>
+</div>

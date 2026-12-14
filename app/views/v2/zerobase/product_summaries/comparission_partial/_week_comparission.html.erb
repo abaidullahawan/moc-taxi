@@ -1,0 +1,71 @@
+<div class="card p-2 h-100">
+  <h6 class="mb-0">Week Comparison</h6>
+  <div id="weekCompareAreaChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initWeekCompareAreaChart(payload) {
+    var el = document.querySelector("#weekCompareAreaChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+
+    var categories = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    var periodData = {
+      previous: [120, 150, 100, 170, 200, 90, 130],
+      current: [150, 180, 120, 200, 220, 100, 160],
+      sales: { previous: [120, 150, 100, 170, 200, 90, 130], current: [150, 180, 120, 200, 220, 100, 160] },
+      stock: { previous: [80, 90, 70, 100, 110, 60, 85], current: [95, 105, 85, 115, 125, 75, 100] },
+      cost: { previous: [60, 75, 50, 85, 100, 45, 65], current: [75, 90, 60, 100, 110, 50, 80] }
+    };
+
+    if (payload && payload.comparison && payload.comparison.week) {
+      var w = payload.comparison.week;
+      if (w.categories) categories = w.categories;
+      periodData = w;
+    } else if (typeof SalesPageV2 !== "undefined" && SalesPageV2.isV2 && SalesPageV2.isV2()) {
+      periodData = {
+        previous: [0, 0, 0, 0, 0, 0, 0],
+        current: [0, 0, 0, 0, 0, 0, 0],
+        sales: { previous: [0, 0, 0, 0, 0, 0, 0], current: [0, 0, 0, 0, 0, 0, 0] },
+        stock: { previous: [0, 0, 0, 0, 0, 0, 0], current: [0, 0, 0, 0, 0, 0, 0] },
+        cost: { previous: [0, 0, 0, 0, 0, 0, 0], current: [0, 0, 0, 0, 0, 0, 0] }
+      };
+    }
+
+    var periodKey = "week";
+    window.ProductComparison.storePeriodData(periodKey, categories, periodData);
+
+    var metric = window.ComparisonMetric || "sales";
+    var series = window.ProductComparison.periodSeries(periodData, metric);
+    var metricLabel = window.ProductComparison.metricLabel(metric);
+    var options = window.ProductComparison.baseChartOptions(
+      categories,
+      "Previous Week " + metricLabel,
+      "Current Week " + metricLabel,
+      series.previous,
+      series.current,
+      periodKey,
+      function (index) {
+        window.SalesSummary.set("comparison-summary", {
+          label: categories[index],
+          metrics: window.ProductComparison.pointMetrics(periodData, index)
+        });
+      }
+    );
+
+    var chart = new ApexCharts(el, options);
+    chart.render();
+    window.ProductComparison.registerChart(periodKey, chart);
+    if (window.setComparisonSummaryByPeriod) window.setComparisonSummaryByPeriod(periodKey);
+  }
+  (function () {
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.onReady) {
+      SalesPageV2.onReady(function (p) { initWeekCompareAreaChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initWeekCompareAreaChart(null); });
+      document.addEventListener("turbolinks:load", function () { initWeekCompareAreaChart(null); });
+    }
+  })();
+</script>

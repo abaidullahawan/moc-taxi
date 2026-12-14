@@ -1,0 +1,958 @@
+/*
+ * DARK THEME — shared token overrides.
+ *
+ * Imported by BOTH Tailwind entry points that render app chrome
+ * (application.tailwind.css and dashboard.tailwind.css), exactly like the
+ * @theme blocks it shadows. Keep it that way: the navbar and sidebar render on
+ * both shells, so a token that goes dark in one build and not the other gives
+ * you a dark sidebar against a light navbar.
+ *
+ * ---------------------------------------------------------------------------
+ * WHY THIS IS A PLAIN :root BLOCK AND NOT @theme
+ * ---------------------------------------------------------------------------
+ * Tailwind v4 compiles @theme entries into utility classes ONCE, at build time:
+ * `bg-card` becomes `background-color: var(--color-card)`. The utility refers to
+ * the variable, not to the hex it held during the build.
+ *
+ * So re-declaring the same variable names under a selector re-themes every
+ * utility already in the markup — bg-card, text-ink, border-line and the rest
+ * all follow, with no second set of classes and no `dark:` prefix anywhere in
+ * the ERB. That is the entire mechanism, and it is why converting ~2,000 views
+ * was not necessary.
+ *
+ * A second @theme block would NOT do this: @theme is build-time configuration,
+ * cannot be nested in a selector or media query, and the later block would
+ * simply replace the first for everyone. Plain CSS custom properties are the
+ * runtime half of the system.
+ *
+ * ---------------------------------------------------------------------------
+ * THE THREE-STATE SELECTOR
+ * ---------------------------------------------------------------------------
+ * The theme has three states, matching how the toggle in the navbar writes them:
+ *
+ *   data-theme="dark"    explicit dark   — user chose dark
+ *   data-theme="light"   explicit light  — user chose light, EVEN ON A DARK OS
+ *   (no attribute)       system          — follow prefers-color-scheme
+ *
+ * Hence two blocks with the same body. The media block is guarded with
+ * :not([data-theme="light"]) so an explicit light choice still wins on a
+ * dark-OS machine; without that guard the toggle would appear broken for
+ * exactly the users most likely to press it.
+ *
+ * ---------------------------------------------------------------------------
+ * THE PALETTE
+ * ---------------------------------------------------------------------------
+ * Built from the light theme's navy (--color-ink #0f1d59), not from neutral
+ * grey. Every surface carries a little blue, so the dark UI reads as the same
+ * product at night rather than a generic dark skin.
+ *
+ * Surfaces get LIGHTER as they come forward — canvas (furthest) → card →
+ * raised. That is how depth is signalled here, because shadows barely register
+ * on dark backgrounds; the light theme's shadow-based elevation is replaced by
+ * luminance and border contrast below.
+ *
+ * Deliberately avoided: pure black (#000 — harsh against white text, and hides
+ * elevation entirely), pure white text (#fff at full contrast on dark causes
+ * halation on LCDs; the text token is a soft blue-white instead), and saturated
+ * neon accents, which vibrate against dark backgrounds and read as "gamer",
+ * not as a system people reconcile invoices in.
+ */
+
+/* ===========================================================================
+ * Dark palette. Two selectors, one body — see THE THREE-STATE SELECTOR above.
+ * ========================================================================= */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    /* ---- Type -----------------------------------------------------------
+     * Inverted from the light ramp. `ink` is the strongest (headings, figures),
+     * `text` is body copy, then muted and faint for labels and captions.
+     * `ink` is a soft blue-white rather than #fff: at 21:1 against the canvas,
+     * pure white glows on LCD panels over a long shift. */
+    --color-ink:        #eaf0ff;
+    --color-ink-soft:   #b9c6e8;
+    --color-text:       #ccd6ef;
+    --color-muted:      #8e9dc0;
+    /* #6b7a9c measured 3.90:1 on the card — under AA. Lifted to clear 4.5:1 on
+       both surfaces (4.66 card / 5.11 canvas) while staying recessive: this is
+       timestamps, "No notes yet." and the sidebar section headings. */
+    --color-faint:      #7787ab;
+
+    /* ---- Accent ---------------------------------------------------------
+     * Lifted from #2563eb to #5b8cf7. The light theme's blue is too dark to
+     * read as an accent against a dark canvas — it needs to be brighter than
+     * the surface, not darker. `accent-soft` becomes a translucent wash rather
+     * than a pale tint, so it layers correctly over any surface beneath it. */
+    --color-accent:      #5b8cf7;
+    --color-accent-soft: rgba(91, 140, 247, 0.14);
+    --color-accent-400:  #85aaff;
+
+    /* ---- Status ---------------------------------------------------------
+     * Each lifted for contrast on dark, and each `-soft` is a translucent
+     * wash of its own hue. Red and green stay clearly distinguishable at the
+     * same luminance, which matters on a page full of +/- figures. */
+    --color-success:      #2fbe86;
+    --color-success-soft: rgba(47, 190, 134, 0.14);
+    --color-danger:       #f2686b;
+    --color-danger-soft:  rgba(242, 104, 107, 0.14);
+    --color-warning:      #e0a13c;
+    --color-warning-soft: rgba(224, 161, 60, 0.14);
+
+    /* On dark the -soft tints are translucent washes over a dark card, so the
+       already-lifted solid tokens are the readable choice (7.3:1 for success).
+       The light theme's darker on-soft values would be near-invisible here, so
+       these deliberately map straight back. */
+    --color-success-on-soft: var(--color-success);
+    --color-danger-on-soft:  var(--color-danger);
+    --color-warning-on-soft: var(--color-warning);
+
+    /* ---- Surfaces -------------------------------------------------------
+     * canvas #0d1424 (page) → card #141d33 (panels) → line for separation.
+     * Both carry the navy hue. The gap between canvas and card is deliberately
+     * small: big jumps make a dark UI look striped. */
+    --color-canvas:       #0d1424;
+    --color-card:         #141d33;
+    --color-line:         #26314d;
+    --color-line-strong:  #364261;
+
+    /* ---- Elevation ------------------------------------------------------
+     * Shadows are nearly invisible on dark surfaces, so these do the work with
+     * a black shadow for depth PLUS a hairline top highlight (inset), which is
+     * what actually reads as "raised" in a dark UI. */
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.40),
+                   0 2px 8px rgba(0, 0, 0, 0.28),
+                   inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    --shadow-lift: 0 12px 32px rgba(0, 0, 0, 0.52),
+                   0 4px 12px rgba(0, 0, 0, 0.36),
+                   inset 0 1px 0 rgba(255, 255, 255, 0.06);
+
+    /* ---- Bootstrap bridge ----------------------------------------------
+     * See the block comment on the [data-theme="dark"] copy below. */
+    --bs-body-color:          #ccd6ef;
+    --bs-body-color-rgb:      204, 214, 239;
+    --bs-secondary-color:     rgba(204, 214, 239, 0.75);
+    --bs-secondary-color-rgb: 204, 214, 239;
+    --bs-tertiary-color:      rgba(204, 214, 239, 0.5);
+    --bs-emphasis-color:      #eaf0ff;
+    --bs-emphasis-color-rgb:  234, 240, 255;
+    --bs-heading-color:       #eaf0ff;
+    --bs-body-bg:             #141d33;
+    --bs-body-bg-rgb:         20, 29, 51;
+    --bs-secondary-bg:        #1b2540;
+    --bs-tertiary-bg:         #0d1424;
+    --bs-border-color:        #26314d;
+    --bs-link-color:          #5b8cf7;
+    --bs-link-color-rgb:      91, 140, 247;
+    --bs-link-hover-color:    #85aaff;
+  }
+}
+
+:root[data-theme="dark"] {
+  --color-ink:        #eaf0ff;
+  --color-ink-soft:   #b9c6e8;
+  --color-text:       #ccd6ef;
+  --color-muted:      #8e9dc0;
+  /* See the media-query copy above: lifted from #6b7a9c to clear AA. */
+  --color-faint:      #7787ab;
+
+  --color-accent:      #5b8cf7;
+  --color-accent-soft: rgba(91, 140, 247, 0.14);
+  --color-accent-400:  #85aaff;
+
+  --color-success:      #2fbe86;
+  --color-success-soft: rgba(47, 190, 134, 0.14);
+  --color-danger:       #f2686b;
+  --color-danger-soft:  rgba(242, 104, 107, 0.14);
+  --color-warning:      #e0a13c;
+  --color-warning-soft: rgba(224, 161, 60, 0.14);
+
+  /* See the note in the media-query block above: on dark the solid tokens are
+     the readable choice on a translucent soft wash. */
+  --color-success-on-soft: var(--color-success);
+  --color-danger-on-soft:  var(--color-danger);
+  --color-warning-on-soft: var(--color-warning);
+
+  --color-canvas:       #0d1424;
+  --color-card:         #141d33;
+  --color-line:         #26314d;
+  --color-line-strong:  #364261;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.40),
+                 0 2px 8px rgba(0, 0, 0, 0.28),
+                 inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-lift: 0 12px 32px rgba(0, 0, 0, 0.52),
+                 0 4px 12px rgba(0, 0, 0, 0.36),
+                 inset 0 1px 0 rgba(255, 255, 255, 0.06);
+
+  /* ---- Bootstrap bridge --------------------------------------------------
+   * The CRM show/form pages load the BOOTSTRAP shell (application.css +
+   * tailwind.css), not dashboard_tailwind.css — check the rendered <link>
+   * before assuming otherwise. Bootstrap ships its own utilities there, and
+   * several are !important:
+   *
+   *     .text-muted { color: var(--bs-secondary-color) !important }
+   *
+   * which beats Tailwind's `.text-muted { color: var(--color-muted) }` on
+   * specificity. --bs-secondary-color is rgba(33,37,41,.75) — a near-black
+   * pinned for a white page — so on dark it rendered at 1.09:1 against the
+   * navy canvas. The whole sidebar (every nav label uses text-muted) was
+   * effectively invisible; measured, not guessed.
+   *
+   * Re-point Bootstrap's own variables at the dark ramp instead of fighting
+   * each utility with a more specific selector: this re-themes .text-muted,
+   * .text-body, .border, .bg-body and the rest in one place, and any Bootstrap
+   * utility added later is covered without another patch.
+   *
+   * Values mirror the token ramp above — text/ink/canvas/card/line — rather
+   * than inventing a parallel palette, so the two stay in step. Keep the _rgb
+   * triplets in sync: Bootstrap composes some utilities via rgba(var(--…-rgb)),
+   * and a stale triplet silently reintroduces the light colour. */
+  --bs-body-color:          #ccd6ef;
+  --bs-body-color-rgb:      204, 214, 239;
+  --bs-secondary-color:     rgba(204, 214, 239, 0.75);
+  --bs-secondary-color-rgb: 204, 214, 239;
+  --bs-tertiary-color:      rgba(204, 214, 239, 0.5);
+  --bs-emphasis-color:      #eaf0ff;
+  --bs-emphasis-color-rgb:  234, 240, 255;
+  --bs-heading-color:       #eaf0ff;
+  --bs-body-bg:             #141d33;
+  --bs-body-bg-rgb:         20, 29, 51;
+  --bs-secondary-bg:        #1b2540;
+  --bs-tertiary-bg:         #0d1424;
+  --bs-border-color:        #26314d;
+  --bs-link-color:          #5b8cf7;
+  --bs-link-color-rgb:      91, 140, 247;
+  --bs-link-hover-color:    #85aaff;
+}
+
+/* ===========================================================================
+ * PINNED RULES THAT HARDCODE COLOUR
+ *
+ * The token block above re-themes every Tailwind UTILITY for free. It cannot
+ * reach the hand-written rules in application.tailwind.css and
+ * dashboard.tailwind.css that were pinned with literal hexes to beat
+ * Bootstrap's unlayered CSS (see the long comments in those files). Those are
+ * ordinary declarations and stay light unless restated here.
+ *
+ * Grouped by what they fix, so the next person can tell which are chrome and
+ * which are page-level.
+ * ========================================================================= */
+
+/* --- Page ground --------------------------------------------------------
+ * common.scss:4 sets `body { background: #fafafa }` unconditionally. The
+ * Tailwind shell overrides it with .dash-body, but the CRM show/form pages run
+ * on the BOOTSTRAP shell, where nothing does — so the page stayed near-white
+ * under dark text tokens and the header title read at 1.09:1.
+ *
+ * Scoped to :not(.dash-body) so the Tailwind shell keeps owning its own ground
+ * and this only fills the gap common.scss leaves. */
+:root[data-theme="dark"] body:not(.dash-body) {
+  background: var(--color-canvas);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) body:not(.dash-body) {
+    background: var(--color-canvas);
+  }
+}
+
+/* --- Navbar shell -------------------------------------------------------
+ * header.dash-nav pins `background: var(--color-card)` already, so it follows
+ * the tokens. The search box, however, pins border/background/shadow with
+ * literals AND !important (to beat Bootstrap's .border utility). */
+:root[data-theme="dark"] #dash-menu-search,
+:root[data-theme="dark"] .dash-chips > div:not(:has(#dash-bal-btn)),
+:root[data-theme="dark"] #dash-bal-btn,
+:root[data-theme="dark"] #dash-profile-btn {
+  border-color: var(--color-line) !important;
+  background-color: var(--color-canvas) !important;
+  color: var(--color-text);
+}
+:root[data-theme="dark"] #dash-profile-btn { background: transparent; }
+:root[data-theme="dark"] #dash-profile-btn:hover,
+:root[data-theme="dark"] .dash-act:hover,
+:root[data-theme="dark"] #dash-bell-btn:hover {
+  background: var(--color-accent-soft);
+}
+:root[data-theme="dark"] #dash-menu-search:focus {
+  border-color: var(--color-accent) !important;
+  background-color: var(--color-card) !important;
+  /* The light rule uses rgba(37,99,235,.10) — invisible on a dark field. */
+  box-shadow: 0 0 0 4px rgba(91, 140, 247, 0.22);
+}
+:root[data-theme="dark"] #dash-menu-search::placeholder { color: var(--color-faint); }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) #dash-menu-search,
+  :root:not([data-theme="light"]) .dash-chips > div:not(:has(#dash-bal-btn)),
+  :root:not([data-theme="light"]) #dash-bal-btn,
+  :root:not([data-theme="light"]) #dash-profile-btn {
+    border-color: var(--color-line) !important;
+    background-color: var(--color-canvas) !important;
+    color: var(--color-text);
+  }
+  :root:not([data-theme="light"]) #dash-profile-btn { background: transparent; }
+  :root:not([data-theme="light"]) #dash-profile-btn:hover,
+  :root:not([data-theme="light"]) .dash-act:hover,
+  :root:not([data-theme="light"]) #dash-bell-btn:hover {
+    background: var(--color-accent-soft);
+  }
+  :root:not([data-theme="light"]) #dash-menu-search:focus {
+    border-color: var(--color-accent) !important;
+    background-color: var(--color-card) !important;
+    box-shadow: 0 0 0 4px rgba(91, 140, 247, 0.22);
+  }
+  :root:not([data-theme="light"]) #dash-menu-search::placeholder { color: var(--color-faint); }
+}
+
+/* --- Sidebar on the Bootstrap shell -------------------------------------
+ * application.css paints nav#sidebar, so the Tailwind sidebar pins its own
+ * background. Restate against the token. */
+:root[data-theme="dark"] body:not(.dash-body) nav#sidebar.dash-sidebar-tw {
+  background: var(--color-card);
+  border-right-color: var(--color-line);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) body:not(.dash-body) nav#sidebar.dash-sidebar-tw {
+    background: var(--color-card);
+    border-right-color: var(--color-line);
+  }
+}
+
+/* --- Brand gradients ----------------------------------------------------
+ * The light gradients run navy → blue, which on a dark canvas reads as a dark
+ * smudge. Re-aimed to sit ABOVE the surface: mid-blue → light blue, so the
+ * brand mark and primary buttons stay the brightest thing in the chrome.
+ * Declared unlayered here to beat the @utility versions. */
+:root[data-theme="dark"] .grad-brand {
+  background-image: linear-gradient(135deg, #2f57b8 0%, #5b8cf7 100%);
+}
+:root[data-theme="dark"] .grad-accent {
+  background-image: linear-gradient(135deg, #3d6ee0 0%, #85aaff 100%);
+}
+:root[data-theme="dark"] .grad-success {
+  background-image: linear-gradient(135deg, #14855c 0%, #2fbe86 100%);
+}
+:root[data-theme="dark"] .grad-danger {
+  background-image: linear-gradient(135deg, #b03d40 0%, #f2686b 100%);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .grad-brand {
+    background-image: linear-gradient(135deg, #2f57b8 0%, #5b8cf7 100%);
+  }
+  :root:not([data-theme="light"]) .grad-accent {
+    background-image: linear-gradient(135deg, #3d6ee0 0%, #85aaff 100%);
+  }
+  :root:not([data-theme="light"]) .grad-success {
+    background-image: linear-gradient(135deg, #14855c 0%, #2fbe86 100%);
+  }
+  :root:not([data-theme="light"]) .grad-danger {
+    background-image: linear-gradient(135deg, #b03d40 0%, #f2686b 100%);
+  }
+}
+
+/* ===========================================================================
+ * DZ DESIGN SYSTEM
+ *
+ * The dashboard body is NOT built on the Tailwind tokens. It renders the
+ * production partials verbatim against generated/dashboard_v2.css, which
+ * carries its own --dz-* palette (generated from dashboard_v2.scss, so it
+ * cannot be edited here — bin/build-dz-css.mjs would overwrite it).
+ *
+ * That palette is a one-to-one mirror of the Tailwind one — same hexes, dz-
+ * prefix — so it maps straight onto the same dark values. Without this block
+ * the chrome would go dark and the dashboard body would stay white.
+ *
+ * dashboard.tailwind.css imports this file OUTSIDE @layer dz, so these
+ * unlayered rules beat the layered defaults regardless of source order.
+ * ========================================================================= */
+:root[data-theme="dark"] {
+  --dz-ink: #eaf0ff;
+  --dz-ink-soft: #b9c6e8;
+  --dz-text: #ccd6ef;
+  --dz-muted: #8e9dc0;
+  --dz-faint: #7787ab;
+  --dz-accent: #5b8cf7;
+  --dz-accent-soft: rgba(91, 140, 247, 0.14);
+  /* Not in the generated dz set — added here for rules that need a lighter
+     accent than --dz-accent (see the waterfall total bar below). */
+  --dz-accent-400: #85aaff;
+  --dz-success: #2fbe86;
+  --dz-success-soft: rgba(47, 190, 134, 0.14);
+  --dz-danger: #f2686b;
+  --dz-danger-soft: rgba(242, 104, 107, 0.14);
+  --dz-warning: #e0a13c;
+  --dz-warning-soft: rgba(224, 161, 60, 0.14);
+  --dz-bg: #0d1424;
+  --dz-card: #141d33;
+  --dz-border: #26314d;
+  --dz-border-strong: #364261;
+  --dz-shadow: 0 1px 2px rgba(0, 0, 0, 0.40),
+               0 2px 8px rgba(0, 0, 0, 0.28),
+               inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --dz-shadow-lift: 0 12px 32px rgba(0, 0, 0, 0.52),
+                    0 4px 12px rgba(0, 0, 0, 0.36),
+                    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --dz-grad-brand: linear-gradient(135deg, #2f57b8 0%, #5b8cf7 100%);
+  --dz-grad-accent: linear-gradient(135deg, #3d6ee0 0%, #85aaff 100%);
+  --dz-grad-success: linear-gradient(135deg, #14855c 0%, #2fbe86 100%);
+  --dz-grad-danger: linear-gradient(135deg, #b03d40 0%, #f2686b 100%);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --dz-ink: #eaf0ff;
+    --dz-ink-soft: #b9c6e8;
+    --dz-text: #ccd6ef;
+    --dz-muted: #8e9dc0;
+    --dz-faint: #7787ab;
+    --dz-accent: #5b8cf7;
+    --dz-accent-soft: rgba(91, 140, 247, 0.14);
+    --dz-accent-400: #85aaff;
+  /* Not in the generated dz set — added here for rules that need a lighter
+     accent than --dz-accent (see the waterfall total bar below). */
+  --dz-accent-400: #85aaff;
+    --dz-success: #2fbe86;
+    --dz-success-soft: rgba(47, 190, 134, 0.14);
+    --dz-danger: #f2686b;
+    --dz-danger-soft: rgba(242, 104, 107, 0.14);
+    --dz-warning: #e0a13c;
+    --dz-warning-soft: rgba(224, 161, 60, 0.14);
+    --dz-bg: #0d1424;
+    --dz-card: #141d33;
+    --dz-border: #26314d;
+    --dz-border-strong: #364261;
+    --dz-shadow: 0 1px 2px rgba(0, 0, 0, 0.40),
+                 0 2px 8px rgba(0, 0, 0, 0.28),
+                 inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    --dz-shadow-lift: 0 12px 32px rgba(0, 0, 0, 0.52),
+                      0 4px 12px rgba(0, 0, 0, 0.36),
+                      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --dz-grad-brand: linear-gradient(135deg, #2f57b8 0%, #5b8cf7 100%);
+    --dz-grad-accent: linear-gradient(135deg, #3d6ee0 0%, #85aaff 100%);
+    --dz-grad-success: linear-gradient(135deg, #14855c 0%, #2fbe86 100%);
+    --dz-grad-danger: linear-gradient(135deg, #b03d40 0%, #f2686b 100%);
+  }
+}
+
+/* .dz-page paints a literal top-light gradient (#edf2fb → --dz-bg) that the
+   token swap cannot reach — it would fade from near-white into the dark
+   canvas. Re-aimed to lift from a slightly RAISED navy down to the canvas, so
+   the page still has that subtle light-from-above falloff.
+
+   .dashboard-page carries the SAME literal gradient from a separate rule in
+   dashboard_v2.scss. It was missed here, which left /dashboard framing its
+   dark cards in a near-white slab — the page background, not the cards. */
+:root[data-theme="dark"] .dz-page,
+:root[data-theme="dark"] .dashboard-page {
+  background: linear-gradient(180deg, #16203a 0%, var(--dz-bg) 220px);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .dz-page,
+  :root:not([data-theme="light"]) .dashboard-page {
+    background: linear-gradient(180deg, #16203a 0%, var(--dz-bg) 220px);
+  }
+}
+
+/* --- .dashboard-page row fills and hovers -------------------------------
+ * dashboard_v2.scss pins these as ordinary (non-!important) literals, so they
+ * are reachable from here — unlike the thead/zebra rules, which are
+ * !important and live in dark_theme_dz_layer.css.
+ *
+ * Structural bands become translucent lifts; .dz-row-low keeps its MEANING
+ * (low stock) as a red wash, since its inset red edge alone is easy to miss.
+ *
+ * MIND THE SCOPES — they are not all the same, and guessing gets it wrong:
+ * the row hover is scoped to `.dashboard-page`, but .dz-row-low/.dz-row-total
+ * are scoped to `.dz-stock-table` and .dz-cal-row is not scoped at all. Each
+ * override below mirrors the scope of the rule it is overriding, so it applies
+ * exactly where the light rule does and nowhere else. */
+:root[data-theme="dark"] .dashboard-page table tbody tr:hover,
+:root[data-theme="dark"] .dz-cal-row:hover {
+  background: rgba(255, 255, 255, 0.065);
+}
+:root[data-theme="dark"] .dz-cal-row,
+:root[data-theme="dark"] .dz-stock-table tbody tr.dz-row-total,
+:root[data-theme="dark"] .dz-stock-table tbody tr.dz-row-total:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+:root[data-theme="dark"] .dz-stock-table tbody tr.dz-row-low {
+  background: rgba(242, 104, 107, 0.10);
+}
+:root[data-theme="dark"] .dz-stock-table tbody tr.dz-row-low:hover {
+  background: rgba(242, 104, 107, 0.17);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .dashboard-page table tbody tr:hover,
+  :root:not([data-theme="light"]) .dz-cal-row:hover {
+    background: rgba(255, 255, 255, 0.065);
+  }
+  :root:not([data-theme="light"]) .dz-cal-row,
+  :root:not([data-theme="light"]) .dz-stock-table tbody tr.dz-row-total,
+  :root:not([data-theme="light"]) .dz-stock-table tbody tr.dz-row-total:hover {
+    background: rgba(255, 255, 255, 0.035);
+  }
+  :root:not([data-theme="light"]) .dz-stock-table tbody tr.dz-row-low {
+    background: rgba(242, 104, 107, 0.10);
+  }
+  :root:not([data-theme="light"]) .dz-stock-table tbody tr.dz-row-low:hover {
+    background: rgba(242, 104, 107, 0.17);
+  }
+}
+
+/* The flat delta chip hardcodes #f1f5f9 (a near-white pill). */
+:root[data-theme="dark"] .dz-delta--flat {
+  background: rgba(142, 157, 192, 0.16);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .dz-delta--flat {
+    background: rgba(142, 157, 192, 0.16);
+  }
+}
+
+/* ===========================================================================
+ * SALES / PURCHASE SUMMARY (--ss-*)
+ *
+ * A THIRD token set, generated from sales_summary.scss and scoped to
+ * .sales-summary-page rather than :root. Same mirror of the same palette.
+ *
+ * Its tables also hardcode a family of near-white fills for zebra striping,
+ * row hover and header bands (#f8fafc, #f1f5f9, #eef1f8, #f7f9fd …). Those are
+ * the rules that turn a dark table into a stack of white stripes, so they are
+ * restated below as translucent lifts instead of fixed colours — layering over
+ * whatever surface they land on keeps one rule correct on both card and canvas.
+ * ========================================================================= */
+:root[data-theme="dark"] .sales-summary-page,
+:root[data-theme="dark"] .purchase-summary-page,
+:root[data-theme="dark"] .crm-summary-page,
+:root:not([data-theme="light"]) .sales-summary-page,
+:root:not([data-theme="light"]) .purchase-summary-page,
+:root:not([data-theme="light"]) .crm-summary-page {
+  /* Two internal helpers, so the ~25 hardcoded fills below collapse into a
+     pair of values that can be tuned in one place. */
+  --ss-lift:       rgba(255, 255, 255, 0.035);  /* zebra / header bands   */
+  --ss-lift-hover: rgba(255, 255, 255, 0.065);  /* row hover              */
+}
+
+/* The media-query half must NOT apply when the user chose light explicitly,
+   so the system-mode selectors above are re-guarded here. Splitting them this
+   way keeps the shared helper values in a single rule. */
+:root[data-theme="light"] .sales-summary-page,
+:root[data-theme="light"] .purchase-summary-page,
+:root[data-theme="light"] .crm-summary-page {
+  --ss-lift: transparent;
+  --ss-lift-hover: transparent;
+}
+
+:root[data-theme="dark"] .sales-summary-page {
+  --ss-ink: #eaf0ff;
+  --ss-text: #ccd6ef;
+  --ss-muted: #8e9dc0;
+  --ss-faint: #7787ab;
+  --ss-accent: #5b8cf7;
+  --ss-accent-soft: rgba(91, 140, 247, 0.14);
+  --ss-success: #2fbe86;
+  --ss-success-soft: rgba(47, 190, 134, 0.14);
+  --ss-danger: #f2686b;
+  --ss-danger-soft: rgba(242, 104, 107, 0.14);
+  --ss-warning: #e0a13c;
+  --ss-border: #26314d;
+  --ss-card: #141d33;
+  --ss-shadow: 0 1px 2px rgba(0, 0, 0, 0.40),
+               0 2px 8px rgba(0, 0, 0, 0.28),
+               inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --ss-shadow-lift: 0 12px 32px rgba(0, 0, 0, 0.52),
+                    0 4px 12px rgba(0, 0, 0, 0.36),
+                    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  background: linear-gradient(180deg, #16203a 0%, var(--color-canvas) 240px);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sales-summary-page {
+    --ss-ink: #eaf0ff;
+    --ss-text: #ccd6ef;
+    --ss-muted: #8e9dc0;
+    --ss-faint: #7787ab;
+    --ss-accent: #5b8cf7;
+    --ss-accent-soft: rgba(91, 140, 247, 0.14);
+    --ss-success: #2fbe86;
+    --ss-success-soft: rgba(47, 190, 134, 0.14);
+    --ss-danger: #f2686b;
+    --ss-danger-soft: rgba(242, 104, 107, 0.14);
+    --ss-warning: #e0a13c;
+    --ss-border: #26314d;
+    --ss-card: #141d33;
+    --ss-shadow: 0 1px 2px rgba(0, 0, 0, 0.40),
+                 0 2px 8px rgba(0, 0, 0, 0.28),
+                 inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    --ss-shadow-lift: 0 12px 32px rgba(0, 0, 0, 0.52),
+                      0 4px 12px rgba(0, 0, 0, 0.36),
+                      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    background: linear-gradient(180deg, #16203a 0%, var(--color-canvas) 240px);
+  }
+}
+
+/* The hardcoded table fills. `:where()` keeps specificity at the level of the
+   root selector alone, so these do not out-rank a genuine state colour (a
+   flagged row, a selected cell) that the page sets on the same element. */
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) tbody tr:nth-child(even) > td,
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .ss-bg-light {
+  background: var(--ss-lift);
+}
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) tbody tr:hover > td,
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) tbody tr:hover td {
+  background: var(--ss-lift-hover);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) tbody tr:nth-child(even) > td,
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .ss-bg-light {
+    background: var(--ss-lift);
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) tbody tr:hover > td,
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) tbody tr:hover td {
+    background: var(--ss-lift-hover);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * ss-* COMPONENT SURFACES
+ *
+ * The two rules above cover generic `tbody tr` striping and hover. They do NOT
+ * cover the ss-* components, which pin their own near-white fills (#f8fafc,
+ * #f1f5f9, #f7f9fd, #fbfcfe, #eef2f9 …) rather than reading --ss-card. Those
+ * are what render as white slabs mid-page in dark mode: panel footers, table
+ * heads and feet, bar tracks, pagination, the calendar side panel.
+ *
+ * All of them are STRUCTURAL — a track, a band, a footer — never a state, so
+ * they become translucent lifts like the rules above. Translucency is what
+ * lets one value sit correctly on both the card and the canvas; a fixed hex
+ * would be wrong on one of them.
+ *
+ * Selectors are wrapped in :where() for the same reason as above: they must
+ * not out-rank a genuine state colour set on the same element.
+ * ------------------------------------------------------------------------- */
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) :is(
+  .ss-panel-foot,
+  .ss-table thead th,
+  .ss-table tfoot td,
+  .ss-cal-side,
+  .ss-cal-table td:empty,
+  .t_bg
+) {
+  background: var(--ss-lift);
+}
+
+/* The strip's lead cells. Their light-theme emphasis is a gradient from a
+   near-white (#fcfdff) down to --ss-card, so only the BOTTOM half follows the
+   theme — in dark mode the top of the cell stayed white and the two lead cells
+   read as a silver slab across the strip.
+
+   Restated the same way as the structural fills above: a translucent lift over
+   the card, which keeps the "this cell is the headline" cue without pinning a
+   colour. The inset accent rule that marks the cell is untouched. */
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .ss-strip-cell--lead {
+  background: var(--ss-lift);
+}
+
+/* Tracks that a coloured bar is drawn ON TOP of. They need to read as a groove
+   below the fill, so they are darker than the surface rather than lighter —
+   the opposite direction from the bands above. */
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) :is(
+  .ss-bar-track,
+  .ss-rk-track,
+  .ss-ibar,
+  .ss-comp
+) {
+  background: rgba(0, 0, 0, 0.28);
+}
+
+/* Hoverable rows and controls. */
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) :is(
+  .ss-bar:hover,
+  .ss-btn:hover,
+  .ss-pg:hover,
+  .ss-rank-table tbody tr:hover td
+) {
+  background: var(--ss-lift-hover);
+}
+
+/* The view-tab strip. The light theme floats a WHITE tab on a translucent
+   white rail; on dark the same idea needs the tab to be the raised surface and
+   the rail to recede, so the values are not simply inverted alphas. */
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .ss-viewtabs {
+  background: rgba(0, 0, 0, 0.25);
+}
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .ss-viewtab:hover:not(.active) {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* Status/flag chips whose pale tints carry MEANING (alert, expired, period).
+   Kept as meaning, restated as washes of the dark palette's own status hues
+   so the signal survives without the white plate. */
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) :is(
+  .ss-fu-cell--alert,
+  .ss-status--expired
+) {
+  background: var(--ss-danger-soft);
+}
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .ss-period-flag {
+  background: rgba(224, 161, 60, 0.14);
+}
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .ss-status {
+  background: var(--ss-lift);
+}
+
+/* The calendar's month arrows are white pills; .dz-code is a pale inline chip
+   in the stock table. Both are small controls that read as raised, so they
+   take the raised surface rather than a lift. */
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) :is(#dashboardPrevMonth, #dashboardNextMonth),
+:root[data-theme="dark"] .dz-stock-table .dz-code {
+  background: #1f2b49;
+}
+/* .custom-btn's hover is a translucent WHITE veil (#fffc) over the tab rail;
+   its .active state is handled in dark_theme_dz_layer.css (it is !important). */
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .custom-btn:hover:not(.active) {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* The summary-page calendar. A PARALLEL set to the .dashboard-page calendar
+   handled in dark_theme_dz_layer.css — different class names for the same
+   idea, so it needs its own restatement or the tinted days stay white.
+   Each keeps its own hue: sale/credit green, purchase blue, expense red. */
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .calendar-day.sale-only {
+  background: var(--ss-success-soft);
+}
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .calendar-day.purchase-only {
+  background: var(--ss-accent-soft);
+}
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .calendar-day.expense-only {
+  background: var(--ss-danger-soft);
+}
+:root[data-theme="dark"] :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) :is(
+  .calendar-day.debit-credit,
+  .calendar-day.sale-purchase-expense-only
+) {
+  background: rgba(91, 140, 247, 0.20);
+}
+
+
+/* crm-* badges: pale tinted plates that go white-on-dark. Each is already a
+   status hue, so each maps to the matching -soft token. */
+:root[data-theme="dark"] .crm-summary-page .crm-badge--success { background: var(--ss-success-soft); }
+:root[data-theme="dark"] .crm-summary-page .crm-badge--danger  { background: var(--ss-danger-soft); }
+:root[data-theme="dark"] .crm-summary-page .crm-badge--warning { background: rgba(224, 161, 60, 0.14); }
+:root[data-theme="dark"] .crm-summary-page :is(.crm-badge--info, .crm-badge--primary) { background: var(--ss-accent-soft); }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) :is(
+    .ss-panel-foot,
+    .ss-table thead th,
+    .ss-table tfoot td,
+    .ss-cal-side,
+    .ss-cal-table td:empty,
+    .t_bg
+  ) {
+    background: var(--ss-lift);
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .ss-strip-cell--lead {
+    background: var(--ss-lift);
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) :is(
+    .ss-bar-track,
+    .ss-rk-track,
+    .ss-ibar,
+    .ss-comp
+  ) {
+    background: rgba(0, 0, 0, 0.28);
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) :is(
+    .ss-bar:hover,
+    .ss-btn:hover,
+    .ss-pg:hover,
+    .ss-rank-table tbody tr:hover td
+  ) {
+    background: var(--ss-lift-hover);
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .ss-viewtabs {
+    background: rgba(0, 0, 0, 0.25);
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .ss-viewtab:hover:not(.active) {
+    background: rgba(255, 255, 255, 0.06);
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) :is(
+    .ss-fu-cell--alert,
+    .ss-status--expired
+  ) {
+    background: var(--ss-danger-soft);
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .ss-period-flag {
+    background: rgba(224, 161, 60, 0.14);
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .ss-status {
+    background: var(--ss-lift);
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) :is(#dashboardPrevMonth, #dashboardNextMonth),
+  :root:not([data-theme="light"]) .dz-stock-table .dz-code {
+    background: #1f2b49;
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .custom-btn:hover:not(.active) {
+    background: rgba(255, 255, 255, 0.06);
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .calendar-day.sale-only {
+    background: var(--ss-success-soft);
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .calendar-day.purchase-only {
+    background: var(--ss-accent-soft);
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) .calendar-day.expense-only {
+    background: var(--ss-danger-soft);
+  }
+  :root:not([data-theme="light"]) :where(.sales-summary-page, .purchase-summary-page, .crm-summary-page) :is(
+    .calendar-day.debit-credit,
+    .calendar-day.sale-purchase-expense-only
+  ) {
+    background: rgba(91, 140, 247, 0.20);
+  }
+  :root:not([data-theme="light"]) .crm-summary-page .crm-badge--success { background: var(--ss-success-soft); }
+  :root:not([data-theme="light"]) .crm-summary-page .crm-badge--danger  { background: var(--ss-danger-soft); }
+  :root:not([data-theme="light"]) .crm-summary-page .crm-badge--warning { background: rgba(224, 161, 60, 0.14); }
+  :root:not([data-theme="light"]) .crm-summary-page :is(.crm-badge--info, .crm-badge--primary) { background: var(--ss-accent-soft); }
+}
+
+/* ===========================================================================
+ * !important LIGHT FILLS — handled in dark_theme_dz_layer.css, not here
+ *
+ * dashboard_v2.scss pins a few surfaces with `!important` AND a literal hex
+ * (e.g. `.dashboard-page table thead th { background: #f8fafd !important }`).
+ * Those cannot be fixed from this file at all:
+ *
+ *   For NORMAL declarations, an unlayered rule beats one inside a layer — so
+ *   everything else in this file wins over @layer dz for free.
+ *   For !important declarations the order is INVERTED: the layered important
+ *   declaration wins, and no selector written here can beat it. Raising
+ *   specificity does not help, because specificity is only compared after the
+ *   layer question is settled.
+ *
+ * So those overrides live in shared/dark_theme_dz_layer.css, which
+ * dashboard.tailwind.css imports INSIDE `@layer dz` after the generated CSS.
+ * Add new ones there, not here.
+ *
+ * Do not "fix" this by editing generated/dashboard_v2.css either — it is
+ * compiled from app/assets/stylesheets/dashboard_v2.scss by
+ * `bin/rails tailwind:dz` and any edit is overwritten on the next build.
+ *
+ * How to find more: grep the generated CSS for a line carrying both
+ * `!important` and a literal hex, or re-run the browser scan (it flags any
+ * element computing a light background while data-theme=dark).
+ * ========================================================================= */
+
+
+/* --- Financial calendar (fc-*) -----------------------------------------
+ * The padding days (days outside the current month) are a literal #fafbfd.
+ * These rules live in dashboard_calendar.css, which is imported into @layer dz
+ * WITHOUT !important, so an ordinary unlayered rule here beats them.
+ *
+ * The .calendar-day state tints are a different case — those ARE !important in
+ * dashboard_v2.css, so they live in dark_theme_dz_layer.css instead. */
+:root[data-theme="dark"] .fc-day--pad,
+:root[data-theme="dark"] .fc-day--pad:hover {
+  background: rgba(255, 255, 255, 0.02);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .fc-day--pad,
+  :root:not([data-theme="light"]) .fc-day--pad:hover {
+    background: rgba(255, 255, 255, 0.02);
+  }
+}
+
+/* --- Meter / progress tracks -------------------------------------------
+ * The unfilled portion of a bar (waterfall total, aging bar, supplier spend)
+ * is a pale tint that reads as a white stripe on dark. The FILLED portion is
+ * left alone — it carries the data. */
+:root[data-theme="dark"] .dza-fall-track,
+:root[data-theme="dark"] .dza-bar-track,
+:root[data-theme="dark"] .dz-progress,
+:root[data-theme="dark"] .progress {
+  background: rgba(255, 255, 255, 0.07) !important;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .dza-fall-track,
+  :root:not([data-theme="light"]) .dza-bar-track,
+  :root:not([data-theme="light"]) .dz-progress,
+  :root:not([data-theme="light"]) .progress {
+    background: rgba(255, 255, 255, 0.07) !important;
+  }
+}
+
+/* --- Misc dz surfaces ---------------------------------------------------
+ * Remaining literal light fills in dashboard_v2: the flat delta chip's
+ * neighbours, hover rows and small tinted panels. Translucent so one value
+ * works on both the card and the canvas. */
+:root[data-theme="dark"] .dashboard-page .dz-soft-panel,
+:root[data-theme="dark"] .dz-chip-flat {
+  background: rgba(255, 255, 255, 0.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .dashboard-page .dz-soft-panel,
+  :root:not([data-theme="light"]) .dz-chip-flat {
+    background: rgba(255, 255, 255, 0.05);
+  }
+}
+
+/* --- The dashboard hero banner -----------------------------------------
+ * .dz-page-head fills the top of the dashboard with --dz-grad-brand. That
+ * token is re-aimed BRIGHTER for dark mode (small KPI icon tiles need to sit
+ * above the surface to read at 40px), but at banner scale the same gradient
+ * becomes a large slab of saturated blue that outshines the content under it.
+ *
+ * Large surfaces and small accents want opposite treatments on dark, so the
+ * banner is given its own deeper gradient instead of the shared token: a
+ * navy that sits just above the canvas, with the accent kept for the icon and
+ * the text on top. Shadow is dropped to a soft ambient one — the light
+ * theme's 30px navy drop shadow is invisible here and only muddies the edge. */
+:root[data-theme="dark"] .dz-page-head {
+  background: linear-gradient(135deg, #1a2544 0%, #223357 55%, #2a4174 100%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .dz-page-head {
+    background: linear-gradient(135deg, #1a2544 0%, #223357 55%, #2a4174 100%);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+  }
+}
+
+/* --- Bars that fill with an INK token -----------------------------------
+ * `.dza-fall-fill--total { background: var(--dz-ink) }` is correct in light
+ * mode (near-black bar) and wrong in dark: --dz-ink INVERTS to a near-white,
+ * so the total bar became a white slab.
+ *
+ * This is the one place the mirrored-token trick breaks down. `ink` means
+ * "the strongest text colour", and text colours flip across themes while a
+ * FILL wants to stay dark-on-light / light-on-dark in the same direction. Any
+ * rule using a text token as a background needs restating like this.
+ *
+ * The accent is used instead: it stays the emphasis colour in both themes and
+ * keeps the total bar distinct from the subtotal bars around it.
+ * `--negative` is a pale red (#f0a8a8) for the same reason. */
+:root[data-theme="dark"] .dza-fall-fill--total {
+  background: var(--dz-accent-400);
+}
+:root[data-theme="dark"] .dza-fall-fill--negative {
+  background: var(--dz-danger);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .dza-fall-fill--total {
+    background: var(--dz-accent-400, #85aaff);
+  }
+  :root:not([data-theme="light"]) .dza-fall-fill--negative {
+    background: var(--dz-danger);
+  }
+}
+
+/* --- Scrollbars ---------------------------------------------------------
+ * The sidebar sets scrollbar-color to a token, so it follows. This adds the
+ * page-level scrollbar, which the light theme leaves to the browser and which
+ * would otherwise render as a bright strip beside a dark page. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { color-scheme: dark; }
+}
+:root[data-theme="light"] { color-scheme: light; }

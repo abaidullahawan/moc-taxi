@@ -1,0 +1,79 @@
+<%#
+	One Trial Balance bucket.
+	Locals: report, bucket, url, remote, route_prefix, payment_modal.
+%>
+<% remote = local_assigns.fetch(:remote, false) %>
+<% route_prefix = local_assigns.fetch(:route_prefix, '') %>
+<% payment_modal = local_assigns.fetch(:payment_modal, true) %>
+<% payment_credit_total = bucket.entries.sum { |row| report.payment_credit_for(row) } %>
+<% payment_debit_total = bucket.entries.sum { |row| report.payment_debit_for(row) } %>
+<div class="p-3 border-top position-relative">
+	<p class="text-muted small mb-2"><%= bucket.hint %>. Newest first.</p>
+	<div class="table-responsive">
+		<table data-toggle="table" data-search="true" id="trial_balance_<%= bucket.key %>_table" class="content-table">
+			<thead>
+				<tr>
+					<th>ID</th>
+					<th><%= report.party_label %></th>
+					<th>Account</th>
+					<th>Credit</th>
+					<th>Debit</th>
+					<th>Payment Credit</th>
+					<th>Payment Debit</th>
+					<th>Issue</th>
+					<th>Comment</th>
+					<th>Created at</th>
+					<th class="border_none">Action</th>
+				</tr>
+			</thead>
+			<tbody>
+				<% if bucket.entries.any? %>
+					<%= render partial: "shared/trial_balance/row",
+						collection: bucket.entries,
+						as: :row,
+						locals: { report: report, route_prefix: route_prefix, payment_modal: payment_modal } %>
+					<tr class="font-weight-bold bg-light">
+						<td colspan="3" class="text-right"><strong>Totals</strong></td>
+						<td><strong><%= number_with_delimiter(bucket.totals[:credit].round(2)) %></strong></td>
+						<td><strong><%= number_with_delimiter(bucket.totals[:debit].round(2)) %></strong></td>
+						<td><strong><%= number_with_delimiter(payment_credit_total.round(2)) %></strong></td>
+						<td><strong><%= number_with_delimiter(payment_debit_total.round(2)) %></strong></td>
+						<td colspan="4"></td>
+					</tr>
+				<% else %>
+					<tr>
+						<td colspan="11" class="text-center text-muted py-4">
+							Nothing to reconcile here for the selected filters.
+						</td>
+					</tr>
+				<% end %>
+			</tbody>
+		</table>
+	</div>
+	<% if bucket.entries.any? %>
+		<div class="border-top pt-4">
+			<div class="d-flex flex-column flex-xl-row align-items-xl-center justify-content-xl-between">
+				<p class="pb-3 pb-xl-0 text-center text-sm-start fw-medium text-muted mb-0 fs-1">
+					<%= page_entries_info bucket.entries, entry_name: 'entry' %>
+				</p>
+				<div class="d-flex align-items-center justify-content-center justify-content-xl-end pt-3 pt-xl-0">
+					<% if remote %>
+						<%= paginate bucket.entries,
+							param_name: bucket.page_param,
+							params: { bucket: bucket.key },
+							container: false,
+							remote: true,
+							outer_window: 0,
+							window: 1 %>
+					<% else %>
+						<%= paginate bucket.entries,
+							param_name: bucket.page_param,
+							params: { tab: TrialBalanceTab::TAB, bucket: bucket.key },
+							outer_window: 0,
+							window: 1 %>
+					<% end %>
+				</div>
+			</div>
+		</div>
+	<% end %>
+</div>

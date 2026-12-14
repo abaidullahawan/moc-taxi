@@ -1,0 +1,110 @@
+<%#
+  Loan history, on the Tailwind shell.
+
+  Converted from bootstrap-table + .row/.col-lg floats + a chosen-select, none
+  of which load here. The paired Debit/Credit columns (each was two <td>s under
+  one colspan header, with nothing saying which was which) now read
+  "before -> after" in one cell.
+
+  THE MONEY AND COMMENT CELLS WERE ALWAYS BLANK. They read `log.changeset`,
+  which PaperTrail leaves empty in this install — LogsHelper#log_changeset
+  exists precisely because of that: it falls back to parsing object_changes.
+  Using the helper makes the columns show what actually changed.
+%>
+<% logs = @loan_logs %>
+
+<div class="crm-section-head">
+  <div>
+    <h2 class="crm-tb-title">Loan history</h2>
+    <p class="crm-note-line">Every recorded change, newest first.</p>
+  </div>
+</div>
+
+<%= search_form_for @q, url: view_history_loans_path, method: :get,
+      remote: true, html: { class: "crm-filters" } do |f| %>
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label">Record ID</label>
+      <%= f.search_field :item_id_eq, value: @item_id, class: "crm-input",
+            placeholder: "Any record" %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label">From date</label>
+      <%= f.date_field :created_at_gteq, value: crm_date_value(@start_date), class: "crm-input" %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label">To date</label>
+      <%= f.date_field :created_at_lteq, value: crm_date_value(@end_date), class: "crm-input" %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label">Event</label>
+      <%= f.select :event_eq, options_for_select(@event, f.object.event_eq),
+            { include_blank: "Any event" }, class: "crm-input" %>
+    </div>
+    <div class="crm-field crm-field--action">
+      <button type="submit" class="crm-btn crm-btn--primary">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+      <button type="submit" name="submit_pdf" value="Logs PDF A4" formtarget="_blank"
+              class="crm-btn crm-btn--ghost">
+        <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+      </button>
+    </div>
+  </div>
+<% end %>
+
+<% if logs.blank? %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-clock-rotate-left", title: "No history recorded",
+        subtitle: "No change matches these filters." %>
+<% else %>
+  <div class="crm-table-wrap">
+    <table class="crm-table crm-table--wide crm-tb-table" data-crm-table>
+      <thead>
+        <tr>
+          <th scope="col">Event</th>
+          <th scope="col">Who</th>
+          <th scope="col">When</th>
+          <th scope="col">Record</th>
+          <th scope="col">Paid by</th>
+          <th class="crm-col-num" scope="col">Debit</th>
+          <th class="crm-col-num" scope="col">Credit</th>
+          <th scope="col">Comment</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% logs.each do |log| %>
+          <%# log_changeset, not log.changeset — see the header comment. %>
+          <% changes = log_changeset(log) %>
+          <% debit   = Array(changes["debit"]) %>
+          <% credit  = Array(changes["credit"]) %>
+          <% comment = Array(changes["comment"]) %>
+          <tr class="<%= 'crm-row--warn' if log.event == 'destroy' %>">
+            <td>
+              <span class="crm-pill <%= log.event == 'destroy' ? 'crm-pill--danger' : (log.event == 'update' ? 'crm-pill--warning' : 'crm-pill--ok') %>">
+                <%= log.event %>
+              </span>
+            </td>
+            <td class="crm-cell-strong"><%= User.find_by(id: log.whodunnit)&.name || "—" %></td>
+            <td class="crm-cell-muted"><%= log.created_at&.strftime("%d %b %y, %H:%M") %></td>
+            <td>
+              <%= link_to "##{log.item_id}", loans_path('q[id_eq]': log.item_id),
+                    class: "crm-id-link" %>
+            </td>
+            <td><%= Loan.find_by(id: log.item_id)&.account&.title || "—" %></td>
+            <td class="crm-col-num">
+              <% if debit.any? %><%= crm_amount(debit.first.to_f) %> &rarr; <%= crm_amount(debit.last.to_f) %><% end %>
+            </td>
+            <td class="crm-col-num">
+              <% if credit.any? %><%= crm_amount(credit.first.to_f) %> &rarr; <%= crm_amount(credit.last.to_f) %><% end %>
+            </td>
+            <td class="<%= urdu_class(comment.last) %>"><%= comment.last %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+
+  <%= render "v2/zerobase/shared/crm_pagination",
+        collection: logs, entry_name: "change", remote: true %>
+<% end %>

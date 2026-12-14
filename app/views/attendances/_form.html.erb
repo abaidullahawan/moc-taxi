@@ -1,0 +1,85 @@
+<%#
+  Mark / edit attendance form on the .crm-* layer.
+
+  Nested staff rows use the same cocoon contract as productions (_form):
+  data-crm-nested + [data-crm-nested-rows], so crm_scaffold.js can Add / Remove
+  without the cocoon jQuery plugin (not loaded on this shell).
+%>
+<%= bootstrap_form_for(attendance, html: { class: "crm-form" }) do |f| %>
+  <% if attendance.errors.any? %>
+    <div id="error_explanation" class="crm-form-errors">
+      <h2><%= pluralize(attendance.errors.count, "error") %> prohibited this attendance from being saved:</h2>
+      <ul>
+        <% attendance.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <section class="crm-form-section">
+    <h2 class="crm-form-section-title">Day</h2>
+    <div class="crm-form-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="attendance_date">Date</label>
+        <%= f.date_field :date, hide_label: true, class: "crm-input",
+              value: (f.object.date.presence || Date.current).strftime("%Y-%m-%d"),
+              required: true %>
+      </div>
+      <div class="crm-field crm-form-full">
+        <label class="crm-label" for="attendance_comment">Comment</label>
+        <%= f.text_area :comment, hide_label: true, rows: 2, class: "crm-input",
+              placeholder: "Optional note for this day" %>
+      </div>
+    </div>
+  </section>
+
+  <section class="crm-form-section" data-crm-nested>
+    <div class="crm-form-section-head">
+      <h2 class="crm-form-section-title">Staff check-ins</h2>
+      <div class="crm-form-section-actions">
+        <%= link_to_add_association "Add staff", f, :daily_attendances,
+              partial: "daily_attendances_new",
+              class: "crm-btn crm-btn--ghost crm-btn--sm" %>
+      </div>
+    </div>
+
+    <% rows = capture do %>
+      <%= f.fields_for :daily_attendances do |daily_attendance| %>
+        <%= render "daily_attendances_new", f: daily_attendance %>
+      <% end %>
+    <% end %>
+    <div class="crm-line-rows crm-nested-rows" data-crm-nested-rows><%= rows.to_s.strip.html_safe %></div>
+    <p class="crm-nested-empty">Add each staff member who should be on this sheet.
+      Blank check-in marks them absent; tick On leave to mark leave instead.</p>
+  </section>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", show_staff_attendances_path, class: "crm-btn crm-btn--ghost" %>
+    <%= f.submit (f.object.persisted? ? "Update attendance" : "Mark attendance"),
+          class: "crm-btn crm-btn--primary" %>
+  </div>
+<% end %>
+
+<script>
+  (function () {
+    function syncLeaveRow(row) {
+      var toggle = row.querySelector("[data-att-leave-toggle]");
+      if (!toggle) return;
+      var onLeave = !!toggle.checked;
+      row.querySelectorAll("[data-att-leave-time]").forEach(function (input) {
+        input.disabled = onLeave;
+        if (onLeave) input.value = "";
+      });
+    }
+
+    document.addEventListener("change", function (event) {
+      var toggle = event.target.closest("[data-att-leave-toggle]");
+      if (!toggle) return;
+      var row = toggle.closest("[data-att-leave-row]");
+      if (row) syncLeaveRow(row);
+    });
+
+    document.querySelectorAll("[data-att-leave-row]").forEach(syncLeaveRow);
+  })();
+</script>

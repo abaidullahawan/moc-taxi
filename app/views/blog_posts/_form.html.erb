@@ -1,0 +1,323 @@
+<%#
+  The blog post editor (BlogPostsController new / edit): the text on the
+  left in BlogMarkdown, with a toolbar, a Write / Preview switch (#preview
+  renders it server-side, exactly as /blogs will) and image uploads
+  (#images); publishing, site, address and cover on the right.
+%>
+<% post = @post %>
+<% upload_url = images_blog_posts_path %>
+<%= form_with model: post, url: post.persisted? ? blog_post_path(post) : blog_posts_path, local: true,
+              class: 'blog-editor', data: { blog_editor: true, preview_url: preview_blog_posts_path, upload_url: upload_url } do |f| %>
+  <% if post.errors.any? %>
+    <div class="blog-editor-errors" role="alert">
+      <strong>The post was not saved:</strong>
+      <ul><% post.errors.full_messages.each do |message| %><li><%= message %></li><% end %></ul>
+    </div>
+  <% end %>
+
+  <div class="blog-editor-grid">
+    <div class="blog-editor-main">
+      <section class="crm-card">
+        <div class="crm-card-body blog-editor-stack">
+          <div class="crm-field">
+            <%= f.label :title, 'Title', class: 'crm-label' %>
+            <%= f.text_field :title, class: 'crm-input blog-editor-title', required: true, maxlength: 150,
+                                     placeholder: 'e.g. 5 ways real estate teams lose the leads they paid for',
+                                     data: { blog_title: true } %>
+          </div>
+
+          <div class="crm-field">
+            <%= f.label :excerpt, 'Summary', class: 'crm-label' %>
+            <%= f.text_area :excerpt, class: 'crm-input', rows: 2, maxlength: 300,
+                                      placeholder: 'One or two sentences under the title, on the blog’s list and in Google / WhatsApp previews. Leave blank to use the start of the post.' %>
+          </div>
+
+          <div class="crm-field">
+            <div class="blog-editor-tabs" role="tablist" aria-label="Editor">
+              <span class="crm-label" id="blog-body-label">Post</span>
+              <button type="button" role="tab" class="is-active" aria-selected="true" data-blog-tab="write">Write</button>
+              <button type="button" role="tab" aria-selected="false" data-blog-tab="preview">Preview</button>
+            </div>
+            <div class="blog-editor-toolbar" data-blog-toolbar role="toolbar" aria-label="Formatting">
+              <button type="button" data-md="h2" title="Heading">H2</button>
+              <button type="button" data-md="h3" title="Smaller heading">H3</button>
+              <span class="blog-editor-sep" aria-hidden="true"></span>
+              <button type="button" data-md="bold" title="Bold (Ctrl+B)" aria-label="Bold"><i class="fas fa-bold" aria-hidden="true"></i></button>
+              <button type="button" data-md="italic" title="Italic (Ctrl+I)" aria-label="Italic"><i class="fas fa-italic" aria-hidden="true"></i></button>
+              <button type="button" data-md="link" title="Link (Ctrl+K)" aria-label="Link"><i class="fas fa-link" aria-hidden="true"></i></button>
+              <span class="blog-editor-sep" aria-hidden="true"></span>
+              <button type="button" data-md="ul" title="Bulleted list" aria-label="Bulleted list"><i class="fas fa-list-ul" aria-hidden="true"></i></button>
+              <button type="button" data-md="ol" title="Numbered list" aria-label="Numbered list"><i class="fas fa-list-ol" aria-hidden="true"></i></button>
+              <button type="button" data-md="quote" title="Quote" aria-label="Quote"><i class="fas fa-quote-right" aria-hidden="true"></i></button>
+              <button type="button" data-md="code" title="Code" aria-label="Code"><i class="fas fa-code" aria-hidden="true"></i></button>
+              <button type="button" data-md="hr" title="Divider" aria-label="Divider"><i class="fas fa-minus" aria-hidden="true"></i></button>
+              <span class="blog-editor-sep" aria-hidden="true"></span>
+              <button type="button" data-md="image" title="Upload an image into the post" aria-label="Image"><i class="fas fa-image" aria-hidden="true"></i> Image</button>
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-blog-image-file hidden>
+            </div>
+            <%= f.text_area :body, class: 'crm-input blog-editor-body', rows: 22, required: true, 'aria-labelledby': 'blog-body-label',
+                                   data: { blog_body: true },
+                                   placeholder: "Start writing…\n\n## A heading\n\nA paragraph with **bold**, *italic* and a [link](https://munshionclick.com).\n\n- A bulleted list\n- Second item\n\n![Caption under the photo](/uploads/blog/photo.jpg)" %>
+            <div class="blog-editor-preview blog-prose-app" data-blog-preview hidden aria-live="polite"></div>
+            <p class="blog-editor-hint" data-blog-status>
+              Markdown: <code>## Heading</code> · <code>**bold**</code> · <code>*italic*</code> · <code>[text](https://…)</code> ·
+              <code>- list</code> · <code>&gt; quote</code>. Drop or paste an image into the text to upload it.
+            </p>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <aside class="blog-editor-side">
+      <section class="crm-card">
+        <header class="crm-card-head"><h2 class="crm-card-title">Publish</h2></header>
+        <div class="crm-card-body blog-editor-stack">
+          <fieldset class="blog-editor-status">
+            <legend class="crm-label">Status</legend>
+            <label class="blog-editor-choice">
+              <%= f.radio_button :status, 'draft', class: 'crm-check' %>
+              <span><strong>Draft</strong><small>Only developers can see it, with Preview.</small></span>
+            </label>
+            <label class="blog-editor-choice">
+              <%= f.radio_button :status, 'published', class: 'crm-check' %>
+              <span><strong>Published</strong><small>On the blog from the publish date.</small></span>
+            </label>
+          </fieldset>
+          <div class="crm-field">
+            <%= f.label :published_at, 'Publish date', class: 'crm-label' %>
+            <%= f.datetime_local_field :published_at, value: post.published_at&.strftime('%Y-%m-%dT%H:%M'), class: 'crm-input' %>
+            <small class="blog-editor-hint">Blank publishes now. A future date schedules it.</small>
+          </div>
+          <div class="crm-field">
+            <%= f.label :site, 'Show on', class: 'crm-label' %>
+            <%= f.select :site, BlogPost::SITES.map { |k, v| [v, k] }, {}, class: 'crm-input' %>
+          </div>
+          <div class="crm-field">
+            <%= f.label :author_name, 'Author', class: 'crm-label' %>
+            <%= f.text_field :author_name, class: 'crm-input', maxlength: 80, placeholder: 'Shown under the title (optional)' %>
+          </div>
+          <div class="crm-field">
+            <%= f.label :slug, 'Address', class: 'crm-label' %>
+            <div class="blog-editor-slug">
+              <span>/blogs/</span>
+              <%= f.text_field :slug, class: 'crm-input', maxlength: 160, placeholder: 'made-from-the-title',
+                                      pattern: '[a-z0-9]+(-[a-z0-9]+)*', data: { blog_slug: true },
+                                      title: 'Lowercase letters, numbers and dashes' %>
+            </div>
+            <small class="blog-editor-hint">Changing it after publishing breaks links people already shared.</small>
+          </div>
+          <div class="blog-editor-buttons">
+            <button type="submit" class="crm-btn crm-btn--primary"><i class="fas fa-save" aria-hidden="true"></i> Save</button>
+            <% if post.persisted? %>
+              <%= link_to blog_path(post.slug, preview: 1), class: 'crm-btn crm-btn--ghost', target: '_blank', rel: 'noopener' do %>
+                <i class="fas fa-external-link-alt" aria-hidden="true"></i> <%= post.live? ? 'View' : 'Preview' %>
+              <% end %>
+            <% end %>
+          </div>
+        </div>
+      </section>
+
+      <section class="crm-card">
+        <header class="crm-card-head"><h2 class="crm-card-title">Cover image</h2></header>
+        <div class="crm-card-body blog-editor-stack">
+          <div class="blog-editor-cover" data-blog-cover-box>
+            <img data-blog-cover-img alt="" <% if post.cover_image_url.present? %>src="<%= post.cover_image_url %>"<% else %>hidden<% end %>>
+            <span data-blog-cover-empty <%= 'hidden' if post.cover_image_url.present? %>>No cover image. Posts without one get a brand-coloured banner.</span>
+          </div>
+          <div class="blog-editor-buttons">
+            <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-blog-cover-upload>
+              <i class="fas fa-upload" aria-hidden="true"></i> Upload
+            </button>
+            <button type="button" class="crm-btn crm-btn--danger-ghost crm-btn--sm" data-blog-cover-clear <%= 'hidden' if post.cover_image_url.blank? %>>
+              <i class="fas fa-times" aria-hidden="true"></i> Remove
+            </button>
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-blog-cover-file hidden>
+          </div>
+          <div class="crm-field">
+            <%= f.label :cover_image_url, 'or image address', class: 'crm-label' %>
+            <%= f.text_field :cover_image_url, class: 'crm-input', maxlength: 500, placeholder: 'https://…', data: { blog_cover_url: true } %>
+          </div>
+          <small class="blog-editor-hint">Wide images work best (about 1600 × 900). JPG, PNG, WebP or GIF, up to 5 MB.</small>
+        </div>
+      </section>
+    </aside>
+  </div>
+<% end %>
+
+<% if post.persisted? %>
+  <%= button_to blog_post_path(post), method: :delete, class: 'crm-btn crm-btn--danger-ghost crm-btn--sm', form_class: 'blog-editor-delete',
+                form: { onsubmit: "return confirm('Delete “#{j post.title}” for good? Its page stops working.')" } do %>
+    <i class="fas fa-trash" aria-hidden="true"></i> Delete post
+  <% end %>
+<% end %>
+
+<script>
+  (function () {
+    var form = document.querySelector('[data-blog-editor]');
+    if (!form || form.dataset.bound) return;
+    form.dataset.bound = '1';
+    var token = (document.querySelector('meta[name="csrf-token"]') || {}).content;
+    function q(sel) { return form.querySelector(sel); }
+    var body = q('[data-blog-body]'), preview = q('[data-blog-preview]'), status = q('[data-blog-status]');
+    var statusHtml = status.innerHTML;
+    var title = q('[data-blog-title]'), slug = q('[data-blog-slug]');
+    var dirty = false;
+    form.addEventListener('input', function () { dirty = true; });
+    form.addEventListener('submit', function () { dirty = false; });
+    window.addEventListener('beforeunload', function (e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+    // ── slug follows the title until edited by hand (new posts only) ──
+    var slugTouched = !!slug.value;
+    slug.addEventListener('input', function () { slugTouched = slug.value !== ''; });
+    title.addEventListener('input', function () {
+      if (slugTouched) return;
+      slug.placeholder = title.value.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 150) || 'made-from-the-title';
+    });
+
+    // ── toolbar ──
+    function surround(before, after, fallback) {
+      var s = body.selectionStart, e = body.selectionEnd, v = body.value;
+      var chosen = v.slice(s, e) || fallback;
+      body.setRangeText(before + chosen + after, s, e, 'end');
+      if (s === e) body.setSelectionRange(s + before.length, s + before.length + chosen.length);
+      body.focus();
+      body.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    // Each selected line (or the current one) gets the prefix.
+    function prefixLines(prefix) {
+      var v = body.value, s = body.selectionStart, e = body.selectionEnd;
+      var start = v.lastIndexOf('\n', s - 1) + 1;
+      var endIdx = v.indexOf('\n', e); if (endIdx === -1) endIdx = v.length;
+      var n = 0;
+      var block = v.slice(start, endIdx).split('\n').map(function (line) {
+        n += 1;
+        var p = typeof prefix === 'function' ? prefix(n) : prefix;
+        return line.indexOf(p) === 0 ? line.slice(p.length) : p + line;
+      }).join('\n');
+      body.setRangeText(block, start, endIdx, 'select');
+      body.focus();
+      body.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    // A block on lines of its own, with blank lines around it.
+    function insertBlock(text) {
+      var v = body.value, s = body.selectionStart;
+      var before = v.slice(0, s), lead = !before || /\n\n$/.test(before) ? '' : (/\n$/.test(before) ? '\n' : '\n\n');
+      body.setRangeText(lead + text + '\n\n', s, body.selectionEnd, 'end');
+      body.focus();
+      body.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    var actions = {
+      h2: function () { prefixLines('## '); }, h3: function () { prefixLines('### '); },
+      bold: function () { surround('**', '**', 'bold text'); },
+      italic: function () { surround('*', '*', 'italic text'); },
+      link: function () {
+        var url = window.prompt('Link address (https://…)', 'https://');
+        if (url && url !== 'https://') surround('[', '](' + url.trim() + ')', 'link text');
+      },
+      ul: function () { prefixLines('- '); },
+      ol: function () { prefixLines(function (n) { return n + '. '; }); },
+      quote: function () { prefixLines('> '); },
+      code: function () {
+        var sel = body.value.slice(body.selectionStart, body.selectionEnd);
+        if (sel.indexOf('\n') !== -1) insertBlock('```\n' + sel + '\n```'); else surround('`', '`', 'code');
+      },
+      hr: function () { insertBlock('---'); },
+      image: function () { q('[data-blog-image-file]').click(); }
+    };
+    q('[data-blog-toolbar]').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-md]');
+      if (b && actions[b.dataset.md]) actions[b.dataset.md]();
+    });
+    body.addEventListener('keydown', function (e) {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      var k = e.key.toLowerCase();
+      if (k === 'b' || k === 'i' || k === 'k') { e.preventDefault(); actions[{ b: 'bold', i: 'italic', k: 'link' }[k]](); }
+    });
+
+    // ── uploads ──
+    function say(text, isError) {
+      status.textContent = text;
+      status.classList.toggle('is-error', !!isError);
+      if (!isError) setTimeout(function () { status.innerHTML = statusHtml; status.classList.remove('is-error'); }, 4000);
+    }
+    function upload(file) {
+      var data = new FormData();
+      data.append('file', file);
+      return fetch(form.dataset.uploadUrl, { method: 'POST', credentials: 'same-origin', body: data,
+                                             headers: { Accept: 'application/json', 'X-CSRF-Token': token } })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) {
+          if (!r.ok || d.error) throw new Error(d.error || 'The upload failed (' + r.status + ').');
+          return d.url;
+        }); });
+    }
+    function uploadIntoBody(file) {
+      var mark = '![Uploading ' + file.name + '…]()';
+      insertBlock(mark);
+      say('Uploading ' + file.name + '…');
+      upload(file).then(function (url) {
+        var caption = file.name.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' ');
+        body.value = body.value.replace(mark, '![' + caption + '](' + url + ')');
+        dirty = true;
+        say('Image added. Edit the text in [ ] to change its caption.');
+      }).catch(function (err) {
+        body.value = body.value.replace(mark + '\n\n', '').replace(mark, '');
+        say(err.message, true);
+      });
+    }
+    q('[data-blog-image-file]').addEventListener('change', function (e) {
+      if (e.target.files[0]) uploadIntoBody(e.target.files[0]);
+      e.target.value = '';
+    });
+    body.addEventListener('paste', function (e) {
+      var item = Array.prototype.find.call((e.clipboardData || {}).items || [], function (i) { return i.kind === 'file' && /^image\//.test(i.type); });
+      if (item) { e.preventDefault(); uploadIntoBody(item.getAsFile()); }
+    });
+    body.addEventListener('dragover', function (e) { if (e.dataTransfer && Array.prototype.some.call(e.dataTransfer.types, function (t) { return t === 'Files'; })) e.preventDefault(); });
+    body.addEventListener('drop', function (e) {
+      var file = e.dataTransfer && e.dataTransfer.files[0];
+      if (file && /^image\//.test(file.type)) { e.preventDefault(); uploadIntoBody(file); }
+    });
+
+    // Cover image.
+    var coverUrl = q('[data-blog-cover-url]'), coverImg = q('[data-blog-cover-img]'), coverEmpty = q('[data-blog-cover-empty]');
+    var coverClear = q('[data-blog-cover-clear]'), coverFile = q('[data-blog-cover-file]');
+    function showCover() {
+      var url = coverUrl.value.trim();
+      coverImg.hidden = !url; coverEmpty.hidden = !!url; coverClear.hidden = !url;
+      if (url) coverImg.src = url; else coverImg.removeAttribute('src');
+    }
+    coverUrl.addEventListener('change', showCover);
+    q('[data-blog-cover-upload]').addEventListener('click', function () { coverFile.click(); });
+    coverFile.addEventListener('change', function () {
+      var file = coverFile.files[0];
+      coverFile.value = '';
+      if (!file) return;
+      say('Uploading the cover image…');
+      upload(file).then(function (url) { coverUrl.value = url; dirty = true; showCover(); say('Cover image uploaded. Save to keep it.'); })
+        .catch(function (err) { say(err.message, true); });
+    });
+    coverClear.addEventListener('click', function () { coverUrl.value = ''; dirty = true; showCover(); });
+
+    // ── Write / Preview ──
+    var toolbar = q('[data-blog-toolbar]');
+    form.querySelectorAll('[data-blog-tab]').forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        var showPreview = tab.dataset.blogTab === 'preview';
+        form.querySelectorAll('[data-blog-tab]').forEach(function (t) {
+          var on = t === tab; t.classList.toggle('is-active', on); t.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        body.hidden = showPreview; toolbar.hidden = showPreview; preview.hidden = !showPreview;
+        if (!showPreview) { body.focus(); return; }
+        preview.textContent = 'Loading preview…';
+        fetch(form.dataset.previewUrl, { method: 'POST', credentials: 'same-origin',
+                                         headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+                                         body: JSON.stringify({ body: body.value }) })
+          .then(function (r) { return r.json(); })
+          // The server's own render (BlogMarkdown, sanitized): what /blogs shows.
+          .then(function (d) { preview.innerHTML = d.html || '<p><em>Nothing written yet.</em></p>'; })
+          .catch(function () { preview.textContent = 'The preview could not be loaded.'; });
+      });
+    });
+  })();
+</script>

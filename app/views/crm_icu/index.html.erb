@@ -1,0 +1,88 @@
+<%# CRM ICU — six alert tiles (CrmIcuController#index). Each tile is a link to
+    the list it counts (/dangerous-zone/:bucket), built from the same relation, so the
+    number on the tile is the number of rows behind it.
+
+    A tile at zero drops its colour: nothing to act on should read as calm,
+    so the tiles that still have work stand out. %>
+<%
+  buckets = V2::Analytics::CrmIcuPayload::BUCKETS
+
+  # One icon per tile, naming what went wrong. Kept at zero too: the tile's
+  # neutral "clear" tone already says there is nothing to act on, and the icon
+  # still tells the tiles apart at a glance.
+  icons = {
+    # map pin, struck through — no site visit
+    critical:      '<path d="M12.75 7.09a3 3 0 0 1 2.16 2.16"/><path d="M17.07 17.07c-1.63 2.17-3.53 3.91-4.47 4.73a1 1 0 0 1-1.2 0C9.54 20.19 4 14.99 4 10a8 8 0 0 1 1.43-4.57"/><path d="m2 2 20 20"/><path d="M8.48 2.82A8 8 0 0 1 20 10c0 1.18-.31 2.38-.81 3.53"/><path d="M9.13 9.13a3 3 0 0 0 3.74 3.74"/>',
+    # missed call
+    no_response:   '<path d="m16 2 6 6"/><path d="m22 2-6 6"/><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
+    # calendar, crossed out — overdue
+    overdue:       '<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="m14 14-4 4M10 14l4 4"/>',
+    # empty task clipboard
+    no_task:       '<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m15 11-6 6M9 11l6 6"/>',
+    # hourglass — token running out
+    expired_token: '<path d="M5 22h14M5 2h14"/><path d="M17 22v-4.17a2 2 0 0 0-.59-1.42L12 12l-4.41 4.41A2 2 0 0 0 7 17.83V22"/><path d="M7 2v4.17a2 2 0 0 0 .59 1.42L12 12l4.41-4.41A2 2 0 0 0 17 6.17V2"/>',
+    # calendar with clock — callbacks and visits due
+    pending:       '<path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"/><path d="M16 2v4M8 2v4M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="6"/>'
+  }
+%>
+<div class="<%= 'm-1 m-sm-3' unless tailwind_shell? %> dashboard-page ctp-page icu-page">
+  <div class="dz-page-head ctp-hero">
+    <span class="dz-page-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 12h4l2-5 4 10 2-5h6"/>
+      </svg>
+    </span>
+    <div class="ctp-hero-text">
+      <h2 class="dz-page-title">Dangerous Zone</h2>
+      <p class="dz-page-subtitle">
+        Leads and follow-ups that need attention now
+        · <%= if @member then @roster[@member]
+              elsif @members.any? then "#{@members.size} selected members"
+              else team_admin_tier? ? 'Whole company' : 'Your team'
+              end %>
+        · <%= number_with_delimiter(@open_leads) %> open <%= 'lead'.pluralize(@open_leads) %>
+      </p>
+    </div>
+    <% if @roster.size > 1 %>
+      <div class="ctp-hero-tools">
+        <%= form_with url: crm_icu_path, method: :get, local: true, class: 'ctp-filter', id: 'icu-filter' do %>
+          <label class="ctp-filter-field">
+            <span class="ctp-sr">Team member</span>
+            <%= select_tag :member,
+                           options_for_select([['All members', '']] + @roster.map { |id, name| [name, id] }, @member),
+                           class: 'ctp-select', onchange: 'this.form.submit()' %>
+          </label>
+          <noscript><button type="submit" class="ctp-hero-btn">Apply</button></noscript>
+        <% end %>
+      </div>
+    <% end %>
+  </div>
+
+  <div class="icu-grid">
+    <% buckets.each do |key, b| %>
+      <% n = @counts[key] %>
+      <%= link_to crm_icu_bucket_path(icu_filter_params(bucket: key)),
+                  class: "icu-tile icu-tile--#{n.positive? ? b[:tone] : 'clear'}",
+                  title: b[:rule] do %>
+        <span class="icu-tile-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><%= raw icons[key] %></svg>
+        </span>
+        <span class="icu-tile-text">
+          <span class="icu-tile-title"><%= b[:title] %></span>
+          <span class="icu-tile-sub"><%= b[:subtitle] %></span>
+        </span>
+        <span class="icu-tile-count"><%= number_with_delimiter(n) %></span>
+        <span class="icu-tile-foot">
+          <% if n.zero? %>
+            All clear
+          <% elsif b[:kind] == :leads && @open_leads.positive? && key != :expired_token %>
+            <%= ((n.to_f / @open_leads) * 100).round %>% of open leads
+          <% else %>
+            <%= b[:rule] %>
+          <% end %>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+        </span>
+      <% end %>
+    <% end %>
+  </div>
+</div>

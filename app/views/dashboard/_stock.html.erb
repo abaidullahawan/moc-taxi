@@ -1,0 +1,87 @@
+<% @rev = Hash.new %>
+<div id="expenses_detail" class="dz-stock-table">
+  <table>
+    <thead>
+      <tr>
+        <th><%= sort_link(@q, :item_type_id, 'Item Type') %></th>
+        <th class="dz-col-grow"><%= sort_link(@q, :title, 'Title') %></th>
+        <th><%= sort_link(@q, :code, 'Code') %></th>
+        <th class="dz-num"><%= sort_link(@q, :minimum, 'Min Limits') %></th>
+        <th class="dz-num"><%= sort_link(@q, :stock, 'Stock') %></th>
+        <th class="dz-num"><%= sort_link(@q, :cost, 'Cost Price') %></th>
+        <th class="dz-num"><%= sort_link(@q, :sale, 'Sale Price') %></th>
+        <th class="dz-num"><%= sort_link(@q, :cost, 'Total Cost') %></th>
+        <th class="dz-num"><%= sort_link(@q, :sale, 'Total Sale') %></th>
+        <th class="dz-center"><%= sort_link(@q, :with_serial, 'Serial') %></th>
+        <th class="border_none dz-center">Action</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @products.each do |product| %>
+        <%
+          min   = product.minimum.present? ? product.minimum : 0
+          stock = product.stock.present?   ? product.stock   : 0
+          low   = min > stock
+          batamega = current_user.superAdmin.company_type == "batamega"
+          sizes = [product.size_1, product.size_2, product.size_3, product.size_4,
+                   product.size_5, product.size_6, product.size_7, product.size_8,
+                   product.size_9, product.size_10, product.size_11, product.size_12,
+                   product.size_13]
+        %>
+        <tr class="<%= 'dz-row-low' if low %>">
+          <td><%= product.item_type.title rescue 'nil' %></td>
+          <td class="dz-strong dz-col-grow"><%= product.title %></td>
+          <td><span class="dz-code"><%= product.code %></span></td>
+          <td class="dz-num"><%= dashboard_amount(product.minimum) %></td>
+          <td class="dz-num">
+            <span class="dz-stock-cell">
+              <%= dashboard_amount(product.stock) %>
+              <% if low %><span class="dz-badge-low">Low</span><% end %>
+            </span>
+            <% if batamega %>
+              <span class="dz-sizes"><%= sizes.join(',') %></span>
+            <% end %>
+          </td>
+          <td class="dz-num"><%= dashboard_amount(product.cost) %></td>
+          <td class="dz-num"><%= dashboard_amount(product.sale) %></td>
+          <td class="dz-num"><%= dashboard_amount(product.cost.to_f * product.stock.to_f) %></td>
+          <td class="dz-num dz-total-sale"><%= dashboard_amount(product.sale.to_f * product.stock.to_f) %></td>
+          <td class="dz-center"><%= product.with_serial %></td>
+          <td class="border_none dz-center">
+            <% if can?(:update, :all) %>
+              <%# Inline SVG rather than <i class="fas fa-edit">: this table renders
+                  on the Tailwind dashboard, which loads no FontAwesome, so the
+                  icon font would leave an empty box where the edit button is. %>
+              <%= link_to edit_product_path(product), class: "dz-row-edit", title: "Edit product" do %>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                     stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true">
+                  <path d="M4 20h4L18.5 9.5a2.83 2.83 0 0 0-4-4L4 16v4Z"/>
+                  <path d="m13.5 6.5 4 4"/>
+                </svg>
+              <% end %>
+            <% end %>
+          </td>
+        </tr>
+      <% end %>
+
+      <tr class="dz-row-total">
+        <td colspan="4" class="dz-total-label">Total</td>
+        <td class="dz-num"><%= dashboard_amount(@total_stock) %></td>
+        <td colspan="2"></td>
+        <td class="dz-num"><%= dashboard_amount(@total_cprice) %></td>
+        <td class="dz-num"><%= dashboard_amount(@total_sprice) %></td>
+        <td colspan="2"></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="dz-stock-foot">
+  <div class="dz-stock-count"><%= page_entries_info @products %></div>
+  <div class="pagination-left"><%= paginate @products %></div>
+</div>
+
+<%# The jQuery/bootstrapTable init that used to live here is gone: this page
+    loads neither library, and its `$("#expenses_list").removeClass('hidden')`
+    call referenced an id that does not exist in this partial (the wrapper is
+    #expenses_detail), so it was a no-op even under Bootstrap. %>

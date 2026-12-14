@@ -1,0 +1,245 @@
+<%#
+  Total Expense, on the Tailwind shell.
+
+  What it replaced: nested Bootstrap .nav-tabs (an outer "Search" tab wrapping
+  an inner Expense/Salaries/LB-Debit strip), .collapse accordions per
+  department and three .table-hover tables.
+
+  The date filter was a single `#reportrange` field expecting the
+  daterangepicker widget — which is bound nowhere in this app, on either shell,
+  so the field rendered as a plain empty textbox that did nothing while the two
+  real bounds sat in a `.d-none` div beside it. It is now two date inputs bound
+  straight to the same created_at_gteq / created_at_lteq predicates, so the
+  filter works by typing rather than by a picker that never loads.
+
+  The outer "Search" tab wrapped the whole page in a tab strip with exactly one
+  tab, so it is dropped: the filter is a filter card, and the three real
+  sections are the tab strip.
+%>
+<% active_tab = params[:tab].presence || 'expense' %>
+<% dept_count = (@salaries_by_department || {}).size %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-money-check-dollar",
+        title: "Total Expense",
+        crumb: "Total Expense" %>
+
+  <%= search_form_for @q, url: reports_total_expense_path, method: :get,
+        html: { class: "crm-filters" } do |f| %>
+    <input type="hidden" name="tab" value="<%= active_tab %>">
+    <div class="crm-filter-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="q_created_at_gteq">From date</label>
+        <%= f.search_field :created_at_gteq, value: crm_date_value(@start_date), type: "date",
+              class: "crm-input", id: "q_created_at_gteq" %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="q_created_at_lteq">To date</label>
+        <%= f.search_field :created_at_lteq, value: crm_date_value(@end_date), type: "date",
+              class: "crm-input", id: "q_created_at_lteq" %>
+      </div>
+      <div class="crm-field crm-field--action">
+        <button type="submit" name="search_submit" value="Search" class="crm-btn crm-btn--primary">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+        </button>
+        <%= link_to "Reset", reports_total_expense_path, class: "crm-btn crm-btn--ghost" %>
+        <button type="submit" name="submit_pdf" value="submit_pdf"
+                formtarget="_blank" class="crm-btn crm-btn--ghost">
+          <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+        </button>
+      </div>
+    </div>
+  <% end %>
+
+  <%# The period's headline figures, so the totals are readable without
+      scrolling to the foot of a long table. %>
+  <div class="crm-stats">
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-money-check-dollar"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Expense</span>
+        <span class="crm-stat-hint">Total in period</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(@expense_total.to_f) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--rose">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-book"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Ledger debit</span>
+        <span class="crm-stat-hint">Total in period</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(@debit_total.to_f) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-building"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Departments</span>
+        <span class="crm-stat-hint">With salary paid</span>
+      </div>
+      <span class="crm-stat-count"><%= dept_count %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          tabs: [
+            { key: 'expense',  label: 'Expense',   count: @expenses.size },
+            { key: 'salaries', label: 'Salaries',  count: dept_count },
+            { key: 'ledger',   label: 'LB debit',  count: @ledger_books.size }
+          ] %>
+
+    <div class="crm-panel-section" data-crm-pane="expense">
+      <% if @expenses.blank? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-money-check-dollar", title: "No expenses in this period",
+              subtitle: "Widen the date range and search again." %>
+      <% else %>
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--wide crm-tb-table" data-crm-table>
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Type</th>
+                <th class="crm-col-num" scope="col">Expense</th>
+                <th scope="col">Paid by</th>
+                <th scope="col">Summary</th>
+                <th scope="col">Created</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @expenses.each do |expense| %>
+                <tr>
+                  <td><%= expense.id %></td>
+                  <td><%= expense.expense_entries.joins(:expense_type)
+                                 .distinct.pluck('expense_types.title').join(', ').presence || "—" %></td>
+                  <td class="crm-col-num"><%= crm_amount(expense.expense.to_f) %></td>
+                  <td><%= expense.try(:account)&.title || "—" %></td>
+                  <td class="<%= urdu_class(expense.comment) %>"><%= expense.comment %></td>
+                  <td><%= expense.created_at&.strftime("%d %b %Y") %></td>
+                </tr>
+              <% end %>
+            </tbody>
+            <tfoot>
+              <tr class="crm-tb-total-row">
+                <td colspan="2">Total</td>
+                <td class="crm-col-num"><%= crm_amount(@expense_total.to_f) %></td>
+                <td colspan="3"></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      <% end %>
+    </div>
+
+    <%# One table per department, each with its own subtotal — the accordions
+        are gone, since a heading and a total say the same thing without
+        hiding the rows behind a click. %>
+    <div class="crm-panel-section" data-crm-pane="salaries" hidden>
+      <% if (@salaries_by_department || {}).blank? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-money-bill", title: "No salaries in this period",
+              subtitle: "No salary was paid between these dates." %>
+      <% else %>
+        <% @salaries_by_department.each do |department, salaries| %>
+          <div class="crm-section-head" style="margin-top:1rem">
+            <div>
+              <h2 class="crm-tb-title"><%= (department&.title).presence || "Unassigned" %></h2>
+              <p class="crm-note-line"><%= pluralize(salaries.size, 'payment') %></p>
+            </div>
+          </div>
+          <div class="crm-table-wrap">
+            <table class="crm-table crm-table--wide crm-tb-table" data-crm-table>
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Name</th>
+                  <th class="crm-col-num" scope="col">Paid</th>
+                  <th class="crm-col-num" scope="col">Balance</th>
+                  <th scope="col">Paid by</th>
+                  <th scope="col">Date</th>
+                  <th scope="col">Comment</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% salaries.each do |salary| %>
+                  <tr>
+                    <td><%= salary.id %></td>
+                    <td class="<%= urdu_class(salary.try(:staff)&.name) %>">
+                      <%= salary.try(:staff)&.name || "—" %>
+                    </td>
+                    <td class="crm-col-num"><%= crm_amount(salary.try(:paid_salary).to_f) %></td>
+                    <td class="crm-col-num"><%= crm_amount(salary.try(:balance).to_f) %></td>
+                    <td><%= salary.try(:account)&.title || "—" %></td>
+                    <td><%= salary.created_at&.strftime("%d %b %Y") %></td>
+                    <td class="<%= urdu_class(salary.try(:comment)) %>"><%= salary.try(:comment) %></td>
+                  </tr>
+                <% end %>
+              </tbody>
+              <tfoot>
+                <tr class="crm-tb-subtotal">
+                  <td colspan="2"><%= (department&.title).presence || "Unassigned" %> total</td>
+                  <td class="crm-col-num">
+                    <%= crm_amount(salaries.sum { |s| s.try(:paid_salary).to_f }) %>
+                  </td>
+                  <td colspan="4"></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        <% end %>
+      <% end %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="ledger" hidden>
+      <% if @ledger_books.blank? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-book", title: "No ledger debits in this period",
+              subtitle: "No ledger entry carries a debit between these dates." %>
+      <% else %>
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--wide crm-tb-table" data-crm-table>
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Customer / Supplier</th>
+                <th class="crm-col-num" scope="col">Debit</th>
+                <th class="crm-col-num" scope="col">Credit</th>
+                <th class="crm-col-num" scope="col">Balance</th>
+                <th scope="col">Voucher</th>
+                <th scope="col">Comment</th>
+                <th scope="col">Created</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @ledger_books.each do |lb| %>
+                <tr>
+                  <td><%= lb.id %></td>
+                  <td class="<%= urdu_class(lb.try(:sys_user)&.name) %>">
+                    <%= lb.try(:sys_user)&.name || "—" %>
+                  </td>
+                  <td class="crm-col-num"><%= crm_amount(lb.debit.to_f) %></td>
+                  <td class="crm-col-num"><%= crm_amount(lb.credit.to_f) %></td>
+                  <td class="crm-col-num"><%= crm_amount(lb.try(:balance).to_f) %></td>
+                  <td><%= lb.try(:voucher_no) %></td>
+                  <td class="<%= urdu_class(lb.try(:comment)) %>"><%= lb.try(:comment) %></td>
+                  <td><%= lb.created_at&.strftime("%d %b %Y") %></td>
+                </tr>
+              <% end %>
+            </tbody>
+            <tfoot>
+              <tr class="crm-tb-total-row">
+                <td colspan="2">Total</td>
+                <td class="crm-col-num"><%= crm_amount(@debit_total.to_f) %></td>
+                <td colspan="5"></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      <% end %>
+    </div>
+  </div>
+</div>

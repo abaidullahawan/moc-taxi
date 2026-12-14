@@ -1,0 +1,55 @@
+<%# The expense headline row — the shared summary_tiles component, so this
+    screen reads as the same product as Sales, Purchase and CRM (doc/design.md §5).
+
+    Expense Ratio is the tile that matters on an overhead screen: PKR 500k of
+    spend means nothing until you know whether it sat against PKR 1M of sales
+    or PKR 10M. It is the only figure here that can say "too much".
+
+    Deliberately absent: Paid / Unpaid. Every entry in this database has
+    credit = 0, so the split would render 0/100 on every period and read as a
+    real finding. The screen this replaced showed "Paid 10B / Unpaid 1.98B" as
+    invented constants. %>
+<%
+  h = @headline
+  report = ->(view) {
+    expense_summaries_path(period: params[:period], from: params[:from], to: params[:to],
+                           tab: 'reports', view: view)
+  }
+
+  # Above 100% the business is spending more on overhead than it books in
+  # sales. Amber is the direction, not a judgement of the operator.
+  ratio_tone = h[:expense_ratio] > 100 ? 'amber' : 'green'
+
+  tiles = [
+    { label: 'Total Expense',
+      hint: 'PKR in this period',
+      count: sales_money(h[:spend]),
+      delta: sales_tile_delta(h[:spend_prev], h[:spend]),
+      icon: :coins, tone: 'indigo', path: report.call('day') },
+
+    { label: 'Entries',
+      hint: "#{h[:categories]} categories",
+      count: sales_number(h[:entries]),
+      delta: sales_tile_delta(h[:entries_prev], h[:entries]),
+      icon: :receipt, tone: 'blue', path: report.call('entries') },
+
+    { label: 'Avg Entry',
+      hint: 'PKR per entry',
+      count: sales_money(h[:average_entry]),
+      delta: sales_tile_delta(h[:average_entry_prev], h[:average_entry]),
+      icon: :chart, tone: 'slate', path: report.call('largest') },
+
+    { label: 'Largest',
+      hint: @largest.any? ? @largest.first[:category] : 'No entries',
+      count: sales_money(@largest.any? ? @largest.first[:amount] : 0),
+      icon: :tag, tone: 'teal', path: report.call('largest') },
+
+    { label: 'Expense Ratio',
+      hint: "Of #{sales_money(h[:revenue])} sales",
+      count: "#{number_with_precision(h[:expense_ratio], precision: 1)}%",
+      delta: sales_tile_delta(h[:expense_ratio_prev], h[:expense_ratio]),
+      icon: :undo, tone: ratio_tone, path: report.call('category') }
+  ]
+%>
+
+<%= render 'shared/summary_tiles', tiles: tiles %>

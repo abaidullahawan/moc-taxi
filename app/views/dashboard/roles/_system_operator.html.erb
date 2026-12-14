@@ -1,0 +1,97 @@
+<%# SYSTEM OPERATOR — the platform: every company, its subscription, its users.
+    Built by DashboardRole#system_operator_dashboard_payload; the
+    Subscriptions page is where any of it is changed. %>
+<%
+  subs_path = (system_operator_subscriptions_path if respond_to?(:system_operator_subscriptions_path))
+  sub_path  = ->(sub) { sub && respond_to?(:system_operator_subscription_path) ? system_operator_subscription_path(sub) : nil }
+%>
+<div class="dashboard-page">
+  <%= render 'dashboard/roles/hero', icon: :building %>
+
+  <div class="dz-kpi-grid">
+    <%= render 'dashboard/roles/kpi', label: 'Companies', icon: :building, tone: 'ink',
+               value: data[:companies], href: subs_path %>
+    <%= render 'dashboard/roles/kpi', label: 'Users', icon: :users, value: data[:users],
+               meta: 'Across all companies' %>
+    <%= render 'dashboard/roles/kpi', label: 'Lapsed or Off', icon: :alert,
+               tone: data[:lapsed].any? ? 'danger' : 'success', value: data[:lapsed].size,
+               meta: 'Users cannot log in', href: (subs_path && system_operator_subscriptions_path(filter: 'inactive')) %>
+    <%= render 'dashboard/roles/kpi', label: 'Dues Outstanding', icon: :money, money: true,
+               tone: data[:outstanding].positive? ? 'danger' : nil, value: data[:outstanding],
+               meta: "#{data[:expiring].size} expiring within 7 days",
+               href: (subs_path && system_operator_subscriptions_path(filter: 'dues')) %>
+  </div>
+
+  <section class="dza-section">
+    <div class="dza-grid">
+      <div class="dza-col-6">
+        <div class="dza-panel h-full">
+          <div class="dza-panel-head">
+            <h4 class="dza-panel-title">Needs attention</h4>
+            <span class="dza-panel-sub"><%= data[:lapsed].size + data[:expiring].size %></span>
+          </div>
+          <div class="dza-panel-body dza-panel-body--flush">
+            <% attention = data[:lapsed] + data[:expiring] %>
+            <% if attention.any? %>
+              <div class="dza-table-wrap">
+                <table class="dza-table">
+                  <thead><tr><th>Company</th><th>Status</th><th>Expires</th></tr></thead>
+                  <tbody>
+                    <% attention.first(DashboardRole::ROLE_LIST_LIMIT).each do |r| %>
+                      <% sub = r[:subscription] %>
+                      <tr>
+                        <td>
+                          <%= crm_link_to sub_path.call(sub), class: 'dza-strong' do %><%= r[:company_type] %><% end %>
+                          <% if r[:owner].present? %><div class="dza-bar-share"><%= r[:owner] %></div><% end %>
+                        </td>
+                        <td>
+                          <% if r[:live] %>
+                            <span class="dza-status dza-status--low">Expiring</span>
+                          <% else %>
+                            <span class="dza-status dza-status--critical"><%= sub&.expired? ? 'Expired' : 'Off' %></span>
+                          <% end %>
+                        </td>
+                        <td style="white-space:nowrap;"><%= sub&.expires_on&.strftime('%-d %b %Y') || '—' %></td>
+                      </tr>
+                    <% end %>
+                  </tbody>
+                </table>
+              </div>
+            <% else %>
+              <p class="dza-empty" style="padding: 1rem;">Every company is active, and none expires this week.</p>
+            <% end %>
+          </div>
+        </div>
+      </div>
+
+      <div class="dza-col-6">
+        <div class="dza-panel h-full">
+          <div class="dza-panel-head">
+            <h4 class="dza-panel-title">Largest companies</h4>
+            <span class="dza-panel-sub">by users</span>
+          </div>
+          <div class="dza-panel-body dza-panel-body--flush">
+            <% if data[:by_users].any? %>
+              <div class="dza-table-wrap">
+                <table class="dza-table">
+                  <thead><tr><th>Company</th><th>Owner</th><th class="dza-num">Users</th></tr></thead>
+                  <tbody>
+                    <% data[:by_users].each do |r| %>
+                      <tr>
+                        <td><%= crm_link_to sub_path.call(r[:subscription]), class: 'dza-strong' do %><%= r[:company_type] %><% end %></td>
+                        <td><%= r[:owner].presence || '—' %></td>
+                        <td class="dza-num"><%= number_with_delimiter(r[:users]) %></td>
+                      </tr>
+                    <% end %>
+                  </tbody>
+                </table>
+              </div>
+            <% else %>
+              <p class="dza-empty" style="padding: 1rem;">No companies yet.</p>
+            <% end %>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>

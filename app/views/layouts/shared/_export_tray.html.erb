@@ -1,0 +1,90 @@
+<%# ---------------------------------------------------------------------------
+    Downloads — the navbar button for background PDF exports (PdfExportJob).
+
+    Appears while one of this user's exports is queued or running, showing its
+    percentage as a ring around the icon, and stays for a day after the last
+    one finishes so the file can be fetched again. The panel lists every export
+    still stored (ExportStore keeps them 7 days): the newest few, then
+    "Show all".
+
+    The list is rendered into data-exports here, so a page load costs no extra
+    request; export_tray.js polls exports_list_path only while something is
+    running, and downloads each export the moment it is ready. Rows are cloned
+    from the <template> below rather than built in JS, so their classes sit in
+    a file both Tailwind builds scan (they @source the navbar's partials).
+
+    Rendered on both shells; `hidden` is pinned by .dash-nav [hidden].
+    --------------------------------------------------------------------------- %>
+<% exports = export_tray_items %>
+<%# Shown while anything is queued or running, and for a day after the last
+    export finished (or stalled). Mirrors draw() in export_tray.js. %>
+<% recent = exports.any? do |e|
+     at = e[:finished_at].presence || e[:queued_at]
+     %w[queued running].include?(e[:state]) || (at.present? && (Time.zone.parse(at.to_s) > 1.day.ago rescue false))
+   end %>
+<div id="dash-exports" class="relative"
+     data-exports-url="<%= exports_list_path %>"
+     data-exports="<%= exports.to_json %>"
+     <%= 'hidden' unless recent %>>
+  <button type="button" id="dash-exports-btn" data-dash-pop="dash-exports-menu"
+          class="relative grid h-9 w-9 place-items-center rounded-[9px] text-muted transition-colors hover:bg-accent-soft hover:text-accent"
+          title="Downloads" aria-label="Downloads" aria-haspopup="true" aria-expanded="false" aria-controls="dash-exports-menu">
+    <%# Progress ring. pathLength=100 makes the dash offset the percentage. %>
+    <svg class="pointer-events-none absolute inset-0 h-full w-full -rotate-90" viewBox="0 0 36 36" aria-hidden="true"
+         data-exports-ring hidden>
+      <circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--color-line)" stroke-width="2.4"/>
+      <circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--color-accent)" stroke-width="2.4"
+              stroke-linecap="round" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"
+              style="transition: stroke-dashoffset 600ms cubic-bezier(0.4, 0, 0.2, 1);" data-exports-arc/>
+    </svg>
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/>
+    </svg>
+    <span data-exports-badge hidden
+          class="dash-nums absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-accent px-1 text-[0.58rem] font-bold leading-[14px] text-white"></span>
+  </button>
+
+  <div id="dash-exports-menu" hidden role="dialog" aria-label="Downloads"
+       class="dash-pop absolute right-0 top-[calc(100%+0.5rem)] w-[min(21rem,calc(100vw-2rem))] rounded-[12px] border border-line bg-card shadow-lift">
+    <div class="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+      <p class="text-[0.62rem] font-bold uppercase tracking-wider text-faint">Downloads</p>
+      <p class="text-[0.7rem] text-faint" data-exports-summary></p>
+    </div>
+    <div class="max-h-[60vh] space-y-px overflow-y-auto p-1.5" data-exports-list></div>
+    <p class="px-4 py-5 text-center text-[0.78rem] text-muted" data-exports-empty hidden>No downloads yet.</p>
+    <button type="button" data-exports-toggle hidden
+            class="block w-full border-t border-line px-4 py-2.5 text-center text-[0.75rem] font-semibold text-accent transition-colors hover:bg-canvas"></button>
+  </div>
+
+  <template id="dash-export-row">
+    <div class="rounded-[8px] px-2.5 py-2 transition-colors hover:bg-canvas">
+      <div class="flex items-center gap-2.5">
+        <span class="grid h-8 w-8 shrink-0 place-items-center rounded-[7px] bg-danger-soft text-danger-on-soft" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+               stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5"/></svg>
+        </span>
+        <div class="min-w-0 flex-1">
+          <p class="truncate text-[0.8rem] font-semibold leading-tight text-ink" data-f="title"></p>
+          <p class="truncate text-[0.7rem] leading-tight text-faint" data-f="meta"></p>
+        </div>
+        <span class="dash-nums shrink-0 text-[0.72rem] font-bold text-accent" data-f="pct" hidden></span>
+        <%# Opens the PDF in a new tab (?inline=1) instead of saving it. %>
+        <a class="grid h-8 w-8 shrink-0 place-items-center rounded-[7px] text-accent transition-colors hover:bg-accent-soft"
+           data-f="preview" data-turbolinks="false" target="_blank" rel="noopener" title="Preview" aria-label="Preview" hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+        </a>
+        <a class="grid h-8 w-8 shrink-0 place-items-center rounded-[7px] text-accent transition-colors hover:bg-accent-soft"
+           data-f="download" data-turbolinks="false" title="Download" hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/></svg>
+        </a>
+      </div>
+      <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-canvas" data-f="bar" hidden>
+        <div class="h-full rounded-full bg-accent" style="width: 0; transition: width 600ms cubic-bezier(0.4, 0, 0.2, 1);" data-f="fill"></div>
+      </div>
+      <p class="mt-1 text-[0.7rem] leading-snug text-danger-on-soft" data-f="error" hidden></p>
+    </div>
+  </template>
+</div>

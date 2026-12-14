@@ -1,0 +1,124 @@
+<%#
+  Records table for items, on the Tailwind shell.
+
+  One table for both listing tabs — they were separate copies of the same
+  markup, and the archived one carried no totals row.
+
+  Replaces bootstrap-table (the [data-toggle="table"] wrapper, its second search
+  box and its .fixed-table-body measuring) with the shared crm table: the
+  toolbar's "Filter these results" input is scoped to the rows on screen, and
+  the row menu is shared/crm_row_menu, a native <details>. Every link inside it
+  keeps the same href, method and remote flag, so destroy / restore /
+  really_destroy and the per-row PDF and CSV exports hit exactly the endpoints
+  they hit before.
+
+  locals:
+    collection: paginated records
+    search:     Ransack object, for the sort links
+    tab:        'records' | 'archived'
+%>
+<% archived = (tab == 'archived') %>
+<% sort_tab = archived ? 'archived' : 'search' %>
+
+<% if collection.any? %>
+  <div data-crm-bulk>
+    <%= render "v2/zerobase/shared/crm_toolbar", archived: archived, reports: @reports %>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--wide" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th class="crm-col-id" scope="col">ID</th>
+            <th scope="col">Item type</th>
+            <th scope="col">Title <%= crm_sort_link(search, :title, tab: sort_tab) %></th>
+            <th scope="col">Code <%= crm_sort_link(search, :code, tab: sort_tab) %></th>
+            <th class="crm-col-num" scope="col">Cost</th>
+            <th class="crm-col-num" scope="col">Sale</th>
+            <th class="crm-col-num" scope="col">Stock</th>
+            <th class="crm-col-num" scope="col">Minimum</th>
+            <th class="crm-col-num" scope="col">Optimal</th>
+            <th class="crm-col-num" scope="col">Maximun</th>
+            <th scope="col">Comment <%= crm_sort_link(search, :comment, tab: sort_tab) %></th>
+            <th scope="col">Status</th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+
+        <tbody>
+          <% collection.each do |record| %>
+            <tr id="row_<%= record.id %>">
+              <td class="crm-col-check">
+                <%= render "v2/zerobase/shared/crm_checkbox", record: record %>
+              </td>
+              <td class="crm-col-id">
+                <%= link_to record.id, v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record),
+                      class: "crm-id-link" %>
+              </td>
+              <td><%= record.item_type&.title || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td><%= record.title.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td>
+                <% if record.code.present? %>
+                  <span class="crm-code"><%= record.code %></span>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <td class="crm-col-num"><%= number_with_delimiter(record.cost.to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(record.sale.to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(record.stock.to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(record.minimum.to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(record.optimal.to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(record.maximun.to_f.round(2)) %></td>
+              <td class="crm-cell-comment urdu-font">
+                <%= record.comment.presence || content_tag(:span, "—", class: "crm-muted") %>
+              </td>
+              <td><%= record.status.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td class="crm-col-action">
+                <%= render "v2/zerobase/shared/crm_row_menu", record: record, archived: archived %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+
+        <%# The totals the old table carried in a fake <tr> at the end of <tbody>
+            — which bootstrap-table's own filtering and sorting treated as data.
+            In a <tfoot> it stays put. The values are the controller's, unchanged;
+            `stock` is still summed from the rows on this page. %>
+        <tfoot>
+          <tr>
+            <td colspan="5">Total (this page)</td>
+            <td class="crm-col-num"><%= number_with_delimiter(@total_cost.to_f.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(@total_sale.to_f.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(collection.sum { |r| r.stock.to_f }.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(@total_minimum.to_f.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(@total_optimal.to_f.round(2)) %></td>
+            <td class="crm-col-num"><%= number_with_delimiter(@total_maximum.to_f.round(2)) %></td>
+            <td colspan="3"></td>
+          </tr>
+        </tfoot>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination",
+          collection: collection, entry_name: "item",
+          page_params: (archived ? { tab: 'archived' } : nil) %>
+  </div>
+<% elsif archived %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-archive", title: "Nothing archived",
+        subtitle: "Deleted items appear here and can be restored." %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-boxes-stacked", title: "No items yet",
+        subtitle: "Create one, or widen the filters above.",
+        new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") : nil),
+        new_label: "Create an item" %>
+<% end %>

@@ -1,0 +1,266 @@
+<%# ---------------------------------------------------------------------------
+    Subscription management — Tailwind, no Bootstrap.
+
+    Served through the Bootstrap-free shell (ApplicationController::TAILWIND_PAGES),
+    so there is no jQuery, select2, bootstrap-table or Alpine on this page. The
+    row action menu is a native <details>; the filter form is a plain GET form,
+    exactly as before, so all server-side filtering/sorting/pagination in
+    SystemOperator::SubscriptionsController is untouched.
+    --------------------------------------------------------------------------- %>
+
+<%
+  header_actions = capture do
+    concat(link_to(system_operator_invoices_path,
+      class: dz_btn(:primary)) { safe_join([dz_icon(:receipt, size: 15), ' Invoices']) })
+    concat(link_to(system_operator_invoices_path(status: 'unpaid'),
+      class: dz_btn(:ghost)) { safe_join([dz_icon(:alert, size: 15), ' Unpaid']) })
+    # New company writes config/database.yml and creates a database, so it is
+    # offered to developers only (SystemOperator::CompaniesController).
+    if current_user&.developer?
+      concat(link_to(new_system_operator_company_path,
+        class: dz_btn(:primary)) { safe_join([dz_icon(:plus, size: 15), ' New company']) })
+    end
+  end
+%>
+
+<%= render 'layouts/shared/page_header',
+      title: 'Subscription Management',
+      subtitle: 'Tenant access, billing periods and outstanding dues',
+      icon: :id_card,
+      crumbs: [['Dashboard', root_path], ['Subscriptions', nil]],
+      actions: header_actions %>
+
+<%
+  stat_cards = [
+    { label: 'Active',        value: @active_count,   key: 'active',
+      tone: 'success', icon: :check },
+    { label: 'Inactive / Expired', value: @inactive_count, key: 'inactive',
+      tone: 'muted',   icon: :ban },
+    { label: 'With Dues',     value: @dues_count,     key: 'dues',
+      tone: 'danger',  icon: :alert },
+  ]
+  tone_ring = {
+    'accent'  => 'bg-accent-soft text-accent',
+    'success' => 'bg-success-soft text-success',
+    'danger'  => 'bg-danger-soft text-danger',
+    'muted'   => 'bg-canvas text-muted',
+  }
+%>
+
+<%# --------------------------------------------------------------- Stat tabs
+    The three counts double as the filter tabs — one control, not two.
+    Clicking the tab you are already on clears it, returning to the full
+    (unfiltered) list — that is what replaces the old "All Companies" tab. %>
+<div class="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+  <% stat_cards.each do |card| %>
+    <% on = (@filter == card[:key]) %>
+    <%= link_to system_operator_subscriptions_path(filter: (on ? 'all' : card[:key]), q: @q.presence, limit: @per, sort: @sort, dir: @dir),
+          class: "group flex items-center gap-3 rounded-[14px] border bg-card px-4 py-3.5 transition-all
+                  #{on ? 'border-accent shadow-card ring-1 ring-accent/20' : 'border-line hover:border-line-strong hover:shadow-card'}" do %>
+      <span class="grid h-10 w-10 shrink-0 place-items-center rounded-[11px] <%= tone_ring[card[:tone]] %>">
+        <%= dz_icon(card[:icon], size: 18) %>
+      </span>
+      <span class="min-w-0">
+        <span class="block truncate text-[0.68rem] font-bold uppercase tracking-wider text-faint"><%= card[:label] %></span>
+        <span class="dash-nums block text-[1.35rem] font-bold leading-tight <%= on ? 'text-accent' : 'text-ink' %>"><%= card[:value] %></span>
+      </span>
+    <% end %>
+  <% end %>
+</div>
+
+<div class="overflow-hidden rounded-[16px] border border-line bg-card shadow-card">
+
+  <%# ------------------------------------------------------------- Filter bar %>
+  <%= form_tag system_operator_subscriptions_path, method: :get, id: "subscriptions-search",
+        class: "flex flex-wrap items-center gap-3 border-b border-line px-4 py-3.5 sm:px-5" do %>
+    <%= hidden_field_tag :filter, @filter %>
+
+    <%# Full width on phones: sharing the row with the Show/Search controls
+        squeezed it down to just the magnifier icon. %>
+    <div class="relative w-full min-w-0 sm:w-auto sm:flex-1 sm:max-w-xs">
+      <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint">
+        <%= dz_icon(:search, size: 15) %>
+      </span>
+      <%= search_field_tag :q, @q, placeholder: "Search company or owner",
+            class: "w-full rounded-[10px] border border-line bg-canvas py-2 pl-9 pr-3 text-[0.85rem] text-text
+                    placeholder:text-faint focus:border-accent focus:bg-card focus:outline-none focus:ring-4 focus:ring-accent/10" %>
+    </div>
+
+    <div class="flex items-center gap-2 text-[0.8rem] text-muted">
+      <label for="subs-pagination-limit">Show</label>
+      <%# onchange submit keeps the old behaviour without any JS file. %>
+      <%= select_tag :limit, options_for_select([25, 50, 100, 250, 500], @per),
+            id: "subs-pagination-limit", onchange: "this.form.requestSubmit();",
+            class: "cursor-pointer rounded-[10px] border border-line bg-canvas px-2.5 py-2 text-[0.85rem] font-medium text-text
+                    focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/10" %>
+      <span>entries</span>
+    </div>
+
+    <button type="submit" name="search_submit"
+            class="inline-flex items-center gap-1.5 rounded-[10px] bg-accent px-4 py-2 text-[0.85rem] font-semibold text-white
+                   transition-colors hover:bg-[#1d4fd8] focus:outline-none focus:ring-4 focus:ring-accent/20">
+      <%= dz_icon(:search, size: 15) %>
+      Search
+    </button>
+
+    <% if @q.present? %>
+      <%= link_to "Clear", system_operator_subscriptions_path(filter: @filter, limit: @per),
+            class: "rounded-[10px] px-3 py-2 text-[0.85rem] font-medium text-muted transition-colors hover:bg-canvas hover:text-ink" %>
+    <% end %>
+  <% end %>
+
+  <% if @subscriptions.total_count > 0 %>
+    <%
+      # Sortable column header. Server-side sorting is unchanged — this only
+      # renders the link and the current direction indicator.
+      sort_head = ->(label, key) {
+        active = (@sort == key)
+        ndir   = (active && @dir == 'asc') ? 'desc' : 'asc'
+        link_to system_operator_subscriptions_path(filter: @filter, q: @q.presence, limit: @per, sort: key, dir: ndir),
+                class: "group inline-flex items-center gap-1.5 #{active ? 'text-ink' : 'hover:text-ink'}" do
+          concat label
+          concat content_tag(:span,
+            dz_icon((active ? (@dir == 'asc' ? :sort_up : :sort_down) : :sort), size: 12),
+            class: active ? 'text-accent' : 'text-faint opacity-0 transition-opacity group-hover:opacity-100')
+        end
+      }
+    %>
+    <div class="overflow-x-auto">
+      <table class="w-full min-w-[62rem] border-collapse text-left">
+        <thead>
+          <tr class="border-b border-line bg-canvas/60 text-[0.68rem] font-bold uppercase tracking-wider text-muted">
+            <th class="whitespace-nowrap px-4 py-3 sm:px-5"><%= sort_head.('Company', 'company') %></th>
+            <th class="whitespace-nowrap px-4 py-3"><%= sort_head.('Owner', 'owner') %></th>
+            <th class="whitespace-nowrap px-4 py-3"><%= sort_head.('Status', 'status') %></th>
+            <th class="whitespace-nowrap px-4 py-3"><%= sort_head.('Plan', 'plan') %></th>
+            <th class="whitespace-nowrap px-4 py-3"><%= sort_head.('Expires On', 'expires') %></th>
+            <th class="whitespace-nowrap px-4 py-3">Days Left</th>
+            <th class="whitespace-nowrap px-4 py-3"><%= sort_head.('Outstanding', 'outstanding') %></th>
+            <th class="whitespace-nowrap px-4 py-3 text-center">Action</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-line">
+          <% @subscriptions.each do |sub| %>
+            <tr id="row_<%= sub.id %>" class="transition-colors hover:bg-canvas/70">
+              <td class="px-4 py-3 sm:px-5">
+                <%= link_to sub.company_type, system_operator_subscription_path(sub),
+                      class: "text-[0.88rem] font-bold text-ink transition-colors hover:text-accent" %>
+              </td>
+              <td class="px-4 py-3 text-[0.85rem] text-text"><%= @owner_names[sub.company_type].presence || '—' %></td>
+              <td class="px-4 py-3">
+                <% if sub.inactive? %>
+                  <%= render 'layouts/shared/badge', tone: :danger,  label: 'Inactive' %>
+                <% elsif sub.active_now? %>
+                  <%= render 'layouts/shared/badge', tone: :success, label: 'Active' %>
+                <% else %>
+                  <%= render 'layouts/shared/badge', tone: :warning, label: 'Expired' %>
+                <% end %>
+              </td>
+              <td class="px-4 py-3 text-[0.85rem] text-text"><%= sub.plan.presence || '—' %></td>
+              <td class="dash-nums whitespace-nowrap px-4 py-3 text-[0.85rem] text-text">
+                <%= sub.expires_on&.strftime('%d %b %Y') || '—' %>
+              </td>
+              <td class="px-4 py-3">
+                <% if sub.expires_on %>
+                  <% days = (sub.expires_on - Date.current).to_i %>
+                  <span class="dash-nums text-[0.85rem] font-semibold <%= days.negative? ? 'text-danger' : (days <= 7 ? 'text-warning' : 'text-text') %>">
+                    <%= days %>
+                  </span>
+                <% else %>
+                  <span class="text-[0.85rem] text-faint">N/A</span>
+                <% end %>
+              </td>
+              <td class="px-4 py-3">
+                <% if sub.outstanding_total.to_f > 0 %>
+                  <span class="inline-flex items-center gap-1.5 rounded-full bg-danger-soft px-2.5 py-1 text-[0.75rem] font-bold text-danger">
+                    <span class="dash-nums"><%= number_with_delimiter(sub.outstanding_total) %></span> due
+                    <% if sub.dues_count > 1 %><span class="font-medium opacity-80">· <%= sub.dues_count %> mo</span><% end %>
+                  </span>
+                <% else %>
+                  <span class="inline-flex items-center gap-1.5 text-[0.78rem] font-medium text-success">
+                    <%= dz_icon(:check_circle, size: 14) %> Paid up
+                  </span>
+                <% end %>
+              </td>
+              <td class="px-4 py-3 text-center">
+                <%# Native <details> — replaces the Alpine dropdown. The
+                    `dash-menu-pop` class closes any other open row menu
+                    (see subscriptions.js), and open menus escape the table
+                    because the wrapper is not overflow-hidden. %>
+                <details class="dash-row-menu relative inline-block text-left">
+                  <summary class="grid h-8 w-8 cursor-pointer place-items-center rounded-[8px] text-muted transition-colors hover:bg-accent-soft hover:text-accent">
+                    <%= dz_icon(:dots, size: 18) %>
+                  </summary>
+                  <div class="absolute right-0 z-50 mt-1 w-52 overflow-hidden rounded-[12px] border border-line bg-card py-1.5 text-left shadow-lift">
+                    <%= link_to "View detail", system_operator_subscription_path(sub), class: dz_menu_item %>
+
+                    <%# The state-changing actions are button_to, NOT link_to
+                        with method: :patch. That form of link needs Rails UJS
+                        (jquery_ujs), which ships in application.js and is NOT
+                        loaded on this Bootstrap-free shell — the links fell
+                        back to GET and hit a routing error. button_to emits a
+                        real <form method="post"> with _method=patch, so it
+                        works with no JavaScript at all. Likewise the confirm
+                        is a native one: the data-confirm-modal gem is jQuery
+                        based and unavailable here. %>
+                    <% if sub.active? %>
+                      <%= button_to "Deactivate", deactivate_system_operator_subscription_path(sub),
+                            method: :patch, form_class: "block",
+                            form: { onsubmit: "return confirm('Deactivate #{j sub.company_type}? Its users will be logged out and blocked.')" },
+                            class: "#{dz_menu_item(:danger)} w-full text-left" %>
+                    <% else %>
+                      <%= button_to "Activate", activate_system_operator_subscription_path(sub),
+                            method: :patch, form_class: "block",
+                            class: "#{dz_menu_item(:success)} w-full text-left" %>
+                    <% end %>
+
+                    <%= button_to "Renew +1 month", renew_system_operator_subscription_path(sub),
+                          method: :patch, form_class: "block",
+                          form: { onsubmit: "return confirm('Renew #{j sub.company_type} by one month? This bills the new month as due.')" },
+                          class: "#{dz_menu_item} w-full text-left" %>
+
+                    <%= link_to "Invoices", system_operator_invoices_path(subscription_id: sub.id), class: dz_menu_item %>
+                    <%= link_to "Manage Payments", system_operator_subscription_payments_path(sub), class: dz_menu_item %>
+                    <%# Rename, move the database, owner login, delete. %>
+                    <% if current_user&.developer? && sub.company_type.to_s.match?(TenantRegistry::KEY_FORMAT) %>
+                      <%= link_to "Manage company", edit_system_operator_company_path(sub.company_type), class: dz_menu_item %>
+                    <% end %>
+                    <%= link_to "Edit", edit_system_operator_subscription_path(sub), class: dz_menu_item %>
+                    <%# Rename, move the database, owner login, delete. %>
+                    <% if current_user&.developer? && sub.company_type.to_s.match?(TenantRegistry::KEY_FORMAT) %>
+                      <%= link_to "Manage company", edit_system_operator_company_path(sub.company_type), class: dz_menu_item %>
+                    <% end %>
+                  </div>
+                </details>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+
+    <%# ---------------------------------------------------------- Pagination %>
+    <div class="flex flex-col items-center justify-between gap-3 border-t border-line px-4 py-3.5 sm:px-5 lg:flex-row">
+      <p class="text-[0.8rem] text-muted"><%= page_entries_info @subscriptions, entry_name: 'company' %></p>
+      <div class="dz-pagination">
+        <%= paginate @subscriptions,
+              params: { filter: @filter, q: @q.presence, limit: @per, sort: @sort, dir: @dir },
+              outer_window: 0, window: 1 %>
+      </div>
+    </div>
+  <% else %>
+    <div class="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+      <span class="grid h-14 w-14 place-items-center rounded-full bg-canvas text-faint">
+        <%= dz_icon(:search, size: 24) %>
+      </span>
+      <p class="text-[0.95rem] font-semibold text-ink">No companies match this filter</p>
+      <p class="text-[0.85rem] text-muted">
+        <% if @q.present? %>Nothing found for “<%= @q %>”.<% else %>Try a different tab.<% end %>
+      </p>
+      <% if @q.present? %>
+        <%= link_to "Clear search", system_operator_subscriptions_path(filter: @filter, limit: @per),
+              class: "mt-1 rounded-[10px] border border-line px-4 py-2 text-[0.85rem] font-semibold text-ink transition-colors hover:bg-canvas" %>
+      <% end %>
+    </div>
+  <% end %>
+</div>

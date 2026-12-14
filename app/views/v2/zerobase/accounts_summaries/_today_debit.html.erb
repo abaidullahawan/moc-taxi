@@ -1,0 +1,89 @@
+<div class="card h-100">
+  <h6 class="mb-0 pt-3 pl-3">Today Debit</h6>
+  <div id="accountsTodayDebitChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  function defaultAccountsTodayDebitDemo() {
+    return [
+      { x: "09:00", y: 120 },
+      { x: "10:00", y: 200 },
+      { x: "11:00", y: 150 },
+      { x: "12:00", y: 220 },
+      { x: "13:00", y: 180 },
+      { x: "14:00", y: 250 },
+      { x: "15:00", y: 210 },
+      { x: "16:00", y: 300 }
+    ];
+  }
+  function emptyAccountsTodayDebitHours() {
+    return [9, 10, 11, 12, 13, 14, 15, 16].map(function (h) {
+      return { x: (h < 10 ? "0" : "") + h + ":00", y: 0 };
+    });
+  }
+  window.initAccountsTodayDebitChart = function (payload) {
+    var el = document.getElementById("accountsTodayDebitChart");
+    if (!el || !document.getElementById("v2-accounts-summary-wrap")) return;
+
+    if (el._v2AccountsTodayDebitTimer) {
+      clearTimeout(el._v2AccountsTodayDebitTimer);
+      el._v2AccountsTodayDebitTimer = null;
+    }
+    if (el._v2AccountsTodayDebitApex) {
+      try { el._v2AccountsTodayDebitApex.destroy(); } catch (e) {}
+      el._v2AccountsTodayDebitApex = null;
+    }
+    el.innerHTML = "";
+
+    var seriesData;
+    if (typeof AccountsPageV2 !== "undefined" && AccountsPageV2.isV2 && AccountsPageV2.isV2()) {
+      if (payload && payload.today_debit_hourly && payload.today_debit_hourly.length) {
+        seriesData = payload.today_debit_hourly;
+      } else {
+        seriesData = emptyAccountsTodayDebitHours();
+      }
+    } else {
+      seriesData = defaultAccountsTodayDebitDemo();
+    }
+
+    var renderGen = (el._v2AccountsTodayDebitGen = (el._v2AccountsTodayDebitGen || 0) + 1);
+
+    el._v2AccountsTodayDebitTimer = setTimeout(function () {
+      if (!document.getElementById("accountsTodayDebitChart") || el._v2AccountsTodayDebitGen !== renderGen) return;
+
+      var options = {
+        chart: { type: "area", height: 170, toolbar: { show: false }, zoom: { enabled: false } },
+        series: [{ name: "Debit", data: seriesData }],
+        xaxis: { type: "category" },
+        yaxis: { labels: { show: false }, min: 0 },
+        colors: ["#17a2b8"],
+        stroke: { curve: "smooth", width: 2 },
+        fill: {
+          type: "gradient",
+          gradient: {
+            shade: "light", type: "vertical", shadeIntensity: 0.5,
+            gradientToColors: ["#17a2b8"], inverseColors: true,
+            opacityFrom: 0.7, opacityTo: 0.2, stops: [0, 100]
+          }
+        },
+        markers: { size: 0 },
+        dataLabels: { enabled: false },
+        tooltip: { y: { formatter: function (val) { return Number(val).toLocaleString() + " debit"; } } }
+      };
+      var chart = new ApexCharts(el, options);
+      el._v2AccountsTodayDebitApex = chart;
+      chart.render();
+    }, 0);
+  };
+
+  (function () {
+    if (typeof AccountsPageV2 !== "undefined" && AccountsPageV2.onReady) {
+      AccountsPageV2.onReady(function (payload) { window.initAccountsTodayDebitChart(payload); });
+    } else {
+      document.removeEventListener("turbolinks:load", window.initAccountsTodayDebitChart);
+      document.addEventListener("turbolinks:load", function () { window.initAccountsTodayDebitChart(null); });
+      window.initAccountsTodayDebitChart(null);
+    }
+  })();
+</script>

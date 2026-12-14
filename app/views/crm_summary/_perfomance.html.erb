@@ -1,0 +1,223 @@
+<%# min-height moved to a class: when there are no assignees the JS swaps in a
+    one-line empty state, and a hardcoded 420px would leave a blank card. The
+    .crm-chart-filled class is added by the JS only when a chart is rendered. %>
+<div class="card crm-card v2crm-assignee-card">
+  <div class="ss-chart-head">
+    <h6 class="ss-chart-title">Leads by assignee</h6>
+    <span class="crm-card-sub">Top 15</span>
+  </div>
+  <div id="employeeChart" class="crm-chart-slot"></div>
+</div>
+
+<style>
+/* pointer-events stay ON: the bars need hover for their tooltip. They were
+   disabled wholesale to stop ApexCharts' click-to-select darkening a bar
+   permanently — that is handled properly now by the chart's `states` config
+   (active filter: none) plus the two rules below, without also killing hover. */
+#employeeChart .apexcharts-series path:focus,
+#employeeChart .apexcharts-series path:active,
+#employeeChart .apexcharts-series path.selected {
+  outline: none !important;
+  filter: none !important;
+}
+
+/* Tooltip: ApexCharts' own light/dark themes are pinned hexes, so it is themed
+   from the app's tokens instead — otherwise it stayed white-on-white in dark. */
+#employeeChart .apexcharts-tooltip {
+  border: 1px solid var(--color-line) !important;
+  background: var(--color-card) !important;
+  box-shadow: var(--shadow-lift) !important;
+  color: var(--color-text) !important;
+}
+#employeeChart .apexcharts-tooltip-title {
+  border-bottom: 1px solid var(--color-line) !important;
+  background: var(--color-canvas) !important;
+  font-weight: 700;
+}
+</style>
+
+<script>
+window.v2crmInitAssigneeBar = function (d) {
+  if (!d || !d.assignees) return;
+  var el = document.querySelector("#employeeChart");
+  if (!el) return;
+  el.innerHTML = "";
+  var categories = d.assignees.categories || [];
+  var data = d.assignees.data || [];
+  if (!categories.length) {
+    // Drop the reserved chart height so an empty state is one line, not a
+    // 420px blank card.
+    el.classList.remove("crm-chart-filled");
+    el.innerHTML = '<p class="crm-empty">No assigned leads yet</p>';
+    return;
+  }
+  el.classList.add("crm-chart-filled");
+  if (typeof window.ApexCharts === "undefined") { return; }
+
+  // ONE measure ("leads"), so ONE colour. This used to run `distributed: true`
+  // against a 15-entry palette, which:
+  //   * gave every bar its own hue, double-encoding bar length as colour and
+  //     burning the only free channel on information the length already carries;
+  //   * auto-generated a 15-item legend that merely repeated the axis labels and
+  //     took three lines at the bottom of the card;
+  //   * cycled hues well past the 8 that stay distinguishable under colour-vision
+  //     deficiency, so several were indistinguishable anyway.
+  // Identity here is the axis label, not the colour.
+  //
+  // Read from the live tokens so the chart follows light/dark like everything
+  // else — the old hexes were pinned for a white card and muddied on dark.
+  var css = getComputedStyle(document.documentElement);
+  function token(name, fallback) {
+    return (css.getPropertyValue(name) || "").trim() || fallback;
+  }
+  var accent = token("--color-accent", "#2563eb");
+  var inkCol = token("--color-text", "#334155");
+  var faint  = token("--color-faint", "#94a3b8");
+  var line   = token("--color-line", "#e2e8f0");
+
+  // HORIZONTAL. The categories are people's full names ("MR MUJAHID PARVEZ
+  // AHMED"); as vertical columns they had to rotate -45° and still collided and
+  // clipped against the card's bottom edge. Horizontal gives each name its own
+  // unrotated row, which is also the ranking's natural reading order.
+  var barH = Math.max(280, categories.length * 30 + 60);
+
+  // Plot width available to the bars, so a label can be positioned just past its
+  // own bar end. ~200px goes to the name column and ~30px of right padding.
+  var maxVal   = Math.max.apply(null, data.map(Number).concat([0])) || 1;
+  var plotW    = Math.max(220, (el.clientWidth || 900) - 230);
+
+  var options = {
+    series: [{ name: "Leads", data: data }],
+    chart: {
+      type: "bar", height: barH, width: "100%", toolbar: { show: false },
+      fontFamily: "inherit",
+      animations: { enabled: false },
+      events: { dataPointSelection: function () { return false; }, click: function () { return false; } }
+    },
+    states: {
+      normal: { filter: { type: "none" } },
+      hover:  { filter: { type: "lighten", value: 0.12 } },
+      active: { filter: { type: "none" } }
+    },
+    grid: {
+      borderColor: line, strokeDashArray: 0,
+      xaxis: { lines: { show: true } },
+      yaxis: { lines: { show: false } },
+      padding: { left: 4, right: 24 }
+    },
+    plotOptions: {
+      bar: {
+        horizontal: true,
+        distributed: false,
+        barHeight: "62%",
+        borderRadius: 4,
+        borderRadiusApplication: "end"
+      }
+    },
+    // Direct labels at the end of each bar: with one series and a ranking, the
+    // figure belongs on the mark, so nobody has to trace a bar back to the axis.
+    //
+    // ApexCharts centres a horizontal bar's label INSIDE the bar, which works
+    // for the long bars and collides with the bar end on the short ones (the
+    // 300-ish rows overlapped their own edge). Each label is pushed just past
+    // its bar instead, so it always sits on the card surface: offsetX is in
+    // pixels, so it is derived from the value's share of the axis.
+    dataLabels: {
+      enabled: true,
+      textAnchor: "start",
+      offsetY: 1,
+      // The label is drawn from the bar's MIDPOINT, so shifting it to just past
+      // the bar end is half that bar's own width plus a small gap. offsetX takes
+      // a function precisely for this per-point case.
+      offsetX: function (opt) {
+        var v = Number((opt && opt.w && opt.w.globals.series[opt.seriesIndex] || [])[opt.dataPointIndex] || 0);
+        return (v / maxVal) * plotW / 2 + 7;
+      },
+      // en-US, not the browser locale: toLocaleString() with no argument follows
+      // the viewer's, and on a machine whose locale does not group thousands the
+      // separators silently disappear (5950 rather than 5,950).
+      formatter: function (v) { return Number(v).toLocaleString("en-US"); },
+      // A single-series chart takes ONE label colour — ApexCharts reads colors[0]
+      // for the whole series rather than per point, so a per-point array painted
+      // every label with the first entry (all 15 went white, and 14 of them
+      // vanished against the card). Every label therefore sits OUTSIDE its bar
+      // on the card surface, wearing the normal text token; the x-axis is capped
+      // below to leave the longest bar room for its own.
+      style: { fontSize: "11px", fontWeight: 600, colors: [inkCol] },
+      background: { enabled: false },
+      dropShadow: { enabled: false }
+    },
+    // fill is declared explicitly: ApexCharts' default is a GRADIENT, which on
+    // this card rendered near-transparent — the bars showed as hollow outlines
+    // with only their stroke visible.
+    fill: { type: "solid", opacity: 1, colors: [accent] },
+    colors: [accent],
+    stroke: { width: 0 },
+    legend: { show: false },
+    xaxis: {
+      categories: categories,
+      // Headroom past the longest bar so its outside label has somewhere to sit
+      // instead of overflowing the card edge. min is pinned to 0 as well: given
+      // only a max, ApexCharts chose its own origin and the axis opened at -335,
+      // which is meaningless for a count. Rounded up to a clean step so the
+      // ticks read 0 / 1,000 / 2,000 rather than 665 / 1,665.
+      min: 0,
+      // Snap the top of the axis to a whole number of ticks, so every tick lands
+      // on a round figure. Deriving max and tickAmount independently gave ticks
+      // like 5,833.333.
+      max: (function () {
+        var head = maxVal * 1.12;
+        var mag  = Math.pow(10, Math.floor(Math.log(head) / Math.LN10));
+        var step = mag / 2;                      // 500, 1000, 5000, ...
+        return Math.ceil(head / step) * step;
+      })(),
+      tickAmount: (function () {
+        var head = maxVal * 1.12;
+        var mag  = Math.pow(10, Math.floor(Math.log(head) / Math.LN10));
+        var step = mag / 2;
+        return Math.min(8, Math.ceil(head / step));
+      })(),
+      labels: {
+        formatter: function (v) { return Number(v).toLocaleString("en-US"); },
+        style: { fontSize: "11px", colors: faint }
+      },
+      axisBorder: { show: false },
+      axisTicks: { show: false }
+    },
+    yaxis: {
+      labels: {
+        maxWidth: 190,
+        style: { fontSize: "11px", colors: inkCol }
+      }
+    },
+    tooltip: {
+      theme: "false",
+      y: { formatter: function (v) { return Number(v).toLocaleString() + " leads"; } }
+    }
+  };
+  if (window.v2crmAssigneeApex) { try { window.v2crmAssigneeApex.destroy(); } catch (e) {} }
+  setTimeout(function () {
+    if (!document.querySelector("#employeeChart")) return;
+    window.v2crmAssigneeApex = new ApexCharts(el, options);
+    window.v2crmAssigneeApex.render();
+  }, 50);
+
+  // The colours above are read from the CSS tokens ONCE, at build time, so a
+  // chart drawn in light mode kept its light accent and axis ink after the user
+  // switched to dark — the bars stayed the light blue against the dark card.
+  // Rebuild from the same payload whenever data-theme changes. Bound once:
+  // this function runs on every payload refresh, and an observer per call would
+  // stack up.
+  if (!window.v2crmAssigneeThemeBound) {
+    window.v2crmAssigneeThemeBound = true;
+    new MutationObserver(function () {
+      if (window.v2crmAssigneeLastPayload) {
+        window.v2crmInitAssigneeBar(window.v2crmAssigneeLastPayload);
+      }
+    }).observe(document.documentElement, {
+      attributes: true, attributeFilter: ["data-theme"]
+    });
+  }
+  window.v2crmAssigneeLastPayload = d;
+};
+</script>

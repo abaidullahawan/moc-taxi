@@ -1,0 +1,90 @@
+<%#
+  One team-member row.
+
+  The checkbox column is gone: it was rendered permanently disabled (bulk
+  actions do not apply to team members), so it only added a dead control to
+  every row. The Alpine dropdown is now a native <details>, matching the other
+  converted CRM tables; every action link is unchanged.
+%>
+<% member = model_object %>
+<% perf = @member_performances[member.id] || {} %>
+<% pct = perf[:performance].to_f %>
+<tr id="row_<%= member.id %>">
+  <td class="crm-col-id"><span class="crm-id"><%= member.id %></span></td>
+  <td class="crm-cell-strong">
+    <%= link_to member.name, v2_route("v2_#{@pos_setting_sys_type_downcase}_team_member_path", member),
+          class: "crm-link" %>
+  </td>
+  <td><%= member.user_name.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+  <td>
+    <% if member.roles.present? %>
+      <span class="crm-code"><%= member.roles.join(', ') %></span>
+    <% else %>
+      <span class="crm-muted">—</span>
+    <% end %>
+  </td>
+  <td>
+    <% if can_manage_team_members? && @available_users.present? %>
+      <%# Changing the select saves straight away; blank takes them off any team. %>
+      <%= form_with url: v2_route("v2_#{@pos_setting_sys_type_downcase}_team_member_path", member, via: :patch),
+            method: :patch, local: true, class: "crm-reports-to" do %>
+        <%= select_tag :manager_id,
+              options_from_collection_for_select(@available_users.reject { |u| u.id == member.id },
+                                                 'id', 'name', member.manager_id),
+              include_blank: 'No one', id: "manager_id_#{member.id}",
+              class: 'crm-input crm-input--select crm-input--sm',
+              aria: { label: "#{member.name} reports to" },
+              onchange: 'this.form.requestSubmit()' %>
+      <% end %>
+    <% else %>
+      <%= member.manager&.name.presence || content_tag(:span, "—", class: "crm-muted") %>
+    <% end %>
+  </td>
+  <td class="crm-t-center"><%= perf[:total_assigned].to_i %></td>
+  <td class="crm-t-center"><%= perf[:active_leads].to_i %></td>
+  <td class="crm-t-center"><%= perf[:deal_leads].to_i %></td>
+  <td class="crm-t-center"><%= perf[:closed_deals].to_i %></td>
+  <td class="crm-col-perf">
+    <div class="crm-perf">
+      <div class="crm-perf-track" role="progressbar"
+           aria-valuenow="<%= pct %>" aria-valuemin="0" aria-valuemax="100">
+        <div class="crm-perf-fill crm-perf-fill--<%= pct >= 75 ? 'high' : pct >= 40 ? 'mid' : 'low' %>"
+             style="width: <%= [[pct, 0].max, 100].min %>%;"></div>
+      </div>
+      <span class="crm-perf-value"><%= pct %>%</span>
+    </div>
+  </td>
+  <td class="crm-col-action">
+    <details class="crm-row-menu dash-row-menu">
+      <summary class="crm-row-menu-btn" aria-label="Actions for <%= member.name %>">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path fill-rule="evenodd" clip-rule="evenodd"
+            d="M6 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S4.25 12.972 4.25 12v-.01c0-.967.783-1.745 1.75-1.745Zm12 0c.967 0 1.75.783 1.75 1.75v.01c0 .967-.783 1.75-1.75 1.75S16.25 12.972 16.25 12v-.01c0-.967.783-1.745 1.75-1.745ZM12 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S10.25 12.972 10.25 12v-.01c0-.967.783-1.745 1.75-1.745Z"
+            fill="currentColor"/>
+        </svg>
+      </summary>
+      <div class="crm-menu crm-menu--right">
+        <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_team_member_path", member), class: 'crm-menu-item' do %>
+          <i class="fas fa-eye" aria-hidden="true"></i>View detail
+        <% end %>
+        <%= link_to v2_leads_path_with_q('assigned_to_id_eq' => member.id), class: 'crm-menu-item' do %>
+          <i class="fas fa-user-group" aria-hidden="true"></i>View leads
+        <% end %>
+        <%= link_to v2_route("crm_data_v2_#{@pos_setting_sys_type_downcase}_team_members_path", team_member_id: member.id), class: 'crm-menu-item' do %>
+          <i class="fas fa-folder-open" aria-hidden="true"></i>CRM data
+        <% end %>
+        <%= link_to v2_route("follow_ups_v2_#{@pos_setting_sys_type_downcase}_team_members_path", team_member_id: member.id), class: 'crm-menu-item' do %>
+          <i class="fas fa-bell" aria-hidden="true"></i>Follow-ups
+        <% end %>
+        <% if can_remove_team_member?(member) %>
+          <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_team_member_path", member),
+                method: :delete,
+                data: { confirm: "Remove #{member.name} from your team?" },
+                class: 'crm-menu-item crm-menu-item--danger' do %>
+            <i class="fas fa-trash" aria-hidden="true"></i>Remove from team
+          <% end %>
+        <% end %>
+      </div>
+    </details>
+  </td>
+</tr>

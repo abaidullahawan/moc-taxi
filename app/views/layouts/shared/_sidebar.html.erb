@@ -1,0 +1,693 @@
+<%# ---------------------------------------------------------------------------
+    The application sidebar — ONE Tailwind menu for every page.
+
+    Both shells render this same markup:
+
+      * The Tailwind dashboard (tailwind_shell?) places it inside its own
+        <aside> in layouts/application.html.erb.
+      * Every other page renders it inside the Bootstrap shell's
+        #sidebar-container > nav#sidebar. Those pages still load
+        application.css for their bodies (803 views use FontAwesome, 543 use
+        chosen/select2, 409 use bootstrap-table), so the chrome utilities come
+        from the PREFLIGHT-FREE build in app/assets/tailwind/application.tailwind.css
+        — it cannot reset their markup.
+
+    The menu itself is built by rewriting layouts/shared/_v2_sidebar.html.erb
+    with Nokogiri rather than restating 1,290 lines of ERB: every
+    `check_is_hidden_by_module` / `can?` guard is evaluated by V2 itself, so
+    per-tenant visibility cannot drift. V2's Bootstrap collapses become native
+    <details>, and its 21 flat entries are grouped into 5 categories so the
+    menu fits the viewport.
+    --------------------------------------------------------------------------- %>
+<%# Cached: building this menu renders the 1,424-line v2_sidebar, parses the
+    result with Nokogiri and rewrites the DOM — ~110ms, on every request, and
+    the single most expensive thing on the dashboard.
+
+    The output varies on exactly five things, all in the key below:
+
+      * the tenant, because visibility and every route helper are per-tenant
+      * its pos_settings row, because sys_type and extra_settings gate whole
+        sections (Restaurant shows Tables and Kitchen only once it is switched
+        on there); without it a page cached while the module was off kept a
+        menu without them for the whole TTL
+      * the user, because 58 check_is_hidden_by_module / can? guards read them
+      * their permission set, so a permission change takes effect immediately
+        rather than at the TTL
+      * request.path, because v2_sidebar marks the active entry with
+        request.path.start_with?(...) — a path-independent key would leave the
+        wrong item highlighted
+
+    Keyed on the permissions' max(updated_at) rather than a digest of the rows,
+    so the lookup stays a single indexed query.
+
+    ApplicationRecord.set_connection already calls Rails.cache.clear when the
+    tenant connection changes, so a stale entry cannot survive a tenant switch
+    even if the key were wrong. %>
+<% cache([
+     "sidebar/v34",
+     RequestStore.store[:company_type],
+     @pos_setting&.updated_at&.to_i,
+     current_user&.id,
+     current_user&.user_permissions&.maximum(:updated_at)&.to_i,
+     request.path,
+     # Stock transfers shows only with two or more branches.
+     Branch.multiple?
+   ], expires_in: 12.hours) do %>
+<%
+  require "nokogiri"
+
+  raw = render("layouts/shared/v2_sidebar")
+  frag = Nokogiri::HTML::DocumentFragment.parse(raw)
+
+  # ---------------------------------------------------------------------------
+  # 0. The page's own entry: highlighted, with every section around it open.
+  #
+  # v2_sidebar flags each row active with a path list of its own, and opens
+  # each section with another, and the lists drift from the links: List under
+  # Products links to /products but was flagged on /pos/products; Reports
+  # Setting (/reports) was flagged on every /reports/... page, Profit Report's
+  # included; Notes was flagged while the CRM section's list left /notes out,
+  # so it stayed shut. Record pages (/v2/<type>/products/12) match no list.
+  #
+  # So the row whose link the page lives under -- the longest such link, with
+  # the /v2/<type> prefix ignored on both sides, so a record page lands on its
+  # list -- is the active one when nothing is flagged, or when every flagged row
+  # only matched by a shorter prefix. A flagged row whose link the page is not
+  # under at all was flagged by a rule of its own (the kiln books go by
+  # controller and action) and is kept. Whichever rows end up active, the
+  # sections around them are opened.
+  # ---------------------------------------------------------------------------
+  strip_v2 = ->(path) { path.to_s.split("?").first.to_s.chomp("/").sub(%r{\A/v2/[^/]+(?=/)}, "") }
+  here = [request.path.chomp("/"), strip_v2.call(request.path)].uniq
+  match_len = lambda do |a|
+    base = strip_v2.call(a["href"])
+    base.length if base.present? && here.any? { |path| path == base || path.start_with?("#{base}/") }
+  end
+  row_links = frag.css("a[href]").select do |a|
+    a["href"].to_s.start_with?("/") && a["data-bs-toggle"].blank? && !a["class"].to_s.include?("dropdown-toggle")
+  end
+  flagged = ->(a) { a.parent && a.parent["class"].to_s.split.include?("active") }
+  current = row_links.select(&flagged)
+  best_len, best = row_links.filter_map { |a| (len = match_len.call(a)) && [len, a] }.max_by(&:first)
+  flagged_lens = current.map { |a| match_len.call(a) }
+  if best && best.parent && flagged_lens.none?(&:nil?) && (current.empty? || best_len > flagged_lens.max)
+    current.each { |a| a.parent["class"] = (a.parent["class"].to_s.split - ["active"]).join(" ") }
+    best.parent["class"] = (best.parent["class"].to_s.split | ["active"]).join(" ")
+    current = [best]
+  end
+  current.each do |a|
+    a.ancestors("ul").each do |ul|
+      classes = ul["class"].to_s.split
+      ul["class"] = (classes | ["show"]).join(" ") if classes.include?("collapse")
+    end
+  end
+
+
+  # Tailwind class sets, defined once.
+  link_cls    = "group flex items-center gap-2.5 rounded-[7px] py-[0.4rem] pl-3 pr-2.5 text-[0.8rem] " \
+                "font-medium text-muted transition-colors hover:bg-accent-soft hover:text-accent"
+  active_cls  = "group flex items-center gap-2.5 rounded-[7px] py-[0.4rem] pl-3 pr-2.5 text-[0.8rem] " \
+                "font-semibold bg-accent-soft text-accent"
+  summary_cls = "flex cursor-pointer list-none items-center gap-2.5 rounded-[8px] px-2.5 py-[0.45rem] " \
+                "text-[0.82rem] font-medium text-text transition-colors hover:bg-canvas hover:text-ink"
+  top_cls     = "flex items-center gap-2.5 rounded-[8px] px-2.5 py-[0.45rem] text-[0.82rem] " \
+                "font-medium text-text transition-colors hover:bg-canvas hover:text-ink"
+  top_active  = "flex items-center gap-2.5 rounded-[8px] px-2.5 py-[0.45rem] text-[0.82rem] " \
+                "font-semibold bg-accent-soft text-accent"
+  # An entry that is on its way (V2 marks it aria-disabled, with no href):
+  # muted, no hover, and a "Coming soon" tag at the end of the row.
+  soon_cls    = "group flex cursor-default items-center gap-2.5 rounded-[7px] py-[0.4rem] pl-3 pr-2.5 " \
+                "text-[0.8rem] font-medium text-faint"
+  soon_tag    = "ml-auto shrink-0 rounded-full bg-warning-soft px-1.5 py-px text-[0.62rem] font-semibold " \
+                "text-warning-on-soft"
+
+  # (V2's per-entry dot tints are deliberately NOT mapped to tokens any more —
+  # see the child-row branch below: the colour encoded nothing, so every bullet
+  # is now one neutral tone.)
+
+  # Icons for the top-level rows V2 ships WITHOUT one.
+  #
+  # Those entries are the V1-ported sections: their icons were FontAwesome <i>
+  # tags, which are stripped further down because this shell loads no FA
+  # stylesheet. The fallback was a 4px grey dot inside the 22px icon box, so
+  # five rows (Summaries, Invoices, My Account, and the two "(Classic)" pairs)
+  # sat beside icon-bearing siblings looking like placeholders for something
+  # that had failed to load.
+  #
+  # Keyed on the label V2 emits — the same string category_of matches on, so the
+  # two stay in step. A label with no entry here still gets the neutral dot, so
+  # a new V2 section degrades rather than raising.
+  stroke_icon = lambda do |paths|
+    %(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" ) +
+    %(stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">#{paths}</svg>)
+  end
+
+  fallback_icons = {
+    # Stacked layers — a summary sits above several source ledgers.
+    "Summaries"          => stroke_icon.call(%(<path d="M12 3 3 7.5 12 12l9-4.5L12 3Z"/><path d="M3 12.5 12 17l9-4.5"/><path d="M3 17.5 12 22l9-4.5"/>)),
+    # Document with lines — an invoice.
+    "Invoices"           => stroke_icon.call(%(<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>)),
+    # Person in a circle — the signed-in user's own account.
+    "My Account"         => stroke_icon.call(%(<circle cx="12" cy="8" r="3.2"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/>)),
+    # Wallet — the classic cash/bank ledgers.
+    "Accounts (Classic)" => stroke_icon.call(%(<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H18a2 2 0 0 1 2 2v1"/><path d="M3 7.5V17a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6a1 1 0 0 0-1-1H5.5A2.5 2.5 0 0 1 3 7.5Z"/><path d="M17 13.5h.01"/>)),
+    # Bar chart — the classic reports.
+    "Reports (Classic)"  => stroke_icon.call(%(<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>)),
+    "Report (Classic)"   => stroke_icon.call(%(<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>)),
+    # Repeating arrow — a recurring subscription.
+    "Subscriptions"      => stroke_icon.call(%(<path d="M3 12a9 9 0 0 1 15.5-6.2M21 12a9 9 0 0 1-15.5 6.2"/><path d="M18 3v3.5h-3.5M6 21v-3.5h3.5"/>)),
+
+    # --- Replacements for V2's own icons -----------------------------------
+    # V2 ships a mix of SOLID (fill) and OUTLINE (stroke) glyphs, on viewBoxes
+    # ranging from 24×24 to 39.66×39.66. Side by side in one column the solid
+    # ones (CRM, Contract, Expense, Users, …) read as filled tiles with a
+    # background, while the outline ones (Sale, Purchase, Invoices, …) read as
+    # thin line art — the same visual weight problem whichever row you look at.
+    # Restating them here as one stroke set at one viewBox makes the column a
+    # single style; V2 keeps rendering its own icons everywhere else.
+    "Dashboard"          => stroke_icon.call(%(<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>)),
+    # Folded corner note — the personal sticky-notes board.
+    "Sticky Notes"       => stroke_icon.call(%(<path d="M15 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5"/><path d="M8 13h8M8 17h5"/>)),
+    "CRM"                => stroke_icon.call(%(<path d="M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20"/><circle cx="10" cy="8" r="3.2"/><path d="M19.5 20v-1.4a3.4 3.4 0 0 0-2.6-3.3"/><path d="M15.5 5.2a3.2 3.2 0 0 1 0 5.6"/>)),
+    "Contract"           => stroke_icon.call(%(<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5"/><path d="M9 14h4"/><path d="M9 17.5c1.5-2 2.5 1 4-1"/>)),
+    "Expense"            => stroke_icon.call(%(<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5"/><path d="M12 11v7"/><path d="M13.8 12.6h-2.6a1.3 1.3 0 0 0 0 2.6h1.6a1.3 1.3 0 0 1 0 2.6h-2.6"/>)),
+    "Users"              => stroke_icon.call(%(<path d="M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20"/><circle cx="10" cy="8" r="3.2"/><path d="M20 20v-1.4a3.4 3.4 0 0 0-2.6-3.3"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.6"/>)),
+    "Staffs"             => stroke_icon.call(%(<circle cx="12" cy="7.5" r="3.3"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/><path d="M9.5 20v-3M14.5 20v-3"/>)),
+    # Pay slip with a coin — salary credited and paid.
+    "Payroll"            => stroke_icon.call(%(<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4"/><path d="M14 3v5h5"/><path d="M19 8v2"/><path d="M9 8h2M9 12h5"/><circle cx="17" cy="17" r="4"/><path d="M17 15.5v3"/>)),
+    "Products"           => stroke_icon.call(%(<path d="M12 3 3 7.5v9L12 21l9-4.5v-9L12 3Z"/><path d="M3 7.5 12 12l9-4.5"/><path d="M12 12v9"/>)),
+    "Accounts"           => stroke_icon.call(%(<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H18a2 2 0 0 1 2 2v1"/><path d="M3 7.5V17a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6a1 1 0 0 0-1-1H5.5A2.5 2.5 0 0 1 3 7.5Z"/><path d="M17 13.5h.01"/>)),
+    "Accounting"         => stroke_icon.call(%(<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8"/><path d="M8 11h3M13 11h3M8 15h3M13 15h3"/>)),
+    "Report"             => stroke_icon.call(%(<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>)),
+    "Reports"            => stroke_icon.call(%(<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>)),
+    "General Settings"   => stroke_icon.call(%(<circle cx="12" cy="12" r="3"/><path d="M19.1 14.5a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z"/>)),
+    "System Settings"    => stroke_icon.call(%(<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M7 13h5M7 16.5h8"/>)),
+    # Open book — the kiln's daily production books (batha only).
+    "Daily Books"        => stroke_icon.call(%(<path d="M12 6.5C10.3 5 7.8 4.5 4 4.5v13c3.8 0 6.3.5 8 2 1.7-1.5 4.2-2 8-2v-13c-3.8 0-6.3.5-8 2Z"/><path d="M12 6.5v13"/>)),
+    # Banknote — the wage books (batha only).
+    "Wage Books"         => stroke_icon.call(%(<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/>)),
+    # Box with an arrow in / out — cold-storage receipts and issues.
+    "Inward"             => stroke_icon.call(%(<path d="M3 9.5 12 5l9 4.5V19a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.5Z"/><path d="M12 9v7M9 13l3 3 3-3"/>)),
+    "Outward"            => stroke_icon.call(%(<path d="M3 9.5 12 5l9 4.5V19a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.5Z"/><path d="M12 16V9M9 12l3-3 3 3"/>)),
+    "Production"         => stroke_icon.call(%(<path d="M2 20h20"/><path d="M4 20V9l5 3V9l5 3V9l5 3v8"/><path d="M17 4h3v16"/>)),
+    # Fork and knife — the restaurant floor, kitchen and bills.
+    "Restaurant"         => stroke_icon.call(%(<path d="M7 3v8a2 2 0 0 0 2 2v8"/><path d="M5 3v5a2 2 0 0 0 2 2M11 3v5a2 2 0 0 1-2 2"/><path d="M17 21V3c-2 1.5-3 4-3 7v3h3"/>)),
+    "Databases"          => stroke_icon.call(%(<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>)),
+    # Speech bubble with a handset — the WhatsApp inbox.
+    "WhatsApp"           => stroke_icon.call(%(<path d="M3.5 20.5l1.3-4.2A8.5 8.5 0 1 1 8 19.4l-4.5 1.1Z"/><path d="M9 8.6c0 3.3 2.9 6.4 6.4 6.4l1.1-1.5-2-1-1 .8a4.3 4.3 0 0 1-2.8-2.8l.8-1-1-2L9 8.6Z"/>)),
+    # Round speech bubble with a zig-zag bolt — the Messenger inbox.
+    "Messenger"          => stroke_icon.call(%(<path d="M12 3C7 3 3 6.7 3 11.3c0 2.6 1.3 4.9 3.3 6.4V21l3-1.7c.9.3 1.8.4 2.7.4 5 0 9-3.7 9-8.4S17 3 12 3Z"/><path d="m7.5 13.5 3-3.2 2.2 2 3.8-2.8-3 3.2-2.2-2-3.8 2.8Z"/>)),
+    # Rounded square with a lens — the Instagram inbox.
+    "Instagram"          => stroke_icon.call(%(<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".6"/>)),
+  }
+
+  # 1. Collapsible sections -> <details>/<summary>
+  frag.css('a.dropdown-toggle').each do |toggle|
+    target_id = toggle["href"].to_s.sub("#", "")
+    list = frag.at_css("##{target_id}") if target_id.present?
+    next if list.nil?
+
+    details = Nokogiri::XML::Node.new("details", frag.document)
+    details["class"] = "dash-sec"
+    # Open the section the current page lives in, so deep links land visibly.
+    details["open"] = "open" if list["class"].to_s.include?("show") ||
+                               toggle["aria-expanded"] == "true"
+
+    summary = Nokogiri::XML::Node.new("summary", frag.document)
+    summary["class"] = summary_cls
+    label = toggle.at_css("span.link-text")&.text.to_s.strip
+    # The only label left when the sidebar is collapsed to icons.
+    summary["title"] = label
+    # OUR icon wins where we have one (see fallback_icons: it normalises V2's
+    # solid-vs-outline mix into a single stroke style), then V2's own SVG, then
+    # the grey dot as a last resort.
+    section_icon = fallback_icons[label].to_s
+    section_icon = toggle.at_css("svg")&.to_html.to_s if section_icon.blank?
+    summary.inner_html =
+      %(<span class="dash-ico grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[6px] text-faint">) +
+      section_icon +
+      %(</span><span class="flex-1 truncate">#{ERB::Util.html_escape(label)}</span>) +
+      %(<svg class="dash-chevron h-3 w-3 shrink-0 text-faint" viewBox="0 0 24 24" fill="none" ) +
+      %(stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" ) +
+      %(aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>)
+
+    body = Nokogiri::XML::Node.new("div", frag.document)
+    body["class"] = "mt-0.5 space-y-px border-l border-line pl-2 ml-[1.15rem]"
+    list["class"] = ""
+    body.add_child(list)
+
+    details.add_child(summary)
+    details.add_child(body)
+    toggle.replace(details)
+  end
+
+  # 2. Leaf links
+  frag.css("a").each do |a|
+    next if a.name != "a"
+    dot = a.at_css("span.dot")
+    is_active = a.parent && a.parent["class"].to_s.include?("active")
+    # Not a destination yet: V2 renders it without an href, aria-disabled,
+    # carrying its tag text in span.sidebar-soon.
+    soon = a["aria-disabled"] == "true"
+    soon_text = a.at_css("span.sidebar-soon")&.text.to_s.strip.presence || "Coming soon"
+
+    # A top-level row with no icon at all would start flush left while its
+    # icon-bearing siblings are indented, breaking the single alignment column.
+    # The V1-ported entries lost their FontAwesome <i> above, so they fall to
+    # the neutral-dot placeholder rather than to no box at all.
+    nested_link = a.ancestors.any? { |n| n.element? && n.name == "details" }
+    leaf_label = a.at_css("span.link-text")&.text.to_s.strip
+    icon =
+      if dot
+        # V2 tints these dots per ENTRY (blue/orange/dark/…), which encodes
+        # nothing — sibling rows in one section get different hues for no reason,
+        # so the colour reads as a status you then try to decode. The tint is
+        # re-applied further down, per SECTION instead, so a hue identifies which
+        # menu a row belongs to and the children of one section agree.
+        #
+        # The bullet sits in a FIXED-WIDTH box, not loose in the flex row: a bare
+        # 3px dot let every child label start at its own x depending on what sat
+        # beside it, so labels landed on five different columns down the menu.
+        # One box width per level means one column per level.
+        dot.remove
+        %(<span class="dash-bullet grid h-[14px] w-[14px] shrink-0 place-items-center">) +
+          %(<span class="dash-dot h-[5px] w-[5px] rounded-full bg-line-strong"></span></span>)
+      elsif !nested_link || a.at_css("svg")
+        # Same precedence as the section summaries above: our normalised stroke
+        # icon first, then V2's own, then the neutral dot.
+        %(<span class="dash-ico grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[6px] text-faint">) +
+          (fallback_icons[leaf_label].presence ||
+           a.at_css("svg")&.to_html ||
+           %(<span class="h-1 w-1 rounded-full bg-line-strong"></span>)) +
+          %(</span>)
+      else
+        ""
+      end
+
+    # Only a real .link-text is trusted for the label. Several of V2's icons are
+    # inline SVGs carrying a <title> ("dashboard", "bar-chart-solid"), so a
+    # blanket a.text fallback pulls the icon's name into the visible label —
+    # which is exactly how "dashboard Quick" and "bar-chart-solid CRM" appeared.
+    text = a.at_css("span.link-text")&.text.to_s.strip
+    if text.blank?
+      copy = a.dup
+      copy.css("svg, title, i").remove
+      text = copy.text.to_s.strip
+    end
+    next if text.blank? && icon.blank?
+
+    # A link that is not inside a <details> is a top-level entry (Dashboard,
+    # Quick, Complaints…) and gets the heavier row styling that matches a
+    # section header; anything nested is a child row.
+    # Behavioural classes are JS hooks, not styling: overwriting the class
+    # attribute wholesale (as this did) silently unbinds them. "Quick" is
+    # <a class="quick-menu-trigger">, and its only click handler lives in
+    # layouts/shared/_quick_menu.html.erb keyed on that class — dropping it
+    # left the row inert. Carry any such hook across the restyle.
+    keep_hooks = a["class"].to_s.split.grep(
+      /\A(quick-menu-trigger|v2-search-icon-link|toggle|.*-trigger)\z/
+    )
+
+    styled = if soon
+               soon_cls
+             elsif nested_link
+               is_active ? active_cls : link_cls
+             else
+               is_active ? top_active : top_cls
+             end
+    a["class"] = (keep_hooks + [styled]).join(" ")
+    a["title"] = text if !nested_link && text.present?
+    a.inner_html = icon + %(<span class="flex-1 truncate">#{ERB::Util.html_escape(text)}</span>) +
+                   (soon ? %(<span class="#{soon_tag}">#{ERB::Util.html_escape(soon_text)}</span>) : "")
+  end
+
+  # 3. Strip list chrome and FontAwesome (no FA stylesheet on this page).
+  frag.css("ul").each { |ul| ul["class"] = "space-y-px" }
+  frag.css("li").each { |li| li["class"] = "" }
+  frag.css("i").remove
+  # V2's own search box and inline <script>/<style> depend on jQuery.
+  frag.css("script, style, .v2-sidebar-search, #v2-search-bar").remove
+
+  # A NESTED section ("Settings" under CRM, Contract, Users, … — nine of them)
+  # is a peer of the links around it, not of the top-level sections, so it wears
+  # the same small bullet its sibling links do instead of a 22px icon box. With
+  # the box it was the only row at its level pushed out by an icon width, and it
+  # carried a grey placeholder dot inside that box to boot.
+  #
+  # Done after the whole tree exists: when the toggles were rewritten above,
+  # document order meant a nested toggle had not yet been wrapped in its parent
+  # <details>, so its depth could not be known there.
+  # Bullets wear the ACCENT, not a neutral grey: at this size a --color-line-strong
+  # speck was effectively invisible, so the child rows read as floating text.
+  #
+  # One tone for all of them, deliberately. The obvious alternative — a hue per
+  # section — needs a set of identity colours this palette does not have: it
+  # defines accent, success and the three status tokens, nothing else. Inventing
+  # --color-violet/teal/amber would mean four new tokens in three parallel
+  # systems (--color-*, --dz-*, --ss-*), and spending success/warning/danger on
+  # identity would collide with what they mean everywhere else in the app.
+  #
+  # So the colour says "this is a navigable child row", which every bullet shares,
+  # and the accent at 60% keeps it clearly subordinate to the active row's solid
+  # accent while still being visible.
+  frag.css("span.dash-dot").each do |d|
+    d["class"] = d["class"].to_s.sub("bg-line-strong", "bg-accent opacity-60")
+  end
+
+  frag.css("details.dash-sec details.dash-sec > summary > span.dash-ico").each do |box|
+    box["class"] = "dash-bullet grid h-[14px] w-[14px] shrink-0 place-items-center"
+    # Same 5px accent dot its sibling links wear — this pass builds its own
+    # markup, so it has to restate it rather than inherit the tint above.
+    box.inner_html = %(<span class="dash-dot h-[5px] w-[5px] rounded-full bg-accent opacity-60"></span>)
+  end
+  # Size V2's own icons only. A blanket svg rule would also overwrite the
+  # chevrons built above, dropping their .dash-chevron class — and with it the
+  # open/closed rotation, since that is keyed off the class.
+  frag.css("span.dash-ico svg").each { |s| s["class"] = "h-[15px] w-[15px]" }
+  # <title> inside an icon is a tooltip in V2, but here it would show up as
+  # stray text in the accessible name; the link's own label covers it.
+  frag.css("svg title").remove
+
+  # The V1-ported sections used FontAwesome <i> for their icons, which was just
+  # removed — leaving an empty box. Dropping the box entirely would be worse:
+  # those rows would then start flush left while every V2 row is indented by an
+  # icon, so the labels wouldn't line up in a single column. Instead the empty
+  # wrappers get a small neutral dot, which keeps one alignment grid.
+  frag.css("span.dash-ico").each do |sp|
+    next if sp.at_css("svg")
+    sp.inner_html = %(<span class="h-1 w-1 rounded-full bg-line-strong"></span>)
+  end
+
+  # V2's "V2 Menu" heading is chrome from the old sidebar; this shell supplies
+  # its own heading and search box. Scoped to the bold heading span and to bare
+  # top-level text so a real menu entry can never be caught by it.
+  frag.css("span.font-bold").each do |sp|
+    sp.remove if sp.text.to_s.strip.casecmp("v2 menu").zero?
+  end
+  frag.children.each do |node|
+    node.remove if node.text? && node.text.strip.casecmp("v2 menu").zero?
+  end
+
+  # The search <li> was removed above with .v2-sidebar-search, but its label can
+  # survive as an orphaned row; drop any link left with no href and no children.
+  #
+  # Also drops every OTHER placeholder row — an <a href="#"> that goes nowhere.
+  # v2_sidebar ships two of these ("Settings", once under Sale and once under
+  # Purchase; "Damage / Settlement" was one too until it got real pages). They
+  # render as ordinary menu items, highlight on hover and do nothing when
+  # clicked; there is no route behind them and the quick menu carries the same
+  # entries with `path: "#"`. A link that silently fails
+  # is worse than an absent one, so the row is removed until a real destination
+  # exists — adding one means giving the entry a path in v2_sidebar, and it will
+  # then survive this filter on its own.
+  #
+  # The dropdown toggles are NOT touched: they use href="#V2Saledropdown" to
+  # address their own collapse target, so only a bare "#" counts as dead.
+  frag.css("a").each do |a|
+    href = a["href"].to_s
+    next unless href.empty? || href == "#"
+    next if a["data-bs-toggle"].present? || a["class"].to_s.include?("dropdown-toggle")
+    # Kept on purpose: an entry marked as coming soon (see soon_cls above).
+    next if a["aria-disabled"] == "true"
+
+    (a.ancestors("li").first || a).remove
+  end
+
+  # ---------------------------------------------------------------------------
+  # 4. Group the flat menu into categories.
+  #
+  # V2 emits every section as a sibling, which is what made this sidebar run
+  # well past the fold. Each top-level entry is bucketed by its label below.
+  # ---------------------------------------------------------------------------
+  # Nokogiri's CSS parser rejects a leading ">" combinator, so the top-level
+  # <li>s are gathered by walking children rather than with "> ul > li".
+  top_lis = []
+  frag.children.each do |child|
+    next unless child.element?
+    if child.name == "ul"
+      child.children.each { |li| top_lis << li if li.element? && li.name == "li" }
+    elsif child.name == "li"
+      top_lis << child
+    end
+  end
+
+  entries = []
+  top_lis.each do |li|
+    sec  = li.children.find { |c| c.element? && c.name == "details" }
+    link = li.children.find { |c| c.element? && c.name == "a" }
+    node = sec || link
+    next if node.nil?
+    label = (sec ? sec.at_css("summary span.flex-1") : node.at_css("span.flex-1"))&.text.to_s.strip
+    entries << { node: node, label: label, kind: sec ? :section : :link }
+  end
+
+  # Two names collide once the V1-ported sections sit beside the V2 originals:
+  # "Accounts" appears twice outright, and "Report"/"Reports" differ only by an
+  # "s", which reads as a typo rather than as two different menus. Both later
+  # entries are relabelled "(Classic)" so every row is unambiguous.
+  #
+  # Comparison is on a normalised label (lowercased, trailing "s" dropped) so
+  # the Report/Reports pair is caught; the suffix is applied to the ORIGINAL
+  # text, which keeps each section's own wording intact.
+  norm = ->(s) { s.to_s.downcase.strip.sub(/s\z/, "") }
+  seen_labels = Hash.new(0)
+  entries.each do |e|
+    key = norm.call(e[:label])
+    seen_labels[key] += 1
+    next unless seen_labels[key] > 1
+    e[:label] = "#{e[:label]} (Classic)"
+    target = e[:kind] == :section ? e[:node].at_css("summary span.flex-1") : e[:node].at_css("span.flex-1")
+    target.content = e[:label] if target
+    (e[:kind] == :section ? e[:node].at_css("summary") : e[:node])&.[]=("title", e[:label])
+
+    # The icon was chosen upstream from the ORIGINAL label, before this suffix
+    # existed, so the "(Classic)" rows never matched their fallback_icons key and
+    # kept the grey placeholder dot. Backfill it here, where the renamed label
+    # and the node are both in hand — only for a box that is still empty, so a
+    # section that brought its own V2 icon is left alone.
+    box = e[:node].at_css("span.dash-ico")
+    if box && box.at_css("svg").nil? && (svg = fallback_icons[e[:label]]).present?
+      box.inner_html = svg
+      # The `span.dash-ico svg` sizing pass ran further up, before this node
+      # existed, so size it here or it renders at its intrinsic 24px and breaks
+      # the row height.
+      box.at_css("svg")&.[]=("class", "h-[15px] w-[15px]")
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # 4a. FastFood: a short menu.
+  #
+  # A restaurant was handed the whole trading/CRM menu, ~150 rows, most of which
+  # it can never use. Only the MENU is trimmed -- every page still exists, and
+  # permissions still decide who may open it.
+  #
+  # Gone entirely:
+  #   CRM                lead pipeline; delivery customers are SysUsers
+  #   Summaries          a roll-up of the Summary row every section keeps
+  #   Accounting         manual double entry -- a bill never posts to Keepr
+  #   the (Classic) and Invoices sections   V1 duplicates of rows kept below
+  # Single rows gone: sale/purchase orders (restaurant orders are
+  # Restaurant::Order, and billing raises the Sale directly), settlements,
+  # mobile-shop warranties and serials, stock screens (FastFood is stockless:
+  # a dish's stock just runs negative), production blocks (a batha/factory
+  # setup -- NOT the Production section, which stays), the three copies of
+  # City / Country / Department.
+  #
+  # Line Item Type stays on purpose: Product belongs_to :item_type and the
+  # product form requires it, so without the row a new restaurant could not
+  # add its first dish.
+  #
+  # Matched on labels, like category_of below; a renamed V2 row simply stops
+  # being hidden rather than breaking anything.
+  # ---------------------------------------------------------------------------
+  if @pos_setting&.sys_type == "FastFood"
+    ff_hidden_sections = ["CRM", "Summaries", "Accounting", "Accounts (Classic)", "Reports (Classic)",
+                          "Report (Classic)", "Invoices"]
+    ff_hidden_rows = {
+      "Sale"             => ["Orders List", "Cancel Orders", "Damage / Settlement"],
+      "Purchase"         => ["Orders List", "Cancel Orders", "Damage / Settlement"],
+      "Products"         => ["Warranties In & Out", "Warranties In", "Warranties Out", "Serial stock-take",
+                             "Stock Detail", "Stock Logs", "Production Block Types"],
+      "Users"            => ["Country", "Department"],
+      "Staffs"           => ["City", "Country"],
+      "Report"           => ["Trial Balance", "Chart of Account", "Stock Statement"],
+      "General Settings" => ["City", "Country", "Department"],
+      "System Settings"  => ["Reports Setting", "Complaints", "Contact"]
+    }
+    row_label = ->(a) { a.at_css("span.flex-1")&.text.to_s.strip }
+
+    entries.reject! do |e|
+      next false unless e[:kind] == :section
+      next true if ff_hidden_sections.include?(e[:label])
+
+      hidden = ff_hidden_rows.fetch(e[:label], [])
+      e[:node].css("a").each do |a|
+        (a.ancestors("li").first || a).remove if hidden.include?(row_label.call(a))
+      end
+
+      # What the trim leaves behind. A nested group that is now empty goes; one
+      # left holding a single row, or that is the only thing in its section,
+      # is unwrapped into its parent -- "Settings > Expense Type" becomes the
+      # row "Expense Type", and General Settings stops being a header over a
+      # lone "Templates Setting" header. Each is one click fewer.
+      # (css on a node searches its DESCENDANTS, so this is already "nested".)
+      e[:node].css("details.dash-sec").each do |nested|
+        holder = nested.parent
+        next unless holder&.name == "li"
+
+        rows = nested.at_css("ul")&.element_children.to_a
+        if nested.css("a").empty?
+          holder.remove
+        elsif rows.size == 1 || holder.parent.element_children.size == 1
+          rows.each { |li| holder.add_previous_sibling(li) }
+          holder.remove
+        end
+      end
+
+      e[:node].css("a").empty?
+    end
+  end
+
+  # A lambda, not a constant: ERB templates compile to a method body, where
+  # constant assignment raises "dynamic constant assignment".
+  # Matched on the exact label V2 emits, so renaming an entry in _v2_sidebar
+  # WITHOUT adding the new name here drops it into the "Settings" catch-all
+  # rather than raising — keep the two in step.
+  category_of = lambda do |label|
+    case label
+    # "Restaurant" is FastFood-only (restaurant_sidebar? gates the section on
+    # sys_type). It is the till -- tables, counter, kitchen -- so it sits under
+    # the Dashboard instead of eighth under Operations behind CRM, Contract and
+    # Production. Not a category of its own: that put a "Restaurant" section
+    # under a "Restaurant" header, and flattening the section away would cost
+    # it its icon in the collapsed rail (sidebar_modes.css draws sections only).
+    when "Quick", "Dashboard", "Restaurant", "Summary", "Summaries" then "Overview"
+    # Conversations with customers, one row per channel. Sticky Notes sits last
+    # in Inbox (emitted after Instagram in _v2_sidebar).
+    when "WhatsApp", "Messenger", "Instagram", "Sticky Notes"    then "Inbox"
+    when "Daily Books", "Wage Books"                             then "Kiln"
+    # Cold-storage tenants only (v2_sidebar gates them on sys_type). They fell
+    # through to the "Settings" catch-all, burying the store's main screens
+    # under City / Country.
+    when "Inward", "Outward"                                     then "Cold Storage"
+    when "CRM", "Sale", "Sales", "Sales Order", "Sales Invoices",
+         "Purchase", "Purchase Order", "Purchase Invoices",
+         "Expense", "Contract", "Products", "Production",
+         "Complaints", "Payroll"                                 then "Operations"
+    when "Users", "Staffs"                                       then "Catalogue & People"
+    when "Accounts", "Accounts (Classic)", "Accounting",
+         "Report", "Reports", "Reports (Classic)",
+         "Report (Classic)"                                      then "Money & Reports"
+    # "Invoices" is the V1-ported trade section (Add Invoice, List of Purchase,
+    # Daily Sale, …) — the day-to-day sale/purchase screens live under
+    # Operations, so this legacy copy sits with the other tooling.
+    when "Databases", "Database Browser", "Subscriptions", "Email Settings",
+         "Backup Settings", "Database Import/Export", "API Tokens", "Blog Posts", "Client Profiles", "Company Management", "New Company",
+         "Invoices"                                              then "Developer Tools"
+    else "Settings"
+    end
+  end
+
+  order = ["Overview", "Inbox", "Kiln", "Cold Storage", "Operations", "Catalogue & People", "Money & Reports",
+           "Settings", "Developer Tools"]
+  grouped = Hash.new { |h, k| h[k] = [] }
+  entries.each do |e|
+    cat = category_of.call(e[:label])
+    grouped[cat] << e if cat
+  end
+
+  # Within a category, entries come in the order v2_sidebar emits them, which
+  # is the order a CRM / trading company works in: CRM first, Contract before
+  # Products, Users before Staffs, double-entry Accounting before Reports.
+  #
+  # A restaurant works the other way round, so on FastFood each category is
+  # re-sorted by the day's flow: the till under the dashboard; then sell, buy
+  # in, pay the bills, keep the menu and its recipes, then the rest; staff
+  # (shifts, wages) before customers and suppliers; cash/bank and reports
+  # before the ledger. A label missing from the list keeps its V2 position
+  # after the listed ones (sort_by is not stable, hence the index tiebreak),
+  # so a new V2 section still shows up.
+  if @pos_setting&.sys_type == "FastFood"
+    fast_food_rank = [
+      "Quick", "Dashboard", "Restaurant",
+      "WhatsApp", "Messenger", "Instagram", "Sticky Notes",
+      "Sale", "Purchase", "Expense", "Products", "Production", "Payroll", "Contract",
+      "Staffs", "Users",
+      "Accounts", "Report", "Reports"
+    ]
+    grouped.each_value do |items|
+      ranked = items.each_with_index.sort_by do |e, i|
+        [fast_food_rank.index(e[:label]) || fast_food_rank.size, i]
+      end
+      items.replace(ranked.map(&:first))
+    end
+  end
+
+  # The till stays one click away on every page, not only while a restaurant
+  # screen is the current one: the Restaurant section loads open, and so does
+  # the category holding it (see open_categories below).
+  restaurant_entry = entries.find { |e| e[:label] == "Restaurant" && e[:kind] == :section }
+  restaurant_entry[:node]["open"] = "open" if restaurant_entry
+
+  # A category is open when the current page lives inside it, so the active
+  # item is always visible on load. Falls back to Overview.
+  #
+  # Matched on the class TOKENS, not with include?. link_cls carries
+  # "hover:bg-accent-soft", which contains "bg-accent-soft" as a substring — so
+  # the old check was true for every inactive nested link, and `find` always
+  # returned the first category holding any link at all. That is why the menu
+  # opened Overview on every page, however deep the active item sat.
+  active_node = lambda do |e|
+    is_on = ->(el) { el["class"].to_s.split.include?("bg-accent-soft") }
+    is_on.call(e[:node]) || e[:node].css("a").any? { |a| is_on.call(a) }
+  end
+
+  open_category = order.find { |cat| grouped[cat].any? { |e| active_node.call(e) } } || "Overview"
+  open_categories = [open_category, ("Overview" if restaurant_entry)].compact
+%>
+
+<nav class="px-2.5 py-3" aria-label="Main menu">
+  <%# Client-side filter over the rendered menu — replaces V2's jQuery search. %>
+  <div class="dash-menu-search-wrap relative mb-2.5">
+    <svg class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint"
+         viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/>
+    </svg>
+    <input type="search" id="dash-menu-search" placeholder="Search menu…" autocomplete="off"
+           class="w-full rounded-[8px] border border-line bg-canvas py-[0.4rem] pl-8 pr-2.5 text-[0.78rem] text-text
+                  placeholder:text-faint focus:border-accent focus:bg-card focus:outline-none
+                  focus:ring-4 focus:ring-accent/10">
+  </div>
+
+  <div id="dash-menu" class="space-y-0.5">
+    <% order.each do |cat| %>
+      <% items = grouped[cat] %>
+      <% next if items.empty? %>
+      <details class="dash-cat" <%= "open" if open_categories.include?(cat) %>>
+        <summary class="flex cursor-pointer list-none items-center gap-1.5 rounded-[7px] px-2.5 pb-1 pt-2.5
+                        text-[0.63rem] font-bold uppercase tracking-[0.09em] text-faint
+                        transition-colors hover:text-muted">
+          <span class="flex-1"><%= cat %></span>
+          <svg class="dash-cat-chev h-2.5 w-2.5 shrink-0" viewBox="0 0 24 24" fill="none"
+               stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"
+               aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </summary>
+        <div class="space-y-px pb-0.5">
+          <% items.each do |e| %>
+            <%= e[:node].to_html.html_safe %>
+          <% end %>
+        </div>
+      </details>
+    <% end %>
+  </div>
+
+  <p id="dash-menu-empty" hidden class="px-3 py-6 text-center text-[0.78rem] text-faint">
+    No menu item matches.
+  </p>
+
+  <%# The Databases link that used to be pinned here now comes through the menu
+      itself, in the "Developer Tools" category alongside Subscriptions; keeping
+      this copy as well would render the row twice. %>
+</nav>
+<% end %>

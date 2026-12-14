@@ -1,0 +1,110 @@
+<% id_prefix  = "purchase_sale_detail_purchase_sale_items_attributes_#{f.index}" %>
+<% sale_side  = voucher_sale_side_index? %>
+<% rate_field = sale_side ? :sale_price : :cost_price %>
+<% total_field = sale_side ? :total_sale_price : :total_cost_price %>
+<%#
+  One damaged line on a Damage / Settlement.
+
+  Priced at what the goods are worth to that party: the sale rate for a
+  customer, the cost rate for a supplier. The product or item is picked through
+  set_cost / set_raw_cost, which fill both rates (and the quantity) by id, not
+  set_sale: set_sale refuses a product with no stock, and damaged goods coming
+  back are often exactly the last of it.
+
+  Billing JS bindings, as on the other voucher rows: .quantity-price,
+  .cost-price (whichever rate is shown) and .total-cost-price are paired by
+  position across rows by costUpdateReturn(); the ids are what set_cost writes;
+  select.product is what save_sale reads; .nested-fields is what cocoon removes.
+%>
+<div class="nested-fields crm-line-row" data-line-row>
+  <div class="crm-line-field crm-line-field--item">
+    <% if voucher_line_product?(f.object) %>
+      <label class="crm-line-label" for="<%= id_prefix %>_product_id">Product</label>
+      <%= f.select :product_id, options_for_select(voucher_product_options, f.object.product_id),
+            { include_blank: 'Select the Product', hide_label: true },
+            { class: "chosen-select product product-select crm-input crm-input--select",
+              data: { crm_single: true },
+              id: "#{id_prefix}_product_id",
+              onchange: "set_cost(this.value,this.id); return false;",
+              required: true } %>
+    <% else %>
+      <label class="crm-line-label" for="<%= id_prefix %>_item_id">Item</label>
+      <%= f.collection_select :item_id, @items, :id, :title,
+            { include_blank: 'Select the Items', hide_label: true },
+            { class: "chosen-select product crm-input crm-input--select",
+              data: { crm_single: true },
+              id: "#{id_prefix}_item_id",
+              onchange: "set_raw_cost(this.value,this.id); return false;",
+              required: true } %>
+    <% end %>
+  </div>
+
+  <%# Stock on hand of the picked product or item, written by set_cost /
+      set_raw_cost (fillRow). Its own .line-stock, not the sales invoice's
+      .product-stock: costUpdateReturn() clamps the quantity to .product-stock,
+      and a damaged quantity is not limited by what is left. %>
+  <% line_stock = (f.object.product || f.object.item)&.stock %>
+  <div class="crm-line-field crm-line-field--stock">
+    <span class="crm-line-label">Stock</span>
+    <div class="crm-line-stock">
+      <span class="line-stock"><%= number_with_delimiter(line_stock.to_f % 1 == 0 ? line_stock.to_i : line_stock.to_f.round(2)) unless line_stock.nil? %></span>
+    </div>
+  </div>
+
+  <div class="crm-line-field crm-line-field--qty">
+    <label class="crm-line-label" for="<%= id_prefix %>_quantity">Damaged qty</label>
+    <%= f.number_field :quantity, step: :any,
+          class: 'quantity-price crm-input crm-input--num',
+          placeholder: "0",
+          hide_label: true,
+          id: "#{id_prefix}_quantity",
+          onchange: "costUpdateReturn()",
+          onkeyup: "costUpdateReturn()",
+          required: true %>
+  </div>
+
+  <div class="crm-line-field">
+    <label class="crm-line-label" for="<%= id_prefix %>_<%= rate_field %>"><%= sale_side ? 'Sale rate' : 'Cost rate' %></label>
+    <%= f.number_field rate_field, step: :any, min: 0,
+          class: 'cost-price crm-input crm-input--num',
+          placeholder: "0.00",
+          hide_label: true,
+          id: "#{id_prefix}_#{rate_field}",
+          onchange: "costUpdateReturn()",
+          onkeyup: "costUpdateReturn()",
+          required: true %>
+  </div>
+
+  <%# Written by costUpdateReturn(), never typed. %>
+  <div class="crm-line-field">
+    <label class="crm-line-label" for="<%= id_prefix %>_<%= total_field %>">Line value</label>
+    <%= f.number_field total_field, step: :any,
+          class: 'total-cost-price crm-input crm-input--num crm-input--derived',
+          placeholder: "0.00",
+          hide_label: true,
+          readonly: true,
+          id: "#{id_prefix}_#{total_field}" %>
+  </div>
+
+  <div class="crm-line-remove">
+    <%= link_to_remove_association f,
+          class: "return crm-iconbtn crm-iconbtn--danger",
+          onclick: "costUpdateReturn()",
+          title: "Remove this line" do %>
+      <i class="fa fa-minus-circle" aria-hidden="true"></i>
+      <span class="crm-sr">Remove this line</span>
+    <% end %>
+  </div>
+
+  <%# The other rate (set_cost fills both; the cost is what a damage report
+      reads on the customer side), and the per-line discount the totals read. %>
+  <div hidden>
+    <% if sale_side %>
+      <%= f.number_field :cost_price, step: :any, id: "#{id_prefix}_cost_price" %>
+    <% else %>
+      <%= f.number_field :sale_price, step: :any, id: "#{id_prefix}_sale_price" %>
+    <% end %>
+    <%= f.number_field :discount_price, step: :any, class: 'discount-price',
+          id: "#{id_prefix}_discount_price", value: (f.object.discount_price || 0) %>
+  </div>
+</div>

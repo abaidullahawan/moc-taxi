@@ -1,0 +1,95 @@
+<%# CRM Summary — Team Performance tab (/crm-summary/team).
+
+    Figures: V2::Analytics::CrmTeamPerformancePayload, built in
+    CrmSummaryController#team for the period and member in the query string.
+    Every control below submits the filter form; nothing is filtered in JS.
+
+    Layout follows dashboard/crm/_index: the brand hero with the KPI grid
+    overlapping its foot, then .dza-section blocks on the 12-column grid. %>
+<% t = @team %>
+<div class="<%= 'm-1 m-sm-3' unless tailwind_shell? %> dashboard-page ctp-page">
+  <div class="dz-page-head ctp-hero">
+    <span class="dz-page-icon">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M18.375 2.25c-1.035 0-1.875.84-1.875 1.875v15.75c0 1.035.84 1.875 1.875 1.875h.75c1.035 0 1.875-.84 1.875-1.875V4.125c0-1.036-.84-1.875-1.875-1.875h-.75ZM9.75 8.625c0-1.036.84-1.875 1.875-1.875h.75c1.036 0 1.875.84 1.875 1.875v11.25c0 1.035-.84 1.875-1.875 1.875h-.75a1.875 1.875 0 0 1-1.875-1.875V8.625ZM3 13.125c0-1.036.84-1.875 1.875-1.875h.75c1.036 0 1.875.84 1.875 1.875v6.75c0 1.035-.84 1.875-1.875 1.875h-.75A1.875 1.875 0 0 1 3 19.875v-6.75Z"/>
+      </svg>
+    </span>
+    <div class="ctp-hero-text">
+      <h2 class="dz-page-title">Team Performance</h2>
+      <p class="dz-page-subtitle">
+        <%= ctp_range_label(t[:range]) %>
+        · <%= if @member then @roster[@member]
+            elsif @members.any? then "#{@members.size} selected members"
+            else "#{@roster.size} #{'member'.pluralize(@roster.size)}"
+            end %>
+        · compared with the previous <%= t[:days] %> days
+      </p>
+    </div>
+
+    <div class="ctp-hero-tools">
+      <div class="ctp-hero-row">
+        <%= render 'crm_summary/tabs', active: :team %>
+        <% if can_set_crm_targets? && t[:targets_available] %>
+          <%= link_to crm_summary_targets_path(month: t[:range].first.strftime('%Y-%m')), class: 'ctp-hero-btn' do %>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3.5" stroke="currentColor" stroke-width="2"/></svg>
+            Set targets
+          <% end %>
+        <% end %>
+        <% if team_admin_tier? %>
+          <%= link_to crm_summary_stages_path, class: 'ctp-hero-btn', title: 'Choose which of your deal statuses count as Sale, Token, Dead and Visit' do %>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M4 12h16M4 18h7"/><circle cx="17" cy="6" r="2"/><circle cx="14" cy="18" r="2"/></svg>
+            Stage mapping
+          <% end %>
+        <% end %>
+      </div>
+
+      <%# One GET form: changing any control submits it (see the script at the
+          foot), and the custom dates only show for the custom period. %>
+      <%= form_with url: crm_summary_team_path, method: :get, local: true,
+                    class: 'ctp-filter', id: 'ctp-filter', html: { 'data-ctp-filter': true } do %>
+        <label class="ctp-filter-field">
+          <span class="ctp-sr">Period</span>
+          <%= select_tag :period, options_for_select(CrmSummaryController::PERIODS.invert, @period),
+                         class: 'ctp-select', 'data-ctp-period': true %>
+        </label>
+        <span class="ctp-filter-dates" <%= 'hidden' unless @period == 'custom' %> data-ctp-dates>
+          <label class="ctp-filter-field">
+            <span class="ctp-sr">From</span>
+            <%= date_field_tag :from, t[:range].first, class: 'ctp-select ctp-date' %>
+          </label>
+          <span class="ctp-filter-sep" aria-hidden="true">–</span>
+          <label class="ctp-filter-field">
+            <span class="ctp-sr">To</span>
+            <%= date_field_tag :to, t[:range].last, class: 'ctp-select ctp-date' %>
+          </label>
+        </span>
+        <label class="ctp-filter-field">
+          <span class="ctp-sr">Team member</span>
+          <%= select_tag :member,
+                         options_for_select([[@members.any? ? "#{@members.size} selected" : 'All members', '']] + @roster.map { |id, name| [name, id] }, @member),
+                         class: 'ctp-select' %>
+        </label>
+        <%# A group picked on User Performance survives a period change;
+            choosing a single member (or All) in the select replaces it. %>
+        <% @members.each do |id| %><%= hidden_field_tag 'members[]', id, id: nil, 'data-ctp-group': true %><% end %>
+        <noscript><button type="submit" class="ctp-hero-btn">Apply</button></noscript>
+      <% end %>
+    </div>
+  </div>
+
+  <%= render 'crm_summary/team/kpis', t: t %>
+
+  <% unless t[:time_tracking] && t[:targets_available] %>
+    <p class="ctp-notice">
+      Targets and CRM time need the <code>crm_targets</code> / <code>crm_time_logs</code> tables, which this company's
+      database does not have yet. Run the pending migrations to enable them.
+    </p>
+  <% end %>
+
+  <%= render 'crm_summary/team/conversion', t: t %>
+  <%= render 'crm_summary/team/overview', t: t %>
+  <%= render 'crm_summary/team/trend', t: t %>
+  <%= render 'crm_summary/team/targets', t: t %>
+</div>
+
+<%= render 'crm_summary/team/scripts', t: t %>

@@ -1,0 +1,69 @@
+<%#
+  One KPI card in the records strip.
+
+  Was a Bootstrap .card whose period picker was an Alpine dropdown held closed
+  by x-show="open". Alpine is not loaded on the Tailwind shell (see the
+  `unless tailwind_shell?` block in layouts/application), so x-show never ran
+  and the menu rendered permanently open -- six absolutely-positioned period
+  links landing on top of the card's own title. It is a native <details> now:
+  closed by default with no JS at all, and it themes off the shared tokens.
+
+  The inline <style> block that came with it (.top-2/.right-2 and a hardcoded
+  #b3b6ff gradient) is gone -- it was re-emitted once per card, and the
+  gradient ignored dark mode.
+
+  locals:
+    chart: one hash from ChartBuilder#charts --
+           { title:, subtitle:, price:, change:, change_color:, chart_ref:,
+             options: [{ title:, link:, remote:, active: }] }
+%>
+<%
+  # ChartBuilder hands back Bootstrap text colours (text-success/text-danger).
+  # Map them onto the tile tones rather than leaning on classes that no longer
+  # carry a colour here.
+  tone = case chart[:change_color].to_s
+         when /success/ then 'crm-stat--teal'
+         when /danger/  then 'crm-stat--rose'
+         else                'crm-stat--accent'
+         end
+  # The period actually in effect, to label the picker. Falls back to the card's
+  # own subtitle when no option is flagged active.
+  active_period = chart[:options].is_a?(Array) ? chart[:options].find { |o| o[:active] } : nil
+%>
+<div class="crm-stat crm-stat--static <%= tone %> crm-record-card">
+  <div class="crm-stat-body">
+    <span class="crm-stat-label"><%= chart[:title] %></span>
+    <span class="crm-stat-hint"><%= chart[:subtitle] %></span>
+
+    <%# The sparkline host. ApexCharts appends rather than replaces, so this is
+        left empty and is only filled if a chart actually renders. %>
+    <div class="crm-record-spark" data-chart-ref="<%= chart[:chart_ref] %>"></div>
+
+    <div class="crm-record-figures">
+      <span class="crm-stat-count"><%= chart[:price] %></span>
+      <% if chart[:change].present? %>
+        <span class="crm-record-change"><%= chart[:change] %></span>
+      <% end %>
+    </div>
+  </div>
+
+  <% if chart[:options].present? %>
+    <details class="crm-row-menu crm-record-menu">
+      <summary class="crm-row-menu-btn" title="Change period">
+        <i class="fas fa-ellipsis-h" aria-hidden="true"></i>
+        <span class="sr-only">Change period</span>
+      </summary>
+      <div class="crm-menu crm-menu--right">
+        <% if active_period %>
+          <span class="crm-menu-head"><%= active_period[:title] %></span>
+        <% end %>
+        <% chart[:options].each do |opt| %>
+          <%= link_to opt[:title], opt[:link],
+                remote: opt[:remote] || false,
+                data: { turbo: false },
+                class: "crm-menu-item#{' is-active' if opt[:active]}" %>
+        <% end %>
+      </div>
+    </details>
+  <% end %>
+</div>

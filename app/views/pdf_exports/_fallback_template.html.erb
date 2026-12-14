@@ -1,0 +1,45 @@
+<%# PdfExportService's template for a table with no pdf_templates row (a new
+    module such as Notes, or a tenant whose rows were never seeded). It was a
+    RuntimeError "PDF template not found" instead. Same header block and table
+    classes as the seeded templates, with the columns taken from the exported
+    records themselves. Rendered inline, so locals are: data (array of
+    hashes), current_user, title. %>
+<% @time = Time.zone.now %>
+<% skip = %w[deleted_at updated_at encrypted_password] %>
+<% columns = (data.first || {}).keys.map(&:to_s).reject { |k| skip.include?(k) || k.end_with?('_digest', '_token') }.first(8) %>
+<%# No "Report by" (the user's name, address and email) in #client; it is
+    kept empty so the title stays on the right. %>
+<div id="details" class="clearfix">
+  <div id="client"></div>
+  <div id="invoice">
+    <h1><%= title %></h1>
+    <div class="date">Date of Report: <%= @time.strftime("%d/%b/%Y") %></div>
+    <div class="date">Time of Report: <%= @time.strftime("%I:%M %p") %></div>
+  </div>
+</div>
+<div>
+  <% if data.blank? %>
+    <p class="text-center">No records match this export.</p>
+  <% else %>
+    <table class="custom-table">
+      <thead class="t_bg">
+        <tr>
+          <% columns.each do |col| %>
+            <th class="text-center"><%= col.delete_suffix('_id').humanize %></th>
+          <% end %>
+        </tr>
+      </thead>
+      <tbody>
+        <% data.each do |row| %>
+          <tr>
+            <% columns.each do |col| %>
+              <% value = row[col] %>
+              <% value = (Time.zone.parse(value.to_s).strftime('%d %b %Y %I:%M %p') rescue value) if col.end_with?('_at') && value.present? %>
+              <td class="text-center"><%= value.is_a?(String) || value.is_a?(Numeric) || value.nil? ? value.to_s.truncate(120) : value.to_json.truncate(120) %></td>
+            <% end %>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  <% end %>
+</div>

@@ -1,0 +1,214 @@
+<%#
+  Salary credit (salary_details#index) on the Tailwind shell, for every tenant
+  except batha — batha gets the all-staff wage book (_all_staff_book), which
+  sits among its kiln books. Each entry here is what the company owes a staff
+  member, posted as a credit in the staff ledger.
+
+  Replaces salary_details/_index (Bootstrap: Chosen, daterangepicker,
+  bootstrap-table, a hover icon stack, the map-columns picker and remote
+  jQuery Analytics/Logs tabs). Same layout as _all_staff_book without the kiln
+  book tabs: the Payroll tab strip links Salary credit and Salary debit.
+
+  Not carried over, deliberately: bulk delete (see _all_staff_book — entries
+  are deleted one at a time from the row menu, which sends daily-book lines to
+  their book) and the column picker.
+
+  Unchanged: every Ransack param, including the quantity_or_raw_quantity_gt
+  the old search form always sent, and the submit_pdf / csv exports. Ticked
+  rows get the same PDF / CSV through the toolbar's Export PDF / Export CSV
+  (salaries/_export_selected).
+%>
+<%
+  tab      = params[:tab] == 'logs' ? 'logs' : 'records'
+  raw_q    = params[:q] || {}
+  from     = daily_book_date_value(raw_q[:created_at_gteq])
+  to       = daily_book_date_value(raw_q[:created_at_lteq])
+  rows     = @salary_details.to_a
+  set      = @q.result.unscope(:order)
+  ids      = SalaryDetail.where(id: set.select(:id))
+  n_set    = set.distinct.count(:id)
+  amt_set  = ids.sum(:amount).to_f
+  workers  = ids.distinct.count(:staff_id)
+  dept_of  = @departments.to_a.index_by(&:id)
+  staff_of = Staff.where(id: rows.map(&:staff_id).uniq).index_by(&:id)
+  prod_of  = Product.where(id: rows.map(&:product_id).compact.uniq).pluck(:id, :title).to_h
+  bulk     = check_can_download_pdf(@module_permission) || check_can_download_csv(@module_permission)
+%>
+
+<div class="crm-page crm-index-page dbk-page wsb-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-hand-holding-dollar", title: "Salary credit", crumb: "Payroll",
+        actions: capture {
+          if check_can_create(@module_permission)
+            concat(link_to(new_salary_detail_path, class: "crm-btn crm-btn--ghost") do
+              concat tag.i(nil, class: "fas fa-rotate-left", aria: { hidden: true })
+              concat "Return from staff"
+            end)
+            concat(link_to(advance_all_salary_details_path, class: "crm-btn crm-btn--primary") do
+              concat tag.i(nil, class: "fas fa-hand-holding-dollar", aria: { hidden: true })
+              concat "Credit wages"
+            end)
+          end
+        } %>
+
+  <div class="crm-stats crm-stats--4up">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-list-ol"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Entries</span>
+        <span class="crm-stat-hint">Matching the filters</span></div>
+      <span class="crm-stat-count"><%= number_with_delimiter(n_set) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-coins"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Credited</span>
+        <span class="crm-stat-hint">Sum of the entries</span></div>
+      <span class="crm-stat-count"><%= wage_amount(amt_set.round) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-users"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Staff</span>
+        <span class="crm-stat-hint">With an entry here</span></div>
+      <span class="crm-stat-count"><%= number_with_delimiter(workers) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--rose">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-calculator"></i></span>
+      <div class="crm-stat-body"><span class="crm-stat-label">Average</span>
+        <span class="crm-stat-hint">Per entry</span></div>
+      <span class="crm-stat-count"><%= n_set.positive? ? wage_amount((amt_set / n_set).round) : '—' %></span>
+    </div>
+  </div>
+
+  <div class="crm-panel">
+    <%= render "salaries/payroll_tabs", active: :credit %>
+
+    <nav class="wsb-subtabs" aria-label="View">
+      <%= link_to "Entries", salary_details_path(request.query_parameters.except('tab', 'page')),
+            class: "wsb-subtab#{' is-active' if tab == 'records'}", 'aria-current': (tab == 'records' ? 'page' : nil) %>
+      <%= link_to "Change log", salary_details_path(tab: 'logs'),
+            class: "wsb-subtab#{' is-active' if tab == 'logs'}", 'aria-current': (tab == 'logs' ? 'page' : nil) %>
+    </nav>
+
+    <% if tab == 'records' %>
+      <%= search_form_for @q, url: salary_details_path, class: "crm-filters", method: "get" do |f| %>
+        <div class="crm-filter-grid">
+          <div class="crm-field">
+            <label class="crm-label" for="q_staff_id_in">Staff</label>
+            <%= f.select :staff_id_in,
+                  options_from_collection_for_select(@staffs, "id", ->(st) { [st.name, st.code].compact_blank.join(' · ') }, f.object.staff_id_in),
+                  {}, { multiple: true, class: "crm-select", id: "q_staff_id_in",
+                        data: { crm_multi: true, placeholder: "All staff" } } %>
+          </div>
+          <div class="crm-field">
+            <label class="crm-label" for="q_staff_department_id_eq">Department</label>
+            <%= f.select :staff_department_id_eq,
+                  options_from_collection_for_select(@departments, 'id', 'title', @department),
+                  { include_blank: "All departments" }, class: "crm-input crm-input--select", id: "q_staff_department_id_eq" %>
+          </div>
+          <%= render "v2/zerobase/shared/crm_date_range",
+                label: "Date", id_prefix: "salary_credit_range",
+                gteq_id: "q_created_at_gteq", lteq_id: "q_created_at_lteq",
+                from_value: from, to_value: to %>
+          <div class="crm-hidden">
+            <%= f.search_field :created_at_gteq, id: "q_created_at_gteq", value: (from.present? ? "#{from} 00:00:00" : nil) %>
+            <%= f.search_field :created_at_lteq, id: "q_created_at_lteq", value: (to.present? ? "#{to} 23:59:59" : nil) %>
+            <%# Kept from the old form: entries with a quantity, as the
+                default search (no filters) also shows. %>
+            <%= f.search_field :quantity_or_raw_quantity_gt, value: '0', data: { crm_filter_ignore: true } %>
+          </div>
+          <div class="crm-field crm-field--action">
+            <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+            </button>
+            <%= link_to "Reset", salary_details_path, class: "crm-btn crm-btn--ghost" %>
+          </div>
+          <div class="crm-field crm-field--action dbk-exports wsb-exports">
+            <% if check_can_download_pdf(@module_permission) %>
+              <button class="crm-btn crm-btn--ghost crm-btn--sm" name="submit_pdf" type="submit" value="Day Out Print" formtarget="_blank">
+                <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+              </button>
+            <% end %>
+            <button class="crm-btn crm-btn--ghost crm-btn--sm" name="csv" type="submit" value="salaries credit details CSV">
+              <i class="fas fa-file-csv" aria-hidden="true"></i>CSV
+            </button>
+          </div>
+        </div>
+      <% end %>
+
+      <% if rows.any? %>
+        <div data-crm-bulk>
+          <% if bulk %>
+            <% export_q = request.query_parameters.except('page', 'ids', 'tab', 'csv', 'submit_pdf', 'search_submit') %>
+            <%= render "salaries/export_selected",
+                  url: salary_details_path(export_q.merge('submit_pdf' => 'Day Out Print')),
+                  csv_url: salary_details_path(export_q.merge('csv' => 'salaries credit details CSV')) %>
+          <% end %>
+          <div class="crm-table-wrap">
+            <table class="crm-table crm-table--wide">
+              <thead>
+                <tr>
+                  <% if bulk %>
+                    <th class="crm-col-check" scope="col"><%= render "v2/zerobase/shared/crm_checkbox", all: true %></th>
+                  <% end %>
+                  <th class="crm-col-id" scope="col">ID <%= crm_sort_link(@q, :id) %></th>
+                  <th scope="col">Date <%= crm_sort_link(@q, :created_at) %></th>
+                  <th scope="col">Staff <%= crm_sort_link(@q, :staff_name) %></th>
+                  <th scope="col">Source</th>
+                  <th class="crm-col-num" scope="col">Quantity <%= crm_sort_link(@q, :quantity) %></th>
+                  <th class="crm-col-num" scope="col">Rate <%= crm_sort_link(@q, :wage_rate) %></th>
+                  <th class="crm-col-num" scope="col">Amount <%= crm_sort_link(@q, :amount) %></th>
+                  <th class="crm-col-num" scope="col" title="The staff balance recorded when the entry was saved">Balance after</th>
+                  <th scope="col">Comment</th>
+                  <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <% rows.each do |l| %>
+                  <% st = staff_of[l.staff_id] %>
+                  <tr id="row_<%= l.id %>">
+                    <% if bulk %>
+                      <td class="crm-col-check"><%= render "v2/zerobase/shared/crm_checkbox", record: l %></td>
+                    <% end %>
+                    <td class="crm-col-id"><%= l.id %></td>
+                    <td class="crm-t-nowrap"><%= l.created_at&.strftime('%-d %b %Y') %><span class="crm-note-line"><%= l.created_at&.strftime('%H:%M') %></span></td>
+                    <td><span class="crm-t-strong"><%= st&.name %></span><span class="crm-note-line"><%= dept_of[st&.department_id]&.title %></span></td>
+                    <td>
+                      <% if (p = salary_line_book_path(l)) %>
+                        <%= link_to "Daily book ##{l.daily_book_id}", p %>
+                      <% elsif l.product_id && prod_of[l.product_id] %>
+                        <span class="crm-pill crm-pill--info"><%= prod_of[l.product_id] %></span>
+                      <% else %>
+                        <span class="crm-pill crm-pill--muted">Entry</span>
+                      <% end %>
+                    </td>
+                    <td class="crm-col-num"><%= wage_amount(l.quantity) %></td>
+                    <td class="crm-col-num"><%= wage_amount(l.wage_rate) %></td>
+                    <td class="crm-col-num crm-t-strong"><%= wage_amount(l.amount) %></td>
+                    <td class="crm-col-num"><%= wage_amount(l.remarks) %></td>
+                    <td class="crm-cell-comment urdu-font"><%= l.comment.presence || tag.span('—', class: 'crm-muted') %></td>
+                    <td class="crm-col-action"><%= render "salary_details/line_menu", line: l %></td>
+                  </tr>
+                <% end %>
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="<%= bulk ? 7 : 6 %>">Total (this page)</td>
+                  <td class="crm-col-num"><%= wage_amount(rows.sum { |l| l.amount.to_f }) %></td>
+                  <td colspan="3"></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+        <%= render "v2/zerobase/shared/crm_pagination", collection: @salary_details, entry_name: "entry" %>
+      <% else %>
+        <%= render "v2/zerobase/shared/crm_empty", icon: "fa-hand-holding-dollar",
+              title: "No entries match", subtitle: "Widen the dates or clear the staff and department filters." %>
+      <% end %>
+
+    <% else %>
+      <%= render "salary_details/change_log" %>
+    <% end %>
+  </div>
+</div>

@@ -1,0 +1,229 @@
+<%# Reports view.
+
+    Was ~410 lines: four Bootstrap KPI cards, two "Top 5 accounts" list panels,
+    and the Accounts Overview table. Rebuilt on the ss-* report components so it
+    matches the Analytics view beside it and the other summary screens.
+
+    What is gone, and why:
+
+      * The four KPI cards (Today Credit / Today Debit / Today Balance / Week
+        comparison). They rendered exactly the five figures the analytics
+        strip now carries — same payload keys, same values — so opening
+        Reports showed the same numbers again in a different visual language.
+        The strip is above both views, so the figures are on screen either way.
+
+      * "Top 5 Credit Accounts" and "Top 5 Debit Accounts". There is one
+        account in the data, so each rendered a single <li> — a "top 5" of one
+        — and the payload's placeholder row made that read "1  No activity this
+        month" with a `0 Credit` badge. See the note at the top of
+        index.html.erb; the Account Balance panel in the Analytics view is
+        where this dimension lives now, and it grows back into a ranked list on
+        its own when a second account appears.
+
+    What remains is the Accounts Overview: period × account × credit/debit/
+    balance, which is the one thing here the analytics charts genuinely cannot
+    show — the individual rows behind the totals. Its three grain panels, its
+    client-side pagination and its payload wiring are unchanged in behaviour;
+    only the markup and the styling moved.
+
+    Balance is coloured by sign (negative = more went out than came in), the
+    same convention the strip and the calendar use. %>
+<div class="ss-rep-card">
+  <div class="ss-chart-head">
+    <div>
+      <h2 class="ss-chart-title">Accounts Overview</h2>
+      <p class="ss-rep-sub">Credit, debit and balance per account for each period.</p>
+    </div>
+    <div class="ss-seg" role="tablist" aria-label="Overview period" id="accounts-overview-filter">
+      <button type="button" class="ss-seg-btn active" data-target="accountsOverviewDayPanel" role="tab" aria-selected="true">Day</button>
+      <button type="button" class="ss-seg-btn" data-target="accountsOverviewMonthPanel" role="tab" aria-selected="false">Months</button>
+      <button type="button" class="ss-seg-btn" data-target="accountsOverviewYearPanel" role="tab" aria-selected="false">Years</button>
+    </div>
+  </div>
+
+  <div id="accounts-overview-tables">
+    <% [
+         { id: 'accountsOverviewDayPanel',   period: 'Day',   body: 'accounts-overview-day-tbody',   nav: 'accounts-overview-day-pagination',   hidden: false },
+         { id: 'accountsOverviewMonthPanel', period: 'Month', body: 'accounts-overview-month-tbody', nav: 'accounts-overview-month-pagination', hidden: true },
+         { id: 'accountsOverviewYearPanel',  period: 'Year',  body: 'accounts-overview-year-tbody',  nav: 'accounts-overview-year-pagination',  hidden: true }
+       ].each do |panel| %>
+      <div id="<%= panel[:id] %>"<%= ' style=display:none;'.html_safe if panel[:hidden] %>>
+        <div class="ss-rep-scroll">
+          <table class="ss-rep-table">
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col"><%= panel[:period] %></th>
+                <th scope="col">Account</th>
+                <th scope="col" class="ss-rep-right">Credit</th>
+                <th scope="col" class="ss-rep-right">Debit</th>
+                <th scope="col" class="ss-rep-right">Balance</th>
+              </tr>
+            </thead>
+            <tbody id="<%= panel[:body] %>">
+              <tr><td colspan="6" class="ss-rep-empty">Loading&hellip;</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <%# ss-panel-foot + dz-pagination, the same pair the other summary
+            screens' report tables use. This table paginates client-side from
+            the payload rather than through Kaminari, so the JS below emits
+            Kaminari's own ul.pagination > li > a|span shape and inherits the
+            styling instead of needing five new classes. %>
+        <nav class="ss-panel-foot" id="<%= panel[:nav] %>" aria-label="<%= panel[:period] %> overview pagination"></nav>
+      </div>
+    <% end %>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var OVERVIEW_PAGE_SIZE = 10;
+    var overviewState = {
+      days: { rows: [], page: 1 },
+      months: { rows: [], page: 1 },
+      years: { rows: [], page: 1 }
+    };
+
+    function initAccountsOverviewTabs() {
+      var group = document.getElementById("accounts-overview-filter");
+      if (!group) return;
+      var buttons = group.querySelectorAll(".ss-seg-btn");
+      var targetDivs = {};
+      buttons.forEach(function (btn) {
+        var target = btn.getAttribute("data-target");
+        var div = document.getElementById(target);
+        if (div) targetDivs[target] = div;
+      });
+      buttons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          buttons.forEach(function (b) {
+            b.classList.remove("active");
+            b.setAttribute("aria-selected", "false");
+          });
+          btn.classList.add("active");
+          btn.setAttribute("aria-selected", "true");
+          Object.values(targetDivs).forEach(function (div) { div.style.display = "none"; });
+          var target = btn.getAttribute("data-target");
+          if (targetDivs[target]) targetDivs[target].style.display = "block";
+        });
+      });
+    }
+
+    function renderOverviewPagination(navId, key, totalPages) {
+      var nav = document.getElementById(navId);
+      if (!nav) return;
+      var state = overviewState[key];
+      var page = state.page;
+      if (totalPages <= 1) {
+        nav.innerHTML = totalPages === 0
+          ? '<span class="ss-period-note">No records</span>'
+          : '<span class="ss-period-note">Showing all ' + state.rows.length + ' records</span>';
+        return;
+      }
+      var start = (page - 1) * OVERVIEW_PAGE_SIZE + 1;
+      var end = Math.min(page * OVERVIEW_PAGE_SIZE, state.rows.length);
+      // Kaminari's markup shape (ul.pagination > li > a|span) so .dz-pagination
+      // styles it — see the note on the <nav> above. A disabled control is a
+      // <span>, which is what Kaminari emits and what the CSS dims.
+      function cell(label, targetPage, disabled) {
+        if (disabled) return '<li><span>' + label + '</span></li>';
+        return '<li><a href="#" data-overview-key="' + key + '" data-overview-page="' + targetPage + '">' + label + '</a></li>';
+      }
+      nav.innerHTML =
+        '<span class="ss-period-note">Showing ' + start + '&ndash;' + end + ' of ' + state.rows.length + '</span>' +
+        '<span class="ss-panel-foot-end dz-pagination">' +
+          '<ul class="pagination">' +
+            cell('Prev', page - 1, page <= 1) +
+            '<li><span>Page ' + page + ' / ' + totalPages + '</span></li>' +
+            cell('Next', page + 1, page >= totalPages) +
+          '</ul>' +
+        '</span>';
+      nav.querySelectorAll("[data-overview-page]").forEach(function (btn) {
+        btn.addEventListener("click", function (e) {
+          // These are anchors now (see cell() above), so the href="#" would
+          // otherwise jump the page to the top on every page change.
+          e.preventDefault();
+          var nextPage = parseInt(btn.getAttribute("data-overview-page"), 10);
+          var k = btn.getAttribute("data-overview-key");
+          if (!k || isNaN(nextPage)) return;
+          overviewState[k].page = nextPage;
+          renderOverviewTable(k);
+        });
+      });
+    }
+
+    function renderOverviewTable(key) {
+      var cfg = {
+        days: { tbodyId: "accounts-overview-day-tbody", navId: "accounts-overview-day-pagination", empty: "No account activity this month" },
+        months: { tbodyId: "accounts-overview-month-tbody", navId: "accounts-overview-month-pagination", empty: "No account activity this year" },
+        years: { tbodyId: "accounts-overview-year-tbody", navId: "accounts-overview-year-pagination", empty: "No account activity on record" }
+      }[key];
+      if (!cfg) return;
+      var tbody = document.getElementById(cfg.tbodyId);
+      if (!tbody) return;
+      var rows = overviewState[key].rows;
+      var totalPages = Math.max(1, Math.ceil(rows.length / OVERVIEW_PAGE_SIZE));
+      if (overviewState[key].page > totalPages) overviewState[key].page = totalPages;
+      if (overviewState[key].page < 1) overviewState[key].page = 1;
+      var page = overviewState[key].page;
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="ss-rep-empty">' + cfg.empty + '</td></tr>';
+        renderOverviewPagination(cfg.navId, key, 0);
+        return;
+      }
+      var slice = rows.slice((page - 1) * OVERVIEW_PAGE_SIZE, page * OVERVIEW_PAGE_SIZE);
+      tbody.innerHTML = slice.map(function (row, i) {
+        var rank = (page - 1) * OVERVIEW_PAGE_SIZE + i + 1;
+        var bal = Number(row.balance || 0);
+        // Sign, not sentiment: a negative balance means more went out than came
+        // in for that period. Same convention as the strip and the calendar.
+        var balClass = bal < 0 ? "ss-rep-num ss-down" : bal > 0 ? "ss-rep-num ss-up" : "ss-rep-num";
+        return (
+          "<tr>" +
+            '<td class="ss-rep-rank">' + rank + "</td>" +
+            "<td>" + escapeHtml(row.period) + "</td>" +
+            "<td>" + escapeHtml(row.account_title) + "</td>" +
+            '<td class="ss-rep-num">' + fmt(row.credit) + "</td>" +
+            '<td class="ss-rep-num">' + fmt(row.debit) + "</td>" +
+            '<td class="' + balClass + '">' + fmt(row.balance) + "</td>" +
+          "</tr>"
+        );
+      }).join("");
+      renderOverviewPagination(cfg.navId, key, totalPages);
+    }
+
+    function applyAccountsOverview(overview) {
+      overview = overview || {};
+      overviewState.days.rows = overview.days || [];
+      overviewState.months.rows = overview.months || [];
+      overviewState.years.rows = overview.years || [];
+      overviewState.days.page = 1;
+      overviewState.months.page = 1;
+      overviewState.years.page = 1;
+      renderOverviewTable("days");
+      renderOverviewTable("months");
+      renderOverviewTable("years");
+    }
+
+    function fmt(n) {
+      return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+    }
+
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    initAccountsOverviewTabs();
+
+    if (typeof AccountsPageV2 !== "undefined" && AccountsPageV2.onReady) {
+      AccountsPageV2.onReady(function (p) {
+        applyAccountsOverview(p && p.accounts_overview);
+      });
+    }
+  })();
+</script>

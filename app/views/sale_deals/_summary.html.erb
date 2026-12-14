@@ -1,0 +1,61 @@
+<%#
+  Stamp breakdown for the Re-Sale list, above the table.
+
+  Replaces _transaction_type_8_row: three Bootstrap cards, each a link that
+  re-ran the listing filtered by payment_method. Same three figures and the
+  same three filter links (so clicking a tile still narrows the list), as the
+  stat tiles the other converted pages use — see cities/partials/_show for the
+  icon / body / count structure this follows.
+
+  The active tile carries --accent rather than its own tone, so the page says
+  which slice is on screen. The old cards gave no such indication: after
+  clicking one there was nothing to show the list had been filtered, or any way
+  back other than the sidebar. The Clear tile only appears once a filter is on.
+
+  Rendered for Re-Sale only, as before — Fresh Sale deals carry no stamp. The
+  counts come from the controller's @seller_stamps_count / @buyer_stamps_count /
+  @no_stamps_count, computed over the filtered result set.
+%>
+<% current = Array(params.dig(:q, :payment_method_in)).map(&:to_s).sort %>
+<% active  = ->(values) { current.any? && values.map(&:to_s).sort == current } %>
+
+<%
+  # value: the payment_method codes this tile filters to. 0 Seller, 1 Buyer,
+  # 2 Seller free, 3 Seller & Buyer — so the Seller and Buyer tiles both
+  # include 3, exactly as the old cards did.
+  tiles = [
+    { label: "Seller free",  icon: "fa-receipt",    tone: "teal",  count: @no_stamps_count,     values: [2]    },
+    { label: "Seller stamp", icon: "fa-user-tie",   tone: "amber", count: @seller_stamps_count, values: [0, 3] },
+    { label: "Buyer stamp",  icon: "fa-user-check", tone: "rose",  count: @buyer_stamps_count,  values: [1, 3] }
+  ]
+%>
+
+<div class="crm-stats">
+  <% tiles.each do |tile| %>
+    <% on = active.call(tile[:values]) %>
+    <% body = capture do %>
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas <%= tile[:icon] %>"></i></span>
+      <span class="crm-stat-body">
+        <span class="crm-stat-label"><%= tile[:label] %></span>
+        <span class="crm-stat-hint"><%= on ? "Showing these" : "Filter" %></span>
+      </span>
+      <span class="crm-stat-count"><%= number_with_delimiter(tile[:count].to_i) %></span>
+    <% end %>
+
+    <%= link_to body,
+          sale_deals_path(q: { transaction_type_eq: 8, payment_method_in: tile[:values] }),
+          class: "crm-stat crm-stat--#{on ? 'accent' : tile[:tone]}" %>
+  <% end %>
+
+  <% if current.any? %>
+    <% clear_body = capture do %>
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-xmark"></i></span>
+      <span class="crm-stat-body">
+        <span class="crm-stat-label">Stamp filter on</span>
+        <span class="crm-stat-hint">Show all deals</span>
+      </span>
+    <% end %>
+    <%= link_to clear_body, sale_deals_path(q: { transaction_type_eq: 8 }),
+          class: "crm-stat crm-stat--static" %>
+  <% end %>
+</div>

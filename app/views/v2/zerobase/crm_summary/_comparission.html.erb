@@ -1,0 +1,216 @@
+<div class="sale-card card crm-card" id="v2crm-compare-card"
+     data-comparison-url="<%= v2_namespaced_crm_summary_comparison_path(format: :json) %>"
+     data-initialized="false">
+  <div class="ss-chart-head">
+    <%# Was "Comparission" — misspelled in the UI. %>
+    <h6 class="ss-chart-title">Comparison</h6>
+    <div class="ss-seg">
+      <button type="button" class="btn ss-seg-btn custom-btn filter-btn active" data-target="days" data-period="day">Days</button>
+      <button type="button" class="btn ss-seg-btn custom-btn filter-btn" data-target="months" data-period="month">Months</button>
+      <button type="button" class="btn ss-seg-btn custom-btn filter-btn" data-target="years" data-period="year">Years</button>
+    </div>
+  </div>
+  <p class="crm-empty" id="v2crmCompareLoading" style="display:none;">Loading&hellip;</p>
+  <div id="days" class="sale-section">
+    <%= render partial: "v2/zerobase/crm_summary/week_comparission" %>
+  </div>
+  <div id="months" class="sale-section d-none">
+    <%= render partial: "v2/zerobase/crm_summary/month_comparission" %>
+  </div>
+  <div id="years" class="sale-section d-none">
+    <%= render partial: "v2/zerobase/crm_summary/year_comparission" %>
+  </div>
+</div>
+<script>
+(function () {
+  var charts = { day: null, month: null, year: null };
+  var compareUrl = null;
+
+  function setLoading(on) {
+    var el = document.getElementById("v2crmCompareLoading");
+    if (el) el.style.display = on ? "block" : "none";
+  }
+
+  function destroyChart(key) {
+    if (charts[key]) {
+      try { charts[key].destroy(); } catch (e) {}
+      charts[key] = null;
+    }
+  }
+
+  function baseOptions() {
+    return {
+      chart: { toolbar: { show: false }, zoom: { enabled: false } },
+      dataLabels: { enabled: false },
+      markers: { size: 0 },
+      stroke: { curve: "smooth", width: 3 },
+      fill: { type: "gradient", gradient: { shadeIntensity: 0.3, opacityFrom: 0.5, opacityTo: 0.1 } },
+      tooltip: { shared: true, intersect: false }
+    };
+  }
+
+  function renderApex(elId, payload, height) {
+    var el = document.querySelector(elId);
+    if (!el) return;
+    el.innerHTML = "";
+    if (!window.ApexCharts) return;
+    if (!payload || !payload.series) {
+      el.classList.remove("crm-chart-filled");
+      el.innerHTML = "<p class=\"crm-empty\">No data for this period</p>";
+      return;
+    }
+    // A present-but-all-zero series drew a flat baseline, which reads as a
+    // broken chart. Treat it as empty, same as the other charts on this page.
+    var hasValue = payload.series.some(function (s) {
+      return (s && s.data ? s.data : []).some(function (pt) {
+        var v = pt && typeof pt === "object" ? pt.y : pt;
+        return Number(v) > 0;
+      });
+    });
+    if (!hasValue) {
+      el.classList.remove("crm-chart-filled");
+      el.innerHTML = "<p class=\"crm-empty\">No data for this period</p>";
+      return;
+    }
+    el.classList.add("crm-chart-filled");
+    var h = height || 260;
+    if (payload.period === "day" && payload.day_mode === "hourly") {
+      return new ApexCharts(el, {
+        series: payload.series,
+        chart: {
+          type: "line",
+          height: h,
+          width: "100%",
+          toolbar: { show: false },
+          zoom: { enabled: false }
+        },
+        stroke: { curve: "smooth", width: 2 },
+        markers: { size: 3, hover: { size: 5 } },
+        dataLabels: { enabled: false },
+        xaxis: {
+          categories: payload.labels || [],
+          labels: { rotate: -45, hideOverlappingLabels: true, maxHeight: 70 }
+        },
+        yaxis: { min: 0, decimalsInFloat: 0, title: { text: "New leads (per hour)" } },
+        colors: ["#001427", "#f85e00"],
+        legend: { show: true, position: "top", horizontalAlign: "right" },
+        grid: { borderColor: "#e7e7e7", padding: { right: 8 } },
+        tooltip: {
+          shared: true,
+          intersect: false,
+          y: { formatter: function (v) { return v + (Number(v) === 1 ? " lead" : " leads"); } }
+        }
+      });
+    }
+    var opts = Object.assign(baseOptions(), {
+      chart: Object.assign({ type: "area", height: h }, baseOptions().chart),
+      series: payload.series,
+      xaxis: { categories: payload.labels || [] },
+      yaxis: { min: 0 }
+    });
+    if (payload.series.length === 1) {
+      opts.colors = ["#001427"];
+    } else if (payload.series.length === 2) {
+      opts.colors = ["#001427", "#f85e00"];
+    } else if (payload.series.length === 4) {
+      opts.colors = ["#001427", "#f85e00", "#2e7d32", "#1565c0"];
+    } else {
+      opts.colors = ["#001427", "#f85e00"];
+    }
+    return new ApexCharts(el, opts);
+  }
+
+  function showCompareError(sel, msg) {
+    var el = document.querySelector(sel);
+    if (el) el.innerHTML = "<p class=\"crm-empty crm-empty--error\" role=\"alert\">" + (msg || "Could not load chart") + "</p>";
+  }
+
+  function loadPeriod(periodKey) {
+    if (!compareUrl) return;
+    setLoading(true);
+    var h = 250;
+    var sel = "#v2crmCompareDay";
+    if (periodKey === "month") { h = 300; sel = "#v2crmCompareMonth"; destroyChart("month"); }
+    if (periodKey === "year") { h = 300; sel = "#v2crmCompareYear"; destroyChart("year"); }
+    if (periodKey === "day") { destroyChart("day"); sel = "#v2crmCompareDay"; h = 320; }
+    var u = new URL(compareUrl, window.location.origin);
+    u.searchParams.set("period", periodKey);
+    fetch(u.toString(), { credentials: "same-origin", headers: { "Accept": "application/json" } })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        if (!data || !data.series) {
+          showCompareError(sel, "Invalid comparison data");
+          return;
+        }
+        var c = renderApex(sel, data, h);
+        if (c) {
+          c.render();
+          setTimeout(function () { try { if (c.resize) c.resize(); } catch (e) {} }, 100);
+          if (periodKey === "day") charts.day = c;
+          if (periodKey === "month") charts.month = c;
+          if (periodKey === "year") charts.year = c;
+        }
+      })
+      .catch(function () { showCompareError(sel, "Could not load comparison"); })
+      .then(function () { setLoading(false); });
+  }
+
+  function startCompare(p) {
+    if (!compareUrl) return;
+    setTimeout(function () { loadPeriod(p || "day"); }, 200);
+  }
+
+  function initSaleCards() {
+    var card = document.getElementById("v2crm-compare-card");
+    if (!card) return;
+    if (card.dataset.initialized === "true") return;
+    card.dataset.initialized = "true";
+    compareUrl = card.getAttribute("data-comparison-url");
+    var buttons = card.querySelectorAll(".filter-btn");
+    var sections = card.querySelectorAll(".sale-section");
+    buttons.forEach(function (button) {
+      button.addEventListener("click", function () {
+        var target = button.getAttribute("data-target");
+        var p = button.getAttribute("data-period");
+        sections.forEach(function (section) { section.classList.add("d-none"); });
+        var show = card.querySelector("#" + target);
+        if (show) show.classList.remove("d-none");
+        buttons.forEach(function (b) { b.classList.remove("active"); });
+        button.classList.add("active");
+        startCompare(p);
+      });
+    });
+    function scheduleFirstCompare() {
+      startCompare("day");
+    }
+    if (window.__V2_CRM_DASH) {
+      scheduleFirstCompare();
+    } else {
+      window.addEventListener("v2crm:dashboard-ready", scheduleFirstCompare, { once: true });
+    }
+  }
+
+  var compareDebounce;
+  function initSaleCardsOnce() {
+    clearTimeout(compareDebounce);
+    compareDebounce = setTimeout(initSaleCards, 0);
+  }
+
+  function tearDown() {
+    destroyChart("day");
+    destroyChart("month");
+    destroyChart("year");
+    var card = document.getElementById("v2crm-compare-card");
+    if (card) card.dataset.initialized = "false";
+  }
+
+  document.addEventListener("DOMContentLoaded", initSaleCardsOnce);
+  document.addEventListener("turbolinks:load", initSaleCardsOnce);
+  document.addEventListener("turbo:load", initSaleCardsOnce);
+  document.addEventListener("turbo:before-cache", tearDown);
+  document.addEventListener("turbolinks:before-cache", tearDown);
+})();
+</script>

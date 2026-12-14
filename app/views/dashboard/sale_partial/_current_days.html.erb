@@ -1,0 +1,103 @@
+<!-- Current Month Daily Sale Chart -->
+
+<div id="chart_daily_sale_apex"></div>
+
+<script>
+function renderDailySaleChart() {
+  const chartEl = document.querySelector("#chart_daily_sale_apex");
+  if (!chartEl) return;
+
+  // Destroy previous chart if exists (Turbo safe)
+  if (window.dailySaleChart) {
+    try {
+      window.dailySaleChart.destroy();
+    } catch (e) {
+      // Chart already destroyed or element removed
+    }
+    window.dailySaleChart = null;
+  }
+
+  const salePayload = <%= raw (@sale_chart_data || { daily: [], monthly: [], yearly_labels: [], yearly_totals: [] }).to_json %>;
+  const dailySales = Array.isArray(salePayload.daily) ? salePayload.daily.map(Number) : [];
+  const dayCategories = dailySales.map((_, i) => String(i + 1));
+
+  window.dailySaleChart = new ApexCharts(chartEl, {
+    series: [{
+      name: "Total Sale",
+      data: dailySales
+    }],
+    chart: {
+      type: "area",
+      height: 400,
+      zoom: { enabled: false }
+    },
+    xaxis: {
+      categories: dayCategories,
+      title: { text: "Day of month" }
+    },
+    stroke: {
+      curve: "smooth",
+      width: 2.5,
+      
+    },
+    markers: {
+      size: 0
+    },
+    dataLabels: {
+      enabled: false
+    },
+
+    tooltip: {
+      y: {
+        formatter: function (val) {
+          return Number(val).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+        }
+      }
+    },
+    title: {
+      text: "Current Month Daily Sales",
+      align: "center",
+      style: { fontSize: "14px", fontWeight: 600, color: '#6f1b16' }
+    },
+    grid: {
+      borderColor: "#e7dcc2", strokeDashArray: 4
+    }
+  });
+
+  window.dailySaleChart.render();
+}
+
+// Run on page load and SPA navigation
+document.addEventListener("DOMContentLoaded", renderDailySaleChart);
+document.addEventListener("turbo:load", renderDailySaleChart);
+document.addEventListener("turbolinks:load", renderDailySaleChart);
+
+// Handle browser back/forward cache so chart re-renders
+window.addEventListener("pageshow", function(event) {
+  if (event.persisted || (performance.getEntriesByType("navigation")[0] || {}).type === "back_forward") {
+    renderDailySaleChart();
+  }
+});
+
+// Cleanup before page cache
+document.addEventListener("turbolinks:before-cache", function() {
+  if (window.dailySaleChart) {
+    try {
+      window.dailySaleChart.destroy();
+    } catch (e) {
+      // Ignore errors if element already removed
+    }
+    window.dailySaleChart = null;
+  }
+});
+document.addEventListener("turbo:before-cache", function() {
+  if (window.dailySaleChart) {
+    try {
+      window.dailySaleChart.destroy();
+    } catch (e) {
+      // Ignore errors if element already removed
+    }
+    window.dailySaleChart = null;
+  }
+});
+</script>

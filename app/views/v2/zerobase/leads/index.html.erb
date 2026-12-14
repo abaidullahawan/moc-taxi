@@ -1,0 +1,97 @@
+<%#
+  Leads index, rebuilt Bootstrap-free for the Tailwind shell.
+
+  Everything the old page needed from jQuery/Bootstrap is replaced by
+  app/assets/dashboard/crm_scaffold.js: Alpine tabs, select2 (incl. the two
+  AJAX name pickers), Chosen, daterangepicker, bootstrap-table, the Bootstrap
+  modals, and the bulk delete/assign handlers that lived in the un-loaded
+  chechbox-index.js. Routes, params and permissions are unchanged.
+%>
+<% leads_title = t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.title") %>
+<%# unassigned_leads and lead_killer render this template over a subset; the
+    heading says which one, or the page reads as the full list. %>
+<% page_title = { 'unassigned_leads' => 'Unassigned Leads', 'lead_killer' => 'Lead Killer' }.fetch(action_name, leads_title) %>
+<% active_tab = (params[:tab].presence == 'archived' ? 'archived' : 'records') %>
+<% whatsapp_chats = WhatsappChatsController.allowed?(current_user) %>
+
+<div class="crm-page crm-index-page">
+  <%# Target for the flash messages crm_scaffold.js raises (bulk actions,
+      inline agent assignment). Replaces the old #custom-alert. %>
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-users",
+        title: page_title,
+        crumb: t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.breadcrumb", default: page_title),
+        new_path: (check_can_create(@module_permission) ? send("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") : nil),
+        new_label: "New lead",
+        leading_actions: (render('whatsapp_chats/button') if whatsapp_chats) %>
+  <%# Everyone else gets the dock too, but only on a lead's chat, opened from
+      that lead's row (lead_only:). %>
+  <%= render 'whatsapp_chats/dock', lead_only: !whatsapp_chats if whatsapp_chats || EvolutionApi.configured? %>
+
+  <%= render partial: 'v2/zerobase/leads/partials/crm_dashboard_stats' %>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          help: @help,
+          tabs: [
+            { key: 'records',  label: 'All records', count: @model_listing_total },
+            { key: 'archived', label: 'Archived',    count: @deleted_total },
+            { key: 'reports',  label: 'Reports' },
+            { key: 'analytics',label: 'Analytics' },
+            ( check_can_import_export(@module_permission) ? { key: 'import', label: 'Import / Export' } : nil ),
+            { key: 'logs',     label: 'Logs' },
+            { key: 'templates',label: 'Templates' },
+            { key: 'links',    label: 'Related links' }
+          ].compact %>
+
+    <section data-crm-pane="records" role="tabpanel"<%= ' hidden'.html_safe unless active_tab == 'records' %>>
+      <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/index_search" %>
+    </section>
+
+    <section data-crm-pane="archived" role="tabpanel"<%= ' hidden'.html_safe unless active_tab == 'archived' %>>
+      <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/index_archived" %>
+    </section>
+
+    <section data-crm-pane="reports" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/index_reports" %>
+    </section>
+
+    <section data-crm-pane="analytics" role="tabpanel" hidden>
+      <%= link_to 'Load analytics',
+            send("v2_#{@pos_setting_sys_type_downcase}_analytics_path", model: @model_name),
+            remote: true, id: "analytics-content", class: 'crm-lazy-link',
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-analytics"></div>
+      <div class="loader mx-auto hidden"></div>
+    </section>
+
+    <% if check_can_import_export(@module_permission) %>
+      <section data-crm-pane="import" role="tabpanel" hidden>
+        <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/index_import_export" %>
+      </section>
+    <% end %>
+
+    <section data-crm-pane="logs" role="tabpanel" hidden>
+      <%= link_to 'Load history',
+            send("v2_#{@pos_setting_sys_type_downcase}_logs_path",
+                 q: { item_type_in: ["", @model_name], item_id_eq: params.dig(:q, :item_id_eq) }.compact),
+            remote: true, class: 'crm-lazy-link', id: "item-type-logs",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-logs"></div>
+      <div class="loader mx-auto hidden"></div>
+    </section>
+
+    <section data-crm-pane="templates" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/index_templates" %>
+    </section>
+
+    <section data-crm-pane="links" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/related_links" %>
+    </section>
+  </div>
+
+  <%= render partial: "/v2/zerobase/shared/download_files" %>
+</div>

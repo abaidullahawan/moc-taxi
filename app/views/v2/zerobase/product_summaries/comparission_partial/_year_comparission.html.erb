@@ -1,0 +1,84 @@
+<div class="card h-100 p-2">
+  <h6 class="mb-0">Yearly Comparison</h6>
+  <div id="yearCompareAreaChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initYearCompareAreaChart(payload) {
+    var el = document.querySelector("#yearCompareAreaChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+
+    var categories = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    var periodData = {
+      previous: [1200, 1500, 1000, 1700, 2000, 900, 1300, 1600, 1400, 1200, 1800, 1100],
+      current: [1500, 1800, 1200, 2000, 2200, 1000, 1600, 1800, 1600, 1500, 2000, 1300],
+      sales: {
+        previous: [1200, 1500, 1000, 1700, 2000, 900, 1300, 1600, 1400, 1200, 1800, 1100],
+        current: [1500, 1800, 1200, 2000, 2200, 1000, 1600, 1800, 1600, 1500, 2000, 1300]
+      },
+      stock: {
+        previous: [840, 1050, 700, 1190, 1400, 630, 910, 1120, 980, 840, 1260, 770],
+        current: [1050, 1260, 840, 1400, 1540, 700, 1120, 1260, 1120, 1050, 1400, 910]
+      },
+      cost: {
+        previous: [600, 750, 500, 850, 1000, 450, 650, 800, 700, 600, 900, 550],
+        current: [750, 900, 600, 1000, 1100, 500, 800, 900, 800, 750, 1000, 650]
+      }
+    };
+
+    if (payload && payload.comparison && payload.comparison.year) {
+      var yr = payload.comparison.year;
+      if (yr.categories) categories = yr.categories;
+      periodData = yr;
+    } else if (typeof SalesPageV2 !== "undefined" && SalesPageV2.isV2 && SalesPageV2.isV2()) {
+      var zeros = Array(12).fill(0);
+      periodData = {
+        previous: zeros,
+        current: zeros,
+        sales: { previous: zeros.slice(), current: zeros.slice() },
+        stock: { previous: zeros.slice(), current: zeros.slice() },
+        cost: { previous: zeros.slice(), current: zeros.slice() }
+      };
+    }
+
+    var periodKey = "year";
+    window.ProductComparison.storePeriodData(periodKey, categories, periodData);
+
+    var metric = window.ComparisonMetric || "sales";
+    var series = window.ProductComparison.periodSeries(periodData, metric);
+    var metricLabel = window.ProductComparison.metricLabel(metric);
+    var options = window.ProductComparison.baseChartOptions(
+      categories,
+      "Previous Year " + metricLabel,
+      "Current Year " + metricLabel,
+      series.previous,
+      series.current,
+      periodKey,
+      function (index) {
+        window.SalesSummary.set("comparison-summary", {
+          label: categories[index],
+          metrics: window.ProductComparison.pointMetrics(periodData, index)
+        });
+      }
+    );
+    options.xaxis = {
+      categories: categories,
+      labels: { show: true, rotate: -45, style: { fontSize: "12px" } }
+    };
+
+    var chart = new ApexCharts(el, options);
+    chart.render();
+    window.ProductComparison.registerChart(periodKey, chart);
+  }
+  (function () {
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.onReady) {
+      SalesPageV2.onReady(function (p) { initYearCompareAreaChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initYearCompareAreaChart(null); });
+      document.addEventListener("turbolinks:load", function () { initYearCompareAreaChart(null); });
+    }
+  })();
+</script>

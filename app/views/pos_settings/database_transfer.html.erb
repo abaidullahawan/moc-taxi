@@ -1,0 +1,337 @@
+<%#
+  DEVELOPER TOOLS — Database Import/Export (pos_settings#database_transfer)
+
+  Every company's database in one place, whichever company you are signed in
+  to:
+
+    Export   -- "Export now" dumps the database in Sidekiq (DbBackupJob: to S3
+                when Backup Settings has AWS, otherwise this server); Download
+                hands over the newest dump.
+    Import   -- replaces a company's whole database with an uploaded .sql /
+                .sql.gz, or with another company's newest backup (copying a
+                live company into a demo one). DbImportJob takes a safety dump
+                first, then loads, then runs pending migrations.
+
+  A company's own list of backups (restore any one, delete) stays on its
+  System Settings > Import/Export page (bd_backups).
+
+  Same layout classes as backup_settings.html.erb (.settings-email-*).
+%>
+<%
+  when_fmt = ->(time) { time&.in_time_zone(EmailSchedule::ZONE)&.strftime('%d %b %Y, %-I:%M %p') }
+  statuses = { 'uploaded' => 'crm-pill--ok', 'local' => 'crm-pill--warn', 'failed' => 'crm-pill--danger',
+               'deleted' => 'crm-pill--muted', 'restored' => 'crm-pill--ok' }
+  keys = @companies.map { |company| company[:key] }
+  busy = @companies.count { |company| company[:busy] }
+%>
+<div class="crm-page settings-email settings-transfer">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <header class="crm-head">
+    <div class="crm-head-main">
+      <span class="crm-head-icon" aria-hidden="true"><i class="fas fa-database"></i></span>
+      <div class="crm-head-text">
+        <h1 class="crm-head-title">Database Import/Export</h1>
+        <nav class="crm-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="<%= root_path %>">Dashboard</a></li>
+            <li>Developer Tools</li>
+            <li aria-current="page">Database Import/Export</li>
+          </ol>
+        </nav>
+      </div>
+    </div>
+    <div class="crm-head-actions">
+      <a class="crm-btn crm-btn--ghost" href="<%= database_transfer_pos_settings_path %>">
+        <i class="fas fa-rotate-right" aria-hidden="true"></i> Refresh
+      </a>
+    </div>
+  </header>
+
+  <section class="crm-stats crm-stats--tiles" aria-label="Status">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-building"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Companies</span>
+        <span class="crm-stat-hint">Databases in this environment</span>
+      </div>
+      <span class="crm-stat-count"><%= @companies.size %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static <%= @aws_ready ? 'crm-stat--teal' : 'crm-stat--amber' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-cloud"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Exports go to</span>
+        <span class="crm-stat-hint"><%= @aws_ready ? 'Set on Backup Settings' : 'AWS not set up: this server only' %></span>
+      </div>
+      <span class="crm-stat-count"><%= @aws_ready ? 'AWS S3' : 'Server' %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static <%= busy.positive? ? 'crm-stat--amber' : 'crm-stat--teal' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-spinner"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Running now</span>
+        <span class="crm-stat-hint">Imports and exports in progress</span>
+      </div>
+      <span class="crm-stat-count"><%= busy %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static <%= @sidekiq_processes.positive? ? 'crm-stat--teal' : 'crm-stat--rose' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-gears"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Sidekiq</span>
+        <span class="crm-stat-hint"><%= @sidekiq_processes.positive? ? 'Runs imports and exports' : 'Not running: nothing will start' %></span>
+      </div>
+      <span class="crm-stat-count"><%= @sidekiq_processes.positive? ? 'Running' : 'Down' %></span>
+    </div>
+  </section>
+
+  <div class="settings-email-grid">
+    <%# ---- Import ------------------------------------------------------- %>
+    <section class="crm-card" id="transfer-import">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">Import a database</h2>
+        <span class="crm-pill crm-pill--danger">Replaces everything</span>
+      </div>
+      <div class="crm-card-body">
+        <%= form_with url: import_database_pos_settings_path, method: :post, local: true, multipart: true,
+                      class: 'settings-email-form', data: { transfer_form: true, turbo: false } do %>
+          <div class="crm-field">
+            <label class="crm-label" for="transfer-company">Import into</label>
+            <select id="transfer-company" name="company" class="crm-input settings-email-time" data-transfer-company required>
+              <option value="">Choose a company…</option>
+              <% @companies.each do |company| %>
+                <option value="<%= company[:key] %>" <%= 'disabled' if company[:busy] %>>
+                  <%= company[:key] %><%= " (#{company[:database]})" if company[:database] %><%= ' — busy' if company[:busy] %>
+                </option>
+              <% end %>
+            </select>
+          </div>
+
+          <fieldset class="crm-field settings-transfer-source">
+            <legend class="crm-label">From</legend>
+            <label class="crm-check-row">
+              <input type="radio" name="source" value="upload" checked data-transfer-source>
+              A dump file from your computer
+            </label>
+            <div class="settings-transfer-sub" data-transfer-panel="upload">
+              <input type="file" name="file" class="crm-input" accept=".sql,.gz,application/gzip,application/sql">
+              <p class="crm-field-note">.sql or .sql.gz from mysqldump, such as a file downloaded from this page.</p>
+            </div>
+            <label class="crm-check-row">
+              <input type="radio" name="source" value="backup" data-transfer-source>
+              The newest backup of another company
+            </label>
+            <div class="settings-transfer-sub" data-transfer-panel="backup" hidden>
+              <select name="backup_of" class="crm-input settings-email-time" aria-label="Company to copy from">
+                <% keys.each do |key| %><option value="<%= key %>"><%= key %></option><% end %>
+              </select>
+              <p class="crm-field-note">Copies that company's data as it was at its last export. Export it first for today's data.</p>
+            </div>
+          </fieldset>
+
+          <div class="crm-field">
+            <label class="crm-label" for="transfer-confirm">Type the company name to confirm</label>
+            <input type="text" id="transfer-confirm" name="confirm" class="crm-input settings-email-time" data-transfer-confirm
+                   autocomplete="off" spellcheck="false" placeholder="company name">
+            <p class="crm-field-note">
+              Every table in that database is dropped and replaced. A safety copy is taken first and
+              listed on that company's System Settings &gt; Import/Export page, so the import can be undone from there.
+            </p>
+          </div>
+
+          <div class="settings-email-actions">
+            <button type="submit" class="crm-btn crm-btn--danger" data-transfer-submit disabled>
+              <i class="fas fa-file-import" aria-hidden="true"></i> Replace database
+            </button>
+            <span class="crm-muted" data-transfer-hint>Choose a company, then type its name.</span>
+          </div>
+        <% end %>
+      </div>
+    </section>
+
+    <%# ---- How it works ------------------------------------------------- %>
+    <section class="crm-card">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">How it works</h2>
+      </div>
+      <div class="crm-card-body settings-transfer-steps">
+        <p><strong>Export now</strong> dumps the company's database with mysqldump, in the background.
+           <%= @aws_ready ? 'It goes to S3 like the nightly backup.' : 'It is saved on this server (AWS is not set up).' %>
+           <strong>Download</strong> then gives you the newest dump of that company, whether nightly or on demand.</p>
+        <p><strong>Import</strong> runs in the background, in this order:</p>
+        <ol>
+          <li>a safety copy of the database as it is now</li>
+          <li>every table and view in it is dropped (the database itself stays)</li>
+          <li>the dump is loaded</li>
+          <li>any migrations the dump is missing are run, so an old dump comes up to today's structure</li>
+        </ol>
+        <p class="crm-muted">Users working in that company see errors while it runs. Each step's result, or the reason it
+           failed, is in History below.</p>
+        <p class="crm-muted">Very large uploads can be cut off by the web server or Cloudflare's upload limit (100 MB).
+           For those, export the source company here and import it with "newest backup of another company".</p>
+      </div>
+    </section>
+  </div>
+
+  <%# ---- Companies ------------------------------------------------------- %>
+  <section class="crm-card settings-email-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Companies</h2>
+      <span class="crm-muted">Refresh to see a finished export or import</span>
+    </div>
+    <div class="crm-table-wrap">
+      <table class="crm-table">
+        <thead>
+          <tr>
+            <th scope="col">Company</th>
+            <th scope="col">Last export</th>
+            <th scope="col">Last import</th>
+            <th scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @companies.each do |company| %>
+            <tr>
+              <td>
+                <span class="crm-cell-strong"><%= company[:key] %></span>
+                <div class="crm-cell-muted crm-bd-file"><%= company[:database] || 'no database.yml entry' %></div>
+                <% if company[:busy] %>
+                  <span class="crm-pill crm-pill--warn"><%= company[:busy] == :import ? 'Importing…' : 'Exporting…' %></span>
+                <% end %>
+              </td>
+              <td class="settings-email-detail">
+                <% if (entry = company[:last_export]) %>
+                  <%= when_fmt.call(entry.at) %>
+                  <div class="crm-cell-muted"><%= entry.detail %></div>
+                <% elsif (dump = company[:local_dump]) %>
+                  <%= when_fmt.call(dump.at) %>
+                  <div class="crm-cell-muted"><%= dump.name %> (<%= number_to_human_size(dump.size) %>) on this server</div>
+                <% else %>
+                  <span class="crm-muted">None recorded</span>
+                <% end %>
+              </td>
+              <td class="settings-email-detail">
+                <% if (entry = company[:last_import]) %>
+                  <span class="crm-pill <%= statuses.fetch(entry.status, 'crm-pill--muted') %>"><%= entry.status == 'restored' ? 'imported' : entry.status %></span>
+                  <%= when_fmt.call(entry.at) %>
+                  <div class="crm-cell-muted"><%= entry.detail %></div>
+                <% else %>
+                  <span class="crm-muted">&mdash;</span>
+                <% end %>
+              </td>
+              <td>
+                <div class="settings-email-actions settings-transfer-row-actions">
+                  <%= button_to export_database_pos_settings_path(company: company[:key]), method: :post,
+                                class: 'crm-btn crm-btn--ghost crm-btn--sm', form_class: 'crm-menu-form',
+                                disabled: company[:busy].present?, data: { turbo: false } do %>
+                    <i class="fas fa-cloud-arrow-up" aria-hidden="true"></i> Export now
+                  <% end %>
+                  <a class="crm-btn crm-btn--ghost crm-btn--sm" href="<%= download_database_pos_settings_path(company: company[:key]) %>">
+                    <i class="fas fa-download" aria-hidden="true"></i> Download
+                  </a>
+                  <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-transfer-pick="<%= company[:key] %>"
+                          <%= 'disabled' if company[:busy] %>>
+                    <i class="fas fa-file-import" aria-hidden="true"></i> Import…
+                  </button>
+                </div>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <%# ---- History --------------------------------------------------------- %>
+  <section class="crm-card settings-email-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">History</h2>
+      <span class="crm-muted">Latest <%= @log.size %> backup, export and import events</span>
+    </div>
+    <% if @log.empty? %>
+      <div class="crm-empty-state">
+        <span class="crm-empty-icon" aria-hidden="true"><i class="fas fa-box-archive"></i></span>
+        <h3 class="crm-empty-title">Nothing recorded yet</h3>
+        <p class="crm-empty-sub">Each export, import and failure shows up here.</p>
+      </div>
+    <% else %>
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              <th scope="col">Company</th>
+              <th scope="col">Status</th>
+              <th scope="col">Details</th>
+              <th scope="col">By</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @log.each do |entry| %>
+              <tr>
+                <td class="crm-cell-muted settings-email-nowrap"><%= when_fmt.call(entry.at) %></td>
+                <td><%= entry.company %></td>
+                <td><span class="crm-pill <%= statuses.fetch(entry.status, 'crm-pill--muted') %>"><%= entry.status %></span></td>
+                <td class="settings-email-detail"><%= entry.detail %></td>
+                <td class="crm-cell-muted"><%= entry.by.presence || 'Schedule' %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </section>
+</div>
+
+<script>
+  // Vanilla DOM: neither jQuery nor Alpine is loaded on this shell.
+  (function () {
+    var form = document.querySelector('[data-transfer-form]');
+    if (!form || form.dataset.bound) return;
+    form.dataset.bound = 'true';
+
+    var company = form.querySelector('[data-transfer-company]');
+    var confirmBox = form.querySelector('[data-transfer-confirm]');
+    var submit = form.querySelector('[data-transfer-submit]');
+    var hint = form.querySelector('[data-transfer-hint]');
+
+    // Replace stays disabled until the typed name matches the chosen company.
+    function sync() {
+      var target = company.value;
+      confirmBox.placeholder = target || 'company name';
+      var ok = target && confirmBox.value.trim() === target;
+      submit.disabled = !ok;
+      hint.textContent = !target ? 'Choose a company, then type its name.'
+                       : ok ? 'This replaces ' + target + '’s whole database.'
+                       : 'Type ' + target + ' to confirm.';
+    }
+    company.addEventListener('change', sync);
+    confirmBox.addEventListener('input', sync);
+
+    form.querySelectorAll('[data-transfer-source]').forEach(function (radio) {
+      radio.addEventListener('change', function () {
+        form.querySelectorAll('[data-transfer-panel]').forEach(function (panel) {
+          panel.hidden = panel.dataset.transferPanel !== radio.value;
+        });
+      });
+    });
+
+    // "Import…" on a row picks that company in the form.
+    document.querySelectorAll('[data-transfer-pick]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        company.value = btn.dataset.transferPick;
+        confirmBox.value = '';
+        sync();
+        document.getElementById('transfer-import').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        confirmBox.focus();
+      });
+    });
+
+    form.addEventListener('submit', function () {
+      submit.disabled = true;
+      submit.textContent = 'Uploading…';
+    });
+    sync();
+  })();
+</script>

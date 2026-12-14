@@ -1,0 +1,87 @@
+<div id="chart_div3" ></div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+function renderYearlySaleChart() {
+  const chartEl = document.querySelector("#chart_div3");
+  if (!chartEl) return;
+
+  // Destroy previous chart if exists
+  if (window.saleChart) {
+    try {
+      window.saleChart.destroy();
+    } catch (e) {
+      // Chart already destroyed or element removed
+    }
+    window.saleChart = null;
+  }
+
+  const salePayload = <%= raw (@sale_chart_data || { daily: [], monthly: [], yearly_labels: [], yearly_totals: [] }).to_json %>;
+  const years = Array.isArray(salePayload.yearly_labels) ? salePayload.yearly_labels.map(String) : [String(new Date().getFullYear())];
+  const totals = Array.isArray(salePayload.yearly_totals) ? salePayload.yearly_totals.map(Number) : [0];
+
+  const options = {
+    series: [{ name: "Total Sale", data: totals }],
+    chart: {
+      type: 'area',
+      height: 400,
+      background: 'transparent',
+      zoom: { enabled: false }
+    },
+    xaxis: { categories: years },
+    stroke: { curve: 'smooth', width: 3 },
+    markers: { size: 0, strokeWidth: 2 },
+    dataLabels: { enabled: false },
+    tooltip: {
+      y: {
+        formatter: val => Number(val).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+      }
+    },
+    title: {
+      text: " Years Sale",
+      align: 'center',
+      style: { fontSize: '14px', fontWeight: 600, color: '#6f1b16' }
+    },
+    grid: { borderColor: '#e7dcc2', strokeDashArray: 4 },
+    theme: { mode: 'light' }
+  };
+
+  const chart = new ApexCharts(chartEl, options);
+  chart.render();
+  window.saleChart = chart;
+}
+
+// Cleanup before page cache
+document.addEventListener("turbolinks:before-cache", function() {
+  if (window.saleChart) {
+    try {
+      window.saleChart.destroy();
+    } catch (e) {
+      // Ignore errors if chart already destroyed
+    }
+    window.saleChart = null;
+  }
+});
+document.addEventListener("turbo:before-cache", function() {
+  if (window.saleChart) {
+    try {
+      window.saleChart.destroy();
+    } catch (e) {
+      // Ignore errors if chart already destroyed
+    }
+    window.saleChart = null;
+  }
+});
+
+// Run chart on page load and SPA navigation
+document.addEventListener("DOMContentLoaded", renderYearlySaleChart);
+document.addEventListener("turbo:load", renderYearlySaleChart);
+document.addEventListener("turbolinks:load", renderYearlySaleChart);
+
+// Handle browser back/forward cache so chart re-renders
+window.addEventListener("pageshow", function(event) {
+  if (event.persisted || (performance.getEntriesByType("navigation")[0] || {}).type === "back_forward") {
+    renderYearlySaleChart();
+  }
+});
+</script>

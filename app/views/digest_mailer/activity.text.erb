@@ -1,0 +1,49 @@
+<%= @total.positive? ? pluralize(@total, 'change') : 'Follow-ups' %> in <%= @digest.company_name %>, <%= @sent_at.strftime('%a %-d %b %Y') %>
+<% shown = 0 -%>
+<% @sections.each do |section, list| -%>
+<% break if shown >= @limit -%>
+
+<%= section.upcase %> (<%= list.size %>)
+<% list.each do |change| -%>
+<% break if shown >= @limit -%>
+<% shown += 1 -%>
+- <%= change.action %>: <%= change.title %><%= " - #{digest_money(change.amount)}" if change.amount %><%= " (#{change.detail})" if change.detail %><%= " by #{change.by}" if change.by %>, <%= change.at.strftime('%-I:%M %p') %>
+<% change.brief.to_a.first(@brief_limit).each do |brief| -%>
+    <%= brief %>
+<% end -%>
+<% end -%>
+<% end -%>
+<% if @total > shown -%>
+
+And <%= @total - shown %> more. Everything is in the app's logs.
+<% end -%>
+<% if @follow_ups -%>
+<% [["TODAY'S FOLLOW-UPS", @follow_ups.today, @follow_ups.today_items, false], ["YESTERDAY'S FOLLOW-UPS", @follow_ups.yesterday, @follow_ups.yesterday_items, true]].each do |title, date, items, with_outcome| -%>
+
+<%= title %>, <%= date.strftime('%-d %b') %> (<%= items.size %><%= ", #{items.count(&:done)} done" if items.any? %>)
+<% FollowUpBrief.by_assignee(items.first(@follow_up_limit)).each do |assigned, group| -%>
+
+<%= assigned || 'Unassigned' %> (<%= group.size %>, <%= group.count(&:done) %> done)
+<% group.each do |item| -%>
+- <%= item.at.strftime('%-I:%M %p') %> <%= item.name %><%= " (#{[item.task, item.phone].compact.join(', ')})" if item.task || item.phone %> - <%= item.done ? 'Done' : 'Pending' %>
+<% if item.comment -%>
+    <%= item.comment.truncate(160) %>
+<% end -%>
+<% item.outcome.each do |outcome| -%>
+    > <%= outcome %>
+<% end if with_outcome -%>
+<% end -%>
+<% end -%>
+<% if items.size > @follow_up_limit -%>
+And <%= items.size - @follow_up_limit %> more in the attached PDF.
+<% end -%>
+<% end -%>
+<% if @pdf_name -%>
+
+Attached: <%= @pdf_name %>
+<% end -%>
+<% end -%>
+
+Open MunshiOnClick: <%= @app_url %>
+
+You get this because your address is in Email To, CC or BCC on your MunshiOnClick user profile for <%= @digest.company_name %>. Remove it there to stop these emails.

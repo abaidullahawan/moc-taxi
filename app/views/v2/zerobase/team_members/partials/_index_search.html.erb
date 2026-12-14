@@ -1,0 +1,127 @@
+<%#
+  Team members listing (all / managers / contributors tabs).
+
+  Rebuilt Bootstrap-free: no bootstrap-table (which added the duplicate search
+  box), no Chosen, no Alpine row dropdowns. The Ransack form, the tab hidden
+  field, the "add team members" form and every action link are unchanged.
+%>
+<%= search_form_for @q, url: v2_route("v2_#{@pos_setting_sys_type_downcase}_team_members_path"),
+      class: "crm-filters", id: "search-form", method: "get" do |f| %>
+  <% if params[:tab].present? && %w[managers staff].include?(params[:tab].to_s) %>
+    <%= hidden_field_tag :tab, params[:tab] %>
+  <% end %>
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label" for="q_manager_id_eq">Manager</label>
+      <%= f.select :manager_id_eq,
+            options_for_select(@managers_for_filter.map { |u| [u.name, u.id] }, f.object.manager_id_eq),
+            { include_blank: 'All managers' },
+            { class: 'crm-input crm-input--select', data: { crm_select: true } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="q_name_cont">Search</label>
+      <%= f.search_field :name_cont, placeholder: 'Search by name', class: 'crm-input' %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="q_id_eq">Team member</label>
+      <%= f.select :id_eq,
+            options_for_select(@team_members_for_filter.map { |u| [u.name, u.id] }, f.object.id_eq),
+            { include_blank: 'Anyone' },
+            { class: 'crm-input crm-input--select', data: { crm_select: true } } %>
+    </div>
+
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit">Per page</label>
+      <%= select_tag :limit, options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+            class: 'crm-input crm-input--select', id: 'pagination-limit' %>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" type="submit" name="search_submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+    </div>
+  </div>
+<% end %>
+
+<%# Super admin / developer only: pick people and who they report to. Anyone
+    already on another team is moved. %>
+<% if can_manage_team_members? && @available_users.present? %>
+  <div class="crm-addbar">
+    <%= form_with url: v2_route("v2_#{@pos_setting_sys_type_downcase}_team_members_path", via: :post), method: :post, local: true, class: "crm-addbar-form" do |form| %>
+      <div class="crm-field crm-addbar-field">
+        <label class="crm-label" for="user_ids_">Add team members</label>
+        <%= select_tag 'user_ids[]',
+              options_from_collection_for_select(@available_users, 'id', 'name'),
+              multiple: true, include_blank: false, id: 'user_ids_',
+              class: 'crm-select',
+              data: { crm_multi: true, placeholder: 'Choose people to add' } %>
+      </div>
+      <div class="crm-field crm-addbar-field crm-addbar-field--narrow">
+        <label class="crm-label" for="team_manager_id">Reports to</label>
+        <%= select_tag :manager_id,
+              options_from_collection_for_select(@available_users, 'id', 'name'),
+              include_blank: 'Choose a person', required: true, id: 'team_manager_id',
+              class: 'crm-input crm-input--select',
+              data: { crm_select: true } %>
+      </div>
+      <%= form.submit 'Add to team', class: 'crm-btn crm-btn--primary' %>
+    <% end %>
+  </div>
+<% end %>
+
+<% if @model_listing.any? %>
+  <div data-crm-bulk>
+    <div class="crm-toolbar">
+      <div class="crm-toolbar-actions">
+        <%# Bulk delete is deliberately unavailable for team members — removing
+            someone is a per-row action (Remove from team). %>
+      </div>
+      <div class="crm-toolbar-filter">
+        <label class="crm-filter">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+          <input type="search" data-crm-filter placeholder="Filter these results"
+                 aria-label="Filter the rows shown below">
+        </label>
+      </div>
+    </div>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--wide" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-id" scope="col">ID <%= listing_sort_link(@q, :id, '', {}, class: 'crm-sort') %></th>
+            <th scope="col">Staff name <%= listing_sort_link(@q, :name, '', {}, class: 'crm-sort') %></th>
+            <th scope="col">Username</th>
+            <th scope="col">Role</th>
+            <th scope="col">Reports to</th>
+            <th class="crm-t-center" scope="col" data-crm-sort="num">Assigned</th>
+            <th class="crm-t-center" scope="col" data-crm-sort="num">Active</th>
+            <th class="crm-t-center" scope="col" data-crm-sort="num">In process</th>
+            <th class="crm-t-center" scope="col" data-crm-sort="num">Closed</th>
+            <th class="crm-col-perf" scope="col" data-crm-sort="num">Performance</th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <%= render partial: 'v2/zerobase/team_members/partials/model_object',
+                collection: @model_listing, as: :model_object %>
+        </tbody>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination", collection: @model_listing, entry_name: 'team member' %>
+  </div>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-user-group",
+        title: "No team members here",
+        subtitle: "Nobody matches this view. Try another tab or clear the filters above." %>
+<% end %>

@@ -1,0 +1,151 @@
+<%#
+  Records table for users.
+
+  Users carry their own columns (role, username, the two email fields, creator,
+  company), so this is the users-shaped sibling of shared/_crm_settings_table;
+  the toolbar, checkboxes, row menu, pagination and empty state are the shared
+  components. The row actions are exactly the standard set, so
+  shared/_crm_row_menu drives them unchanged.
+
+  data-toggle="table" is gone with bootstrap-table, which is not loaded on this
+  shell and was the source of the second search box. Sorting is the same
+  server-side Ransack links; the toolbar's box filters the rows on screen.
+
+  locals:
+    collection: paginated users
+    search:     Ransack object, for the sort links
+    archived:   archived tab variant
+    label_text: model label, used in the empty state
+%>
+<% archived = local_assigns[:archived] || false %>
+<% sys = @pos_setting_sys_type_downcase %>
+<%# The Dealer tenant renames two roles in the UI only. %>
+<% dealer_roles = { "staff" => "Manager", "salesman" => "Agent" } %>
+<% creators = User.where(id: collection.map(&:created_by_id).compact.uniq).index_by(&:id) %>
+<%# company_type holds the raw tenant key ("aazestate"); company_options_for_user
+    carries the human label for it. Falls back to a titleised key so a company
+    that is not on this user's list still reads as a name. %>
+<% company_labels = Hash.new { |_, key| key.to_s.titleize }
+     .merge(company_options_for_user.map { |label, value| [value, label] }.to_h) %>
+
+<% if collection.any? %>
+  <div data-crm-bulk>
+    <%= render "v2/zerobase/shared/crm_toolbar", archived: archived, reports: @reports %>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--users" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th class="crm-col-id" scope="col">
+              ID <%= listing_sort_link(search, :id, "", {}, class: "crm-sort") %>
+            </th>
+            <th scope="col">
+              Role <%= listing_sort_link(search, :roles_mask, "", {}, class: "crm-sort") %>
+            </th>
+            <th scope="col">
+              Name <%= listing_sort_link(search, :name, "", {}, class: "crm-sort") %>
+            </th>
+            <th scope="col">
+              Username <%= listing_sort_link(search, :user_name, "", {}, class: "crm-sort") %>
+            </th>
+            <th scope="col">System email</th>
+            <th scope="col">Email on</th>
+            <th scope="col">
+              Created by <%= listing_sort_link(search, :created_by_id, "", {}, class: "crm-sort") %>
+            </th>
+            <%# Was sorting on :phone while the cell rendered record.phone — the
+                column was labelled Company but never held one. Both now exist
+                separately, each sorted on its own attribute. %>
+            <th scope="col">
+              Company <%= listing_sort_link(search, :company_type, "", {}, class: "crm-sort") %>
+            </th>
+            <th scope="col">
+              Phone <%= listing_sort_link(search, :phone, "", {}, class: "crm-sort") %>
+            </th>
+            <th scope="col">Status</th>
+            <th class="crm-t-nowrap" scope="col">
+              Last sign-in <%= listing_sort_link(search, :last_sign_in_at, "", {}, class: "crm-sort") %>
+            </th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% collection.each do |record| %>
+            <% role = record.roles&.first.to_s %>
+            <tr id="row_<%= record.id %>">
+              <td class="crm-col-check">
+                <%= render "v2/zerobase/shared/crm_checkbox", record: record %>
+              </td>
+              <td class="crm-col-id"><span class="crm-id"><%= record.id %></span></td>
+              <td>
+                <span class="crm-pill crm-pill--info">
+                  <%= @pos_setting&.sys_type == 'Dealer' ? (dealer_roles[role] || "Admin") : role.humanize %>
+                </span>
+              </td>
+              <td class="crm-cell-strong urdu-font">
+                <%= link_to record.name, v2_route("v2_#{sys}_#{@object_name}_path", record), class: "crm-link" %>
+              </td>
+              <td><%= record.user_name.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td><%= record.email.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td><%= record.email_to.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td class="urdu-font">
+                <%= creators[record.created_by_id]&.name.presence || content_tag(:span, "—", class: "crm-muted") %>
+              </td>
+              <td>
+                <% if record.company_type.present? %>
+                  <span class="crm-pill crm-pill--off"><%= company_labels[record.company_type] %></span>
+                <% else %>
+                  <span class="crm-muted">Unassigned</span>
+                <% end %>
+              </td>
+              <td><%= record.phone.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              <td>
+                <% if record.respond_to?(:access_locked?) && record.access_locked? %>
+                  <span class="crm-pill crm-pill--danger">Locked</span>
+                <% elsif record.sign_in_count.to_i.zero? %>
+                  <span class="crm-pill crm-pill--off">Never signed in</span>
+                <% else %>
+                  <span class="crm-pill crm-pill--ok">Active</span>
+                <% end %>
+              </td>
+              <td class="crm-t-nowrap">
+                <% if record.last_sign_in_at.present? %>
+                  <span class="crm-date"><%= l record.last_sign_in_at.to_date, format: :long rescue record.last_sign_in_at.strftime("%d %b %Y") %></span>
+                  <span class="crm-muted"><%= time_ago_in_words(record.last_sign_in_at) %> ago</span>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <td class="crm-col-action">
+                <%= render "v2/zerobase/shared/crm_row_menu", record: record, archived: archived %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination", collection: collection, entry_name: label_text %>
+  </div>
+<% elsif archived %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-archive",
+        title: "Nothing archived",
+        subtitle: "Deleted #{label_text.to_s.downcase} appear here and can be restored." %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-address-book",
+        title: "No #{label_text.to_s.downcase} yet",
+        subtitle: "Create your first one, or adjust the filters above.",
+        new_path: (check_can_create(@module_permission) ?
+          v2_route("new_v2_#{sys}_#{@object_name}_path") : nil),
+        new_label: "Create #{label_text.to_s.singularize}" %>
+<% end %>

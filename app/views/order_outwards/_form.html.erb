@@ -1,0 +1,180 @@
+<%= bootstrap_form_with(model: @order, method: method, url: url, local: true) do |f| %>
+  <% if order.errors.any? %>
+    <div id="error_explanation">
+      <h2><%= pluralize(order.errors.count, "error") %> prohibited this order from being saved:</h2>
+
+      <ul>
+      <% order.errors.full_messages.each do |message| %>
+        <li><%= message %></li>
+      <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="col-xl-12 col-md-12 mb-12">
+    <div class="card border-left-primary shadow h-100 py-1 mx-3">
+      <div class="card-body">
+        <div class="row no-gutters align-items-center">
+          <div class="col mr-2">
+            <div class="row">
+              <div class='hidden'>Status</div>
+              <div class="col-lg-4 form-group float-left font-weight-bold ">Customer</div>
+              <div class="col-lg-4 form-group float-left font-weight-bold ">Casher</div>
+              <div class="col-lg-2 form-group float-left font-weight-bold ">Received Amount</div>
+            </div>
+          <div class="row">
+            <div class='hidden'>
+              <%= f.hidden_field :transaction_type, value: "Outward" %>
+              <%= f.select :status, Order.statuses.map { |key, value| [key.humanize, key] },{hide_label:true,class: "form-control", required: true} %>
+            </div>
+            <div class="col-lg-4 form-group float-left">
+              <%= f.select :sys_user_id, options_from_collection_for_select(@suppliers, 'id', 'name', f.object.sys_user_id), {hide_label:true,prompt: "Select the Supplier"}, onchange:"products_call(this.value, false)",class:"form-control chosen-select",id: "party-name", required: true %>
+            </div>
+            <div class="col-lg-4 form-group float-left">
+              <%= f.select :account_id , options_from_collection_for_select(@accounts, 'id', 'title', (f.object.account_id.present? ? f.object.account_id : @account)), {hide_label:true},class:"form-control"%>
+            </div>
+            <div class="col-lg-3 form-group float-left">
+              <%= f.hidden_field :total_bill%><%= f.number_field :amount,step: :any,hide_label:true,onchange:"remaingUpdateAmountOrder()",onkeyup:"remaingUpdateAmountOrder()", required: true %>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-xl-12 col-md-12 mb-12">
+    <div class="card border-left-primary shadow h-100 py-2">
+      <div class="card-body">
+        <div class="row no-gutters align-items-center">
+          <div class="col mr-2">
+            <div class="row">
+              <div class="col-lg-3 form-group float-left">
+                <h5>Product</h5>
+              </div>
+              <div class="col-lg-2 form-group float-left">
+                <h5>Marka</h5>
+              </div>
+              <div class="col-lg-2 form-group float-left">
+                <h5>Challan No.</h5>
+              </div>
+              <div class="col-lg-1 form-group float-left">
+                <h5>Remaining Stock</h5>
+              </div>
+              <div class="col-lg-1 form-group float-left">
+                <h5>Driver Info</h5>
+              </div>
+              <div class="col-lg-1 form-group float-left">
+                <h5>Vehicle</h5>
+              </div>
+              <div class="col-lg-2 form-group float-left">
+                <button class="btn btn-primary add-count" name="get_data" type="button" value="get_data">Get all Data</button>
+              </div>
+            </div>
+
+            <%if @order.order_items.present?%>
+              <%= f.fields_for :order_items do |order_item| %>
+              <%= render '/order_outwards/order_items_fields', f: order_item%>
+              <% end %>
+            <%end%>
+            <div class="links font-weight-bold text-success text-uppercase">
+              <%# //ADD PRODUCT HERE %>
+              <%= link_to_add_association f, :order_items, partial: 'order_outwards/order_items_fields', class: "add-new-outward"  do %>
+                <i class="fa fa-plus"></i> Add Product (<span id="total_product_quantity"></span>)
+              <% end %>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+<!-- PurchaseSaleItem -->
+  <div class="col-xl-12 col-md-12 mb-12">
+    <div class="card border-left-primary shadow h-100 py-2">
+      <div class="card-body">
+        <div class="row no-gutters align-items-center">
+          <div class="col">
+            <div class="row">
+              <% if f.object.persisted? && f.object.order_images.present? %>
+                <% f.object.order_images.each do |image| %>
+                  <%= image_tag image, width: 200, style: 'margin-right:20px;' %>
+                <% end %>
+              <% end %>
+              <div class="col-lg-6 form-group float-left font-weight-bold ">
+                <%= f.file_field :order_images, multiple: true,'Filelimit' => 10, accept: 'image/*,.png', placeholder: '100 MB', class: "cursor-pointer upload_field" %>
+              </div>
+              <div class="col-lg-6 form-group float-left font-weight-bold ">
+                <%= f.datetime_select :created_at%>
+              </div>
+              <div class="col-lg-12 form-group float-left font-weight-bold ">
+                Comment<%= f.text_area :comment, placeholder:"Enter Comment",hide_label:true%>
+              </div>
+            </div>
+            <div class="actions">
+              <div class="col-lg-4" style="float:right">
+                <%= f.submit class: "btn btn-success col-lg-12 submit-btn", style: "float: right",value: "Save" %>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<% end %>
+<%= javascript_include_tag 'hover', 'data-turbolinks-track': 'reload' %>
+
+<script>
+  $(document).ready(function() {
+      $('.add-new-outward').on('click', function(){
+        if (!$(this).hasClass('product-call-not')){
+          products_call($("#party-name").val(), true);
+        }
+  })
+
+});
+</script>
+
+<script>
+$(document).ready(function(){
+    $('.add-count').on('click', e => {
+
+      var party_id = $('#party-name').val()
+      var marka_no =  $('.marka-outward').val()
+      var product_id = $('.product-outward').val()
+      var prod =  $('.product-outward option:selected').text()
+      $.ajax({
+        url: '/order_outwards/get_outward_challan_data',
+        type: 'GET',
+        data: { marka_id: marka_no, party_id: party_id, product_id: product_id },
+        dataType: 'script',
+        success: function (result) {
+          var result_data = JSON.parse(result)
+          var options = ""
+          for(var i = 0; i < result_data.length; i++){
+            options += challan_option(result_data[i]);
+          }
+          for(var i = 0; i < result_data.length-1; i++){
+            $('.add-new-outward').addClass('product-call-not')
+            $('.add-new-outward').trigger('click')
+          }
+        var prod_options = "<option value='" + product_id + "'>" + prod + "</option>";
+        var marka_options = "<option value='" + marka_no + "'>" + marka_no + "</option>";
+        $('.add-new-outward').removeClass('product-call-not')
+        $('.marka-outward').html(marka_options)
+        $('.product-outward').html(prod_options)
+        $('.challan-outward').html(options)
+        // Select by position, not value — two options can carry the same challan.
+        $('.challan-outward').each(function(index){
+          if (index >= result_data.length) { return; }
+          $(this).find('option').eq(index).prop('selected', true);
+          $(this).closest('.challan-stock-container').find('.outward-inward-date').val(result_data[index][2] || '');
+          $(this).trigger('change');
+        });
+      },
+      error: function (){
+          window.alert("something went wrong!");
+      }
+      });
+    });
+
+})
+</script>

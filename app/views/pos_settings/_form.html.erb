@@ -1,0 +1,920 @@
+<%#
+  SYSTEM SETTINGS  —  pos_settings#edit (and #new)
+
+  A settings workspace: a quiet section rail on the left, one long form on the
+  right split into panes. The rail is the EXISTING tab machinery from
+  crm_scaffold.js (data-crm-tabs / data-crm-tab / data-crm-pane) wearing a
+  different skin — see settings_workspace.css. Using it rather than a second
+  implementation means initRequiredGuard still opens the pane holding a field
+  the browser rejected, which a hand-rolled rail would have broken.
+
+  It is ONE form and ONE submit. Every field the Bootstrap version posted is
+  still here, under the same name, so pos_setting_params is untouched:
+
+    company    name account_id phone address company_mask ds_prefix
+               sys_type website invoice_note expiry_date created_at
+    branding   logo_images display_name images, plus brand_color and
+               brand_tagline, which are not columns: the controller folds them
+               into extra_settings (PosSetting::BRAND_KEYS)
+    codes      voucher_prefixes[<document>] (PosSetting::VOUCHER_CODE_DOCUMENTS)
+    documents  pdf_margin_{top,right,bottom,left}
+               purchase_sale_detail_show_page_size header_logo_placement
+               logo_hieght logo_width header_hieght title_padding
+               title_style image_style header_style footer_style
+               footer_address_placement gst ntn
+    features   header footer multi_language is_sms is_qr
+    comms      sms_user sms_pass sms_mask sms_templates
+    advanced   qr_links custom_pagination extra_settings
+               email_to email_cc email_bcc  (hidden, as before)
+
+  Two fields keep their original visibility rules: expiry_date is
+  developer-only, and sys_type / Company Type stay disabled. `logo_hieght` and
+  `header_hieght` are misspelled in the schema; the names below match the
+  column, the labels read correctly.
+
+  This page is registered in ApplicationController::TAILWIND_PAGES, so it is
+  served Bootstrap-free. It must stay free of Bootstrap classes and jQuery.
+%>
+
+<% is_new     = !pos_setting.persisted? %>
+<% page_title = is_new ? 'New System Setting' : 'System Settings' %>
+<%# logo_images is has_many_attached, so a company can hold several. The frame
+    shows the one every PDF prints (brand_logo, the first) and every attachment
+    gets its own Remove, so none is stranded without a way to delete it. %>
+<% logos  = pos_setting.persisted? ? pos_setting.logo_images.to_a : [] %>
+<% logo   = pos_setting.brand_logo %>
+<% extras = pos_setting.persisted? ? pos_setting.images.to_a : [] %>
+
+<%# Which pane opens. The overview (pos_settings#index) deep-links to a section
+    with ?section=layout; anything unrecognised falls back to company so a
+    stale or hand-edited URL still lands on a real pane. %>
+<% panes = %w[company branding dates layout codes features comms advanced] %>
+<% active_pane = panes.include?(params[:section].to_s) ? params[:section].to_s : 'company' %>
+
+<%# The four free-text company fields carried .urdu-font unconditionally. That
+    class asks for 'Jameel Noori Nastaleeq' at `font-size: 20px !important`, so
+    with Multi Language OFF — and with that font file not served on this shell —
+    those inputs fell back to a serif at a different size while every field
+    beside them rendered in Inter. Same typography now: the Urdu face is applied
+    only when the setting that exists to enable it is actually on. %>
+<% urdu_class = pos_setting.multi_language? ? 'urdu-font' : nil %>
+
+<%# Building a URL for an attachment reaches the storage service, which raises
+    if it is unreachable or unconfigured (development points Active Storage at
+    S3, so a machine without AWS credentials raises MissingCredentialsError on
+    every attached image). A settings page that cannot render because a logo
+    thumbnail is unavailable is worse than one that renders without the
+    thumbnail, so previews degrade to the empty state instead of 500ing. %>
+<% safe_image = lambda do |attachment, **opts|
+     begin
+       image_tag(attachment, **opts)
+     rescue StandardError
+       nil
+     end
+   end %>
+
+<div class="crm-page settings-page">
+  <%= bootstrap_form_for(pos_setting, html: { class: "crm-form settings-form" }) do |f| %>
+
+    <%# ---------------------------------------------------------------- Head %>
+    <header class="crm-head">
+      <div class="crm-head-main">
+        <span class="crm-head-icon" aria-hidden="true"><i class="fas fa-sliders-h"></i></span>
+        <div class="crm-head-text">
+          <h1 class="crm-head-title"><%= page_title %></h1>
+          <nav class="crm-crumbs" aria-label="Breadcrumb">
+            <ol>
+              <li><a href="<%= root_path %>">Dashboard</a></li>
+              <li><a href="<%= pos_settings_path %>">Settings</a></li>
+              <li aria-current="page"><%= page_title %></li>
+            </ol>
+          </nav>
+        </div>
+      </div>
+    </header>
+
+    <% if pos_setting.errors.any? %>
+      <div id="error_explanation">
+        <h2><%= pluralize(pos_setting.errors.count, "error") %> prohibited these settings from being saved:</h2>
+        <ul>
+          <% pos_setting.errors.full_messages.each do |message| %>
+            <li><%= message %></li>
+          <% end %>
+        </ul>
+      </div>
+    <% end %>
+
+    <%# data-active-tab, not just the is-active class: initTabs re-activates on
+        load from box.dataset.activeTab, falling back to the FIRST button — so
+        without this it would override the server-chosen pane and always open
+        Company, ignoring ?section=. %>
+    <div class="settings-ws" data-crm-tabs data-active-tab="<%= active_pane %>">
+
+      <%# ---------------------------------------------------------- Rail %>
+      <aside class="settings-rail">
+        <p class="settings-rail-title">System Settings</p>
+
+        <div class="settings-search">
+          <i class="fas fa-search" aria-hidden="true"></i>
+          <input type="search" placeholder="Search settings…" aria-label="Search settings"
+                 autocomplete="off">
+        </div>
+
+        <%# Rendered from a list rather than seven hand-written buttons so the
+            active state is derived in one place. Groups are the rail captions;
+            each entry is [pane, icon, label]. %>
+        <nav class="settings-nav" role="tablist" aria-label="Settings sections">
+          <% {
+               'General'   => [['company',  'fa-building',      'Company'],
+                               ['branding', 'fa-palette',       'Branding'],
+                               ['dates',    'fa-calendar-alt',  'Dates & Licence']],
+               'Documents' => [['layout',   'fa-file-invoice',  'Invoice & PDF'],
+                               ['codes',    'fa-hashtag',       'Voucher Codes']],
+               'Behaviour' => [['features', 'fa-toggle-on',     'Features'],
+                               ['comms',    'fa-comment-dots',  'Communication']],
+               'Advanced'  => [['advanced', 'fa-code',          'Advanced']]
+             }.each do |group, items| %>
+            <p class="settings-nav-group"><%= group %></p>
+            <% items.each do |pane, icon, label| %>
+              <% on = (pane == active_pane) %>
+              <button type="button" class="crm-tab <%= 'is-active' if on %>"
+                      data-crm-tab="<%= pane %>" role="tab"
+                      aria-selected="<%= on %>">
+                <i class="fas <%= icon %>" aria-hidden="true"></i> <%= label %>
+              </button>
+            <% end %>
+          <% end %>
+
+          <p class="settings-search-empty" hidden>No settings match that search.</p>
+        </nav>
+      </aside>
+
+      <%# ---------------------------------------------------------- Panes %>
+      <div class="settings-main">
+
+        <%# ======================================================= COMPANY %>
+        <section class="crm-card settings-pane" data-crm-pane="company" role="tabpanel" <%= 'hidden' unless active_pane == 'company' %>>
+          <div class="crm-card-body">
+            <div class="settings-section-head">
+              <h2 class="settings-section-title">Company Information</h2>
+              <p class="settings-section-desc">
+                Your company’s identity and the account it posts to. These values appear on
+                every invoice, receipt and document the system generates.
+              </p>
+            </div>
+
+            <%# Logo and display name moved to Branding, which owns everything
+                about how the company presents itself. %>
+            <p class="settings-crosslink">
+              <i class="fas fa-palette" aria-hidden="true"></i>
+              <span>
+                Logo, display name, tagline and brand colour are under
+                <button type="button" data-settings-goto="branding">Branding</button>.
+              </span>
+            </p>
+
+            <div class="crm-form-grid crm-form-grid--pairs">
+              <div data-settings-field="company name legal registered">
+                <%= f.text_field :name, label: PosSetting.human_attribute_name(:name),
+                      placeholder: "Registered company name", required: true, class: urdu_class,
+                      data: { brand_source: "name" } %>
+              </div>
+              <div data-settings-field="account ledger cash">
+                <%= f.select :account_id,
+                      options_from_collection_for_select(@account, 'id', 'title', f.object.account_id),
+                      { label: "Account", prompt: "Select the account" }, required: true %>
+              </div>
+              <div data-settings-field="phone telephone contact">
+                <%= f.text_field :phone, placeholder: "Enter phone", data: { brand_source: "phone" } %>
+              </div>
+              <div class="crm-form-full" data-settings-field="address location">
+                <%= f.text_field :address, label: PosSetting.human_attribute_name(:address),
+                      placeholder: "Enter address", class: urdu_class,
+                      data: { brand_source: "address" } %>
+              </div>
+              <div data-settings-field="company mask">
+                <%= f.text_field :company_mask, placeholder: "Enter company mask" %>
+              </div>
+              <div data-settings-field="ds prefix delivery slip">
+                <%= f.text_field :ds_prefix, label: "DS Prefix", placeholder: "e.g. DS-DM" %>
+                <%# Plain hint, not a validation state: the note styling has
+                    ok/bad variants and green here read as "verified". %>
+                <span class="settings-note">
+                  <% if pos_setting.ds_prefix.present? %>
+                    <%# next_ds_no scans the invoice tables for the highest
+                        used number; fall back to the plain form if it fails. %>
+                    Next delivery slip:
+                    <%= (pos_setting.next_ds_no rescue nil) || "#{pos_setting.ds_prefix}-0001" %>
+                  <% else %>
+                    Prefixes delivery slip numbers, e.g. DS-DM-0001.
+                  <% end %>
+                </span>
+              </div>
+              <div data-settings-field="website url">
+                <%= f.text_field :website, placeholder: "https://", data: { brand_source: "website" } %>
+              </div>
+              <div data-settings-field="invoice note footer text">
+                <%# Multi-line: the invoices print it through simple_format, one line per line. %>
+                <%= f.text_area :invoice_note, label: PosSetting.human_attribute_name(:invoice_note), rows: 3,
+                      placeholder: "Shown on every invoice — one condition per line", class: urdu_class %>
+              </div>
+            </div>
+
+            <h3 class="settings-group-title">System Profile</h3>
+            <p class="crm-callout">
+              <i class="fas fa-lock" aria-hidden="true"></i>
+              <span>
+                <strong>Set at provisioning.</strong>
+                System and company type determine which modules and document
+                templates this installation runs. Contact support to change them.
+              </span>
+            </p>
+            <div class="crm-form-grid crm-form-grid--pairs">
+              <div data-settings-field="sys type system type pos">
+                <%= f.select :sys_type,
+                      PosSetting.sys_types.map { |key, _v| [key.humanize, key] },
+                      { label: "System Type" }, disabled: true %>
+              </div>
+              <div data-settings-field="company type one stop">
+                <label class="form-label" for="settings-company-type">Company Type</label>
+                <%= text_field "Company", {}, value: current_user.company_type,
+                      id: "settings-company-type", class: 'form-control', disabled: true %>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <%# ========================================================= DATES %>
+        <section class="crm-card settings-pane" data-crm-pane="dates" role="tabpanel" <%= 'hidden' unless active_pane == 'dates' %>>
+          <div class="crm-card-body">
+            <div class="settings-section-head">
+              <h2 class="settings-section-title">Dates &amp; Licence</h2>
+              <p class="settings-section-desc">
+                When this installation was created and when its hosting licence runs out.
+              </p>
+            </div>
+
+            <div class="crm-form-grid crm-form-grid--pairs">
+              <%# expiry_date stays developer-only, exactly as before. %>
+              <div class="<%= 'hidden' unless current_user.developer? %>"
+                   data-settings-field="expiry date licence hosting">
+                <%= f.datetime_select :expiry_date, label: "Expiry Date" %>
+                <span class="settings-note">
+                  Controls the hosting expiry warning shown to every user.
+                </span>
+              </div>
+
+              <%# Created at is system-generated. The old form rendered it as a
+                  disabled datetime_select — five dropdowns that look editable
+                  and post nothing. A read-only plate says the same thing
+                  honestly, and the value is no longer a form control at all. %>
+              <div data-settings-field="created at installed">
+                <label class="form-label">Created At</label>
+                <div class="settings-readonly">
+                  <span class="settings-readonly-value">
+                    <%= pos_setting.created_at&.strftime('%e %B %Y, %H:%M')&.strip || '—' %>
+                  </span>
+                  <span class="settings-readonly-note">System generated</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <%# ==================================================== INVOICE/PDF %>
+        <section class="crm-card settings-pane" data-crm-pane="layout" role="tabpanel" <%= 'hidden' unless active_pane == 'layout' %>>
+          <div class="crm-card-body">
+            <div class="settings-section-head">
+              <h2 class="settings-section-title">Invoice &amp; PDF</h2>
+              <p class="settings-section-desc">
+                Page geometry for every generated document. Measurements are in points;
+                the preview redraws as you change them.
+              </p>
+            </div>
+
+            <div class="settings-doc">
+              <div>
+                <h3 class="settings-group-title">Page Margins</h3>
+                <div class="crm-form-grid crm-form-grid--pairs">
+                  <div data-settings-field="pdf margin top">
+                    <%= f.number_field :pdf_margin_top, label: "Margin Top" %>
+                  </div>
+                  <div data-settings-field="pdf margin right">
+                    <%= f.number_field :pdf_margin_right, label: "Margin Right" %>
+                  </div>
+                  <div data-settings-field="pdf margin bottom">
+                    <%= f.number_field :pdf_margin_bottom, label: "Margin Bottom" %>
+                  </div>
+                  <div data-settings-field="pdf margin left">
+                    <%= f.number_field :pdf_margin_left, label: "Margin Left" %>
+                  </div>
+                </div>
+
+                <h3 class="settings-group-title">Dimensions</h3>
+                <div class="crm-form-grid crm-form-grid--pairs">
+                  <div data-settings-field="page size purchase sale detail a4">
+                    <%= f.text_field :purchase_sale_detail_show_page_size,
+                          label: "Page Size", placeholder: "e.g. A4" %>
+                  </div>
+                  <div data-settings-field="header height">
+                    <%# Column is `header_hieght`; the label is spelled correctly. %>
+                    <%= f.number_field :header_hieght, label: "Header Height" %>
+                  </div>
+                  <div data-settings-field="logo width">
+                    <%= f.number_field :logo_width, label: "Logo Width" %>
+                  </div>
+                  <div data-settings-field="logo height">
+                    <%= f.number_field :logo_hieght, label: "Logo Height" %>
+                  </div>
+                  <div data-settings-field="title padding">
+                    <%= f.number_field :title_padding, label: "Title Padding" %>
+                  </div>
+                </div>
+
+                <h3 class="settings-group-title">Placement</h3>
+                <div class="crm-form-grid crm-form-grid--pairs">
+                  <div data-settings-field="header logo placement">
+                    <%= f.select :header_logo_placement,
+                          options_for_select(
+                            PosSetting::PLACEMENT_OPTIONS.map { |key, value| [key.to_s.humanize, value] },
+                            f.object.header_logo_placement),
+                          { label: "Header Logo Placement", prompt: "Select placement" } %>
+                  </div>
+                  <div data-settings-field="footer address placement">
+                    <%= f.select :footer_address_placement,
+                          options_for_select(
+                            PosSetting::FOOTER_PLACEMENT_OPTIONS.map { |key, value| [key.to_s.humanize, value] },
+                            f.object.footer_address_placement),
+                          { label: "Footer Address Placement", prompt: "Select placement" } %>
+                  </div>
+                </div>
+
+                <h3 class="settings-group-title">Tax Registration</h3>
+                <div class="crm-form-grid crm-form-grid--pairs">
+                  <div data-settings-field="gst sales tax strn" data-settings-format="gst">
+                    <%= f.text_field :gst, label: "GST / STRN", placeholder: "13 digits" %>
+                    <span class="settings-note" data-state="idle"></span>
+                  </div>
+                  <div data-settings-field="ntn tax number" data-settings-format="ntn">
+                    <%= f.text_field :ntn, label: "NTN", placeholder: "7 or 13 digits" %>
+                    <span class="settings-note" data-state="idle"></span>
+                  </div>
+                </div>
+
+                <h3 class="settings-group-title">Custom Styling</h3>
+                <p class="crm-callout">
+                  <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
+                  <span>
+                    <strong>Applied verbatim to generated documents.</strong>
+                    These accept raw CSS. An invalid rule can break the layout of every
+                    PDF — leave them empty to use the default styling.
+                  </span>
+                </p>
+                <div class="crm-form-grid crm-form-grid--pairs">
+                  <div data-settings-field="title style css">
+                    <%= f.text_area :title_style, label: "Title Style",
+                          class: "settings-code settings-code--sm", placeholder: "font-size: 18px;" %>
+                  </div>
+                  <div data-settings-field="image style css logo">
+                    <%= f.text_area :image_style, label: "Image Style",
+                          class: "settings-code settings-code--sm", placeholder: "object-fit: contain;" %>
+                  </div>
+                  <div data-settings-field="header style css">
+                    <%= f.text_area :header_style, label: "Header Style",
+                          class: "settings-code settings-code--sm", placeholder: "border-bottom: 1px solid #000;" %>
+                  </div>
+                  <div data-settings-field="footer style css">
+                    <%= f.text_area :footer_style, label: "Footer Style",
+                          class: "settings-code settings-code--sm", placeholder: "text-align: center;" %>
+                  </div>
+                </div>
+              </div>
+
+              <%# ---- Live preview -----------------------------------------
+                  Drawn by settings_workspace.js from the fields above. Not
+                  decoration: it is how the abstract point values become
+                  legible. Marked aria-hidden because every value it shows is
+                  already in a labelled field. %>
+              <div class="settings-preview" aria-hidden="true">
+                <div class="settings-preview-head">
+                  <span class="settings-preview-title">Document Preview</span>
+                  <span class="settings-preview-meta"></span>
+                </div>
+                <div class="settings-preview-stage">
+                  <div class="settings-sheet">
+                    <div class="settings-sheet-inner">
+                      <div class="settings-sheet-header" data-align="center">
+                        <div class="settings-sheet-logo">
+                          <%= logo.present? ? safe_image.call(logo, alt: "") : nil %>
+                        </div>
+                        <div class="settings-sheet-title"><b></b><i></i></div>
+                      </div>
+                      <div class="settings-sheet-body"></div>
+                      <div class="settings-sheet-foot" data-align="center"><i></i></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-preview-legend"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <%# ================================================= VOUCHER CODES
+            One prefix per document (PosSetting::VOUCHER_CODE_DOCUMENTS). Every
+            input posts, so clearing one takes that document's prefix off. %>
+        <section class="crm-card settings-pane" data-crm-pane="codes" role="tabpanel" <%= 'hidden' unless active_pane == 'codes' %>>
+          <div class="crm-card-body">
+            <div class="settings-section-head">
+              <h2 class="settings-section-title">Voucher Codes</h2>
+              <p class="settings-section-desc">
+                A prefix gives every new record of that kind a running code, such as SI-0001,
+                shown in the Code column and on its printed document. Records saved before a
+                prefix is set stay without a code. Changing a prefix keeps the count going and
+                leaves existing codes as they are. Leave a box empty for no code.
+              </p>
+              <p class="settings-section-desc">
+                With a prefix, the code box on the Transactions, ledger and expense forms shows
+                the code the entry will get instead of taking a typed one. Expenses and expense
+                vouchers already hold typed codes (EXP-0001, EV-0001): a prefix other than EXP
+                and EV keeps new codes apart from those.
+              </p>
+            </div>
+
+            <% PosSetting::VOUCHER_CODE_DOCUMENTS.group_by { |_document, details| details[:group] }.each do |group, documents| %>
+              <h3 class="settings-group-title"><%= group %></h3>
+              <div class="crm-form-grid crm-form-grid--pairs">
+                <% documents.each do |document, details| %>
+                  <div data-settings-field="voucher code prefix number <%= details[:label].downcase %>">
+                    <label class="form-label" for="settings-prefix-<%= document %>"><%= details[:label] %></label>
+                    <%= text_field_tag "pos_setting[voucher_prefixes][#{document}]", pos_setting.voucher_prefix(document),
+                          id: "settings-prefix-#{document}", class: "form-control",
+                          maxlength: PosSetting::VOUCHER_PREFIX_MAX, placeholder: "e.g. #{details[:example]}",
+                          autocomplete: "off", spellcheck: false %>
+                    <span class="settings-note">
+                      <% if (next_code = pos_setting.next_voucher_code(document)) %>
+                        Next code: <%= next_code %>
+                      <% else %>
+                        No code
+                      <% end %>
+                    </span>
+                  </div>
+                <% end %>
+              </div>
+            <% end %>
+          </div>
+        </section>
+
+        <%# ====================================================== BRANDING
+            Everything about how the company presents itself, in one place,
+            with a live preview of each surface it reaches. The preview is
+            drawn by settings_workspace.js (initBrand) from the fields in this
+            pane plus name / address / phone / website on Company and the
+            logo placement on Invoice & PDF — so it only ever shows what the
+            app and the PDFs will actually do with these values. %>
+        <% brand_color = pos_setting.brand_color %>
+        <section class="crm-card settings-pane" data-crm-pane="branding" role="tabpanel" <%= 'hidden' unless active_pane == 'branding' %>>
+          <div class="crm-card-body">
+            <div class="settings-section-head">
+              <h2 class="settings-section-title">Brand Identity</h2>
+              <p class="settings-section-desc">
+                How your business presents itself: in the app header, on the browser tab,
+                and on every invoice and document you print.
+              </p>
+            </div>
+
+            <div class="settings-brand" data-settings-brand
+                 data-app-icon="<%= asset_path('favicon.svg') %>">
+              <div class="settings-brand-form">
+
+                <%# ---- Logo ------------------------------------------------
+                    The real file input stays in the DOM and posts
+                    logo_images[]; it is only hidden behind the label. One
+                    file: assigning replaces the attachments (Rails 7.1), and
+                    header.pdf.erb prints every logo attached, side by side. %>
+                <h3 class="settings-group-title">Logo</h3>
+                <div class="settings-logo-field settings-brand-logo" data-settings-field="company logo image brand">
+                  <% logo_tag = logo.present? ? safe_image.call(logo, alt: "#{pos_setting.brand_name} logo") : nil %>
+                  <div class="settings-logo-frame">
+                    <% if logo_tag %>
+                      <%= logo_tag %>
+                    <% else %>
+                      <span class="settings-logo-empty">
+                        <i class="fas fa-image" aria-hidden="true"></i>
+                        <span><%= logo.present? ? 'Preview unavailable' : 'No logo' %></span>
+                      </span>
+                    <% end %>
+                  </div>
+
+                  <div class="settings-brand-logo-text">
+                    <p class="settings-logo-hint">
+                      Shown in the app header, as the browser tab icon and on printed documents.
+                      A square PNG or SVG with a transparent background works best.
+                    </p>
+
+                    <%= f.file_field :logo_images, name: "pos_setting[logo_images][]",
+                          accept: 'image/*,.png,.svg', hide_label: true, wrapper: false,
+                          class: "settings-file-native" %>
+
+                    <div class="settings-logo-actions">
+                      <label class="settings-file-btn" for="pos_setting_logo_images">
+                        <i class="fas fa-upload" aria-hidden="true"></i>
+                        <%= logo.present? ? 'Replace logo' : 'Upload logo' %>
+                      </label>
+                      <% logos.each_with_index do |attachment, i| %>
+                        <%= link_to (logos.size > 1 ? "Remove ##{i + 1}" : 'Remove'),
+                              delete_image_attachment_application_path(attachment.signed_id),
+                              method: :delete, class: 'crm-btn crm-btn--sm crm-btn--danger-ghost',
+                              data: { confirm: 'Remove this logo?' } %>
+                      <% end %>
+                    </div>
+                    <div class="settings-file-list" id="pos_setting_logo_images-names"></div>
+
+                    <%# Filled by initBrand from the Header Logo Placement select:
+                        with the default placement the PDFs print no logo at all,
+                        which is not something anyone would guess from here. %>
+                    <p class="settings-brand-warn" data-brand-placement-warn hidden>
+                      <i class="fas fa-info-circle" aria-hidden="true"></i>
+                      <span>
+                        Invoices don’t print the logo yet: header logo placement is
+                        <b>logo disabled</b>.
+                        <button type="button" data-settings-goto="layout">Change in Invoice &amp; PDF</button>
+                      </span>
+                    </p>
+                    <p class="settings-brand-warn" data-brand-header-warn hidden>
+                      <i class="fas fa-info-circle" aria-hidden="true"></i>
+                      <span>
+                        Documents print without a header, so neither logo nor name appears on them.
+                        <button type="button" data-settings-goto="features">Turn on Header in Features</button>
+                      </span>
+                    </p>
+                  </div>
+                </div>
+
+                <%# ---- Name ------------------------------------------------ %>
+                <h3 class="settings-group-title">Name &amp; Tagline</h3>
+                <div class="crm-form-grid crm-form-grid--pairs">
+                  <div data-settings-field="display name brand name trading">
+                    <%= f.text_field :display_name, label: "Display Name",
+                          placeholder: pos_setting.name.presence || "The name customers know you by",
+                          class: urdu_class, data: { brand_source: "display_name" } %>
+                    <span class="settings-note">
+                      Printed on documents and shown in the header. Leave blank to use the
+                      company name.
+                    </span>
+                  </div>
+                  <div data-settings-field="tagline slogan motto brand">
+                    <label class="form-label" for="settings-brand-tagline">Tagline</label>
+                    <%= text_field_tag "pos_setting[brand_tagline]", pos_setting.brand_tagline,
+                          id: "settings-brand-tagline", class: "form-control #{urdu_class}",
+                          maxlength: PosSetting::BRAND_TAGLINE_MAX,
+                          placeholder: "e.g. Quality you can trust",
+                          data: { brand_source: "tagline" } %>
+                    <span class="settings-note">
+                      A short line under your name in the app header.
+                      <span class="settings-brand-count" data-brand-count></span>
+                    </span>
+                  </div>
+                </div>
+
+                <%# ---- Colour ----------------------------------------------
+                    One posted field (the hex text box). The swatches and the
+                    native picker only write into it, so the page still saves
+                    a colour with this file's script absent. %>
+                <h3 class="settings-group-title">Brand Colour</h3>
+                <div data-settings-field="brand colour color accent theme">
+                  <div class="settings-swatches" role="group" aria-label="Brand colour presets">
+                    <button type="button" class="settings-swatch settings-swatch--none <%= 'is-on' unless brand_color %>"
+                            data-brand-swatch="" aria-pressed="<%= brand_color.nil? %>" title="App default">
+                      <i class="fas fa-ban" aria-hidden="true"></i>
+                      <span class="sr-only">App default</span>
+                    </button>
+                    <% PosSetting::BRAND_PALETTE.each do |label, hex| %>
+                      <button type="button" class="settings-swatch <%= 'is-on' if brand_color == hex %>"
+                              style="--swatch: <%= hex %>" data-brand-swatch="<%= hex %>"
+                              aria-pressed="<%= brand_color == hex %>" title="<%= label %>">
+                        <span class="sr-only"><%= label %></span>
+                      </button>
+                    <% end %>
+                  </div>
+
+                  <div class="settings-color-custom">
+                    <input type="color" class="settings-color-picker" value="<%= brand_color || '#2563eb' %>"
+                           aria-label="Pick a custom brand colour" data-brand-picker>
+                    <div class="settings-color-hex">
+                      <label class="form-label" for="settings-brand-color">Hex</label>
+                      <%= text_field_tag "pos_setting[brand_color]", brand_color,
+                            id: "settings-brand-color", class: "form-control",
+                            placeholder: "#2563eb", maxlength: 7, autocomplete: "off",
+                            spellcheck: false, pattern: "#[0-9a-fA-F]{6}",
+                            title: "A hex colour such as #2563eb",
+                            data: { brand_source: "color" } %>
+                    </div>
+                  </div>
+                  <span class="settings-note">
+                    Becomes the app’s colour scheme: buttons, links, the active menu item,
+                    highlights and the dashboard header, in light and dark mode. Also fills
+                    your monogram while there is no logo. The page previews your pick
+                    before you save.
+                  </span>
+                  <%# The token mapping, for the live preview to inject when this
+                      page was served without a brand theme (no colour saved
+                      yet). CSS text only; a <template> never applies itself. %>
+                  <template id="brand-theme-map"><%= render 'layouts/shared/brand_theme_map' %></template>
+                </div>
+
+                <%# ---- Stamps ----------------------------------------------
+                    Posts images[], which pos_setting_params permits. This input
+                    used to be named Extra_images, which was never permitted, so
+                    every upload from here was silently dropped. The controller
+                    attaches these rather than assigning them: assignment
+                    replaces, and adding a stamp must not delete the signature. %>
+                <h3 class="settings-group-title">Stamps &amp; Signatures</h3>
+                <div class="settings-images-field" data-settings-field="extra images stamp signature watermark">
+                  <p class="settings-logo-hint settings-images-hint">
+                    Extra artwork available to document templates: company stamp,
+                    authorised signature, watermark.
+                  </p>
+                  <div class="settings-thumbs">
+                    <% extras.each do |image| %>
+                      <div class="settings-thumb">
+                        <%= safe_image.call(image, alt: "") ||
+                              tag.span(class: "settings-logo-empty") { tag.i(class: "fas fa-image") } %>
+                        <%= link_to delete_image_attachment_application_path(image.signed_id),
+                              method: :delete, class: 'settings-thumb-remove',
+                              title: 'Remove image', 'aria-label': 'Remove image',
+                              data: { confirm: 'Remove this image?' } do %>
+                          <i class="fas fa-times" aria-hidden="true"></i>
+                        <% end %>
+                      </div>
+                    <% end %>
+
+                    <label class="settings-thumb-add" for="pos_setting_images">
+                      <i class="fas fa-plus" aria-hidden="true"></i>
+                      <span>Add image</span>
+                    </label>
+                  </div>
+
+                  <%= f.file_field :images, multiple: true,
+                        accept: 'image/*,.png', hide_label: true, wrapper: false,
+                        class: "settings-file-native" %>
+
+                  <div class="settings-file-list" id="pos_setting_images-names"></div>
+                </div>
+              </div>
+
+              <%# ---- Live preview ------------------------------------------
+                  aria-hidden: every value it shows is in a labelled field. %>
+              <aside class="settings-brand-preview" aria-hidden="true">
+                <div class="settings-preview-head">
+                  <span class="settings-preview-title">Live Preview</span>
+                </div>
+
+                <div class="settings-brand-stage">
+                  <p class="settings-brand-caption">App header</p>
+                  <div class="bp-app">
+                    <span class="bp-mark" data-bp-mark>
+                      <span class="bp-mark-logo" data-bp-logo><%= logo.present? ? safe_image.call(logo, alt: "") : nil %></span>
+                      <span class="bp-mark-initials" data-bp-initials><%= pos_setting.brand_initials %></span>
+                      <svg class="bp-mark-cube" width="15" height="15" viewBox="0 0 24 24" fill="none">
+                        <path d="M4 7.5 12 3.5l8 4v9l-8 4-8-4v-9Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                        <path d="m4 7.5 8 4 8-4M12 11.5V20" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                      </svg>
+                    </span>
+                    <span class="bp-app-text">
+                      <b data-bp-name><%= pos_setting.brand_name %></b>
+                      <i data-bp-tagline><%= pos_setting.brand_tagline %></i>
+                    </span>
+                    <span class="bp-app-chrome"><span></span><span></span><span></span></span>
+                  </div>
+
+                  <p class="settings-brand-caption">Browser tab</p>
+                  <div class="bp-tab">
+                    <span class="bp-tab-icon" data-bp-favicon></span>
+                    <span class="bp-tab-title" data-bp-title><%= pos_setting.brand_name %></span>
+                    <i class="fas fa-times" aria-hidden="true"></i>
+                  </div>
+
+                  <p class="settings-brand-caption">Invoice header <span class="settings-brand-caption-note">typical layout</span></p>
+                  <div class="bp-doc">
+                    <div class="bp-doc-head" data-bp-doc-head>
+                      <span class="bp-doc-logo" data-bp-doc-logo></span>
+                      <b class="bp-doc-name" data-bp-doc-name><%= pos_setting.brand_name %></b>
+                    </div>
+                    <p class="bp-doc-contact" data-bp-contact></p>
+                    <div class="bp-doc-lines"><span></span><span></span><span></span><span></span></div>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          </div>
+        </section>
+
+        <%# ====================================================== FEATURES %>
+        <section class="crm-card settings-pane" data-crm-pane="features" role="tabpanel" <%= 'hidden' unless active_pane == 'features' %>>
+          <div class="crm-card-body">
+            <div class="settings-section-head">
+              <h2 class="settings-section-title">Document Features</h2>
+              <p class="settings-section-desc">
+                What appears on generated invoices and documents, and which optional input
+                modes are available across the system.
+              </p>
+            </div>
+
+            <div class="settings-switches settings-switches--split">
+              <%= render 'pos_settings/switch', f: f, attr: :header,
+                    name: PosSetting.human_attribute_name(:header),
+                    desc: 'Display the company header on invoices and PDFs.' %>
+              <%= render 'pos_settings/switch', f: f, attr: :footer,
+                    name: PosSetting.human_attribute_name(:footer),
+                    desc: 'Display the company footer on invoices and PDFs.' %>
+              <%# is_qr / is_sms have no locale entry, so human_attribute_name
+                  renders them as "Is qr" / "Is sms". Named explicitly here
+                  rather than adding en.yml keys, which would change how these
+                  attributes read everywhere else in the app. %>
+              <%= render 'pos_settings/switch', f: f, attr: :is_qr,
+                    name: 'QR Codes',
+                    desc: 'Show QR codes on invoices and documents.' %>
+              <%= render 'pos_settings/switch', f: f, attr: :multi_language,
+                    name: 'Multi Language',
+                    desc: 'Enable Urdu and multi-language text fields throughout the system.',
+                    flag: 'Affects data entry' %>
+            </div>
+          </div>
+        </section>
+
+        <%# ================================================= COMMUNICATION %>
+        <section class="crm-card settings-pane" data-crm-pane="comms" role="tabpanel" <%= 'hidden' unless active_pane == 'comms' %>>
+          <div class="crm-card-body">
+            <div class="settings-section-head">
+              <h2 class="settings-section-title">SMS</h2>
+              <p class="settings-section-desc">
+                Outbound SMS alerts and notifications. Credentials are supplied by your SMS
+                gateway provider.
+              </p>
+            </div>
+
+            <div class="settings-switches">
+              <%= render 'pos_settings/switch', f: f, attr: :is_sms,
+                    name: 'Enable SMS',
+                    desc: 'Send SMS alerts and notifications to users.',
+                    flag: 'Sends messages' %>
+            </div>
+
+            <%# The credentials exist only while SMS is on. They stay in the DOM
+                and keep posting, so switching SMS off does not wipe a
+                configured account. %>
+            <div class="settings-reveal" data-settings-reveal="settings-is-sms" hidden>
+              <div class="crm-form-grid crm-form-grid--pairs">
+                <div data-settings-field="sms user username gateway">
+                  <%= f.text_field :sms_user, label: "SMS User", placeholder: "Gateway username" %>
+                </div>
+                <div data-settings-field="sms pass password gateway">
+                  <%= f.text_field :sms_pass, label: "SMS Password", placeholder: "Gateway password" %>
+                </div>
+                <div data-settings-field="sms mask sender id">
+                  <%= f.text_field :sms_mask, label: "SMS Mask", placeholder: "Sender ID" %>
+                </div>
+                <div class="crm-form-full" data-settings-field="sms templates message">
+                  <%= f.text_area :sms_templates, label: "SMS Templates",
+                        class: "settings-code settings-code--sm",
+                        id: "settings-sms-templates",
+                        data: { settings_json: true },
+                        placeholder: '{"sale" => "Thank you for your purchase"}' %>
+                  <span class="settings-code-status" id="settings-sms-templates-status" data-state="idle"></span>
+                </div>
+              </div>
+            </div>
+
+            <%# Linked on its own page (WhatsappConnectionsController): pairing is
+                a QR scan against the gateway, not a field this form saves. %>
+            <div class="settings-section-head" data-settings-field="whatsapp pdf qr link number">
+              <h2 class="settings-section-title">WhatsApp</h2>
+              <p class="settings-section-desc">
+                Link this company’s WhatsApp number to send document PDFs straight to customers and
+                suppliers with “Send PDF on WhatsApp”.
+              </p>
+            </div>
+            <%= link_to whatsapp_connection_path, class: "crm-btn crm-btn--ghost", data: { turbo: false } do %>
+              <i class="fab fa-whatsapp" aria-hidden="true"></i> Manage WhatsApp link
+            <% end %>
+          </div>
+        </section>
+
+        <%# ====================================================== ADVANCED %>
+        <section class="crm-card settings-pane" data-crm-pane="advanced" role="tabpanel" <%= 'hidden' unless active_pane == 'advanced' %>>
+          <div class="crm-card-body">
+            <div class="settings-section-head">
+              <h2 class="settings-section-title">Advanced Settings</h2>
+              <p class="settings-section-desc">
+                Structured configuration read directly by the system. Values are stored as
+                written — a malformed entry is rejected when you save.
+              </p>
+            </div>
+
+            <div class="crm-form-grid crm-form-grid--pairs">
+              <div data-settings-field="qr links url">
+                <%= f.text_area :qr_links, label: "QR Links",
+                      class: "settings-code settings-code--sm",
+                      id: "settings-qr-links",
+                      data: { settings_json: true },
+                      placeholder: '{"invoice" => "https://example.com/verify"}' %>
+                <span class="settings-code-status" id="settings-qr-links-status" data-state="idle"></span>
+              </div>
+              <div data-settings-field="custom pagination page rows">
+                <%= f.text_area :custom_pagination, label: "Custom Pagination",
+                      class: "settings-code settings-code--sm",
+                      id: "settings-custom-pagination",
+                      data: { settings_json: true },
+                      placeholder: '{"sales" => 50}' %>
+                <span class="settings-code-status" id="settings-custom-pagination-status" data-state="idle"></span>
+              </div>
+            </div>
+
+            <div class="crm-form-section">
+              <div class="settings-section-head">
+                <h2 class="settings-section-title">
+                  Extra Settings
+                  <span class="settings-flag">Important</span>
+                </h2>
+                <p class="settings-section-desc">
+                  Advanced configuration values used across the system, including the
+                  dropdown options offered on deal and client records.
+                </p>
+              </div>
+
+              <div class="settings-doc">
+                <div data-settings-field="extra settings json configuration">
+                  <%# The brand keys are edited under Branding and merged back
+                      in by the controller, so they are left out of this box —
+                      otherwise its stale copy would be a second editor of the
+                      same value. Only overridden when there is something to
+                      strip, so every other record renders exactly as before. %>
+                  <% extra_value = pos_setting.managed_settings.any? ? { value: pos_setting.extra_settings_without_brand.presence&.to_json.to_s } : {} %>
+                  <%= f.text_area :extra_settings, label: "Extra Settings",
+                        class: "settings-code", rows: 12,
+                        id: "settings-extra-settings",
+                        data: { settings_json: true }, **extra_value %>
+                  <span class="settings-code-status" id="settings-extra-settings-status" data-state="idle"></span>
+                </div>
+
+                <%# The tags reference, rebuilt as documentation rather than a
+                    grey paragraph. Same content as before. %>
+                <aside class="settings-ref">
+                  <div class="settings-ref-head">
+                    <span class="settings-ref-title">Available Document Tags</span>
+                  </div>
+                  <div class="settings-ref-body">
+                    <p class="settings-ref-label">General</p>
+                    <div class="settings-ref-tags">
+                      <code class="settings-tag">pdf_water_mark</code>
+                    </div>
+
+                    <p class="settings-ref-label">For Dealer</p>
+                    <div class="settings-ref-tags">
+                      <% %w[deal source project_name category client_type deal_status
+                            client_status transaction_type payment_status
+                            address_1 address2 address3].each do |tag| %>
+                        <code class="settings-tag"><%= tag %></code>
+                      <% end %>
+                    </div>
+
+                    <p class="settings-ref-label">Example</p>
+                    <pre class="settings-ref-example">{"deal" => ['first', 'second', 'third']}</pre>
+                  </div>
+                </aside>
+              </div>
+            </div>
+
+            <%# Email routing: hidden in the original form, kept hidden here so
+                the fields continue to post their stored values unchanged. %>
+            <div hidden>
+              <%= f.text_area :email_to %>
+              <%= f.text_area :email_cc %>
+              <%= f.text_area :email_bcc %>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <%# ------------------------------------------------------------ Save bar
+        Sticky, so Save is reachable from anywhere in a long form. Starts
+        disabled and wakes on the first edit (settings_workspace.js). %>
+    <div class="settings-bar">
+      <p class="settings-bar-state">
+        <span class="settings-bar-dot" aria-hidden="true"></span>
+        <span class="settings-bar-label">All changes saved</span>
+      </p>
+      <div class="settings-bar-actions">
+        <button type="button" class="crm-btn crm-btn--ghost settings-reset" hidden>
+          Discard changes
+        </button>
+        <%= link_to "Cancel", pos_settings_path, class: "crm-btn crm-btn--ghost" %>
+        <%= f.submit(is_new ? "Create Settings" : "Save Changes",
+              class: "crm-btn crm-btn--primary settings-save",
+              data: { disable_with: is_new ? "Creating…" : "Saving…" }) %>
+      </div>
+    </div>
+  <% end %>
+</div>

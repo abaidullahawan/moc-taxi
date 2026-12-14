@@ -1,0 +1,119 @@
+// MunshiOnClick service worker (PwaController#service_worker).
+//
+// Deliberately small. The app shows one company's ledgers, stock and staff to
+// signed-in users, often on shared counter machines, so pages and data are
+// NEVER cached: every navigation and every request goes to the network, and a
+// navigation with no network gets the browser's own error page. What is
+// cached:
+//
+//   - fingerprinted /assets/* files (the digest in the name makes a cached copy
+//     correct for ever), so repeat loads skip re-downloading CSS and JS
+//   - the notification icons
+//
+// Bump SHELL_VERSION to force every installed copy to refetch the icons; the
+// asset cache needs no bumping.
+var SHELL_VERSION = 'v3';
+var SHELL_CACHE = 'moc-shell-' + SHELL_VERSION;
+var ASSET_CACHE = 'moc-assets';
+var ASSET_LIMIT = 150;
+var SHELL_FILES = [
+  '<%= asset_path("pwa/icon-192.png") %>',
+  '<%= asset_path("pwa/icon-light-192.png") %>'
+];
+// name-<sha256 or md5 digest>.ext, as Sprockets writes them. Anything else
+// under /assets (development's undigested files) is left to the network.
+var DIGESTED = /\/assets\/.+-[0-9a-f]{32,64}\.[a-z0-9]+(\.gz)?$/;
+
+self.addEventListener('install', function (event) {
+  event.waitUntil(
+    caches.open(SHELL_CACHE)
+      .then(function (cache) { return cache.addAll(SHELL_FILES); })
+      .then(function () { return self.skipWaiting(); })
+  );
+});
+
+self.addEventListener('activate', function (event) {
+  event.waitUntil(
+    caches.keys().then(function (keys) {
+      return Promise.all(keys.map(function (key) {
+        if (key.indexOf('moc-shell-') === 0 && key !== SHELL_CACHE) return caches.delete(key);
+      }));
+    }).then(function () { return self.clients.claim(); })
+  );
+});
+
+function trimAssets() {
+  return caches.open(ASSET_CACHE).then(function (cache) {
+    return cache.keys().then(function (keys) {
+      // Oldest first (insertion order); drop the overflow.
+      var extra = keys.length - ASSET_LIMIT;
+      return Promise.all(keys.slice(0, Math.max(0, extra)).map(function (k) { return cache.delete(k); }));
+    });
+  });
+}
+
+self.addEventListener('fetch', function (event) {
+  var req = event.request;
+  if (req.method !== 'GET') return;
+
+  var url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  // Fingerprinted assets: cache first.
+  if (DIGESTED.test(url.pathname)) {
+    event.respondWith(
+      caches.open(ASSET_CACHE).then(function (cache) {
+        return cache.match(req).then(function (hit) {
+          if (hit) return hit;
+          return fetch(req).then(function (res) {
+            if (res.ok && res.type === 'basic') {
+              cache.put(req, res.clone()).then(trimAssets);
+            }
+            return res;
+          });
+        });
+      })
+    );
+  }
+  // Everything else (pages, JSON, QR sign-in polling, uploads, PDFs): untouched.
+});
+
+// Push notifications (WebPushNotifier). The payload is JSON:
+// { title, body, url, tag }. A push with the same tag replaces the one
+// already showing instead of stacking a second copy.
+self.addEventListener('push', function (event) {
+  var data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) { data = { body: event.data && event.data.text() }; }
+
+  event.waitUntil(self.registration.showNotification(data.title || 'MunshiOnClick', {
+    body: data.body || '',
+    icon: '<%= asset_path("pwa/icon-192.png") %>',
+    badge: '<%= asset_path("pwa/icon-monochrome-512.png") %>',
+    tag: data.tag || undefined,
+    renotify: !!data.tag,
+    data: { url: data.url || '/' }
+  }));
+});
+
+// Focus a tab that is already open on the app and send it to the lead,
+// rather than opening yet another window; open one only if there is none.
+self.addEventListener('notificationclick', function (event) {
+  event.notification.close();
+  var target = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin).href;
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+      for (var i = 0; i < list.length; i++) {
+        var client = list[i];
+        if (new URL(client.url).origin === self.location.origin && 'focus' in client) {
+          // navigate() rejects for a tab this worker does not control yet
+          // (opened before it installed); open a fresh one then.
+          return client.focus()
+            .then(function (c) { return (c || client).navigate(target); })
+            .catch(function () { return self.clients.openWindow(target); });
+        }
+      }
+      return self.clients.openWindow(target);
+    })
+  );
+});

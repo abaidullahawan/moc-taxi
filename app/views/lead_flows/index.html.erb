@@ -1,0 +1,234 @@
+<%# CRM → Lead Automations (LeadFlowsController#index).
+
+    The company's Facebook Lead Ads → CRM automations as cards (status,
+    trigger, 14-day sparkline, live switch) and the Facebook accounts they
+    run on. Styles: shared/lead_flows.css. Vanilla JS: no Alpine or jQuery on
+    this shell. %>
+<% ago = ->(t) { t ? "#{time_ago_in_words(t)} ago" : 'No leads yet' } %>
+
+<div class="crm-page lf-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <div class="lf-hero">
+    <div class="lf-hero-main">
+      <span class="lf-hero-icon" aria-hidden="true"><i class="fas fa-bolt"></i></span>
+      <div>
+        <h1 class="lf-hero-title">Lead Automations</h1>
+        <p class="lf-hero-sub">Leads from your Facebook ads land in the CRM a few seconds after the form is submitted. No Zapier, no Google Sheet in between.</p>
+      </div>
+    </div>
+    <div class="lf-hero-actions">
+      <% if @meta_configured %>
+        <%= link_to facebook_connect_lead_flows_path, class: 'lf-btn lf-btn--ghost', data: { turbolinks: false } do %>
+          <i class="fab fa-facebook" style="color: var(--lf-fb)" aria-hidden="true"></i> Connect Facebook
+        <% end %>
+      <% end %>
+      <%= button_to lead_flows_path, method: :post, class: 'lf-btn lf-btn--primary', form: { style: 'display:contents' } do %>
+        <i class="fas fa-plus" aria-hidden="true"></i> New automation
+      <% end %>
+    </div>
+  </div>
+
+  <% unless @meta_configured %>
+    <div class="lf-callout" role="note">
+      <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+      <div>
+        <strong>Facebook isn’t set up on this server yet</strong>
+        A developer needs to create the Meta app and set <code>META_APP_ID</code>, <code>META_APP_SECRET</code> and
+        <code>META_WEBHOOK_VERIFY_TOKEN</code> for the app and for Sidekiq (see <code>doc/facebook_lead_ads.md</code>).
+        You can still build automations; they can’t connect until then.
+      </div>
+    </div>
+  <% end %>
+
+  <div class="lf-stats">
+    <div class="lf-stat">
+      <span class="lf-stat-icon lf-stat-icon--ok" aria-hidden="true"><i class="fas fa-play"></i></span>
+      <div><div class="lf-stat-value"><%= @stats[:active] %></div><div class="lf-stat-label">Active automations</div></div>
+    </div>
+    <div class="lf-stat">
+      <span class="lf-stat-icon lf-stat-icon--fb" aria-hidden="true"><i class="fas fa-inbox"></i></span>
+      <div><div class="lf-stat-value"><%= number_with_delimiter(@stats[:today]) %></div><div class="lf-stat-label">Leads today</div></div>
+    </div>
+    <div class="lf-stat">
+      <span class="lf-stat-icon lf-stat-icon--accent" aria-hidden="true"><i class="fas fa-user-plus"></i></span>
+      <div><div class="lf-stat-value"><%= number_with_delimiter(@stats[:month]) %></div><div class="lf-stat-label">New leads · 30 days</div></div>
+    </div>
+    <div class="lf-stat">
+      <span class="lf-stat-icon lf-stat-icon--bad" aria-hidden="true"><i class="fas fa-circle-exclamation"></i></span>
+      <div><div class="lf-stat-value"><%= number_with_delimiter(@stats[:failed]) %></div><div class="lf-stat-label">Failed · 7 days</div></div>
+    </div>
+  </div>
+
+  <% if @accounts.any? || @google_accounts.any? %>
+    <div class="lf-section-head">
+      <h2 class="lf-section-title">Connected accounts</h2>
+      <span class="lf-section-note">Facebook logins read Pages and leads; Google logins fill the sheets.</span>
+    </div>
+    <div class="lf-accounts">
+      <% @accounts.each do |account| %>
+        <div class="lf-account">
+          <span class="lf-avatar">
+            <% if account.picture_url.present? %><img src="<%= account.picture_url %>" alt="" loading="lazy" referrerpolicy="no-referrer"><% else %><%= account.name.to_s.first.upcase %><% end %>
+            <span class="lf-avatar-badge" aria-hidden="true"><i class="fab fa-facebook-f"></i></span>
+          </span>
+          <span>
+            <span class="lf-account-name"><%= account.name %></span><br>
+            <% if account.needs_reconnect? %>
+              <%= link_to 'Reconnect needed', facebook_connect_lead_flows_path, class: 'lf-account-meta lf-account-meta--bad', data: { turbolinks: false } %>
+            <% else %>
+              <span class="lf-account-meta">Connected <%= account.updated_at.strftime('%d %b %Y') %></span>
+            <% end %>
+          </span>
+          <%= button_to facebook_disconnect_lead_flows_path(account_id: account.id), method: :delete,
+                        class: 'lf-icon-btn', title: "Disconnect #{account.name}",
+                        form: { 'data-lf-confirm': "Disconnect #{account.name}? Automations using it stop until another account is connected." } do %>
+            <i class="fas fa-xmark" aria-hidden="true"></i><span class="lf-sr">Disconnect <%= account.name %></span>
+          <% end %>
+        </div>
+      <% end %>
+      <% @google_accounts.each do |account| %>
+        <div class="lf-account">
+          <span class="lf-avatar">
+            <% if account.picture_url.present? %><img src="<%= account.picture_url %>" alt="" loading="lazy" referrerpolicy="no-referrer"><% else %><%= account.label.to_s.first.upcase %><% end %>
+            <span class="lf-avatar-badge" style="background:#0f9d58" aria-hidden="true"><i class="fas fa-table"></i></span>
+          </span>
+          <span>
+            <span class="lf-account-name"><%= account.name.presence || account.email %></span><br>
+            <% if account.needs_reconnect? %>
+              <%= link_to 'Sign in again', google_connect_lead_flows_path, class: 'lf-account-meta lf-account-meta--bad', data: { turbolinks: false } %>
+            <% else %>
+              <span class="lf-account-meta">Google · <%= account.email %></span>
+            <% end %>
+          </span>
+          <%= button_to google_disconnect_lead_flows_path(account_id: account.id), method: :delete,
+                        class: 'lf-icon-btn', title: "Disconnect #{account.label}",
+                        form: { 'data-lf-confirm': "Disconnect Google account #{account.label}? Sheets stop receiving leads until another account is chosen." } do %>
+            <i class="fas fa-xmark" aria-hidden="true"></i><span class="lf-sr">Disconnect <%= account.label %></span>
+          <% end %>
+        </div>
+      <% end %>
+    </div>
+  <% end %>
+
+  <% if @flows.empty? %>
+    <div class="lf-section-head"><h2 class="lf-section-title">Automations</h2></div>
+    <div class="lf-empty">
+      <div class="lf-empty-steps" aria-hidden="true">
+        <div class="lf-empty-step"><span class="lf-chain-node lf-chain-node--fb"><i class="fab fa-facebook-f"></i></span><b>Facebook Lead Ad</b><span>Someone submits your form</span></div>
+        <i class="fas fa-arrow-right lf-empty-arrow"></i>
+        <div class="lf-empty-step"><span class="lf-chain-node lf-chain-node--map"><i class="fas fa-shuffle"></i></span><b>Map fields</b><span>Answers go to CRM fields</span></div>
+        <i class="fas fa-arrow-right lf-empty-arrow"></i>
+        <div class="lf-empty-step"><span class="lf-chain-node lf-chain-node--crm"><i class="fas fa-user-plus"></i></span><b>New CRM lead</b><span>Assigned and alerted</span></div>
+      </div>
+      <h2 class="lf-empty-title">Create your first automation</h2>
+      <p class="lf-empty-sub">Pick a Facebook Page and lead form, match its questions to your CRM fields, and choose who gets the leads. It takes about two minutes.</p>
+      <%= button_to lead_flows_path, method: :post, class: 'lf-btn lf-btn--primary', form: { style: 'display:contents' } do %>
+        <i class="fas fa-plus" aria-hidden="true"></i> New automation
+      <% end %>
+    </div>
+  <% else %>
+    <div class="lf-section-head">
+      <h2 class="lf-section-title">Automations</h2>
+      <span class="lf-section-note"><%= pluralize(@flows.size, 'automation') %> · <%= @stats[:active] %> running</span>
+    </div>
+    <div class="lf-grid">
+      <% @flows.each do |flow| %>
+        <% spark = @sparks[flow.id]; peak = [spark.max, 1].max %>
+        <article class="lf-card" data-flow-card data-toggle-url="<%= toggle_lead_flow_path(flow) %>">
+          <div class="lf-card-top">
+            <div class="lf-chain <%= 'lf-chain--live' if flow.active? %>" aria-hidden="true">
+              <span class="lf-chain-node lf-chain-node--fb"><i class="fab fa-facebook-f"></i></span>
+              <span class="lf-chain-link"></span>
+              <span class="lf-chain-node lf-chain-node--map"><i class="fas fa-shuffle"></i></span>
+              <span class="lf-chain-link"></span>
+              <span class="lf-chain-node lf-chain-node--crm"><i class="fas fa-user-plus"></i></span>
+            </div>
+            <span class="lf-pill lf-pill--<%= flow.status %>" data-status-pill><%= flow.status.capitalize %></span>
+          </div>
+          <div>
+            <h3 class="lf-card-name"><%= link_to flow.name, lead_flow_path(flow) %></h3>
+            <p class="lf-card-trigger" title="<%= flow.trigger_label %>"><i class="fab fa-facebook" aria-hidden="true"></i> <%= flow.trigger_label %></p>
+          </div>
+          <div class="lf-card-foot">
+            <div class="lf-card-figure">
+              <%= number_with_delimiter(flow.leads_created_count) %>
+              <small>leads created · last <%= ago.call(flow.last_run_at) %></small>
+            </div>
+            <div class="lf-spark" title="Leads per day, last 14 days" aria-label="Leads per day, last 14 days: <%= spark.join(', ') %>">
+              <% spark.each do |n| %><span class="<%= 'is-on' if n.positive? %>" style="height: <%= n.positive? ? (12 + 88 * n / peak) : 10 %>%"></span><% end %>
+            </div>
+          </div>
+          <div class="lf-card-controls">
+            <label class="lf-switch" title="<%= flow.ready? ? 'Switch on or pause' : flow.setup_issues.values.first %>">
+              <input type="checkbox" data-flow-toggle <%= 'checked' if flow.active? %> <%= 'disabled' unless flow.active? || flow.ready? %>>
+              <span class="lf-switch-track" aria-hidden="true"></span>
+              <span data-switch-label><%= flow.active? ? 'On' : 'Off' %></span>
+            </label>
+            <% unless flow.ready? || flow.active? %>
+              <span class="lf-section-note"><i class="fas fa-circle-info" aria-hidden="true"></i> <%= flow.setup_issues.values.first %></span>
+            <% end %>
+            <%= button_to lead_flow_path(flow), method: :delete, class: 'lf-icon-btn', title: "Delete #{flow.name}",
+                          form: { class: 'lf-card-delete',
+                                  'data-lf-confirm': "Delete the automation “#{flow.name}” and its history? Leads already in the CRM stay." } do %>
+              <i class="fas fa-trash-can" aria-hidden="true"></i><span class="lf-sr">Delete <%= flow.name %></span>
+            <% end %>
+          </div>
+        </article>
+      <% end %>
+      <%= form_with url: lead_flows_path, method: :post, local: true, class: 'lf-card-new-form' do %>
+        <button type="submit" class="lf-card lf-card--new">
+          <i class="fas fa-plus" aria-hidden="true"></i>
+          <strong>New automation</strong>
+          <span class="lf-section-note">Another Page, or one form per sales team</span>
+        </button>
+      <% end %>
+    </div>
+  <% end %>
+</div>
+
+<script>
+  (function () {
+    var page = document.querySelector('.lf-page');
+    if (!page || page.dataset.bound) return;
+    page.dataset.bound = 'true';
+    var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content;
+
+    function toast(message, kind) {
+      if (typeof window.crmToast === 'function') return window.crmToast(message, kind);
+      var flash = document.getElementById('crm-flash');
+      if (flash) { flash.textContent = message; flash.hidden = false; }
+    }
+
+    page.addEventListener('submit', function (event) {
+      var form = event.target;
+      if (form.dataset.lfConfirm && !window.confirm(form.dataset.lfConfirm)) event.preventDefault();
+    });
+
+    page.addEventListener('change', function (event) {
+      var input = event.target.closest('[data-flow-toggle]');
+      if (!input) return;
+      var card = input.closest('[data-flow-card]');
+      var on = input.checked;
+      input.disabled = true;
+      fetch(card.dataset.toggleUrl, {
+        method: 'PATCH', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({ active: on })
+      })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (res) {
+          input.disabled = false;
+          if (!res.ok) { input.checked = !on; return toast(res.data.error || 'Could not change the automation.', 'bad'); }
+          var status = res.data.flow.status;
+          var pill = card.querySelector('[data-status-pill]');
+          pill.className = 'lf-pill lf-pill--' + status;
+          pill.textContent = status.charAt(0).toUpperCase() + status.slice(1);
+          card.querySelector('[data-switch-label]').textContent = on ? 'On' : 'Off';
+          card.querySelector('.lf-chain').classList.toggle('lf-chain--live', on);
+          toast(on ? 'Automation is live. New Facebook leads now go straight to the CRM.' : 'Automation paused.', on ? 'ok' : 'info');
+        })
+        .catch(function () { input.disabled = false; input.checked = !on; toast('Could not reach the server.', 'bad'); });
+    });
+  })();
+</script>

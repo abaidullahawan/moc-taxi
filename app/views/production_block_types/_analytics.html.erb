@@ -1,0 +1,70 @@
+<%#
+  Analytics pane for production block types: total quantity per block type, over
+  a chosen period.
+
+  Rebuilt for the Tailwind shell:
+
+    * the three period links were .btn-danger / .btn-success / .btn-warning —
+      three differently-coloured buttons for what is ONE setting, with nothing
+      marking which was active. They are a .crm-segmented control now, and the
+      current period is lit.
+    * the two date fields were jQuery `.datetimepicker()` inputs, which is a
+      Bootstrap-bundle plugin and not loaded here — they rendered as plain text
+      boxes with no picker and no format hint. They are native <input type=
+      "date"> now, which is what the rest of the converted pages use.
+    * the chart was Chart.js. This shell draws with ApexCharts, which is already
+      loaded on every page of it — see the note in analytics.js.erb.
+
+  The data still arrives the same way (two hidden fields written by the
+  controller), and every endpoint and Ransack param is unchanged.
+%>
+<% current_type = params[:type].presence %>
+
+<%= hidden_field_tag "pb_type_title", @pb_type_details.keys.map { |a| a.to_s.gsub(' ', '-') }, id: "pb_type_title" %>
+<%= hidden_field_tag "pb_type_quantity", @pb_type_details.values, id: "pb_type_quantity" %>
+
+<div class="crm-panel-section crm-pbt-period">
+  <%# Each period is a remote link, so picking one re-renders this pane in place
+      rather than reloading the page and losing the open tab. %>
+  <div class="crm-segmented" role="group" aria-label="Period">
+    <% [['weekly', 'Weekly'], ['monthly', 'Monthly'], ['yearly', 'Yearly']].each do |key, label| %>
+      <%= link_to label, analytics_production_block_types_path(type: key),
+            class: "crm-segmented-item#{' is-active' if current_type == key}",
+            data: { crm_remote: true, turbo: false },
+            aria: { pressed: (current_type == key).to_s } %>
+    <% end %>
+  </div>
+</div>
+
+<%= search_form_for @q, url: analytics_production_block_types_path,
+      class: "crm-filters", remote: true, method: "get" do |f| %>
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label" for="pb_from">From</label>
+      <%= f.search_field :created_at_gteq, id: "pb_from", type: "date", class: "crm-input" %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="pb_to">To</label>
+      <%= f.search_field :created_at_lteq, id: "pb_to", type: "date", class: "crm-input" %>
+    </div>
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+    </div>
+  </div>
+<% end %>
+
+<div class="crm-panel-section">
+  <% if @pb_type_details.present? %>
+    <div class="crm-chart-card">
+      <h3 class="crm-pbt-chart-title">Total quantity per block type</h3>
+      <div id="pbTypeChart"></div>
+    </div>
+  <% else %>
+    <%= render "v2/zerobase/shared/crm_empty",
+          icon: "fa-chart-column",
+          title: "Nothing to chart",
+          subtitle: "No production block types were recorded in this period." %>
+  <% end %>
+</div>

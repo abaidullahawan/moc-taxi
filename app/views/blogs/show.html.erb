@@ -1,0 +1,106 @@
+<%# One blog post (BlogsController#show). @preview: a developer viewing a draft or scheduled post. %>
+<% url = "#{request.base_url}#{blog_path(@post.slug)}" %>
+<% content_for :blog_head do %>
+  <meta property="article:published_time" content="<%= (@post.published_at || @post.created_at).iso8601 %>">
+  <% if @preview %><meta name="robots" content="noindex"><% end %>
+  <script type="application/ld+json"><%= raw({
+    '@context' => 'https://schema.org', '@type' => 'BlogPosting',
+    headline: @post.title, description: @post.summary(200), mainEntityOfPage: url,
+    datePublished: (@post.published_at || @post.created_at).iso8601, dateModified: @post.updated_at.iso8601,
+    image: blog_absolute_url(@post.cover_image_url),
+    author: { '@type' => (@post.author_name.present? ? 'Person' : 'Organization'), name: @post.author_name.presence || 'MunshiOnClick' },
+    publisher: { '@type' => 'Organization', name: 'MunshiOnClick' }
+  }.compact.to_json.gsub('</', '<\/')) %></script>
+<% end %>
+
+<%= render layout: "blogs/shell", locals: { title: "#{@post.title} — #{blog_site_name(@site)}", description: @post.summary(160),
+                                            image: @post.cover_image_url, type: "article" } do %>
+  <% if @preview %>
+    <div class="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-center text-sm font-semibold text-amber-900" role="status">
+      <% if @post.live? %>
+        Preview — this post is live on the <%= BlogPost::SITES[@post.site].split(' — ').first %> site’s blog, not this one.
+      <% else %>
+        Preview — this post is <%= @post.scheduled? ? "scheduled for #{@post.published_at.strftime('%-d %b %Y, %-l:%M %p')}" : 'a draft' %>
+        and only developers can see it.
+      <% end %>
+      <a href="<%= edit_blog_post_path(@post) %>" class="underline">Back to the editor</a>
+    </div>
+  <% end %>
+
+  <article>
+    <header class="hero-wash border-b border-line">
+      <div class="mx-auto max-w-[50rem] px-5 pb-12 pt-10 sm:px-8 sm:pt-14">
+        <nav aria-label="Breadcrumb" class="font-mono text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-slate-muted">
+          <a href="<%= blogs_path %>" class="text-brand-700 hover:underline">Blog</a>
+          <span aria-hidden="true" class="px-1.5">/</span>
+          <span><%= blog_date(@post) %></span>
+        </nav>
+        <h1 class="mt-5 text-[clamp(2rem,5vw,3rem)] font-extrabold leading-[1.12] tracking-display text-ink-900"><%= @post.title %></h1>
+        <% if @post.excerpt.present? %>
+          <p class="mt-5 text-[1.12rem] leading-relaxed text-slate-body"><%= @post.excerpt %></p>
+        <% end %>
+        <p class="mt-6 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-muted">
+          <% if @post.author_name.present? %>
+            <span class="inline-flex items-center gap-2 font-semibold text-ink-900">
+              <span class="grid h-7 w-7 place-items-center rounded-full bg-brand-600 text-[0.7rem] font-bold text-white" aria-hidden="true">
+                <%= @post.author_name.split.map(&:first).first(2).join.upcase %>
+              </span>
+              <%= @post.author_name %>
+            </span>
+            <span aria-hidden="true">·</span>
+          <% end %>
+          <time datetime="<%= (@post.published_at || @post.created_at).iso8601 %>"><%= blog_date(@post) %></time>
+          <span aria-hidden="true">·</span>
+          <span><%= @post.reading_minutes %> min read</span>
+        </p>
+      </div>
+    </header>
+
+    <div class="mx-auto max-w-[50rem] px-5 py-12 sm:px-8 sm:py-14">
+      <% if @post.cover_image_url.present? %>
+        <img src="<%= @post.cover_image_url %>" alt="" class="mb-10 w-full rounded-[var(--radius-tile)] border border-line object-cover">
+      <% end %>
+
+      <div class="blog-prose">
+        <%= @post.html %>
+      </div>
+
+      <%# Sharing: plain links, no third-party scripts. %>
+      <div class="mt-12 flex flex-wrap items-center gap-3 border-t border-line pt-8">
+        <span class="font-mono text-[0.68rem] font-bold uppercase tracking-[0.14em] text-slate-muted">Share</span>
+        <% [['WhatsApp', "https://wa.me/?text=#{ERB::Util.url_encode("#{@post.title} #{url}")}"],
+            ['Facebook', "https://www.facebook.com/sharer/sharer.php?u=#{ERB::Util.url_encode(url)}"],
+            ['LinkedIn', "https://www.linkedin.com/sharing/share-offsite/?url=#{ERB::Util.url_encode(url)}"],
+            ['X', "https://x.com/intent/tweet?text=#{ERB::Util.url_encode(@post.title)}&url=#{ERB::Util.url_encode(url)}"]].each do |label, href| %>
+          <a href="<%= href %>" target="_blank" rel="noopener"
+             class="rounded-full border border-line px-4 py-2 text-sm font-semibold text-ink-900 transition-colors hover:border-brand-300 hover:text-brand-600"><%= label %></a>
+        <% end %>
+      </div>
+
+      <% chrome = landing_chrome %>
+      <aside class="mt-12 rounded-[var(--radius-tile)] bg-ink-900 px-6 py-8 text-white sm:px-10">
+        <p class="text-xl font-extrabold tracking-display">See it working in your business</p>
+        <p class="mt-2 max-w-xl text-sm leading-relaxed text-sky-200/80">
+          <%= landing_footer[:blurb] || 'Cloud POS, stock and accounting for businesses in Pakistan — one system for the counter, the stock room and the books.' %>
+        </p>
+        <a href="<%= chrome[:cta_href] %>" class="btn-primary mt-6 inline-block rounded-full px-6 py-3 text-sm font-semibold text-white"><%= chrome[:cta_label] %></a>
+      </aside>
+    </div>
+  </article>
+
+  <% if @more.any? %>
+    <section class="border-t border-line bg-sky-50/60" aria-labelledby="more-posts">
+      <div class="mx-auto max-w-[1240px] px-5 py-14 sm:px-8 lg:px-10">
+        <div class="flex items-end justify-between gap-4">
+          <h2 id="more-posts" class="text-2xl font-extrabold tracking-display text-ink-900">More from the blog</h2>
+          <a href="<%= blogs_path %>" class="text-sm font-semibold text-brand-600 hover:underline">All posts →</a>
+        </div>
+        <div class="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          <% @more.each do |post| %>
+            <%= render "blogs/card", post: post %>
+          <% end %>
+        </div>
+      </div>
+    </section>
+  <% end %>
+<% end %>

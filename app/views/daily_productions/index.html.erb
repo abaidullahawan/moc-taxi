@@ -1,0 +1,199 @@
+<%#
+  Daily Production: one row per run of a production formula, newest day first,
+  on the Tailwind shell, behind the daily_productions permission.
+
+  The foot totals every run the filters match, not just this page.
+%>
+<% can_create = check_can_create(@module_permission) %>
+<% money = ->(value) { number_with_precision(value.to_f, precision: 2, delimiter: ",") } %>
+<% qty   = ->(value) { number_with_precision(value.to_f, precision: 3, strip_insignificant_zeros: true, delimiter: ",") } %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-industry",
+        title: "Daily Production",
+        crumb: "Daily Production",
+        new_path: (can_create ? new_daily_production_path : nil),
+        new_label: "Add production" %>
+
+  <div class="crm-panel">
+    <div class="crm-tabbar">
+      <div class="crm-tabs">
+        <%= link_to daily_productions_path, class: "crm-tab is-active" do %>
+          Runs
+          <span class="crm-tab-count"><%= @daily_productions.total_count %></span>
+        <% end %>
+      </div>
+    </div>
+
+    <%= search_form_for @q, url: daily_productions_path, method: :get,
+          class: "crm-filters", id: "search-form" do |f| %>
+      <div class="crm-filter-grid">
+        <div class="crm-field">
+          <label class="crm-label" for="q_production_id_eq">Formula</label>
+          <%= f.select :production_id_eq, @formula_options, { include_blank: "Any formula" },
+                class: "crm-input crm-input--select" %>
+        </div>
+        <div class="crm-field">
+          <label class="crm-label" for="q_date_gteq">From</label>
+          <%= f.date_field :date_gteq, class: "crm-input" %>
+        </div>
+        <div class="crm-field">
+          <label class="crm-label" for="q_date_lteq">To</label>
+          <%= f.date_field :date_lteq, class: "crm-input" %>
+        </div>
+        <div class="crm-field">
+          <label class="crm-label" for="q_product_title_or_comment_cont">Search</label>
+          <%= f.search_field :product_title_or_comment_cont, class: "crm-input", placeholder: "Product or comment" %>
+        </div>
+        <div class="crm-field crm-field--action">
+          <button type="submit" class="crm-btn crm-btn--primary">
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+          </button>
+          <% if params[:q].present? %>
+            <%= link_to "Clear", daily_productions_path, class: "crm-btn crm-btn--ghost" %>
+          <% end %>
+        </div>
+      </div>
+    <% end %>
+
+    <% if @daily_productions.any? %>
+      <div data-crm-bulk>
+        <div class="crm-toolbar">
+          <div class="crm-toolbar-actions">
+            <% if check_can_delete(@module_permission) %>
+              <button type="button" value="DailyProduction"
+                      class="crm-btn crm-btn--danger-ghost crm-btn--sm delete-selected"
+                      data-crm-needs-selection>
+                <i class="fas fa-trash" aria-hidden="true"></i>Delete selected
+              </button>
+            <% end %>
+          </div>
+          <div class="crm-toolbar-filter">
+            <label class="crm-filter">
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+              <input type="search" data-crm-filter placeholder="Filter these results"
+                     aria-label="Filter the rows shown below">
+            </label>
+          </div>
+        </div>
+
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--wide" data-crm-table>
+            <thead>
+              <tr>
+                <th class="crm-col-check" scope="col">
+                  <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+                </th>
+                <th class="crm-col-id" scope="col">ID</th>
+                <th scope="col">Date</th>
+                <th class="crm-col-name" scope="col">Formula</th>
+                <th class="crm-col-num" scope="col">Quantity</th>
+                <th class="crm-col-num" scope="col">Estimated materials</th>
+                <th class="crm-col-num" scope="col">Actual materials</th>
+                <%# Actual − estimated: over the formula is the thing to look for. %>
+                <th class="crm-col-num" scope="col">Difference</th>
+                <th class="crm-col-num" scope="col">Operation cost</th>
+                <th class="crm-col-num" scope="col">Total cost</th>
+                <th class="crm-col-num" scope="col">Per unit</th>
+                <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @daily_productions.each do |run| %>
+                <% variance = run.variance_cost %>
+                <tr id="row_<%= run.id %>">
+                  <td class="crm-col-check">
+                    <%= render "v2/zerobase/shared/crm_checkbox", record: run %>
+                  </td>
+                  <td class="crm-col-id"><%= run.id %></td>
+                  <td><%= run.date&.strftime("%d %b %Y") %></td>
+                  <td class="crm-col-name">
+                    <%= link_to daily_production_path(run), class: "crm-name-link" do %>
+                      <span class="crm-cell-strong"><%= run.formula_title %></span>
+                      <% if (category = run.product&.product_category&.title).present? %>
+                        <span class="crm-cell-sub"><%= category %></span>
+                      <% end %>
+                    <% end %>
+                  </td>
+                  <td class="crm-col-num"><%= qty.call(run.quantity) %></td>
+                  <td class="crm-col-num"><%= money.call(run.estimated_cost) %></td>
+                  <td class="crm-col-num"><%= money.call(run.actual_cost) %></td>
+                  <td class="crm-col-num <%= variance.positive? ? 'dp-over' : (variance.negative? ? 'dp-under' : '') %>">
+                    <%= money.call(variance) %>
+                  </td>
+                  <td class="crm-col-num"><%= money.call(run.operation_cost) %></td>
+                  <td class="crm-col-num crm-cell-strong"><%= money.call(run.total_cost) %></td>
+                  <td class="crm-col-num"><%= money.call(run.unit_cost) %></td>
+                  <td class="crm-col-action">
+                    <details class="crm-row-menu dash-row-menu">
+                      <summary class="crm-row-menu-btn" aria-label="Actions for run <%= run.id %>">
+                        <i class="fas fa-ellipsis-vertical" aria-hidden="true"></i>
+                      </summary>
+                      <div class="crm-menu crm-menu--right">
+                        <% if check_can_read(@module_permission) %>
+                          <%= link_to daily_production_path(run), class: "crm-menu-item" do %>
+                            <i class="fas fa-eye" aria-hidden="true"></i>View
+                          <% end %>
+                        <% end %>
+                        <% if check_can_update(@module_permission) %>
+                          <%= link_to edit_daily_production_path(run), class: "crm-menu-item" do %>
+                            <i class="fas fa-pen" aria-hidden="true"></i>Edit
+                          <% end %>
+                        <% end %>
+                        <% if check_can_delete(@module_permission) %>
+                          <%= link_to daily_production_path(run), method: :delete, remote: true,
+                                data: { confirm: "Delete this daily production? This cannot be undone.",
+                                        turbo: false },
+                                class: "crm-menu-item crm-menu-item--danger delete" do %>
+                            <i class="fas fa-trash" aria-hidden="true"></i>Delete
+                          <% end %>
+                        <% end %>
+                      </div>
+                    </details>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+            <tfoot>
+              <% total_qty, total_estimated, total_actual, total_operation, total_cost = Array(@totals).map(&:to_f) %>
+              <tr>
+                <td colspan="4">Total (all <%= pluralize(@daily_productions.total_count, "run") %>)</td>
+                <td class="crm-col-num"><%= qty.call(total_qty) %></td>
+                <td class="crm-col-num"><%= money.call(total_estimated) %></td>
+                <td class="crm-col-num"><%= money.call(total_actual) %></td>
+                <% total_variance = (total_actual - total_estimated).round(2) %>
+                <td class="crm-col-num <%= total_variance.positive? ? 'dp-over' : (total_variance.negative? ? 'dp-under' : '') %>">
+                  <%= money.call(total_variance) %>
+                </td>
+                <td class="crm-col-num"><%= money.call(total_operation) %></td>
+                <td class="crm-col-num"><%= money.call(total_cost) %></td>
+                <td colspan="2"></td>
+              </tr>
+            </tfoot>
+          </table>
+
+          <div class="crm-nofilter" data-crm-empty hidden>
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+            No rows match that filter.
+          </div>
+        </div>
+
+        <%= render "v2/zerobase/shared/crm_pagination",
+              collection: @daily_productions, entry_name: "run" %>
+      </div>
+    <% elsif params[:q].present? %>
+      <%= render "v2/zerobase/shared/crm_empty",
+            icon: "fa-magnifying-glass", title: "No runs match",
+            subtitle: "Nothing matched those filters. Clear them to see every run." %>
+    <% else %>
+      <%= render "v2/zerobase/shared/crm_empty",
+            icon: "fa-industry", title: "No daily production yet",
+            subtitle: "Book a day's run of a production formula: the formula estimates the raw materials, you record what was actually used.",
+            new_path: (can_create ? new_daily_production_path : nil),
+            new_label: "Add production" %>
+    <% end %>
+  </div>
+</div>

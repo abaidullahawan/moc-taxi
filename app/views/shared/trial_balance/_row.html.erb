@@ -1,0 +1,149 @@
+<%#
+	One flagged ledger line. Locals: row, report, route_prefix, payment_modal.
+
+	Paths are resolved from the record so the same partial serves every ledger
+	module; each exposes the standard REST routes plus create_payment. The
+	prefix is what separates a legacy route from its v2 twin.
+%>
+<% route_prefix = local_assigns.fetch(:route_prefix, '') %>
+<% payment_modal = local_assigns.fetch(:payment_modal, true) %>
+<% route_key = "#{route_prefix}#{row.class.model_name.singular_route_key}" %>
+<% payment_path_for = ->(id) { send("#{route_prefix}payment_path", id) } %>
+<% party = row.public_send(report.party_association) %>
+<% payment_ids = report.payment_ids_for(row) %>
+<% payment_present = payment_ids.any? %>
+<% can_open_payment = check_can_read(@module_permission) && payment_present %>
+<% issues = report.issues_for(row) %>
+<tr id="<%= route_key %>_row_<%= row.id %>"
+	class="<%= 'tb-missing-payment-row' if row.posts_own_account_payment? && !payment_present %>">
+	<td><%= row.id %></td>
+	<td>
+		<% if party.present? %>
+			<div><%= party.name %></div>
+			<% if party.code.present? %>
+				<small class="text-muted"><%= party.code %></small>
+			<% end %>
+		<% else %>
+			<span class="text-danger">Not selected</span>
+		<% end %>
+	</td>
+	<td>
+		<div><%= row.account&.title || '-' %></div>
+		<% if row.posts_own_account_payment? && !payment_present %>
+			<small class="text-danger d-block">No payment</small>
+			<% if check_can_create(@module_permission) %>
+				<%= link_to send("create_payment_#{route_key}_path", row),
+						method: :post,
+						class: 'tb-create-payment-btn',
+						title: 'Post the missing account payment for this line',
+						data: {
+							title: 'Confirmation',
+							confirm: "Create the missing payment for entry ##{row.id}?",
+							commit: 'Confirm',
+							turbo: false
+						} do %>
+					<i class="fa fa-plus"></i> Create Payment
+				<% end %>
+			<% end %>
+		<% end %>
+	</td>
+	<td><%= number_with_delimiter(row.credit.to_f.round(2)) %></td>
+	<td><%= number_with_delimiter(row.debit.to_f.round(2)) %></td>
+	<td>
+		<% if payment_present %>
+			<% if can_open_payment %>
+				<%= link_to number_with_delimiter(report.payment_credit_for(row).round(2)),
+						payment_path_for.call(payment_ids.first),
+						remote: payment_modal,
+						class: 'tb-payment-link',
+						title: "Open payment ##{payment_ids.first}" %>
+			<% else %>
+				<%= number_with_delimiter(report.payment_credit_for(row).round(2)) %>
+			<% end %>
+		<% else %>
+			<span class="text-muted">-</span>
+		<% end %>
+	</td>
+	<td>
+		<% if payment_present %>
+			<% if can_open_payment %>
+				<%= link_to number_with_delimiter(report.payment_debit_for(row).round(2)),
+						payment_path_for.call(payment_ids.first),
+						remote: payment_modal,
+						class: 'tb-payment-link',
+						title: "Open payment ##{payment_ids.first}" %>
+			<% else %>
+				<%= number_with_delimiter(report.payment_debit_for(row).round(2)) %>
+			<% end %>
+			<div class="tb-payment-refs">
+				<% payment_ids.each do |payment_id| %>
+					<% if check_can_read(@module_permission) %>
+						<%= link_to "##{payment_id}", payment_path_for.call(payment_id), remote: payment_modal,
+								class: 'tb-payment-ref', title: "Open payment ##{payment_id}" %>
+					<% else %>
+						<span class="tb-payment-ref"><%= "##{payment_id}" %></span>
+					<% end %>
+				<% end %>
+			</div>
+		<% else %>
+			<span class="text-muted">-</span>
+		<% end %>
+	</td>
+	<td><small class="text-danger"><%= issues.join(', ').presence || '-' %></small></td>
+	<td class="urdu-font"><%= row.comment.presence || '-' %></td>
+	<td>
+		<% created_label = row.created_at.present? ? row.created_at.strftime("%d %b %Y, %I:%M %p") : '-' %>
+		<% updated_label = row.updated_at.present? ? row.updated_at.strftime("%d %b %Y, %I:%M %p") : nil %>
+		<div><%= created_label %></div>
+		<% if updated_label.present? && created_label != updated_label %>
+			<small class="text-muted">Updated: <%= updated_label %></small>
+		<% end %>
+	</td>
+	<td class="p-2">
+		<div
+			x-data="{ openDropDown: false }"
+			class="custom-dropdown-wrapper relative">
+			<span @click="openDropDown = !openDropDown" class="custom-dropdown-toggle cursor-pointer">
+				<svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+					<path fill-rule="evenodd" clip-rule="evenodd"
+						d="M6 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S4.25 12.972 4.25 12v-.01c0-.967.783-1.745 1.75-1.745Zm12 0c.967 0 1.75.783 1.75 1.75v.01c0 .967-.783 1.75-1.75 1.75S16.25 12.972 16.25 12v-.01c0-.967.783-1.745 1.75-1.745ZM12 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S10.25 12.972 10.25 12v-.01c0-.967.783-1.745 1.75-1.745Z"
+						fill="currentColor"/>
+				</svg>
+			</span>
+
+			<div
+				x-show="openDropDown"
+				@click.outside="openDropDown = false"
+				x-transition
+				class="custom-dropdown-menu mt-2"
+				style="display: none;">
+				<% if check_can_update(@module_permission) %>
+					<%= link_to send("edit_#{route_key}_path", row), class: "custom-dropdown-item" do %>
+						Edit
+					<% end %>
+				<% end %>
+
+				<% if check_can_read(@module_permission) %>
+					<%= link_to send("#{route_key}_path", row), class: "custom-dropdown-item" do %>
+						View More
+					<% end %>
+					<% payment_ids.each do |payment_id| %>
+						<%= link_to payment_path_for.call(payment_id), remote: payment_modal, class: "custom-dropdown-item" do %>
+							<%= payment_ids.size > 1 ? "Linked Payment ##{payment_id}" : 'Linked Payment' %>
+						<% end %>
+					<% end %>
+				<% end %>
+
+				<% if check_can_delete(@module_permission) %>
+					<%= link_to send("#{route_key}_path", row),
+							method: :delete,
+							data: { title: 'Confirmation', confirm: "Delete entry ##{row.id}?", commit: 'Confirm', turbo: false },
+							remote: true,
+							class: 'delete custom-dropdown-item' do %>
+						Delete
+					<% end %>
+				<% end %>
+			</div>
+		</div>
+	</td>
+</tr>

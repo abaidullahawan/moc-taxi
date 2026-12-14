@@ -1,0 +1,1447 @@
+<%# The workflow editor's behaviour (lead_flows/show). Vanilla JS: Alpine and
+    jQuery are not loaded on the Tailwind shell.
+
+    Canvas (n8n-style): #lf-world is panned and zoomed with one CSS transform;
+    nodes sit at world coordinates (settings.node_positions, saved when a
+    node is dropped) and connections are SVG curves between their handles.
+    Click selects a node, double-click (or Enter) opens its node view.
+
+    Node view: Input (the previous node's output) · Parameters · Output. The
+    data comes from state.exec: a "Test workflow" run (the newest Facebook
+    lead through every node, nothing saved) or a past execution opened from
+    the Executions tab.
+
+    State comes from #lf-data. Every edit saves through PATCH /automations/:id
+    and re-renders from the flow the server returns, so the page always shows
+    what is stored. Picking an account, Page or form saves at once (the server
+    fetches the Page token and the form's questions); text, mapping and
+    action settings save after a short pause. %>
+<script>
+  (function () {
+    var root = document.getElementById('lf-builder');
+    if (!root || root.dataset.bound) return;
+    root.dataset.bound = 'true';
+
+    var boot = JSON.parse(document.getElementById('lf-data').textContent);
+    var flow = boot.flow;
+    var opts = boot.options;
+    var accounts = boot.accounts;
+    var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content;
+
+    var NODE = 100;   // node box size, world px
+    var GRID = 20;    // snap + background dot spacing
+    var GAP = 240;    // default distance between nodes
+    var state = {
+      sel: null, ndv: null, busy: null, creator: false,
+      pos: {}, view: { x: 0, y: 0, z: 1 }, fitted: false,
+      exec: null, running: false, runningNode: null,
+      dataView: { in: 'schema', out: 'schema' },
+      pages: {}, pagesError: null, pageQuery: '',
+      forms: {}, formsError: null,
+      runs: [], runsFilter: 'all', runsMore: false, counts: {}, openRun: null
+    };
+    var STEPS = [
+      { id: 'trigger', kicker: 'Trigger', title: 'Facebook Lead Ads', icon: 'fab fa-facebook-f',
+        sub: 'Starts when someone submits your Facebook lead form' },
+      { id: 'mapping', kicker: 'Transform', title: 'Map Fields', icon: 'fas fa-shuffle',
+        sub: 'Sends each form answer to a CRM field' },
+      { id: 'action', kicker: 'Action', title: 'Create CRM Lead', icon: 'fas fa-user-plus',
+        sub: 'Sets the source, status and owner of the new lead' },
+      { id: 'sheet', kicker: 'Action', title: 'Google Sheets', icon: 'fas fa-table',
+        sub: 'Appends the lead as a row, or updates its row' }
+    ];
+    var STEP_IDS = STEPS.map(function (x) { return x.id; });
+    function step(id) { return STEPS.filter(function (s) { return s.id === id; })[0]; }
+
+    // ---- Helpers -----------------------------------------------------------
+    function esc(value) {
+      return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function $(id) { return document.getElementById(id); }
+    function toast(message, kind) {
+      if (typeof window.crmToast === 'function') return window.crmToast(message, kind);
+      var flash = $('crm-flash');
+      if (flash) { flash.textContent = message; flash.hidden = false; }
+    }
+    function api(url, method, body, keepalive) {
+      return fetch(url, {
+        method: method || 'GET', credentials: 'same-origin', keepalive: !!keepalive,
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: body ? JSON.stringify(body) : undefined
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          if (!r.ok) {
+            var err = new Error(data.error || 'Something went wrong (' + r.status + ').');
+            err.data = data;
+            throw err;
+          }
+          return data;
+        });
+      });
+    }
+    function find(list, id) {
+      for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) return list[i];
+      return null;
+    }
+    function fieldLabel(key) {
+      if (key === 'ignore') return 'Not imported';
+      var f = find(opts.crm_fields.map(function (x) { return { id: x.key, label: x.label }; }), key);
+      return f ? f.label : key;
+    }
+    function ago(iso) {
+      if (!iso) return '';
+      var s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+      if (s < 45) return 'just now';
+      if (s < 3600) return Math.round(s / 60) + ' min ago';
+      if (s < 86400) return Math.round(s / 3600) + ' h ago';
+      if (s < 86400 * 7) return Math.round(s / 86400) + ' d ago';
+      return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+    }
+    function when(iso) {
+      return iso ? new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—';
+    }
+    function avatar(pic, name, cls) {
+      return '<span class="lf-avatar ' + (cls || '') + '">' +
+        (pic ? '<img src="' + esc(pic) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : esc(String(name || '?').charAt(0).toUpperCase())) +
+        '</span>';
+    }
+    function note(text, kind, icon) {
+      return '<div class="lf-note ' + (kind ? 'lf-note--' + kind : '') + '"><i class="fas fa-' + (icon || 'circle-info') + '" aria-hidden="true"></i><div>' + text + '</div></div>';
+    }
+    function spinner() { return '<i class="fas fa-circle-notch lf-spin" aria-hidden="true"></i>'; }
+    function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
+    function typing(el) { return el && (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable); }
+
+    // ---- Saving ------------------------------------------------------------
+    var pending = {};
+    var saveTimer = null;
+    var saving = 0;
+    function setSaveState(kind, text) {
+      var el = $('lf-save-state');
+      el.classList.toggle('is-error', kind === 'error');
+      el.innerHTML = kind === 'saving' ? spinner() + ' Saving…'
+        : kind === 'error' ? '<i class="fas fa-circle-exclamation" aria-hidden="true"></i> ' + esc(text || 'Not saved')
+          : '<i class="fas fa-check" aria-hidden="true"></i> Saved';
+    }
+    function queueSave(patch, now) {
+      Object.keys(patch).forEach(function (k) {
+        // Two settings edits inside one debounce must both be sent.
+        if (k === 'settings' && pending.settings) Object.assign(pending.settings, patch.settings);
+        else pending[k] = patch[k];
+      });
+      clearTimeout(saveTimer);
+      setSaveState('saving');
+      if (now) return flush();
+      saveTimer = setTimeout(flush, 650);
+      return Promise.resolve();
+    }
+    function flush(keepalive) {
+      clearTimeout(saveTimer);
+      var body = pending;
+      pending = {};
+      if (!Object.keys(body).length) return Promise.resolve();
+      saving++;
+      return api(flow.urls.update, 'PATCH', body, keepalive === true)
+        .then(function (data) {
+          applyFlow(data.flow);
+          // Edits made while this save was in flight are newer than the
+          // server's copy: keep them on screen (they go out with the next save).
+          if (pending.settings) Object.assign(flow.settings, pending.settings);
+          if (pending.field_mapping) flow.mapping = Object.assign({}, flow.auto_mapping, pending.field_mapping);
+          setSaveState(Object.keys(pending).length ? 'saving' : 'saved');
+        })
+        .catch(function (err) {
+          if (err.data && err.data.flow) applyFlow(err.data.flow);
+          setSaveState('error');
+          toast(err.message, 'bad');
+          if (err.data && err.data.reconnect) markReconnect();
+        })
+        .then(function () { saving--; state.busy = null; render(); });
+    }
+    function applyFlow(next) {
+      flow = next;
+      var pill = $('lf-status-pill');
+      pill.className = 'lf-pill lf-pill--' + flow.status;
+      pill.textContent = flow.status.charAt(0).toUpperCase() + flow.status.slice(1);
+      $('lf-active').checked = flow.status === 'active';
+      $('lf-active-label').textContent = flow.status === 'active' ? 'Live' : 'Off';
+    }
+    function markReconnect() {
+      if (flow.account) {
+        var a = find(accounts, flow.account.id);
+        if (a) a.reconnect = true;
+        flow.account.reconnect = true;
+      }
+    }
+
+    // ---- Graph -------------------------------------------------------------
+    // The pipeline is fixed: trigger → mapping → action (→ sheet when added).
+    function onCanvas(id) { return id !== 'sheet' || !!flow.settings.sheet_enabled; }
+    function visibleIds() { return STEP_IDS.filter(onCanvas); }
+    function prevId(id) { var i = STEP_IDS.indexOf(id); return i > 0 ? STEP_IDS[i - 1] : null; }
+    function defaultPos(id) {
+      var i = STEP_IDS.indexOf(id);
+      var before = prevId(id);
+      if (before && state.pos[before]) return [state.pos[before][0] + GAP, state.pos[before][1]];
+      return [i * GAP, 0];
+    }
+    function initPositions(reset) {
+      var saved = (!reset && flow.settings.node_positions) || {};
+      state.pos = {};
+      STEP_IDS.forEach(function (id) {
+        var xy = saved[id];
+        state.pos[id] = Array.isArray(xy) && xy.length === 2 ? [Number(xy[0]) || 0, Number(xy[1]) || 0] : defaultPos(id);
+      });
+    }
+    function savePositions() {
+      var copy = {};
+      STEP_IDS.forEach(function (id) { copy[id] = state.pos[id].slice(); });
+      flow.settings.node_positions = copy;
+      queueSave({ settings: { node_positions: copy } });
+    }
+
+    // ---- Canvas: view (pan + zoom) -----------------------------------------
+    function applyView() {
+      var v = state.view;
+      $('lf-world').style.transform = 'translate(' + v.x + 'px,' + v.y + 'px) scale(' + v.z + ')';
+      var c = $('lf-canvas');
+      c.style.backgroundSize = (GRID * v.z) + 'px ' + (GRID * v.z) + 'px';
+      c.style.backgroundPosition = v.x + 'px ' + v.y + 'px';
+    }
+    function zoomAt(px, py, factor) {
+      var v = state.view;
+      var z = clamp(v.z * factor, 0.25, 2);
+      v.x = px - (px - v.x) * z / v.z;
+      v.y = py - (py - v.y) * z / v.z;
+      v.z = z;
+      applyView();
+    }
+    function zoomCenter(factor) {
+      var c = $('lf-canvas');
+      zoomAt(c.clientWidth / 2, c.clientHeight / 2, factor);
+    }
+    function fitView() {
+      var c = $('lf-canvas');
+      var w = c.clientWidth, h = c.clientHeight;
+      if (!w || !h) return false;
+      var ids = visibleIds();
+      var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      ids.forEach(function (id) {
+        var p = state.pos[id];
+        x0 = Math.min(x0, p[0] - 40); y0 = Math.min(y0, p[1] - 50);
+        x1 = Math.max(x1, p[0] + NODE + 40); y1 = Math.max(y1, p[1] + NODE + 60);
+      });
+      var last = state.pos[ids[ids.length - 1]];
+      if (plusFrom()) x1 = Math.max(x1, last[0] + NODE + 110);
+      var pad = 60;
+      var z = clamp(Math.min((w - pad * 2) / (x1 - x0), (h - pad * 2 - 60) / (y1 - y0)), 0.35, 1.15);
+      state.view = { z: z, x: (w - (x1 - x0) * z) / 2 - x0 * z, y: (h - 60 - (y1 - y0) * z) / 2 - y0 * z };
+      applyView();
+      return true;
+    }
+
+    // ---- Canvas: nodes and connections -------------------------------------
+    function nodeSub(id) {
+      if (id === 'trigger') {
+        if (!flow.page) return flow.account ? 'Choose a Page' : 'Connect Facebook to start';
+        return esc(flow.page.name) + ' · ' + (flow.form.id ? esc(flow.form.name) : 'every form');
+      }
+      if (id === 'mapping') {
+        var keys = Object.keys(flow.mapping);
+        if (!keys.length) return 'Waiting for a form';
+        var used = keys.filter(function (k) { return flow.mapping[k] !== 'ignore'; }).length;
+        var extra = (flow.settings.extras || []).length;
+        var manual = Object.keys(overrides()).length;
+        return used + ' of ' + keys.length + ' answers · ' + (manual ? manual + ' set by hand' : 'all automatic') + (extra ? ' · ' + extra + ' extra' : '');
+      }
+      if (id === 'sheet') {
+        var st = flow.settings;
+        if (!st.google_account_id) return 'Sign in with Google';
+        if (!st.spreadsheet_id) return 'Create or choose a sheet';
+        return 'append or update: ' + esc(st.spreadsheet_name || 'sheet');
+      }
+      var s = flow.settings;
+      var source = find(opts.lead_sources, s.lead_source_id);
+      var who = s.assignment === 'user' ? ((find(opts.users, s.assigned_to_id) || {}).name || 'choose a person')
+        : s.assignment === 'none' ? 'unassigned' : 'lead pool';
+      return esc(source ? source.name : 'Facebook') + ' · ' + esc(who);
+    }
+    function nodeExec(id) { return state.exec && state.exec.nodes[id]; }
+    function nodeClass(id) {
+      var ex = nodeExec(id);
+      var c = 'lf-n lf-n--' + id;
+      if (state.sel === id) c += ' is-selected';
+      if (state.runningNode === id) c += ' is-running';
+      else if (ex && ex.status === 'ok') c += ' is-ok';
+      else if (ex && ex.status === 'error') c += ' is-error';
+      else if (ex && ex.status === 'waiting') c += ' is-waiting';
+      return c;
+    }
+    function nodeHtml(id) {
+      var s = step(id);
+      var p = state.pos[id];
+      var ex = nodeExec(id);
+      var issue = flow.issues[id];
+      var badge = state.runningNode === id ? spinner()
+        : ex && ex.status === 'ok' ? '<i class="fas fa-circle-check" aria-hidden="true"></i>'
+          : ex && ex.status === 'error' ? '<i class="fas fa-triangle-exclamation" aria-hidden="true"></i>'
+            : ex && ex.status === 'waiting' ? '<i class="fas fa-clock" aria-hidden="true"></i>' : '';
+      var said = [s.title, s.kicker.toLowerCase()];
+      if (issue) said.push('needs setup: ' + issue);
+      if (ex) said.push(ex.status === 'ok' ? 'ran successfully' : ex.status === 'error' ? 'failed' : 'waiting');
+      return '<div class="' + nodeClass(id) + '" data-n="' + id + '" style="left:' + p[0] + 'px;top:' + p[1] + 'px">' +
+        '<div class="lf-n-tools">' +
+          '<button type="button" class="lf-n-tool" data-tool="test" title="Test workflow up to here"><i class="fas fa-play" aria-hidden="true"></i><span class="lf-sr">Test</span></button>' +
+          '<button type="button" class="lf-n-tool" data-tool="open" data-tool-node="' + id + '" title="Open"><i class="fas fa-pen" aria-hidden="true"></i><span class="lf-sr">Open ' + s.title + '</span></button>' +
+          (id === 'sheet' ? '<button type="button" class="lf-n-tool lf-n-tool--danger" data-tool="remove" title="Remove from workflow (Delete)"><i class="fas fa-trash-can" aria-hidden="true"></i><span class="lf-sr">Remove Google Sheets</span></button>' : '') +
+        '</div>' +
+        (id === 'trigger' ? '<span class="lf-n-bolt" title="Trigger"><i class="fas fa-bolt" aria-hidden="true"></i></span>' : '<span class="lf-n-in" aria-hidden="true"></span>') +
+        '<button type="button" class="lf-n-box" data-node="' + id + '" aria-label="' + esc(said.join(', ')) + '. Press Enter to open.">' +
+          '<i class="' + s.icon + '" aria-hidden="true"></i>' +
+          (issue ? '<span class="lf-n-issue" title="' + esc(issue) + '"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i></span>' : '') +
+          (badge ? '<span class="lf-n-badge">' + badge + '</span>' : '') +
+        '</button>' +
+        '<span class="lf-n-out" aria-hidden="true"></span>' +
+        '<div class="lf-n-label"><b>' + esc(s.title) + '</b><span>' + nodeSub(id) + '</span></div>' +
+        '</div>';
+    }
+    // The node a dangling "+" hangs from: the last one, while there is still
+    // a node to add.
+    function plusFrom() { return onCanvas('sheet') ? null : 'action'; }
+    function curve(a, b) {
+      var sx = a[0] + NODE + 6, sy = a[1] + NODE / 2, tx = b[0] - 8, ty = b[1] + NODE / 2;
+      var dx = Math.max(60, Math.abs(tx - sx) / 2);
+      if (tx < sx + 30) dx = Math.max(dx, 140);  // a node dragged behind its parent
+      var pts = [[sx, sy], [sx + dx, sy], [tx - dx, ty], [tx, ty]];
+      var mid = [(pts[0][0] + 3 * pts[1][0] + 3 * pts[2][0] + pts[3][0]) / 8, (pts[0][1] + 3 * pts[1][1] + 3 * pts[2][1] + pts[3][1]) / 8];
+      return { d: 'M' + sx + ',' + sy + ' C' + pts[1].join(',') + ' ' + pts[2].join(',') + ' ' + tx + ',' + ty, mid: mid };
+    }
+    function renderEdges() {
+      var ids = visibleIds();
+      var live = flow.status === 'active';
+      var paths = '', tags = '';
+      for (var i = 1; i < ids.length; i++) {
+        var from = ids[i - 1], to = ids[i];
+        var c = curve(state.pos[from], state.pos[to]);
+        var ex = nodeExec(from);
+        var ok = ex && ex.status === 'ok';
+        paths += '<path class="lf-edge-path' + (ok ? ' is-ok' : '') + (live && !ok ? ' is-live' : '') + '" d="' + c.d + '" marker-end="url(#' + (ok ? 'lf-arrow-ok' : 'lf-arrow') + ')"/>';
+        if (ok) {
+          var n = (ex.items || []).length;
+          tags += '<span class="lf-edge-tag" style="left:' + c.mid[0] + 'px;top:' + c.mid[1] + 'px">' + n + ' item' + (n === 1 ? '' : 's') + '</span>';
+        }
+      }
+      var from2 = plusFrom();
+      if (from2) {
+        var p = state.pos[from2];
+        tags += '<div class="lf-plus" style="left:' + (p[0] + NODE + 6) + 'px;top:' + (p[1] + NODE / 2) + 'px">' +
+          '<span class="lf-plus-line" aria-hidden="true"></span>' +
+          '<button type="button" class="lf-plus-btn" data-add-node title="Add a node"><i class="fas fa-plus" aria-hidden="true"></i><span class="lf-sr">Add a node after Create CRM Lead</span></button></div>';
+      }
+      $('lf-edge-paths').innerHTML = paths;
+      $('lf-overlay').innerHTML = tags;
+    }
+    function placeNode(id) {
+      var el = root.querySelector('[data-n="' + id + '"]');
+      if (el) { el.style.left = state.pos[id][0] + 'px'; el.style.top = state.pos[id][1] + 'px'; }
+    }
+    function renderCanvas() {
+      $('lf-nodes').innerHTML = visibleIds().map(nodeHtml).join('');
+      renderEdges();
+      renderBanner();
+      renderCreator();
+      var test = $('lf-test-btn');
+      test.disabled = state.running || !flow.page;
+      test.title = flow.page ? 'Run the newest lead on the form through every node. Nothing is saved.' : 'Choose a Facebook Page in the trigger first';
+      test.innerHTML = state.running ? spinner() + ' Running…' : '<i class="fas fa-flask" aria-hidden="true"></i> Test workflow';
+    }
+    function updateSelection() {
+      root.querySelectorAll('[data-n]').forEach(function (el) { el.classList.toggle('is-selected', el.dataset.n === state.sel); });
+    }
+
+    // ---- Execution banner ---------------------------------------------------
+    function renderBanner() {
+      var b = $('lf-exec-banner');
+      var ex = state.exec;
+      if (!ex || state.running) { b.hidden = true; return; }
+      var text = ex.kind === 'test'
+        ? '<i class="fas fa-flask" aria-hidden="true"></i> Test run · ' + esc(ago(ex.at)) + ' · preview only, nothing was saved'
+        : '<i class="fas fa-list-check" aria-hidden="true"></i> Execution #' + esc(ex.run.id) + ' · <span class="lf-pill lf-pill--' + esc(ex.run.status) + '">' +
+          esc(ex.run.status.charAt(0).toUpperCase() + ex.run.status.slice(1)) + '</span> · ' + esc(ago(ex.run.at));
+      b.innerHTML = '<span>' + text + '</span><button type="button" class="lf-btn lf-btn--quiet lf-btn--sm" data-clear-exec title="Clear execution data"><i class="fas fa-xmark" aria-hidden="true"></i><span class="lf-sr">Clear execution data</span></button>';
+      b.hidden = false;
+    }
+
+    // ---- Node panel ("+") ---------------------------------------------------
+    var CATALOG = [
+      { id: 'sheet', icon: 'fas fa-table', color: 'sheet', title: 'Google Sheets', sub: 'Append the lead as a row, or update its row', keywords: 'google sheets spreadsheet row excel' }
+    ];
+    function renderCreator() {
+      var panel = $('lf-creator');
+      panel.classList.toggle('is-open', state.creator);
+      panel.setAttribute('aria-hidden', String(!state.creator));
+      if (!state.creator) return;
+      var q = ($('lf-creator-q').value || '').toLowerCase().trim();
+      var items = CATALOG.filter(function (c) { return !q || (c.title + ' ' + c.keywords).toLowerCase().indexOf(q) !== -1; });
+      $('lf-creator-list').innerHTML = (items.length ? items.map(function (c) {
+        var added = onCanvas(c.id);
+        return '<button type="button" class="lf-creator-item" data-create="' + c.id + '"' + (added ? ' disabled' : '') + '>' +
+          '<span class="lf-creator-icon lf-creator-icon--' + c.color + '" aria-hidden="true"><i class="' + c.icon + '"></i></span>' +
+          '<span class="lf-choice-main"><span class="lf-choice-title" style="display:block">' + esc(c.title) + '</span>' +
+          '<span class="lf-choice-sub">' + esc(added ? 'Already in this workflow' : c.sub) + '</span></span>' +
+          '<i class="fas fa-chevron-right lf-creator-go" aria-hidden="true"></i></button>';
+      }).join('') : '<p class="lf-help" style="padding:.5rem">No node matches “' + esc(q) + '”.</p>') +
+        note('The new-lead email alert and the project’s lead pool run as usual after <b>Create CRM Lead</b>.');
+    }
+    function openCreator() {
+      state.creator = true;
+      $('lf-creator-q').value = '';
+      renderCreator();
+      setTimeout(function () { $('lf-creator-q').focus(); }, 60);
+    }
+    function addNode(id) {
+      if (id !== 'sheet' || onCanvas('sheet')) return;
+      flow.settings.sheet_enabled = true;
+      if (!(flow.settings.node_positions || {}).sheet) state.pos.sheet = defaultPos('sheet');
+      state.creator = false;
+      queueSave({ settings: { sheet_enabled: true } }, true);
+      savePositions();
+      render();
+      openNdv('sheet');
+    }
+    function removeNode(id) {
+      if (id !== 'sheet' || !onCanvas('sheet')) return;
+      flow.settings.sheet_enabled = false;
+      if (state.ndv === 'sheet') $('lf-ndv').close();
+      if (state.sel === 'sheet') state.sel = null;
+      if (state.exec) delete state.exec.nodes.sheet;
+      queueSave({ settings: { sheet_enabled: false } }, true);
+      render();
+      toast('Google Sheets removed. Add it again with + and its sheet settings come back.', 'info');
+    }
+
+    // ---- Node view (Input · Parameters · Output) ----------------------------
+    function openNdv(id) {
+      if (!onCanvas(id)) return;
+      state.ndv = id;
+      state.sel = id;
+      state.creator = false;
+      var d = $('lf-ndv');
+      renderNdv();
+      if (!d.open) d.showModal();
+      updateSelection();
+    }
+    function renderNdv() {
+      var id = state.ndv;
+      if (!id) return;
+      var s = step(id);
+      $('lf-ndv-title').innerHTML = '<span class="lf-ndv-icon lf-ndv-icon--' + id + '" aria-hidden="true"><i class="' + s.icon + '"></i></span>' +
+        '<span><span class="lf-ndv-kicker">' + esc(s.kicker) + '</span><b id="lf-ndv-name">' + esc(s.title) + '</b></span>';
+      $('lf-ndv-steps').innerHTML = visibleIds().map(function (n) {
+        return '<button type="button" class="lf-ndv-step' + (n === id ? ' is-active' : '') + '" data-ndv-go="' + n + '" title="' + esc(step(n).title) + '"' +
+          (n === id ? ' aria-current="true"' : '') + '><i class="' + step(n).icon + '" aria-hidden="true"></i>' +
+          (flow.issues[n] ? '<span class="lf-ndv-step-dot" aria-hidden="true"></span>' : '') + '<span class="lf-sr">' + esc(step(n).title) + '</span></button>';
+      }).join('');
+      $('lf-ndv-grid').classList.toggle('is-trigger', id === 'trigger');
+      $('lf-ndv-in').innerHTML = id === 'trigger' ? '' : paneHtml('in', id);
+      $('lf-ndv-out').innerHTML = paneHtml('out', id);
+      var run = $('lf-ndv-run');
+      run.disabled = state.running || !flow.page;
+      run.innerHTML = state.running ? spinner() + ' Running…'
+        : '<i class="fas fa-' + (id === 'trigger' ? 'download' : 'play') + '" aria-hidden="true"></i> ' + (id === 'trigger' ? 'Fetch test lead' : 'Test step');
+      run.title = flow.page ? 'Run the newest lead on the form through the workflow. Nothing is saved.' : 'Choose a Facebook Page first';
+      renderParams();
+    }
+    function renderParams() {
+      var id = state.ndv;
+      var body = { trigger: triggerBody, mapping: mappingBody, action: actionBody, sheet: sheetBody }[id]();
+      if (flow.issues[id]) body = note('<b>Needs setup:</b> ' + esc(flow.issues[id]), 'warn', 'triangle-exclamation') + body;
+      // Re-rendering replaces the inputs: put focus and the caret back on the
+      // one being typed in (a save can land mid-word).
+      var box = $('lf-ndv-params');
+      var active = document.activeElement;
+      var keep = null;
+      if (active && box.contains(active) && active.tagName === 'INPUT') {
+        var attr = ['data-extra-value', 'data-extra-label', 'data-sheet-tab'].filter(function (a) { return active.hasAttribute(a); })[0];
+        if (attr) keep = { sel: '[' + attr + '="' + active.getAttribute(attr) + '"]', at: active.selectionStart };
+      }
+      var scroll = box.scrollTop;
+      box.innerHTML = body;
+      box.scrollTop = scroll;
+      if (keep) {
+        var again = box.querySelector(keep.sel);
+        if (again) { again.focus(); try { again.setSelectionRange(keep.at, keep.at); } catch (e) {} }
+      }
+      var search = $('lf-page-search');
+      if (search && state.focusSearch) { search.focus(); search.setSelectionRange(search.value.length, search.value.length); }
+      state.focusSearch = false;
+    }
+
+    // One data pane. kind 'in' shows the previous node's output.
+    function paneHtml(kind, id) {
+      var src = kind === 'in' ? prevId(id) : id;
+      var ex = nodeExec(src);
+      var items = ex && ex.status === 'ok' ? ex.items || [] : null;
+      var view = state.dataView[kind];
+      var head = '<div class="lf-pane-head"><span class="lf-pane-title">' + (kind === 'in' ? 'Input' : 'Output') + '</span>' +
+        (kind === 'in' ? '<span class="lf-pane-from"><i class="' + step(src).icon + '" aria-hidden="true"></i> ' + esc(step(src).title) + '</span>' : '') +
+        (items ? '<span class="lf-pane-count">' + items.length + ' item' + (items.length === 1 ? '' : 's') + '</span>' : '');
+      if (items && items.length) {
+        head += '<div class="lf-views" role="group" aria-label="' + (kind === 'in' ? 'Input' : 'Output') + ' view">' +
+          [['schema', 'Schema'], ['table', 'Table'], ['json', 'JSON']].map(function (v) {
+            return '<button type="button" data-view="' + kind + ':' + v[0] + '" class="' + (view === v[0] ? 'is-active' : '') + '" aria-pressed="' + (view === v[0]) + '">' + v[1] + '</button>';
+          }).join('') + '</div>';
+      }
+      head += '</div>';
+
+      var body;
+      if (state.running && (!ex || state.runningNode === src)) {
+        body = '<div class="lf-pane-empty">' + spinner() + '<b>Executing…</b><span>Fetching the newest lead from Facebook.</span></div>';
+      } else if (!ex) {
+        body = kind === 'in'
+          ? emptyPane('fa-right-to-bracket', 'No input data yet', 'Test the workflow to see the data coming in from ' + esc(step(src).title) + '.', 'Test workflow')
+          : id === 'trigger'
+            ? emptyPane('fa-bolt', 'Waiting for a lead', 'Fetch the newest lead on your Facebook form to see its data here. Nothing is saved.', 'Fetch test lead')
+            : emptyPane('fa-right-from-bracket', 'No output data', 'Test this step to see what it produces. Nothing is saved.', 'Test step');
+      } else if (ex.status === 'error') {
+        body = '<div class="lf-pane-error"><b><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> ' + (kind === 'in' ? esc(step(src).title) + ' failed' : 'This node failed') + '</b>' +
+          '<p>' + esc(ex.error || 'Unknown error') + '</p>' +
+          (ex.testingTool ? '<a class="lf-btn lf-btn--fb lf-btn--sm" href="' + esc(ex.testingTool) + '" target="_blank" rel="noopener"><i class="fab fa-facebook" aria-hidden="true"></i> Open Lead Ads Testing Tool</a>' : '') +
+          '</div>';
+      } else if (ex.status === 'waiting') {
+        body = '<div class="lf-pane-empty"><i class="fas fa-clock lf-pane-empty-icon" aria-hidden="true"></i><b>Not run</b><span>' + esc(ex.note || 'This node has not run yet.') + '</span></div>';
+      } else if (!items.length) {
+        body = '<div class="lf-pane-empty"><i class="fas fa-inbox lf-pane-empty-icon" aria-hidden="true"></i><b>No items</b></div>';
+      } else {
+        body = view === 'json' ? '<pre class="lf-json">' + jsonHtml(items.length === 1 ? items[0] : items) + '</pre>'
+          : view === 'table' ? tableHtml(items) : schemaHtml(items[0]);
+      }
+      return head + '<div class="lf-pane-body">' + body + '</div>';
+    }
+    function emptyPane(icon, title, text, button) {
+      return '<div class="lf-pane-empty"><i class="fas ' + icon + ' lf-pane-empty-icon" aria-hidden="true"></i><b>' + title + '</b><span>' + text + '</span>' +
+        (flow.page
+          ? '<button type="button" class="lf-btn lf-btn--ghost lf-btn--sm" data-run-test><i class="fas fa-flask" aria-hidden="true"></i> ' + button + '</button>'
+          : '<span class="lf-help">Choose a Facebook Page in the trigger first.</span>') + '</div>';
+    }
+    function display(v) {
+      if (v == null) return '';
+      return typeof v === 'object' ? JSON.stringify(v) : String(v);
+    }
+    function typeIcon(v) {
+      if (v == null || v === '') return ['fa-ban', 'empty'];
+      if (typeof v === 'number') return ['fa-hashtag', 'number'];
+      if (typeof v === 'boolean') return ['fa-square-check', 'boolean'];
+      if (typeof v === 'object') return ['fa-cube', 'object'];
+      if (/^\d{4}-\d\d-\d\dT/.test(v)) return ['fa-calendar', 'date'];
+      return ['fa-font', 'string'];
+    }
+    function schemaHtml(item) {
+      return '<ul class="lf-schema">' + Object.keys(item).map(function (k) {
+        var t = typeIcon(item[k]);
+        return '<li><span class="lf-schema-key"><i class="fas ' + t[0] + '" title="' + t[1] + '" aria-hidden="true"></i>' + esc(k) + '</span>' +
+          '<span class="lf-schema-val">' + esc(display(item[k])) + '</span></li>';
+      }).join('') + '</ul>';
+    }
+    function tableHtml(items) {
+      var keys = [];
+      items.forEach(function (it) { Object.keys(it).forEach(function (k) { if (keys.indexOf(k) === -1) keys.push(k); }); });
+      return '<div class="lf-table-wrap"><table class="lf-table"><thead><tr>' + keys.map(function (k) { return '<th>' + esc(k) + '</th>'; }).join('') +
+        '</tr></thead><tbody>' + items.map(function (it) {
+          return '<tr>' + keys.map(function (k) { return '<td title="' + esc(display(it[k])) + '">' + esc(display(it[k])) + '</td>'; }).join('') + '</tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    function jsonHtml(value) {
+      return esc(JSON.stringify(value, null, 2)).replace(
+        /(&quot;(?:[^&\\]|\\.|&(?!quot;))*?&quot;)(\s*:)?|\b(true|false|null)\b|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)/g,
+        function (m, str, colon, lit) {
+          if (str) return '<span class="' + (colon ? 'lf-j-key' : 'lf-j-str') + '">' + str + '</span>' + (colon || '');
+          return '<span class="' + (lit ? 'lf-j-lit' : 'lf-j-num') + '">' + m + '</span>';
+        });
+    }
+
+    // ---- Execution data ----------------------------------------------------
+    function ok(items) { return { status: 'ok', items: items }; }
+    function rowObject(pairs) {
+      var out = {};
+      (pairs || []).forEach(function (p) {
+        var k = String(p[0]), n = 2;
+        while (Object.prototype.hasOwnProperty.call(out, k)) k = p[0] + ' (' + (n++) + ')';
+        out[k] = p[1];
+      });
+      return out;
+    }
+    function execFromTest(d) {
+      var nodes = { trigger: ok([d.trigger || {}]), mapping: ok([d.mapped || {}]), action: ok([d.lead || {}]) };
+      if (onCanvas('sheet')) {
+        nodes.sheet = d.sheet_row ? ok([rowObject(d.sheet_row)])
+          : { status: 'waiting', note: flow.issues.sheet || 'Choose a sheet to see the row this lead becomes.' };
+      }
+      return { kind: 'test', at: new Date().toISOString(), nodes: nodes };
+    }
+    // A past execution (a LeadFlowRun from the Executions tab) on the canvas.
+    function execFromRun(r) {
+      var answers = r.answers || [];
+      var m = r.meta || {};
+      var trig = {}, mapped = {}, details = [];
+      answers.forEach(function (a) {
+        trig[a.key] = a.value;
+        if (!a.field || a.field === 'ignore') return;
+        if (a.field === 'short_details') details.push(a.label + ': ' + a.value);
+        else if (mapped[a.field] == null) mapped[a.field] = a.value;
+      });
+      if (details.length) mapped.short_details = details.join('\n');
+      trig.leadgen_id = r.leadgen_id;
+      if (r.lead_created_at) trig.created_time = r.lead_created_at;
+      ['campaign_name', 'adset_name', 'ad_name', 'platform'].forEach(function (k) { if (m[k]) trig[k] = m[k]; });
+
+      var nodes = {};
+      if (!answers.length && r.status === 'failed') {
+        nodes.trigger = { status: 'error', error: r.error };
+      } else if (!answers.length && r.status === 'queued') {
+        nodes.trigger = { status: 'waiting', note: 'Queued: the lead has not been fetched from Facebook yet.' };
+      } else {
+        nodes.trigger = ok([trig]);
+        nodes.mapping = ok([mapped]);
+        if (r.status === 'created' || r.status === 'updated') {
+          nodes.action = ok([{ result: r.status === 'created' ? 'Created a new lead' : 'Updated the existing lead', lead_id: r.lead_id, name: r.lead_name }]);
+        } else if (r.status === 'failed') {
+          nodes.action = { status: 'error', error: r.error };
+        } else {
+          nodes.action = { status: 'waiting', note: 'Queued: waiting to be saved in the CRM.' };
+        }
+      }
+      if (r.sheet) {
+        var sh = r.sheet;
+        nodes.sheet = sh.status === 'sent' ? ok([{ status: 'Sent', row: sh.row, at: sh.at }])
+          : sh.status === 'failed' ? { status: 'error', error: sh.error }
+            : { status: 'waiting', note: 'Retrying: ' + (sh.error || '') };
+      } else if (onCanvas('sheet') && nodes.action && nodes.action.status === 'ok') {
+        nodes.sheet = { status: 'waiting', note: 'This lead was not sent to the sheet (the node was added later, or was off).' };
+      }
+      return { kind: 'run', run: r, nodes: nodes };
+    }
+
+    // ---- Test workflow -----------------------------------------------------
+    function runTest() {
+      if (state.running) return;
+      if (!flow.page) { toast('Choose a Facebook Page in the trigger first.', 'bad'); return openNdv('trigger'); }
+      state.running = true;
+      state.runningNode = 'trigger';
+      state.exec = { kind: 'test', at: null, nodes: {} };
+      render();
+      flush()
+        .then(function () { return api(flow.urls.test, 'POST', {}); })
+        .then(function (d) {
+          var result = execFromTest(d);
+          state.exec.at = result.at;
+          var order = visibleIds();
+          var i = 0;
+          // Light the nodes up one after another, like a run moving along.
+          (function next() {
+            if (i >= order.length) {
+              state.running = false; state.runningNode = null; render();
+              return toast('Test finished: “' + ((d.lead || {}).name || 'the lead') + '” would go to the CRM. Nothing was saved.', 'ok');
+            }
+            var id = order[i++];
+            if (result.nodes[id]) state.exec.nodes[id] = result.nodes[id];
+            state.runningNode = order[i] || null;
+            render();
+            setTimeout(next, 260);
+          })();
+        })
+        .catch(function (err) {
+          state.running = false; state.runningNode = null;
+          state.exec = { kind: 'test', at: new Date().toISOString(),
+                         nodes: { trigger: { status: 'error', error: err.message, testingTool: err.data && err.data.testing_tool } } };
+          if (err.data && err.data.reconnect) markReconnect();
+          render();
+          toast(err.message, 'bad');
+        });
+    }
+
+    // ---- Node parameters ---------------------------------------------------
+    function stepLabel(n, text, done) {
+      return '<div class="lf-step-label"><span class="lf-step-num">' + (done ? '<i class="fas fa-check" aria-hidden="true"></i>' : n) + '</span>' + text + '</div>';
+    }
+
+    function triggerBody() {
+      var html = '';
+      if (!boot.meta_configured) {
+        html += note('Facebook isn’t set up on this server yet, so accounts can’t be connected. Ask a developer to follow <code>doc/facebook_lead_ads.md</code>.', 'warn', 'triangle-exclamation');
+      }
+
+      // 1. Account
+      var acct = flow.account;
+      html += '<div class="lf-step' + (acct && !acct.reconnect ? ' is-done' : '') + '">' + stepLabel(1, 'Facebook account', acct && !acct.reconnect);
+      if (accounts.length) {
+        html += '<div class="lf-choices">';
+        accounts.forEach(function (a) {
+          var sel = acct && acct.id === a.id;
+          html += '<button type="button" class="lf-choice' + (sel ? ' is-selected' : '') + '" data-account="' + a.id + '"' + (state.busy ? ' disabled' : '') + '>' +
+            avatar(a.picture, a.name) +
+            '<span class="lf-choice-main"><span class="lf-choice-title" style="display:block">' + esc(a.name) + '</span>' +
+            '<span class="lf-choice-sub">' + (a.reconnect ? 'Access expired · reconnect' : 'Connected') + '</span></span>' +
+            (state.busy === 'account:' + a.id ? spinner() : '<i class="fas fa-circle-check lf-choice-check" aria-hidden="true"></i>') + '</button>';
+        });
+        html += '</div>';
+      }
+      if (boot.meta_configured) {
+        html += '<a class="lf-btn ' + (accounts.length ? 'lf-btn--ghost lf-btn--sm' : 'lf-btn--fb') + '" href="' + esc(boot.urls.connect) + '" data-turbolinks="false">' +
+          '<i class="fab fa-facebook" aria-hidden="true"></i> ' + (accounts.length ? 'Connect another account' : 'Continue with Facebook') + '</a>';
+        if (!accounts.length) html += '<p class="lf-help">Log in as someone who is an admin or advertiser on the Facebook Page that runs your lead ads. You choose which Pages to share.</p>';
+      }
+      if (acct && acct.reconnect) {
+        html += note('Facebook access for ' + esc(acct.name) + ' has expired. <a href="' + esc(boot.urls.connect) + '" data-turbolinks="false">Reconnect</a> to keep leads flowing.', 'warn', 'plug-circle-exclamation');
+      }
+      html += '</div>';
+
+      // 2. Page
+      if (acct && !acct.reconnect) {
+        html += '<div class="lf-step' + (flow.page ? ' is-done' : '') + '">' + stepLabel(2, 'Facebook Page', !!flow.page);
+        var pages = state.pages[acct.id];
+        if (state.pagesError) {
+          html += note(esc(state.pagesError) + ' <a href="#" data-retry-pages>Try again</a>', 'warn', 'triangle-exclamation');
+        } else if (!pages) {
+          html += '<div class="lf-skel"></div><div class="lf-skel"></div>';
+          loadPages(acct.id);
+        } else if (!pages.length) {
+          html += note('No Pages were shared with this app. <a href="' + esc(boot.urls.connect) + '" data-turbolinks="false">Connect again</a> and tick the Page that runs your ads.', 'warn');
+        } else {
+          if (pages.length > 5) {
+            html += '<div class="lf-search-wrap"><i class="fas fa-magnifying-glass" aria-hidden="true"></i>' +
+              '<input id="lf-page-search" class="lf-search" placeholder="Search Pages" value="' + esc(state.pageQuery) + '" autocomplete="off"></div>';
+          }
+          var q = state.pageQuery.toLowerCase();
+          html += '<div class="lf-choices">';
+          pages.filter(function (p) { return !q || p.name.toLowerCase().indexOf(q) !== -1; }).forEach(function (p) {
+            var sel = flow.page && flow.page.id === p.id;
+            html += '<button type="button" class="lf-choice' + (sel ? ' is-selected' : '') + '" data-page="' + esc(p.id) + '"' + (state.busy ? ' disabled' : '') + '>' +
+              avatar(p.picture, p.name) +
+              '<span class="lf-choice-main"><span class="lf-choice-title" style="display:block">' + esc(p.name) + '</span>' +
+              '<span class="lf-choice-sub">' + (p.can_leads ? 'Page ID ' + esc(p.id) : 'You may not have lead access on this Page') + '</span></span>' +
+              (state.busy === 'page:' + p.id ? spinner() : '<i class="fas fa-circle-check lf-choice-check" aria-hidden="true"></i>') + '</button>';
+          });
+          html += '</div>';
+        }
+        html += '</div>';
+      }
+
+      // 3. Form
+      if (flow.page) {
+        html += '<div class="lf-step is-done">' + stepLabel(3, 'Lead form', true);
+        var forms = state.forms[flow.page.id];
+        if (state.formsError) {
+          html += note(esc(state.formsError), 'warn', 'triangle-exclamation');
+        } else if (!forms) {
+          html += '<div class="lf-skel"></div>';
+          loadForms(flow.page.id);
+        } else {
+          html += '<div class="lf-choices">';
+          html += formChoice('', 'Every form on this Page', 'New forms are included automatically', 'layer-group');
+          forms.forEach(function (f) {
+            var sub = (f.status === 'ACTIVE' ? 'Active' : (f.status || '').toLowerCase().replace(/^./, function (c) { return c.toUpperCase(); })) +
+              (f.leads != null ? ' · ' + f.leads + ' leads' : '');
+            html += formChoice(f.id, f.name, sub, 'rectangle-list');
+          });
+          html += '</div>';
+        }
+        html += '</div>';
+        html += note('Meta sends each lead here within seconds. To try it end to end, submit a test lead with <a href="' + esc(boot.urls.testing_tool) + '" target="_blank" rel="noopener">Meta’s Lead Ads Testing Tool</a> while the automation is on.');
+      }
+      return html;
+    }
+    function formChoice(id, name, sub, icon) {
+      var sel = String(flow.form.id || '') === String(id);
+      return '<button type="button" class="lf-choice' + (sel ? ' is-selected' : '') + '" data-form="' + esc(id) + '"' + (state.busy ? ' disabled' : '') + '>' +
+        '<span class="lf-choice-icon" aria-hidden="true"><i class="fas fa-' + icon + '"></i></span>' +
+        '<span class="lf-choice-main"><span class="lf-choice-title" style="display:block">' + esc(name) + '</span><span class="lf-choice-sub">' + esc(sub) + '</span></span>' +
+        (state.busy === 'form:' + id ? spinner() : '<i class="fas fa-circle-check lf-choice-check" aria-hidden="true"></i>') + '</button>';
+    }
+
+    // attr: the data-* attribute that tells the change handler which row this
+    // is. Extra rows have no "Don't import" (removing the row does that).
+    function fieldSelect(attr, value, label, withIgnore) {
+      var groups = {};
+      var order = [];
+      opts.crm_fields.forEach(function (f) {
+        if (!groups[f.group]) { groups[f.group] = []; order.push(f.group); }
+        groups[f.group].push(f);
+      });
+      var html = '<select class="lf-select" ' + attr + ' aria-label="' + esc(label) + '">';
+      order.forEach(function (g) {
+        html += '<optgroup label="' + esc(g) + '">';
+        groups[g].forEach(function (f) { html += '<option value="' + f.key + '"' + (f.key === value ? ' selected' : '') + '>' + esc(f.label) + '</option>'; });
+        html += '</optgroup>';
+      });
+      if (withIgnore) html += '<option value="ignore"' + (value === 'ignore' ? ' selected' : '') + '>Don’t import</option>';
+      return html + '</select>';
+    }
+    // Automatic match of a question (server: LeadFlow#auto_mapping).
+    function autoField(key) { return (flow.auto_mapping || {})[key] || 'short_details'; }
+    // field_mapping stores only what differs from the automatic match.
+    function overrides() {
+      var o = {};
+      Object.keys(flow.mapping).forEach(function (k) { if (flow.mapping[k] !== autoField(k)) o[k] = flow.mapping[k]; });
+      return o;
+    }
+    function extras() {
+      if (!Array.isArray(flow.settings.extras)) flow.settings.extras = [];
+      return flow.settings.extras;
+    }
+    function sourceSelect(i, value, qs) {
+      var html = '<select class="lf-select" data-extra-source="' + i + '" aria-label="Source of extra field ' + (i + 1) + '">';
+      if (qs.length) {
+        html += '<optgroup label="Form questions">' + qs.map(function (q) {
+          var v = 'q:' + q.key;
+          return '<option value="' + esc(v) + '"' + (v === value ? ' selected' : '') + '>' + esc(q.label) + '</option>';
+        }).join('') + '</optgroup>';
+      }
+      html += '<optgroup label="Facebook lead info">' + opts.meta_sources.map(function (m) {
+        var v = 'meta:' + m.key;
+        return '<option value="' + v + '"' + (v === value ? ' selected' : '') + '>' + esc(m.label) + '</option>';
+      }).join('') + '</optgroup>';
+      html += '<optgroup label="Other"><option value="fixed"' + (value === 'fixed' ? ' selected' : '') + '>Fixed value…</option></optgroup>';
+      return html + '</select>';
+    }
+    function extrasHtml(qs) {
+      var rows = extras();
+      var html = '<div class="lf-step"><div class="lf-step-label"><span class="lf-step-num"><i class="fas fa-plus" aria-hidden="true"></i></span>Extra fields</div>';
+      if (!rows.length) {
+        html += '<p class="lf-help">Send more into the lead: Facebook’s campaign or ad name, the same answer into a second field, or a fixed value such as a tag.</p>';
+      }
+      html += '<div class="lf-map">';
+      rows.forEach(function (row, i) {
+        var fixed = row.source === 'fixed';
+        html += '<div class="lf-extra-row">' +
+          '<div class="lf-extra-src">' + sourceSelect(i, row.source, qs) + '</div>' +
+          '<i class="fas fa-arrow-right lf-map-arrow" aria-hidden="true"></i>' +
+          fieldSelect('data-extra-field="' + i + '"', row.field, 'CRM field for extra field ' + (i + 1), false) +
+          '<button type="button" class="lf-icon-btn" data-remove-extra="' + i + '" title="Remove"><i class="fas fa-xmark" aria-hidden="true"></i><span class="lf-sr">Remove extra field ' + (i + 1) + '</span></button>' +
+          (fixed
+            ? '<div class="lf-extra-fixed"><input class="lf-search lf-input lf-input--label" data-extra-label="' + i + '" value="' + esc(row.label || '') + '" placeholder="Label (optional)" maxlength="60" aria-label="Label of fixed value ' + (i + 1) + '">' +
+              '<input class="lf-search lf-input" data-extra-value="' + i + '" value="' + esc(row.value || '') + '" placeholder="Value, e.g. Winter campaign" maxlength="500" aria-label="Fixed value ' + (i + 1) + '"></div>'
+            : '') +
+          '</div>';
+      });
+      html += '</div>';
+      if (rows.length < 30) {
+        html += '<button type="button" class="lf-add-row" data-add-extra><i class="fas fa-plus" aria-hidden="true"></i> Add field</button>';
+      }
+      return html + '</div>';
+    }
+    function mappingBody() {
+      var qs = flow.questions || [];
+      if (!flow.page) return note('Choose a Facebook Page and form in the trigger first. Its questions show up here.');
+      var html = '';
+      if (!qs.length) {
+        html += note('This Page’s forms have no questions to map yet. Choose a form in the trigger, or create one in Meta Ads Manager.', 'warn');
+      } else {
+        var manualCount = Object.keys(overrides()).length;
+        html += '<div class="lf-map-bar"><p class="lf-help">Every question is matched to a CRM field automatically from its wording: phone, WhatsApp or mobile → Mobile, “Which city?” → City, “Which project?” → Project. Change any field to set it yourself.</p>' +
+          (manualCount
+            ? '<button type="button" class="lf-btn lf-btn--ghost lf-btn--sm" data-map-auto-all title="Put every field back to its automatic match"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> Auto-map all</button>'
+            : '') + '</div>';
+        html += '<div class="lf-map"><div class="lf-map-head lf-map-head--tagged"><span>Facebook question</span><span></span><span>CRM field</span><span></span></div>';
+        qs.forEach(function (q) {
+          var value = flow.mapping[q.key] || 'short_details';
+          var guess = autoField(q.key);
+          var manual = value !== guess;
+          html += '<div class="lf-map-row lf-map-row--tagged' + (value === 'ignore' ? ' is-ignored' : '') + '">' +
+            '<div class="lf-map-q"><div class="lf-map-q-label" title="' + esc(q.label) + '">' + esc(q.label) + '</div><div class="lf-map-q-key">' + esc(q.key) + '</div></div>' +
+            '<i class="fas fa-arrow-right lf-map-arrow" aria-hidden="true"></i>' +
+            fieldSelect('data-map="' + esc(q.key) + '"', value, 'CRM field for ' + q.label, true) +
+            (manual
+              ? '<button type="button" class="lf-map-tag lf-map-tag--manual" data-map-reset="' + esc(q.key) + '" title="Set by hand. Click to use the automatic match: ' + esc(fieldLabel(guess)) + '">' +
+                'Manual <i class="fas fa-rotate-left" aria-hidden="true"></i><span class="lf-sr">, reset ' + esc(q.label) + ' to ' + esc(fieldLabel(guess)) + '</span></button>'
+              : '<span class="lf-map-tag" title="Matched automatically">Auto</span>') +
+            '</div>';
+        });
+        html += '</div>';
+      }
+      html += extrasHtml(qs);
+      html += note('Anything sent to <b>Short details</b> is saved on the lead as “Question: answer” lines, so nothing is lost. The <b>(by name)</b> fields pick the project, deal type or status whose name matches the answer; no match also goes to Short details. The CRM matches returning leads by phone or email.');
+      return html;
+    }
+
+    function optionSelect(name, list, value, empty, decorate) {
+      var html = '<select class="lf-select" data-setting="' + name + '"><option value="">' + esc(empty) + '</option>';
+      list.forEach(function (o) {
+        html += '<option value="' + o.id + '"' + (String(o.id) === String(value || '') ? ' selected' : '') + '>' + esc(decorate ? decorate(o) : o.name) + '</option>';
+      });
+      return html + '</select>';
+    }
+    function field(label, control) {
+      return '<label class="lf-field"><span class="lf-field-label">' + label + '</span>' + control + '</label>';
+    }
+    function actionBody() {
+      var s = flow.settings;
+      var html = '<div class="lf-step"><div class="lf-step-label"><span class="lf-step-num"><i class="fas fa-tag" aria-hidden="true"></i></span>Lead details</div>' +
+        '<div class="lf-field-grid">' +
+        field('Lead source', optionSelect('lead_source_id', opts.lead_sources, s.lead_source_id, 'Facebook (by name)')) +
+        field('Deal status', optionSelect('lead_status_id', opts.lead_statuses, s.lead_status_id, 'None')) +
+        field('Client status', optionSelect('client_status_id', opts.client_statuses, s.client_status_id, 'None')) +
+        field('Deal type', optionSelect('deal_type_id', opts.deal_types, s.deal_type_id, 'None')) +
+        '</div>' +
+        field('Project', optionSelect('lead_project_id', opts.lead_projects, s.lead_project_id, 'None', function (o) { return o.name + (o.pool ? '  ·  has a lead pool' : ''); })) +
+        '</div>';
+
+      html += '<div class="lf-step"><div class="lf-step-label"><span class="lf-step-num"><i class="fas fa-user" aria-hidden="true"></i></span>Who gets the lead</div>' +
+        '<div class="lf-seg" role="group" aria-label="Assignment">' +
+        [['pool', 'Lead pool'], ['user', 'One person'], ['none', 'Unassigned']].map(function (o) {
+          return '<button type="button" data-assign="' + o[0] + '" class="' + (s.assignment === o[0] ? 'is-active' : '') + '" aria-pressed="' + (s.assignment === o[0]) + '">' + o[1] + '</button>';
+        }).join('') + '</div>';
+      if (s.assignment === 'user') {
+        html += optionSelect('assigned_to_id', opts.users, s.assigned_to_id, 'Choose a person…');
+      } else if (s.assignment === 'pool') {
+        var project = find(opts.lead_projects, s.lead_project_id);
+        html += project && project.pool
+          ? '<p class="lf-help">Leads are shared round-robin by the active pool of <b>' + esc(project.name) + '</b>.</p>'
+          : note('No project with its own pool is chosen, so leads go to the fallback pool from Lead routing settings or, if none is set, to the active pool that has no project. With neither, they stay unassigned.', 'warn');
+      } else {
+        html += '<p class="lf-help">Leads land in Unassigned Leads for a manager to hand out.</p>';
+      }
+      html += '</div>';
+
+      html += '<label class="lf-switch"><input type="checkbox" data-setting-bool="with_crm_contact"' + (s.with_crm_contact !== false ? ' checked' : '') + '>' +
+        '<span class="lf-switch-track" aria-hidden="true"></span><span>Also add to CRM contacts</span></label>';
+      html += note('If the phone or email already belongs to a lead, that lead is updated instead of duplicated. Every lead is tagged <b>Facebook</b> with its campaign, ad and form name.');
+      return html;
+    }
+
+    function sheetBody() {
+      var s = flow.settings;
+      var html = '';
+      if (!boot.google_configured) {
+        html += note('Google isn’t set up on this server yet. A developer needs to add <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> (see <code>doc/facebook_lead_ads.md</code>).', 'warn', 'triangle-exclamation');
+      }
+
+      // 1. Google account
+      var gaccts = boot.google_accounts || [];
+      var gsel = find(gaccts, s.google_account_id);
+      html += '<div class="lf-step' + (gsel && !gsel.reconnect ? ' is-done' : '') + '">' + stepLabel(1, 'Google account', gsel && !gsel.reconnect);
+      if (gaccts.length) {
+        html += '<div class="lf-choices">' + gaccts.map(function (a) {
+          var sel = gsel && gsel.id === a.id;
+          return '<button type="button" class="lf-choice' + (sel ? ' is-selected' : '') + '" data-google-account="' + a.id + '"' + (state.busy ? ' disabled' : '') + '>' +
+            avatar(a.picture, a.name || a.email) +
+            '<span class="lf-choice-main"><span class="lf-choice-title" style="display:block">' + esc(a.name || a.email) + '</span>' +
+            '<span class="lf-choice-sub">' + (a.reconnect ? 'Access lost · sign in again' : esc(a.email || 'Connected')) + '</span></span>' +
+            (state.busy === 'google:' + a.id ? spinner() : '<i class="fas fa-circle-check lf-choice-check" aria-hidden="true"></i>') + '</button>';
+        }).join('') + '</div>';
+      }
+      if (boot.google_configured) {
+        html += '<a class="lf-btn lf-btn--google' + (gaccts.length ? ' lf-btn--sm' : '') + '" href="' + esc(boot.urls.google_connect) + '" data-turbolinks="false">' +
+          '<span class="lf-google-g" aria-hidden="true">G</span> ' + (gaccts.length ? 'Use another Google account' : 'Sign in with Google') + '</a>';
+        if (!gaccts.length) html += '<p class="lf-help">The CRM only gets access to sheets it creates or that you pick, never the rest of your Drive.</p>';
+      }
+      html += '</div>';
+
+      // 2. Spreadsheet
+      if (gsel && !gsel.reconnect) {
+        html += '<div class="lf-step' + (s.spreadsheet_id ? ' is-done' : '') + '">' + stepLabel(2, 'Spreadsheet', !!s.spreadsheet_id);
+        if (s.spreadsheet_id) {
+          html += '<div class="lf-sheet-card"><span class="lf-sheet-icon" aria-hidden="true"><i class="fas fa-table"></i></span>' +
+            '<span class="lf-choice-main"><span class="lf-choice-title" style="display:block">' + esc(s.spreadsheet_name || 'Google Sheet') + '</span>' +
+            '<span class="lf-choice-sub">Tab “' + esc(s.sheet_tab || 'Facebook Leads') + '”</span></span>' +
+            (s.spreadsheet_url ? '<a class="lf-btn lf-btn--ghost lf-btn--sm" href="' + esc(s.spreadsheet_url) + '" target="_blank" rel="noopener"><i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i> Open</a>' : '') +
+            '</div>';
+        }
+        html += '<div class="lf-sheet-actions">' +
+          '<button type="button" class="lf-btn lf-btn--ghost lf-btn--sm" data-sheet-create' + (state.busy ? ' disabled' : '') + '>' +
+          (state.busy === 'sheet:create' ? spinner() : '<i class="fas fa-plus" aria-hidden="true"></i>') + ' Create a new sheet</button>' +
+          (boot.picker_configured
+            ? '<button type="button" class="lf-btn lf-btn--ghost lf-btn--sm" data-sheet-pick' + (state.busy ? ' disabled' : '') + '>' +
+              (state.busy === 'sheet:pick' ? spinner() : '<i class="fab fa-google-drive" aria-hidden="true"></i>') + ' Choose existing sheet</button>'
+            : '') +
+          '</div>';
+        html += field('Tab name', '<input class="lf-search lf-input" data-sheet-tab value="' + esc(s.sheet_tab || 'Facebook Leads') + '" maxlength="90" aria-label="Tab name">');
+        html += '<p class="lf-help">The tab is created if it doesn’t exist. New questions become new columns at the end.</p>';
+        html += '</div>';
+      }
+
+      // 3. Test
+      if (s.spreadsheet_id && gsel && !gsel.reconnect) {
+        html += '<div class="lf-step">' + stepLabel(3, 'Try it', false) +
+          '<button type="button" class="lf-btn lf-btn--primary lf-btn--sm" data-sheet-test' + (state.busy ? ' disabled' : '') + '>' +
+          (state.busy === 'sheet:test' ? spinner() : '<i class="fas fa-paper-plane" aria-hidden="true"></i>') + ' Write a test row</button>' +
+          '<p class="lf-help">Writes one sample row to the sheet now. “Test step” above only previews the row.</p></div>';
+      }
+      html += note('Each lead becomes a row: name, phone, email, every form answer, campaign, ad and the CRM lead ID. Rows are keyed on the Facebook lead ID, so sending the same lead again updates its row. The CRM lead is always saved first, so a sheet problem never loses a lead.');
+      html += '<button type="button" class="lf-btn lf-btn--danger lf-btn--sm lf-remove-node" data-tool="remove"><i class="fas fa-trash-can" aria-hidden="true"></i> Remove from workflow</button>';
+      return html;
+    }
+
+    // ---- Google Picker ------------------------------------------------------
+    var scriptLoads = {};
+    function loadScript(src) {
+      if (!scriptLoads[src]) {
+        scriptLoads[src] = new Promise(function (resolve, reject) {
+          var tag = document.createElement('script');
+          tag.src = src; tag.async = true;
+          tag.onload = resolve;
+          tag.onerror = function () { delete scriptLoads[src]; reject(new Error('Could not load Google’s file picker.')); };
+          document.head.appendChild(tag);
+        });
+      }
+      return scriptLoads[src];
+    }
+    function openPicker() {
+      state.busy = 'sheet:pick'; render();
+      var done = function () { state.busy = null; render(); };
+      api(boot.urls.google_token + '?account_id=' + encodeURIComponent(flow.settings.google_account_id))
+        .then(function (cfg) {
+          return loadScript('https://apis.google.com/js/api.js')
+            .then(function () { return new Promise(function (resolve) { window.gapi.load('picker', resolve); }); })
+            .then(function () {
+              var g = window.google.picker;
+              var view = new g.DocsView(g.ViewId.SPREADSHEETS).setMode(g.DocsViewMode.LIST);
+              new g.PickerBuilder()
+                .setAppId(cfg.app_id).setOAuthToken(cfg.token).setDeveloperKey(cfg.api_key)
+                .addView(view).setTitle('Choose the sheet for Facebook leads')
+                .setCallback(function (d) {
+                  if (d.action === g.Action.CANCEL) return done();
+                  if (d.action !== g.Action.PICKED || !d.docs || !d.docs.length) return;
+                  api(flow.urls.sheet_pick, 'POST', { spreadsheet_id: d.docs[0].id })
+                    .then(function (data) { applyFlow(data.flow); toast(data.message, 'ok'); })
+                    .catch(function (err) { toast(err.message, 'bad'); })
+                    .then(done);
+                })
+                .build().setVisible(true);
+            });
+        })
+        .catch(function (err) { toast(err.message, 'bad'); done(); });
+    }
+
+    // ---- Facebook lookups --------------------------------------------------
+    var loading = {};
+    function loadPages(accountId) {
+      if (loading['p' + accountId]) return;
+      loading['p' + accountId] = true;
+      api(boot.urls.pages + '?account_id=' + encodeURIComponent(accountId))
+        .then(function (data) { state.pages[accountId] = data.pages; state.pagesError = null; })
+        .catch(function (err) {
+          state.pagesError = err.message;
+          if (err.data && err.data.reconnect) markReconnect();
+        })
+        .then(function () { loading['p' + accountId] = false; render(); });
+    }
+    function loadForms(pageId) {
+      if (loading['f' + pageId] || !flow.account) return;
+      loading['f' + pageId] = true;
+      api(boot.urls.forms + '?account_id=' + encodeURIComponent(flow.account.id) + '&page_id=' + encodeURIComponent(pageId))
+        .then(function (data) { state.forms[pageId] = data.forms; state.formsError = null; })
+        .catch(function (err) { state.formsError = err.message; })
+        .then(function () { loading['f' + pageId] = false; render(); });
+    }
+
+    // ---- Executions --------------------------------------------------------
+    var FILTERS = [['all', 'All'], ['created', 'Created'], ['updated', 'Updated'], ['failed', 'Failed'], ['queued', 'Queued']];
+    var SOURCES = { webhook: ['bolt', 'Instant'], sync: ['cloud-arrow-down', 'Sync'], test: ['flask', 'Test'] };
+    function loadRuns(append) {
+      var url = flow.urls.runs + '?status=' + (state.runsFilter === 'all' ? '' : state.runsFilter);
+      if (append && state.runs.length) url += '&before=' + state.runs[state.runs.length - 1].id;
+      return api(url).then(function (data) {
+        state.runs = append ? state.runs.concat(data.runs) : data.runs;
+        state.runsMore = data.more;
+        state.counts = data.counts || {};
+        $('lf-run-count').textContent = state.counts.all || 0;
+        renderRuns();
+      }).catch(function (err) { toast(err.message, 'bad'); });
+    }
+    function renderRuns() {
+      $('lf-filters').innerHTML = FILTERS.map(function (f) {
+        return '<button type="button" class="lf-filter' + (state.runsFilter === f[0] ? ' is-active' : '') + '" data-filter="' + f[0] + '">' +
+          f[1] + ' <b>' + (state.counts[f[0]] || 0) + '</b></button>';
+      }).join('');
+
+      if (!state.runs.length) {
+        $('lf-runs').innerHTML = '<li class="lf-runs-empty"><i class="fas fa-inbox" aria-hidden="true"></i>' +
+          (state.runsFilter === 'all'
+            ? (flow.status === 'active' ? 'Waiting for the first lead. New Facebook leads show up here within seconds.' : 'No executions yet. Switch the automation on, or sync leads Facebook already has.')
+            : 'Nothing here.') + '</li>';
+      } else {
+        $('lf-runs').innerHTML = state.runs.map(runHtml).join('');
+      }
+      $('lf-runs-more').hidden = !state.runsMore;
+    }
+    function runHtml(r) {
+      var src = SOURCES[r.source] || ['bolt', r.source];
+      var phone = (r.answers || []).filter(function (a) { return a.field === 'phone' || a.field === 'email'; }).map(function (a) { return a.value; })[0];
+      var sub = r.status === 'failed' ? '<span class="lf-run-sub lf-run-sub--bad">' + esc(r.error || 'Failed') + '</span>'
+        : '<span class="lf-run-sub">' + esc([phone, r.meta && r.meta.campaign_name].filter(Boolean).join(' · ') || ('Facebook lead ' + r.leadgen_id)) + '</span>';
+      var open = state.openRun === r.id;
+      var detail = '';
+      if (open) {
+        if (r.error) detail += '<p class="lf-run-error"><i class="fas fa-circle-exclamation" aria-hidden="true"></i> ' + esc(r.error) + '</p>';
+        detail += '<dl class="lf-kv">';
+        (r.answers || []).forEach(function (a) {
+          detail += '<dt>' + esc(a.label) + '</dt><dd>' + esc(a.value || '—') + (a.field ? '<small>→ ' + esc(fieldLabel(a.field)) + '</small>' : '') + '</dd>';
+        });
+        var m = r.meta || {};
+        [['Campaign', m.campaign_name], ['Ad set', m.adset_name], ['Ad', m.ad_name], ['Platform', m.platform],
+          ['Submitted', r.lead_created_at && when(r.lead_created_at)], ['Received', when(r.at)], ['Facebook lead ID', r.leadgen_id], ['Attempts', r.attempts]]
+          .forEach(function (kv) { if (kv[1]) detail += '<dt>' + kv[0] + '</dt><dd>' + esc(kv[1]) + '</dd>'; });
+        if (r.sheet) {
+          var sh = r.sheet;
+          var shText = sh.status === 'sent' ? 'Sent' + (sh.row ? ' · row ' + sh.row : '')
+            : sh.status === 'retrying' ? 'Retrying · ' + (sh.error || '') : 'Failed · ' + (sh.error || '');
+          detail += '<dt>Google Sheet</dt><dd' + (sh.status === 'failed' ? ' class="lf-run-sub--bad"' : '') + '>' + esc(shText) + '<small>' + esc(ago(sh.at)) + '</small></dd>';
+        }
+        detail += '</dl><div class="lf-run-actions">';
+        detail += '<button type="button" class="lf-btn lf-btn--ghost lf-btn--sm" data-open-run="' + r.id + '"><i class="fas fa-diagram-project" aria-hidden="true"></i> Open on canvas</button>';
+        if (r.lead_url) detail += '<a class="lf-btn lf-btn--ghost lf-btn--sm" href="' + esc(r.lead_url) + '"><i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i> Open lead</a>';
+        if (r.retry_url) detail += '<button type="button" class="lf-btn lf-btn--primary lf-btn--sm" data-retry="' + esc(r.retry_url) + '"><i class="fas fa-rotate-right" aria-hidden="true"></i> Retry</button>';
+        if (r.sheet_url) detail += '<button type="button" class="lf-btn lf-btn--ghost lf-btn--sm" data-resend-sheet="' + esc(r.sheet_url) + '"><i class="fas fa-table" aria-hidden="true"></i> ' + (r.sheet && r.sheet.status === 'sent' ? 'Resend to sheet' : 'Send to sheet') + '</button>';
+        detail += '</div>';
+      }
+      return '<li class="lf-run' + (open ? ' is-open' : '') + '">' +
+        '<button type="button" class="lf-run-row" data-run="' + r.id + '" aria-expanded="' + open + '">' +
+        '<span><span class="lf-pill lf-pill--' + r.status + '">' + r.status.charAt(0).toUpperCase() + r.status.slice(1) + '</span></span>' +
+        '<span style="min-width:0"><span class="lf-run-name" style="display:block">' + esc(r.lead_name || 'Facebook lead') + '</span>' + sub + '</span>' +
+        '<span class="lf-run-src"><i class="fas fa-' + src[0] + '" aria-hidden="true"></i> ' + esc(src[1]) + '</span>' +
+        '<span class="lf-run-time" title="' + esc(when(r.at)) + '">' + esc(ago(r.at)) + '</span>' +
+        '<i class="fas fa-chevron-down lf-run-caret" aria-hidden="true"></i></button>' +
+        '<div class="lf-run-detail">' + detail + '</div></li>';
+    }
+
+    // ---- Rendering & tabs --------------------------------------------------
+    function render() {
+      renderCanvas();
+      if (state.ndv) renderNdv();
+    }
+    var pollTimer = null;
+    var currentTab = null;
+    function showTab(tab) {
+      currentTab = tab;
+      root.querySelectorAll('[data-tab]').forEach(function (b) {
+        var on = b.dataset.tab === tab;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-selected', on);
+      });
+      root.querySelectorAll('[data-panel]').forEach(function (p) { p.hidden = p.dataset.panel !== tab; });
+      try { history.replaceState(history.state, '', tab === 'activity' ? '?tab=activity' : location.pathname); } catch (e) {}
+      clearInterval(pollTimer);
+      if (tab === 'activity') {
+        loadRuns();
+        pollTimer = setInterval(function () { if (!document.hidden && state.openRun == null) loadRuns(); }, 15000);
+      } else if (!state.fitted) {
+        state.fitted = fitView();
+      }
+    }
+
+    // ---- Canvas pointer: pan, drag nodes, click / double-click --------------
+    var canvas = $('lf-canvas');
+    var drag = null;
+    var lastClick = null;
+    canvas.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.target.closest('[data-tool], [data-add-node], .lf-zoom, .lf-runbar, .lf-creator, .lf-exec-banner')) return;
+      var n = e.target.closest('[data-n]');
+      drag = { kind: n ? 'node' : 'pan', id: n && n.dataset.n, x: e.clientX, y: e.clientY, moved: false,
+               orig: n ? state.pos[n.dataset.n].slice() : [state.view.x, state.view.y] };
+      if (!n && state.creator) { state.creator = false; renderCreator(); }
+    });
+    function onMove(e) {
+      if (!drag) return;
+      var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+      if (!drag.moved) { drag.moved = true; canvas.classList.add(drag.kind === 'pan' ? 'is-panning' : 'is-dragging'); }
+      if (drag.kind === 'pan') {
+        state.view.x = drag.orig[0] + dx; state.view.y = drag.orig[1] + dy;
+        applyView();
+      } else {
+        var z = state.view.z;
+        state.pos[drag.id] = [Math.round((drag.orig[0] + dx / z) / GRID) * GRID, Math.round((drag.orig[1] + dy / z) / GRID) * GRID];
+        placeNode(drag.id);
+        renderEdges();
+      }
+    }
+    function onUp() {
+      if (!drag) return;
+      var d = drag;
+      drag = null;
+      canvas.classList.remove('is-panning', 'is-dragging');
+      if (d.moved) {
+        if (d.kind === 'node') savePositions();
+        return;
+      }
+      if (d.kind === 'pan') { state.sel = null; return updateSelection(); }
+      var now = Date.now();
+      if (lastClick && lastClick.id === d.id && now - lastClick.t < 450) { lastClick = null; return openNdv(d.id); }
+      lastClick = { id: d.id, t: now };
+      state.sel = d.id;
+      updateSelection();
+    }
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    canvas.addEventListener('wheel', function (e) {
+      if (e.target.closest('.lf-creator')) return;
+      e.preventDefault();
+      var r = canvas.getBoundingClientRect();
+      // Trackpad pinch arrives as ctrl+wheel.
+      if (e.ctrlKey || e.metaKey) return zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0045));
+      state.view.x -= e.deltaX; state.view.y -= e.deltaY;
+      applyView();
+    }, { passive: false });
+
+    function onKey(e) {
+      if (currentTab !== 'editor' || $('lf-ndv').open || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Escape' && state.creator) { state.creator = false; return renderCreator(); }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && state.sel === 'sheet') { e.preventDefault(); return removeNode('sheet'); }
+      if (e.key === '1') return fitView();
+      if (e.key === '0') return zoomCenter(1 / state.view.z);
+      if (e.key === '+' || e.key === '=') return zoomCenter(1.2);
+      if (e.key === '-' || e.key === '_') return zoomCenter(1 / 1.2);
+    }
+    document.addEventListener('keydown', onKey);
+    function onResize() { if (currentTab === 'editor' && !state.fitted) state.fitted = fitView(); }
+    window.addEventListener('resize', onResize);
+
+    $('lf-ndv').addEventListener('close', function () {
+      state.ndv = null;
+      renderCanvas();
+      var box = root.querySelector('[data-node="' + state.sel + '"]');
+      if (box) box.focus({ preventScroll: true });
+    });
+    // A click on the dimmed backdrop (the dialog element itself) closes it.
+    $('lf-ndv').addEventListener('click', function (e) { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+    // Turbolinks keeps window and document across visits: unhook on the way out.
+    document.addEventListener('turbolinks:before-render', function stop() {
+      clearInterval(pollTimer);
+      window.removeEventListener('pagehide', flushOnLeave);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('resize', onResize);
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('turbolinks:before-visit', flushOnLeave);
+      document.removeEventListener('turbolinks:before-render', stop);
+    });
+
+    // ---- Events ------------------------------------------------------------
+    root.addEventListener('click', function (e) {
+      var t;
+      if ((t = e.target.closest('[data-tab]'))) return showTab(t.dataset.tab);
+      // Mouse clicks on nodes are handled on pointerup; this is the keyboard.
+      if ((t = e.target.closest('[data-node]'))) { if (e.detail === 0) openNdv(t.dataset.node); return; }
+      if ((t = e.target.closest('[data-tool]'))) {
+        var nodeEl = t.closest('[data-n]');
+        var nid = nodeEl ? nodeEl.dataset.n : state.ndv;
+        if (t.dataset.tool === 'open') return openNdv(nid);
+        if (t.dataset.tool === 'remove') return removeNode(nid);
+        if (t.dataset.tool === 'test') return runTest();
+      }
+      if (e.target.closest('[data-run-test]')) return runTest();
+      if (e.target.closest('[data-add-node]')) return openCreator();
+      if (e.target.closest('[data-creator-close]')) { state.creator = false; return renderCreator(); }
+      if ((t = e.target.closest('[data-create]'))) return addNode(t.dataset.create);
+      if ((t = e.target.closest('[data-zoom]'))) {
+        var z = t.dataset.zoom;
+        if (z === 'fit') return fitView();
+        if (z === 'in') return zoomCenter(1.2);
+        if (z === 'out') return zoomCenter(1 / 1.2);
+        if (z === 'reset') return zoomCenter(1 / state.view.z);
+        if (z === 'tidy') { initPositions(true); savePositions(); renderCanvas(); return fitView(); }
+      }
+      if (e.target.closest('[data-clear-exec]')) { state.exec = null; return render(); }
+      if (e.target.closest('[data-ndv-close]')) return $('lf-ndv').close();
+      if ((t = e.target.closest('[data-ndv-go]'))) return openNdv(t.dataset.ndvGo);
+      if ((t = e.target.closest('[data-view]'))) {
+        var parts = t.dataset.view.split(':');
+        state.dataView[parts[0]] = parts[1];
+        return renderNdv();
+      }
+      if ((t = e.target.closest('[data-open-run]'))) {
+        var run = find(state.runs, t.dataset.openRun);
+        if (!run) return;
+        state.exec = execFromRun(run);
+        showTab('editor');
+        return render();
+      }
+      if ((t = e.target.closest('[data-account]'))) {
+        if (flow.account && String(flow.account.id) === t.dataset.account) return;
+        state.busy = 'account:' + t.dataset.account; state.pageQuery = ''; render();
+        return queueSave({ facebook_account_id: t.dataset.account }, true);
+      }
+      if ((t = e.target.closest('[data-page]'))) {
+        if (flow.page && flow.page.id === t.dataset.page) return;
+        state.busy = 'page:' + t.dataset.page; state.exec = null; render();
+        return queueSave({ page_id: t.dataset.page }, true);
+      }
+      if ((t = e.target.closest('[data-form]'))) {
+        if (String(flow.form.id || '') === t.dataset.form) return;
+        state.busy = 'form:' + t.dataset.form; state.exec = null; render();
+        return queueSave({ form_id: t.dataset.form }, true);
+      }
+      if ((t = e.target.closest('[data-retry-pages]'))) {
+        e.preventDefault(); state.pagesError = null; delete state.pages[flow.account.id]; return render();
+      }
+      if (e.target.closest('[data-add-extra]')) {
+        extras().push({ source: 'meta:campaign_name', field: 'comment' });
+        render();
+        return queueSave({ settings: { extras: extras() } });
+      }
+      if ((t = e.target.closest('[data-remove-extra]'))) {
+        extras().splice(Number(t.dataset.removeExtra), 1);
+        render();
+        return queueSave({ settings: { extras: extras() } });
+      }
+      if ((t = e.target.closest('[data-google-account]'))) {
+        if (String(flow.settings.google_account_id) === t.dataset.googleAccount) return;
+        state.busy = 'google:' + t.dataset.googleAccount; render();
+        return queueSave({ settings: { google_account_id: t.dataset.googleAccount } }, true);
+      }
+      if (e.target.closest('[data-sheet-create]')) {
+        state.busy = 'sheet:create'; render();
+        return flush().then(function () { return api(flow.urls.sheet_create, 'POST', {}); })
+          .then(function (data) { applyFlow(data.flow); toast(data.message, 'ok'); })
+          .catch(function (err) { toast(err.message, 'bad'); })
+          .then(function () { state.busy = null; render(); });
+      }
+      if (e.target.closest('[data-sheet-pick]')) return flush().then(openPicker);
+      if (e.target.closest('[data-sheet-test]')) {
+        state.busy = 'sheet:test'; render();
+        return flush().then(function () { return api(flow.urls.sheet_test, 'POST', {}); })
+          .then(function (data) { toast(data.message, 'ok'); })
+          .catch(function (err) { toast(err.message, 'bad'); })
+          .then(function () { state.busy = null; render(); });
+      }
+      if ((t = e.target.closest('[data-resend-sheet]'))) {
+        t.disabled = true;
+        return api(t.dataset.resendSheet, 'POST', {}).then(function (data) { toast(data.message, 'info'); setTimeout(loadRuns, 3000); })
+          .catch(function (err) { t.disabled = false; toast(err.message, 'bad'); });
+      }
+      if ((t = e.target.closest('[data-map-reset]'))) {
+        flow.mapping[t.dataset.mapReset] = autoField(t.dataset.mapReset);
+        render();
+        return queueSave({ field_mapping: overrides() });
+      }
+      if (e.target.closest('[data-map-auto-all]')) {
+        Object.keys(flow.mapping).forEach(function (k) { flow.mapping[k] = autoField(k); });
+        render();
+        toast('Every field is back on its automatic match.', 'info');
+        return queueSave({ field_mapping: {} });
+      }
+      if ((t = e.target.closest('[data-assign]'))) {
+        flow.settings.assignment = t.dataset.assign;
+        render();
+        return queueSave({ settings: { assignment: t.dataset.assign } });
+      }
+      if ((t = e.target.closest('[data-filter]'))) { state.runsFilter = t.dataset.filter; state.openRun = null; return loadRuns(); }
+      if ((t = e.target.closest('[data-retry]'))) {
+        t.disabled = true;
+        return api(t.dataset.retry, 'POST', {}).then(function () { toast('Retrying. The result appears here in a moment.', 'info'); setTimeout(loadRuns, 2500); })
+          .catch(function (err) { t.disabled = false; toast(err.message, 'bad'); });
+      }
+      if ((t = e.target.closest('[data-run]'))) {
+        var id = Number(t.dataset.run);
+        state.openRun = state.openRun === id ? null : id;
+        return renderRuns();
+      }
+      if (e.target.closest('#lf-refresh-btn')) return loadRuns();
+      if (e.target.closest('#lf-runs-more button')) return loadRuns(true);
+      if ((t = e.target.closest('#lf-sync-btn'))) {
+        t.disabled = true;
+        return api(flow.urls.sync, 'POST', { days: $('lf-sync-days').value })
+          .then(function (data) { toast(data.message, 'ok'); setTimeout(loadRuns, 4000); })
+          .catch(function (err) { toast(err.message, 'bad'); })
+          .then(function () { t.disabled = false; });
+      }
+    });
+
+    root.addEventListener('change', function (e) {
+      var t = e.target;
+      if (t.dataset.map) {
+        flow.mapping[t.dataset.map] = t.value;
+        render(); // flips the row's Auto / Manual tag
+        return queueSave({ field_mapping: overrides() });
+      }
+      if (t.dataset.extraSource != null || t.dataset.extraField != null) {
+        var row = extras()[Number(t.dataset.extraSource != null ? t.dataset.extraSource : t.dataset.extraField)];
+        if (!row) return;
+        if (t.dataset.extraSource != null) {
+          row.source = t.value;
+          if (row.source !== 'fixed') { delete row.value; delete row.label; }
+          render(); // shows or hides the fixed-value inputs
+        } else {
+          row.field = t.value;
+          renderCanvas();
+        }
+        return queueSave({ settings: { extras: extras() } });
+      }
+      if (t.dataset.setting) {
+        var patch = {};
+        patch[t.dataset.setting] = t.value || null;
+        flow.settings[t.dataset.setting] = t.value || null;
+        if (t.dataset.setting === 'lead_project_id') render(); else renderCanvas();
+        return queueSave({ settings: patch });
+      }
+      if (t.dataset.settingBool) {
+        var b = {};
+        b[t.dataset.settingBool] = t.checked;
+        flow.settings[t.dataset.settingBool] = t.checked;
+        return queueSave({ settings: b });
+      }
+      if (t.hasAttribute('data-sheet-tab')) {
+        flow.settings.sheet_tab = t.value;
+        renderCanvas();
+        return queueSave({ settings: { sheet_tab: t.value } });
+      }
+      if (t.id === 'lf-active') {
+        var on = t.checked;
+        t.disabled = true;
+        flush()
+          .then(function () { return api(flow.urls.toggle, 'PATCH', { active: on }); })
+          .then(function (data) {
+            applyFlow(data.flow);
+            render();
+            toast(on ? 'Live. New Facebook leads now go straight to the CRM.' : 'Automation paused.', on ? 'ok' : 'info');
+          })
+          .catch(function (err) {
+            t.checked = !on;
+            toast(err.message, 'bad');
+            var issues = (err.data && err.data.issues) || {};
+            var first = STEP_IDS.filter(function (k) { return issues[k]; })[0];
+            if (first) { showTab('editor'); openNdv(first); }
+          })
+          .then(function () { t.disabled = false; });
+      }
+    });
+
+    root.addEventListener('input', function (e) {
+      if (e.target.id === 'lf-name') return queueSave({ name: e.target.value });
+      if (e.target.id === 'lf-creator-q') return renderCreator();
+      if (e.target.dataset.extraValue != null || e.target.dataset.extraLabel != null) {
+        var r = extras()[Number(e.target.dataset.extraValue != null ? e.target.dataset.extraValue : e.target.dataset.extraLabel)];
+        if (!r) return;
+        if (e.target.dataset.extraValue != null) r.value = e.target.value; else r.label = e.target.value;
+        return queueSave({ settings: { extras: extras() } });
+      }
+      if (e.target.id === 'lf-page-search') { state.pageQuery = e.target.value; state.focusSearch = true; renderParams(); }
+    });
+
+    root.addEventListener('submit', function (e) {
+      var form = e.target;
+      if (form.dataset.lfConfirm && !window.confirm(form.dataset.lfConfirm)) e.preventDefault();
+    });
+
+    // Leaving the page (a link, Turbolinks, or the tab closing) sends any
+    // edit still waiting on the debounce; keepalive lets it outlive the page.
+    function flushOnLeave() { if (Object.keys(pending).length) flush(true); }
+    window.addEventListener('pagehide', flushOnLeave);
+    document.addEventListener('turbolinks:before-visit', flushOnLeave);
+
+    // ---- Start -------------------------------------------------------------
+    initPositions(false);
+    applyView();
+    render();
+    showTab(boot.tab);
+    // A fresh draft opens straight on its trigger, like a new n8n workflow.
+    if (boot.tab === 'editor' && !flow.page) openNdv('trigger');
+  })();
+</script>

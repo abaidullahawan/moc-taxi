@@ -1,0 +1,176 @@
+<%#
+  Records table for the six simple CRM settings modules.
+
+  Replaces the per-module _index_search / _index_archived pair, which were
+  identical across deal_types, task_types, lead_statuses, lead_sources,
+  lead_projects and client_statuses.
+
+  data-toggle="table" is gone: bootstrap-table is not loaded on this shell, and
+  it was the source of both the duplicate search box and the red
+  "No matching records found" row. Sorting is now the server-side Ransack sort
+  links (unchanged) plus a client-side filter over the current page.
+
+  locals:
+    collection: paginated records
+    search:     Ransack object, for the sort links
+    archived:   archived tab variant
+    label_text: model label, used in the empty state
+    show_code:  render the Code column (default true; user_groups has the
+                column but has never used it, so every cell would read "—")
+    name_attr:    the record's display attribute (default :title) —
+                  contract_types names its `name`, call_logs its `caller_name`
+    title_label:  header for that column (default "Title")
+    name_partial: renders the name cell from a partial instead of printing
+                  name_attr, for a name that is a link or that lives on an
+                  association (product_stocks is identified by its product)
+    show_comment: render the Comment column (default true) — contract_types and
+                  call_logs have no `comment` column at all
+    extra_cols: optional columns appended after Comment, for the fields a
+                module shows that the others do not. Each is
+                  { label:, attr:, sort:, partial:, locals:, numeric: }
+                `attr` prints the value; `partial` renders that partial with a
+                `record` local instead, for a cell that is a link or a count
+                (product_categories counts its products). `locals` adds further
+                locals to that partial, so one file can serve several columns
+                that differ only by which attribute they read (product_stocks
+                has five decimal columns that are otherwise identical). `sort`
+                defaults to `attr` and is dropped when neither is given, since a
+                computed cell has no column to sort on.
+%>
+<% archived   = local_assigns[:archived] || false %>
+<%# The archived tab is selected by a param rather than by its own path, so its
+    sort links and page links have to carry tab=archived or they land back on
+    All records. crm_sort_link handles the sort side, page_params the other. %>
+<% sort_tab   = archived ? 'archived' : 'search' %>
+<% show_code  = local_assigns.fetch(:show_code, true) %>
+<% extra_cols = Array(local_assigns[:extra_cols]) %>
+<% name_attr    = local_assigns[:name_attr] || :title %>
+<% title_label  = local_assigns[:title_label] || "Title" %>
+<% name_partial = local_assigns[:name_partial] %>
+<% show_comment = local_assigns.fetch(:show_comment, true) %>
+
+<% if collection.any? %>
+  <div data-crm-bulk>
+    <%= render "v2/zerobase/shared/crm_toolbar", archived: archived, reports: @reports %>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th class="crm-col-id" scope="col">
+              ID <%= crm_sort_link(search, :id, tab: sort_tab) %>
+            </th>
+            <th scope="col">
+              <%= title_label %> <%= crm_sort_link(search, name_attr, tab: sort_tab) %>
+            </th>
+            <% if show_code %>
+              <th scope="col">
+                Code <%= crm_sort_link(search, :code, tab: sort_tab) %>
+              </th>
+            <% end %>
+            <% if show_comment %>
+              <th scope="col">
+                Comment <%= crm_sort_link(search, :comment, tab: sort_tab) %>
+              </th>
+            <% end %>
+            <% extra_cols.each do |col| %>
+              <th scope="col" class="<%= 'crm-col-num' if col[:numeric] %>">
+                <%= col[:label] %>
+                <% sort_on = col[:sort] || col[:attr] %>
+                <% if sort_on.present? %>
+                  <%= crm_sort_link(search, sort_on, tab: sort_tab) %>
+                <% end %>
+              </th>
+            <% end %>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% collection.each do |record| %>
+            <tr id="row_<%= record.id %>">
+              <td class="crm-col-check">
+                <%= render "v2/zerobase/shared/crm_checkbox", record: record %>
+              </td>
+              <td class="crm-col-id"><span class="crm-id"><%= record.id %></span></td>
+              <td class="crm-cell-strong urdu-font">
+                <%# name_partial is for a name that is a link or lives on an
+                    association rather than on the record itself
+                    (product_stocks is identified by its product). %>
+                <% if name_partial.present? %>
+                  <%= render name_partial, record: record %>
+                <% else %>
+                  <%= record.public_send(name_attr) %>
+                <% end %>
+              </td>
+              <% if show_code %>
+                <td>
+                  <% if record.code.present? %>
+                    <span class="crm-code"><%= record.code %></span>
+                  <% else %>
+                    <span class="crm-muted">—</span>
+                  <% end %>
+                </td>
+              <% end %>
+              <% if show_comment %>
+                <td class="crm-cell-comment">
+                  <% if record.comment.present? %>
+                    <span title="<%= record.comment %>"><%= record.comment %></span>
+                  <% else %>
+                    <span class="crm-muted">—</span>
+                  <% end %>
+                </td>
+              <% end %>
+              <% extra_cols.each do |col| %>
+                <td class="<%= 'crm-col-num' if col[:numeric] %>">
+                  <% if col[:partial].present? %>
+                    <%# `locals:` lets one cell partial serve several columns
+                        that differ only by which attribute they read —
+                        product_stocks has five decimal columns that are
+                        otherwise identical. %>
+                    <%= render col[:partial],
+                          **(col[:locals] || {}).merge(record: record) %>
+                  <% else %>
+                    <% value = record.public_send(col[:attr]) %>
+                    <% if value.present? %>
+                      <%= value %>
+                    <% else %>
+                      <span class="crm-muted">—</span>
+                    <% end %>
+                  <% end %>
+                </td>
+              <% end %>
+              <td class="crm-col-action">
+                <%= render "v2/zerobase/shared/crm_row_menu", record: record, archived: archived %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+
+      <%# Shown only when the client-side filter hides every row. %>
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination",
+          collection: collection, entry_name: label_text,
+          page_params: (archived ? { tab: 'archived' } : nil) %>
+  </div>
+<% elsif archived %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-archive",
+        title: "Nothing archived",
+        subtitle: "Deleted #{label_text.to_s.downcase} appear here and can be restored." %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-folder-open",
+        title: "No #{label_text.to_s.downcase} yet",
+        subtitle: "Create your first one, or adjust the filters above.",
+        new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") : nil),
+        new_label: local_assigns[:new_label] || "Create #{label_text}" %>
+<% end %>

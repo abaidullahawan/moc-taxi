@@ -1,0 +1,190 @@
+<%#
+  Show chrome shared by the four cold-storage documents.
+
+  locals: title, items_partial (path rendering the line-item table), actions
+%>
+<% title         = local_assigns.fetch(:title) %>
+<% items_partial = local_assigns.fetch(:items_partial) %>
+<% actions       = local_assigns.fetch(:actions, []) %>
+<% document      = @model_object %>
+<% racked        = @table_name.to_s.include?('cold_storage') %>
+<% index_icon    = racked ? 'fas fa-warehouse' : 'fas fa-truck-loading' %>
+<% index_path    = send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>
+
+<div class="m-4">
+  <div class="d-flex align-items-center justify-content-between flex-wrap mb-4">
+    <div class="d-flex align-items-center">
+    <h2 class="logo-back m-0 mr-2"><i class="<%= index_icon %>"></i></h2>
+    <div class="d-flex flex-column mr-3">
+      <h2 class="cs-show__title logo-back mb-1"><%= title %> #<%= document.id %></h2>
+      <ol class="custom-breadcrumb mb-0">
+        <li class="custom-breadcrumb-item">
+          <a href="<%= root_path %>">Dashboard
+            <svg width="17" height="16" viewBox="0 0 17 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M6.0765 12.667L10.2432 8.50033L6.0765 4.33366" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </a>
+        </li>
+        <li class="custom-breadcrumb-item">
+          <a href="<%= index_path %>"><%= title %>
+            <svg width="17" height="16" viewBox="0 0 17 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M6.0765 12.667L10.2432 8.50033L6.0765 4.33366" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </a>
+        </li>
+        <li class="custom-breadcrumb-item active">
+          <a href="#">#<%= document.id %></a>
+        </li>
+      </ol>
+    </div>
+    </div>
+    <div class="d-flex align-items-center flex-wrap">
+      <% actions.each do |label, path, options| %>
+        <%= link_to label, path, (options || {}).merge(class: "btn-outline-custom mr-2") %>
+      <% end %>
+      <% if check_can_update(@module_permission) %>
+        <%= link_to 'Edit', send("edit_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", document),
+              class: "btn-primary" %>
+      <% end %>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="col-lg-8">
+      <div class="card cs-show__card mb-4">
+        <div class="card-header"><h6 class="mb-0">Document</h6></div>
+        <div class="card-body">
+          <% status_key = document.status.to_s.downcase %>
+          <div class="cs-show__grid">
+            <div class="cs-show__tile">
+              <p class="cs-show__label">Party</p>
+              <p class="cs-show__value urdu-font"><%= document.sys_user&.name.presence || '—' %></p>
+            </div>
+            <div class="cs-show__tile">
+              <p class="cs-show__label">Account</p>
+              <p class="cs-show__value urdu-font"><%= document.account&.title.presence || '—' %></p>
+            </div>
+            <div class="cs-show__tile">
+              <p class="cs-show__label">Voucher</p>
+              <p class="cs-show__value"><%= document.voucher_id.presence || '—' %></p>
+            </div>
+            <div class="cs-show__tile">
+              <p class="cs-show__label">Date</p>
+              <p class="cs-show__value"><%= document.created_at&.strftime('%d-%b-%Y %I:%M %p') || '—' %></p>
+            </div>
+            <div class="cs-show__tile">
+              <p class="cs-show__label">Total Bill</p>
+              <p class="cs-show__value"><%= number_with_delimiter(document.total_bill.to_f.round(2)) %></p>
+            </div>
+            <div class="cs-show__tile">
+              <p class="cs-show__label">Received</p>
+              <p class="cs-show__value"><%= number_with_delimiter(document.amount.to_f.round(2)) %></p>
+            </div>
+            <div class="cs-show__tile">
+              <p class="cs-show__label">Discount</p>
+              <p class="cs-show__value"><%= number_with_delimiter(document.discount_price.to_f.round(2)) %></p>
+            </div>
+            <div class="cs-show__tile">
+              <p class="cs-show__label">Status</p>
+              <span class="cs-show__badge cs-show__badge--<%= status_key %>"><%= document.status.presence || '—' %></span>
+            </div>
+          </div>
+          <% if document.comment.present? %>
+            <div class="cs-show__tile mt-3">
+              <p class="cs-show__label">Comment</p>
+              <p class="cs-show__value mb-0"><%= document.comment %></p>
+            </div>
+          <% end %>
+        </div>
+      </div>
+
+      <div class="card cs-show__card mb-4">
+        <div class="card-header"><h6 class="mb-0">Line Items</h6></div>
+        <div class="card-body">
+          <%= render items_partial %>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-4">
+      <div class="card cs-show__card mb-4">
+        <div class="card-header"><h6 class="mb-0">Posting</h6></div>
+        <div class="card-body">
+          <% ledger = document.ledger_book %>
+          <% payment = document.payments.first %>
+          <div class="cs-show__post">
+            <p class="cs-show__label">Party Ledger</p>
+            <% if ledger %>
+              <div class="cs-show__metrics">
+                <div>
+                  <span class="cs-show__metric-label">Debit</span>
+                  <p class="cs-show__metric-value"><%= number_with_delimiter ledger.debit.to_f.round(2) %></p>
+                </div>
+                <div>
+                  <span class="cs-show__metric-label">Credit</span>
+                  <p class="cs-show__metric-value"><%= number_with_delimiter ledger.credit.to_f.round(2) %></p>
+                </div>
+                <div>
+                  <span class="cs-show__metric-label">Balance</span>
+                  <p class="cs-show__metric-value"><%= number_with_delimiter ledger.balance.to_f.round(2) %></p>
+                </div>
+              </div>
+            <% else %>
+              <p class="text-muted mb-0">No ledger entry.</p>
+            <% end %>
+          </div>
+          <div class="cs-show__post">
+            <p class="cs-show__label">Account Payment</p>
+            <% if payment %>
+              <div class="cs-show__metrics">
+                <div>
+                  <span class="cs-show__metric-label">Debit</span>
+                  <p class="cs-show__metric-value"><%= number_with_delimiter payment.debit.to_f.round(2) %></p>
+                </div>
+                <div>
+                  <span class="cs-show__metric-label">Credit</span>
+                  <p class="cs-show__metric-value"><%= number_with_delimiter payment.credit.to_f.round(2) %></p>
+                </div>
+              </div>
+            <% else %>
+              <p class="text-muted mb-0">No account payment.</p>
+            <% end %>
+          </div>
+        </div>
+      </div>
+
+      <% if document.respond_to?(:salary_details) && document.salary_details.any? %>
+        <div class="card cs-show__card mb-4">
+          <div class="card-header"><h6 class="mb-0">Loading Wages</h6></div>
+          <div class="card-body">
+            <% document.salary_details.order(:id).each do |wage| %>
+              <div class="d-flex justify-content-between">
+                <span><%= wage.comment %></span>
+                <span><%= number_with_delimiter wage.amount.to_f.round(2) %></span>
+              </div>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+
+      <div class="card cs-show__card">
+        <div class="card-header"><h6 class="mb-0">History</h6></div>
+        <div class="card-body">
+          <% if @versions.blank? %>
+            <p class="text-muted mb-0">No changes recorded.</p>
+          <% else %>
+            <% @versions.each do |version| %>
+              <div class="d-flex justify-content-between border-bottom py-1">
+                <span class="small"><%= version.event.humanize %></span>
+                <span class="small text-muted">
+                  <%= @user_list[version.whodunnit.to_i] || 'System' %> ·
+                  <%= version.created_at.strftime('%d-%b-%y') %>
+                </span>
+              </div>
+            <% end %>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,78 @@
+<div class="card p-3">
+  <h6 class="mb-0">Debit Group</h6>
+  <div id="staffDebitGroupChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  function defaultStaffDebitByGroup() {
+    return { categories: ["No activity today"], amounts: [0] };
+  }
+  function v2StaffDebitGroupBarSeries(payload) {
+    if (!payload || !payload.debit_by_group) return defaultStaffDebitByGroup();
+    var g = payload.debit_by_group;
+    if (!g.labels || !g.labels.length) return defaultStaffDebitByGroup();
+    return { categories: g.labels, amounts: g.series || [] };
+  }
+  var STAFF_DEBIT_GROUP_CHART_COLORS = ["#4a5759", "#005f73", "#414833", "#3a5a40", "#001d3d", "#669bbc", "#33415c", "#5e6472", "#99c2e7", "#6c757d", "#240046", "#656d4a", "#373d20", "#134074", "#780116"];
+  window.initStaffDebitGroupChart = function (payload) {
+    var el = document.getElementById("staffDebitGroupChart");
+    if (!el || !document.getElementById("v2-staff-summary-wrap")) return;
+
+    if (el._v2StaffDebitGroupTimer) {
+      clearTimeout(el._v2StaffDebitGroupTimer);
+      el._v2StaffDebitGroupTimer = null;
+    }
+    if (el._v2StaffDebitGroupApex) {
+      try { el._v2StaffDebitGroupApex.destroy(); } catch (e) {}
+      el._v2StaffDebitGroupApex = null;
+    }
+    el.innerHTML = "";
+
+    var series = v2StaffDebitGroupBarSeries(payload);
+    var categories = series.categories;
+    var amounts = series.amounts;
+    var barColors = [];
+    for (var i = 0; i < amounts.length; i++) {
+      barColors.push(STAFF_DEBIT_GROUP_CHART_COLORS[i % STAFF_DEBIT_GROUP_CHART_COLORS.length]);
+    }
+
+    var renderGen = (el._v2StaffDebitGroupGen = (el._v2StaffDebitGroupGen || 0) + 1);
+
+    el._v2StaffDebitGroupTimer = setTimeout(function () {
+      if (!document.getElementById("staffDebitGroupChart") || el._v2StaffDebitGroupGen !== renderGen) return;
+
+      var options = {
+        chart: { type: "bar", height: 400, toolbar: { show: false } },
+        series: [{ name: "Debit", data: amounts }],
+        xaxis: { categories: categories },
+        colors: barColors,
+        plotOptions: {
+          bar: {
+            distributed: true,
+            columnWidth: "30%",
+            dataLabels: { position: "top" }
+          }
+        },
+        dataLabels: {
+          enabled: true,
+          formatter: function (val) {
+            return Number(val || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+          },
+          offsetY: -17,
+          style: { fontSize: "12px", colors: ["#000"] }
+        },
+        tooltip: {
+          y: { formatter: function (val) { return Number(val || 0).toLocaleString(); } }
+        }
+      };
+      var chart = new ApexCharts(el, options);
+      el._v2StaffDebitGroupApex = chart;
+      chart.render();
+    }, 0);
+  };
+
+  if (typeof StaffPageV2 !== "undefined" && StaffPageV2.onReady) {
+    StaffPageV2.onReady(function (payload) { window.initStaffDebitGroupChart(payload); });
+  }
+</script>

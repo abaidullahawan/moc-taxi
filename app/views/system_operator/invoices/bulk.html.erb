@@ -1,0 +1,128 @@
+<%# Bulk invoice PDF: a cover summary sheet followed by one full invoice per page.
+    Reuses the same _document partial as the single invoice so both match exactly. %>
+<%= render 'system_operator/invoices/styles' %>
+
+<style>
+  .bulk-page { page-break-after: always; }
+  .bulk-page:last-child { page-break-after: auto; }
+  .bulk-cover-title { font-size:26px; font-weight:800; letter-spacing:.06em; margin:0 0 4px; }
+  .bulk-cover-sub { color:#6b7280; font-size:13px; margin:0 0 22px; }
+  table.bulk-list { width:100%; border-collapse:collapse; margin-top:18px; font-size:12px; }
+  table.bulk-list th { background:#1f2430; color:#fff; text-align:left; padding:9px 10px; font-size:10.5px;
+                       text-transform:uppercase; letter-spacing:.06em; }
+  table.bulk-list td { padding:9px 10px; border-bottom:1px solid #e8eaee; }
+  table.bulk-list tr.tot td { border-top:2px solid #1f2430; font-weight:800; font-size:13px; background:#f8f9fb; }
+  .pill { display:inline-block; padding:2px 9px; border-radius:20px; font-size:10.5px; font-weight:700;
+          background:#fdecec; color:#dc3545; }
+  .pill.is-paid    { background:#e8f6ee; color:#198754; }
+  .pill.is-partial { background:#e7f0ff; color:#0d6efd; }
+  /* Summary tiles. Laid out as a table rather than flex: wkhtmltopdf's flex
+     support is unreliable and stretched these boxes. Selectors are scoped to
+     > .cell so the inner label/value divs don't inherit the card styling. */
+  table.bulk-sum { width:100%; border-collapse:separate; border-spacing:10px 0; margin:18px 0 0; table-layout:fixed; }
+  table.bulk-sum td { border:1px solid #e8eaee; border-radius:8px; padding:10px 12px; vertical-align:top;
+                      background:#fbfcfd; }
+  table.bulk-sum td:first-child { margin-left:0; }
+  .bulk-sum .k { font-size:9.5px; text-transform:uppercase; letter-spacing:.07em; color:#9aa1ad;
+                 font-weight:700; line-height:1.2; margin:0 0 2px; }
+  .bulk-sum .v { font-size:17px; font-weight:800; line-height:1.2; margin:0; color:#1f2430; }
+</style>
+
+<div class="inv-wrap">
+  <%# ---------- cover sheet ---------- %>
+  <div class="bulk-page">
+    <div class="inv-sheet">
+      <div class="inv-top">
+        <div>
+          <p class="inv-brand">MOC Platform</p>
+          <p class="inv-brand-sub">Software Subscription Services</p>
+        </div>
+        <div style="text-align:right;">
+          <p class="bulk-cover-title"><%= @bulk_title %></p>
+          <div class="inv-meta">
+            <div>Generated: <b><%= Date.current.strftime('%d %b %Y') %></b></div>
+            <div>Invoices: <b><%= @invoices.size %></b></div>
+          </div>
+        </div>
+      </div>
+
+      <p class="bulk-cover-sub" style="margin-top:14px;"><%= @bulk_scope_note %></p>
+
+      <table class="bulk-sum">
+        <tr>
+          <td>
+            <p class="k">Total invoiced</p>
+            <p class="v"><%= money(@bulk_billed) %></p>
+          </td>
+          <td>
+            <p class="k">Total collected</p>
+            <p class="v" style="color:#198754;"><%= money(@bulk_collected) %></p>
+          </td>
+          <td>
+            <p class="k">Total outstanding</p>
+            <p class="v" style="color:<%= @bulk_due > 0 ? '#dc3545' : '#198754' %>;"><%= money(@bulk_due) %></p>
+          </td>
+        </tr>
+      </table>
+      <% if @bulk_overpaid.to_f > 0 %>
+        <p style="margin-top:10px; font-size:11.5px; color:#dc3545;">
+          Note: <%= money(@bulk_overpaid) %> was received above the invoiced amount on
+          <%= pluralize(@invoices.count { |i| i.overpaid_by > 0 }, 'invoice') %>, so collected exceeds invoiced.
+        </p>
+      <% end %>
+
+      <table class="bulk-list">
+        <thead>
+          <tr>
+            <th style="width:17%;">Invoice #</th>
+            <th style="width:23%;">Company</th>
+            <th style="width:16%;">Month</th>
+            <th style="width:14%;">Due date</th>
+            <th class="num" style="width:12%;">Amount</th>
+            <th class="num" style="width:12%;">Balance</th>
+            <th style="width:12%;">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @invoices.each do |inv| %>
+            <% sub = @subs_by_id[inv.subscription_id] %>
+            <tr>
+              <td><b><%= inv.invoice_no %></b></td>
+              <td><%= sub&.company_type || '—' %></td>
+              <td><%= inv.month_label %></td>
+              <td><%= inv.due_date&.strftime('%d %b %Y') || '—' %></td>
+              <td class="num"><%= money(inv.amount) %></td>
+              <td class="num"><%= money(inv.balance) %></td>
+              <td>
+                <span class="pill <%= inv.paid? ? 'is-paid' : (inv.partial? ? 'is-partial' : '') %>">
+                  <%= inv.status_label %>
+                </span>
+              </td>
+            </tr>
+          <% end %>
+          <tr class="tot">
+            <td colspan="4">Total &mdash; <%= pluralize(@invoices.size, 'invoice') %></td>
+            <td class="num"><%= money(@bulk_billed) %></td>
+            <td class="num"><%= money(@bulk_due) %></td>
+            <td></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="inv-foot">
+        This is a computer-generated summary and is valid without a signature.<br>
+        Generated on <%= Date.current.strftime('%d %b %Y') %>
+      </div>
+    </div>
+  </div>
+
+  <%# ---------- one full invoice per page ---------- %>
+  <% @invoices.each do |inv| %>
+    <% sub = @subs_by_id[inv.subscription_id] %>
+    <% next unless sub %>
+    <div class="bulk-page">
+      <%= render 'system_operator/invoices/document',
+                 invoice: inv, subscription: sub, owner: @owner_names[sub.company_type] %>
+    </div>
+  <% end %>
+</div>

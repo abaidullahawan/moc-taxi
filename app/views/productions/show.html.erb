@@ -1,0 +1,210 @@
+<%#
+  A production formula, on the Tailwind shell.
+
+  Was a Bootstrap accordion (an <h1> inside an <h6>) listing five fields --
+  product, operation cost, sale price, comment and the raw status number --
+  and none of the materials the formula is made of. Now:
+
+    * the header names the product the formula makes;
+    * four readings: what the materials cost, the operation cost, the two
+      together (the cost to make one unit) and the sale price with the margin
+      over that cost;
+    * the materials, each with its quantity and figures, totalled;
+    * the details beside them, the product linking to its own page.
+
+  The materials figure is the rows' own total, as the table's foot shows it:
+  the saved cost_price is rounded to a whole number by its column.
+%>
+<% product     = @production.product %>
+<% name        = product&.title.presence || "Formula ##{@production.id}" %>
+<% money       = ->(value) { number_with_precision(value.to_f, precision: 2, delimiter: ",") } %>
+<% qty         = ->(value) { number_with_precision(value.to_f, precision: 2, strip_insignificant_zeros: true, delimiter: ",") } %>
+<% materials   = @production.materials.includes(:item, :product).order(:id).to_a %>
+<%# From the rows: productions.cost_price is decimal(10) with no scale, so the
+    saved total is rounded to a whole number (45.45 saves as 45). %>
+<% materials_cost = materials.any? ? materials.sum { |m| m.total_cost_price.to_f } : @production.cost_price.to_f %>
+<% operation   = @production.operation_cost.to_f %>
+<% cost_to_make = materials_cost + operation %>
+<% sale        = @production.sale_price.to_f %>
+<% margin      = sale - cost_to_make %>
+<% margin_pct  = sale.positive? ? (margin / sale * 100).round(1) : nil %>
+<% can_edit    = check_can_update(@module_permission) %>
+<% booking     = @daily_production_permission %>
+<% can_book    = booking.present? && !booking.is_hidden && booking.can_accessed && booking.can_create %>
+<% product_path = v2_route("v2_#{@pos_setting_sys_type_downcase}_product_path", product) if product %>
+
+<div class="crm-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"><%= notice %></p>
+
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-industry",
+        title: name,
+        badge: "##{@production.id}",
+        sub: ["Production formula", product&.product_category&.title.presence].compact.join(" · "),
+        crumbs: [{ label: "Production Formulas", path: productions_path }, { label: name }],
+        actions: [
+          # A daily run of this formula, opened with its materials loaded --
+          # offered by the daily_productions permission, not this page's.
+          ({ label: "Book production", path: new_daily_production_path(production_id: @production.id),
+             icon: "fa-industry", style: "ghost" } if can_book),
+          ({ label: "Duplicate", path: new_production_path(duplicate_of: @production.id), icon: "fa-copy",
+             style: "ghost" } if check_can_create(@module_permission)),
+          ({ label: "Edit", path: edit_production_path(@production), icon: "fa-edit" } if can_edit),
+          { label: "Back to list", path: productions_path, icon: "fa-arrow-left", style: "ghost" }
+        ].compact %>
+
+  <%# Readings, not destinations: the static tile keeps the shape without the
+      hover lift. %>
+  <div class="crm-stats crm-stats--4up">
+    <div class="crm-stat crm-stat--static crm-stat--violet">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-cubes"></i></span>
+      <span class="crm-stat-body">
+        <span class="crm-stat-label">Materials</span>
+        <span class="crm-stat-hint"><%= pluralize(materials.size, "material") %></span>
+      </span>
+      <span class="crm-stat-count"><%= money.call(materials_cost) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-gears"></i></span>
+      <span class="crm-stat-body">
+        <span class="crm-stat-label">Operation cost</span>
+        <span class="crm-stat-hint">labour, power and the like</span>
+      </span>
+      <span class="crm-stat-count"><%= money.call(operation) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-coins"></i></span>
+      <span class="crm-stat-body">
+        <span class="crm-stat-label">Cost to make</span>
+        <span class="crm-stat-hint">materials + operation</span>
+      </span>
+      <span class="crm-stat-count"><%= money.call(cost_to_make) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--<%= margin.negative? ? 'rose' : 'teal' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-tag"></i></span>
+      <span class="crm-stat-body">
+        <span class="crm-stat-label">Sale price</span>
+        <span class="crm-stat-hint">
+          <% if margin_pct %>
+            Margin <%= money.call(margin) %> (<%= margin_pct %>%)
+          <% else %>
+            No sale price set
+          <% end %>
+        </span>
+      </span>
+      <span class="crm-stat-count"><%= money.call(sale) %></span>
+    </div>
+  </div>
+
+  <div class="crm-cols">
+    <div class="crm-col">
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">
+            Materials <span class="crm-card-note">(<%= materials.size %>)</span>
+          </h2>
+        </div>
+        <% if materials.any? %>
+          <div class="crm-card-body crm-card-body--flush">
+            <div class="crm-table-wrap">
+              <table class="crm-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Material</th>
+                    <th class="crm-col-num" scope="col">Quantity</th>
+                    <th class="crm-col-num" scope="col">Avg cost</th>
+                    <th class="crm-col-num" scope="col">Total cost</th>
+                    <th class="crm-col-num" scope="col">Avg sale</th>
+                    <th class="crm-col-num" scope="col">Total sale</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% materials.each do |material| %>
+                    <% source = material.item || material.product %>
+                    <tr>
+                      <td class="crm-cell-strong">
+                        <%= source&.title.presence || content_tag(:span, "—", class: "crm-muted") %>
+                        <span class="crm-cell-sub"><%= material.item_id.present? ? "Item" : "Product" %></span>
+                      </td>
+                      <td class="crm-col-num"><%= qty.call(material.quantity) %></td>
+                      <td class="crm-col-num"><%= money.call(material.cost_price) %></td>
+                      <td class="crm-col-num"><%= money.call(material.total_cost_price) %></td>
+                      <td class="crm-col-num"><%= money.call(material.sale_price) %></td>
+                      <td class="crm-col-num"><%= money.call(material.total_sale_price) %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+                <tfoot>
+                  <tr class="crm-row-total">
+                    <td colspan="3">Total</td>
+                    <td class="crm-col-num"><%= money.call(materials.sum { |m| m.total_cost_price.to_f }) %></td>
+                    <td></td>
+                    <td class="crm-col-num"><%= money.call(materials.sum { |m| m.total_sale_price.to_f }) %></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+        <% else %>
+          <div class="crm-card-body">
+            <p class="crm-muted">No materials on this formula yet.
+              <% if can_edit %><%= link_to "Add them", edit_production_path(@production), class: "crm-link" %>.<% end %>
+            </p>
+          </div>
+        <% end %>
+      </section>
+    </div>
+
+    <div class="crm-col">
+      <section class="crm-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">Details</h2>
+          <% if can_edit %>
+            <div class="crm-card-actions">
+              <%= link_to edit_production_path(@production), class: "crm-iconbtn", title: "Edit", "aria-label": "Edit" do %>
+                <i class="fas fa-edit" aria-hidden="true"></i>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+        <div class="crm-card-body">
+          <div class="crm-kv">
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Product</span>
+              <span class="crm-kv-val">
+                <% if product %>
+                  <%= link_to product.title, product_path, class: "crm-link" %>
+                  <% if product.code.present? %><span class="crm-cell-sub"><%= product.code %></span><% end %>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Status</span>
+              <span class="crm-kv-val">
+                <% if (label = @production.status_label) %>
+                  <span class="crm-pill crm-pill--info"><%= label %></span>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Comment</span>
+              <span class="crm-kv-val"><%= @production.comment.presence || content_tag(:span, "—", class: "crm-muted") %></span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Created</span>
+              <span class="crm-kv-val"><%= @production.created_at&.strftime("%d %b %Y, %I:%M %p") %></span>
+            </div>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Updated</span>
+              <span class="crm-kv-val"><%= @production.updated_at&.strftime("%d %b %Y, %I:%M %p") %></span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>

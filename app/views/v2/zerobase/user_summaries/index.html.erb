@@ -1,0 +1,208 @@
+<script>
+  window.UsersPageV2 = window.UsersPageV2 || {};
+  window.UsersPageV2.isV2 = function () {
+    return !!document.getElementById("v2users-api-root");
+  };
+  window.UsersPageV2.onReady = function (fn) {
+    if (window.UsersPageV2.isV2()) {
+      var run = function () {
+        fn(window.usersDashboardPayload !== undefined ? window.usersDashboardPayload : null);
+      };
+      document.addEventListener("v2users:dashboard", run);
+      if (window._v2usersDashboardReady) run();
+    } else {
+      var legacyRun = function () { fn(null); };
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", legacyRun);
+      } else {
+        legacyRun();
+      }
+      document.addEventListener("turbolinks:load", legacyRun);
+    }
+  };
+</script>
+
+<div id="v2users-api-root" class="d-none" data-dashboard-url="<%= dashboard_v2_pos_user_summaries_path(format: :json) %>" data-calendar-url="<%= calendar_month_v2_pos_user_summaries_path(format: :json) %>"></div>
+
+<%# Converted to the shared ss-*/crm-* summary system (doc/design.md) so this
+    screen reads as the same product as Sales, Purchase, Products, Expense,
+    Accounts and Staff Summary.
+
+    The wrapper carries `sales-summary-page crm-summary-page` deliberately: the
+    whole ss-* layer in sales_summary.scss is nested under .sales-summary-page,
+    and the ss-* overrides in dashboard.tailwind.css are keyed on those two
+    class names. The doc warns against copying those long selector lists for a
+    new wrapper, so the third class is this page's own hook and was ADDED to
+    the existing lists rather than given rules of its own.
+
+    This screen reports on a CREDIT / DEBIT basis: credit is money taken in
+    from a customer or supplier, debit money paid out, balance the difference.
+    Colour is direction, never sentiment — credit green, debit red.
+
+    A DUPLICATE-ID BUG IS FIXED HERE. The old page printed the whole
+    today-credit / today-debit / today-balance / week-on-week block TWICE —
+    once inline in this file and again inside _user_details — with the SAME
+    element ids on both copies. That is invalid HTML, and the JS in
+    _user_details worked around it with an `eachUserReportPanel` loop that
+    scoped every lookup to a panel and wrote each figure twice. The strip is
+    now rendered once, from _exec_strip, with one set of ids; the duplicate
+    block is gone from the reports pane and the loop with it.
+
+    What is deliberately NOT rendered, per doc/design.md §5:
+
+      * The "Active / Passive / Deleted" donut. `status` is NULL on 60 of the
+        85 users (checked 2026-09-09), so the donut described 25 people while
+        looking like it described the customer base. The three counts are shown
+        as plain figures with the unknown remainder stated, which is the honest
+        version of the same data.
+
+      * Credit/debit "by user group" as pie charts. Those two series are
+        scoped to TODAY by the payload, and are all-zero whenever nothing has
+        been posted today — which is a written empty state, not a chart. They
+        are ranked bars when there is something to rank. %>
+<div class="sales-summary-page crm-summary-page v2-user-summary-page mt-3 position-relative" id="v2-user-summary-wrap">
+  <p id="v2users-dashboard-error" class="ss-alert d-none" role="alert"></p>
+  <div id="v2users-loader" class="ss-loading" role="status">Loading user analytics&hellip;</div>
+
+  <%= render layout: "v2/zerobase/shared/summary_hero",
+             locals: { title: "User Summary",
+                       tab_groups: [{ label: "Summary view", tabs: [
+                 { id: "v2users-tab-analytics", label: "Analytics", onclick: "showUserSummaryAnalyticsPanel()", active: true },
+                 { id: "v2users-tab-reports", label: "Reports", onclick: "showUserSummaryReportsPanel()", active: false }
+             ] }] } do %>
+    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path fill-rule="evenodd" clip-rule="evenodd" d="M4 4.69434V18.6943C4 20.3512 5.34315 21.6943 7 21.6943H17C18.6569 21.6943 20 20.3512 20 18.6943V8.69434C20 7.03748 18.6569 5.69434 17 5.69434H5C4.44772 5.69434 4 5.24662 4 4.69434ZM7.25 11.6943C7.25 11.2801 7.58579 10.9443 8 10.9443H16C16.4142 10.9443 16.75 11.2801 16.75 11.6943C16.75 12.1085 16.4142 12.4443 16 12.4443H8C7.58579 12.4443 7.25 12.1085 7.25 11.6943ZM7.25 15.1943C7.25 14.7801 7.58579 14.4443 8 14.4443H13.5C13.9142 14.4443 14.25 14.7801 14.25 15.1943C14.25 15.6085 13.9142 15.9443 13.5 15.9443H8C7.58579 15.9443 7.25 15.6085 7.25 15.1943Z" fill="currentColor"></path>
+    <path opacity="0.5" d="M18 4.00038V5.86504C17.6872 5.75449 17.3506 5.69434 17 5.69434H5C4.44772 5.69434 4 5.24662 4 4.69434V4.62329C4 4.09027 4.39193 3.63837 4.91959 3.56299L15.7172 2.02048C16.922 1.84835 18 2.78328 18 4.00038Z" fill="currentColor"></path>
+    </svg>
+  <% end %>
+  <%= render partial: "v2/zerobase/user_summaries/exec_strip" %>
+
+  <div class="d-none" id="user_summary_reports">
+    <%= render partial: "v2/zerobase/user_summaries/user_details" %>
+  </div>
+
+  <div class="position-relative" id="v2users-analytics-wrap">
+    <%= render "v2/zerobase/shared/summary_skeleton", id: "v2users-analytics-loader", label: "Loading charts and calendar…" %>
+
+    <%# Analytics composition, ordered by the questions asked of this screen,
+        widest first:
+          what moved today (strip)
+          -> when in the day (hourly credit vs debit)
+          -> how the balance is trending (day / month / year)
+          -> who owes whom (receivable vs payable)
+          -> which kind of user (group split) and how many (status)
+          -> which exact days (calendar).
+
+        Everything paints from window.usersDashboardPayload; each panel reveals
+        a written empty state rather than an empty axis when there is nothing
+        recorded. %>
+    <div id="user_summary_analytics">
+      <%= render "v2/zerobase/shared/summary_section_head", title: "Today" %>
+      <%= render partial: "v2/zerobase/user_summaries/today_flow" %>
+      <%= render "v2/zerobase/shared/summary_section_head", title: "Balances" %>
+      <%= render partial: "v2/zerobase/user_summaries/comparison" %>
+      <%= render partial: "v2/zerobase/user_summaries/recovery" %>
+      <%= render "v2/zerobase/shared/summary_section_head", title: "User groups" %>
+      <%= render partial: "v2/zerobase/user_summaries/groups" %>
+
+      <%# Calendar keeps its own partial: it owns a separate fetch
+          (calendar_month) and its own month navigation. %>
+      <%= render partial: "v2/zerobase/user_summaries/calender" %>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Selection state lives here so both entry points can only ever set it one
+  // way — a pair of functions that swapped the panes without moving the lit
+  // class leaves Analytics highlighted while Reports is on screen.
+  function setUserViewTab(view) {
+    var tabs = {
+      analytics: document.getElementById("v2users-tab-analytics"),
+      reports: document.getElementById("v2users-tab-reports")
+    };
+    Object.keys(tabs).forEach(function (key) {
+      var tab = tabs[key];
+      if (!tab) return;
+      var on = key === view;
+      tab.classList.toggle("active", on);
+      tab.setAttribute("aria-selected", String(on));
+    });
+  }
+
+  function showUserSummaryAnalyticsPanel() {
+    var r = document.getElementById("user_summary_reports");
+    var a = document.getElementById("v2users-analytics-wrap");
+    if (r) r.classList.add("d-none");
+    if (a) a.classList.remove("d-none");
+    setUserViewTab("analytics");
+    // The calendar sizes its cells on layout, so it has to re-render once it
+    // is actually visible.
+    document.dispatchEvent(new CustomEvent("v2users:calendar-refresh"));
+  }
+
+  function showUserSummaryReportsPanel() {
+    var r = document.getElementById("user_summary_reports");
+    var a = document.getElementById("v2users-analytics-wrap");
+    if (a) a.classList.add("d-none");
+    if (r) r.classList.remove("d-none");
+    setUserViewTab("reports");
+  }
+</script>
+
+<script>
+(function () {
+  function v2EndUsersLoad() {
+    var loader = document.getElementById("v2users-loader");
+    if (loader) loader.classList.add("d-none");
+    var panelLoader = document.getElementById("v2users-analytics-loader");
+    if (panelLoader) {
+      panelLoader.classList.remove("d-flex", "position-absolute");
+      panelLoader.classList.add("d-none");
+    }
+  }
+  var root = document.getElementById("v2users-api-root");
+  if (!root) return;
+  var url = root.dataset.dashboardUrl;
+  if (!url || url === "#") {
+    v2EndUsersLoad();
+    window.usersDashboardPayload = null;
+    window._v2usersDashboardReady = true;
+    document.dispatchEvent(new CustomEvent("v2users:dashboard", { detail: null }));
+    return;
+  }
+  var errEl = document.getElementById("v2users-dashboard-error");
+  var token = document.querySelector('meta[name="csrf-token"]');
+  var headers = { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" };
+  if (token) headers["X-CSRF-Token"] = token.getAttribute("content");
+  headers["Cache-Control"] = "no-cache";
+  headers["Pragma"] = "no-cache";
+  function parseJsonResponse(r) {
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.text().then(function (text) {
+      if (!text || !String(text).trim()) throw new Error("empty response body");
+      return JSON.parse(text);
+    });
+  }
+  fetch(url, { credentials: "same-origin", headers: headers, cache: "no-store" })
+    .then(parseJsonResponse)
+    .then(function (data) {
+      window.usersDashboardPayload = data;
+      if (errEl) errEl.classList.add("d-none");
+      window._v2usersDashboardReady = true;
+      document.dispatchEvent(new CustomEvent("v2users:dashboard", { detail: data }));
+    })
+    .catch(function () {
+      if (errEl) {
+        errEl.textContent = "Could not load user analytics. Charts may be empty.";
+        errEl.classList.remove("d-none");
+      }
+      window.usersDashboardPayload = null;
+      window._v2usersDashboardReady = true;
+      document.dispatchEvent(new CustomEvent("v2users:dashboard", { detail: null }));
+    })
+    .then(function () {
+      v2EndUsersLoad();
+    });
+})();
+</script>

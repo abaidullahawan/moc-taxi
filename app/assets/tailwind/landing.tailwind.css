@@ -1,0 +1,748 @@
+/*
+ * Tailwind v4 source for the public landing pages ONLY (home/index for POS,
+ * home/crm for crm.munshionclick.com,
+ * home/food for food.munshionclick.com).
+ *
+ * Build:  bin/rails tailwind:landing
+ * Output: app/assets/builds/landing_tailwind.css
+ *
+ * Unlike application.tailwind.css, this entry DOES include preflight. The
+ * landing page is a standalone document that never loads application.css or
+ * Bootstrap, so there is no existing base styling for the reset to disturb —
+ * and without it, Tailwind utilities sit on top of raw browser defaults.
+ *
+ * Scope: app/views/home/**. Nothing else links this stylesheet.
+ */
+
+@import "tailwindcss";
+
+/* Paths are relative to THIS file (app/assets/tailwind/), which is how
+   Tailwind v4 resolves @source. The helper is scanned as well as the views
+   because class names live in LandingContentHelper too (the testimonial
+   gradient hues) — a class Tailwind never sees is a class it never builds. */
+@source "../../views/home/**/*.erb";
+@source "../../helpers/landing_content_helper.rb";
+@source "../../helpers/food_landing_content_helper.rb";
+@source "../../helpers/crm_landing_content_helper.rb";
+/* The public blog (BlogsController) shares this stylesheet. */
+@source "../../views/blogs/**/*.erb";
+/* So do the client profiles (ClientsController), with their helper's classes. */
+@source "../../views/clients/**/*.erb";
+@source "../../helpers/clients_helper.rb";
+
+/* ---------------------------------------------------------------------------
+ * Design tokens — defined once here, referenced everywhere.
+ *
+ * No raw hex belongs in the markup. The only exceptions on the whole page are
+ * the integration brand hues, which come from the data module because each is
+ * a vendor's own registered colour and is not ours to restyle.
+ *
+ * Three colour roles, and only three, so the page never has to decide which
+ * blue it means:
+ *   ink-*    — deep navy. Headlines, body copy, dark bands. The page's weight.
+ *   brand-*  — the vibrant mid-blue accent. Buttons, links, active states,
+ *              highlighted words. It is the ONLY saturated colour here, so it
+ *              stays rare: the moment two things in a viewport are brand-500,
+ *              neither reads as the thing to click.
+ *   sky-*    — pale blue tints. Card grounds, alternating section bands, hover
+ *              states. Never carries text on its own.
+ *
+ * Greys are blue-tinted rather than neutral, so nothing drifts warm against
+ * the navy.
+ * ------------------------------------------------------------------------- */
+@theme {
+  /* Deep navy — text and dark surfaces */
+  --color-ink-950: #071224;
+  --color-ink-900: #0d1b34;
+  --color-ink-800: #14284a;
+  --color-ink-700: #1d3862;
+  --color-ink:     #0f2140;
+
+  /* Body copy and secondary text.
+     Both are AA on white AND on sky-50/sky-100, which is where the old muted
+     grey failed — it was only ever checked against white. slate-muted is
+     4.6:1 on sky-100, the deepest ground it is ever set on. */
+  --color-slate-body:  #46586f;
+  --color-slate-muted: #5c6e86;
+
+  /* Accent — the single vibrant blue.
+     brand-600 is the text-safe one (5.9:1 on white); brand-500 is for fills
+     and large type only, where AA large applies. */
+  --color-brand-300: #8fbaff;
+  --color-brand-400: #5a97ff;
+  --color-brand-500: #2b71f5;
+  --color-brand-600: #1a5adb;
+  --color-brand-700: #1548ae;
+
+  /* Pale blue tints — grounds, not text */
+  --color-sky-50:  #f5f9ff;
+  --color-sky-100: #eaf2ff;
+  --color-sky-200: #d8e7ff;
+  --color-sky-300: #bcd5fb;
+
+  /* Hairlines */
+  --color-line:      #e2ebf7;
+  --color-line-soft: #eef4fc;
+
+  /* The dimmed half of a two-tone heading.
+     A real colour, not an opacity: `text-ink-700/50` reads as the obvious way
+     to write this, but it composites to 2.79:1 on white and fails AA even at
+     large-text's 3.0 threshold. This is ink-700 at 60% pre-mixed against the
+     page's lightest ground, which holds 3.6:1 on white and 3.5:1 on sky-50 —
+     both grounds it is used on. Setting it as a token means the value is
+     checked once here rather than re-guessed per heading. */
+  --color-ink-dim: #7788a1;
+
+  /* One family, used at every size. The page is dense with UI mockups and
+     small labels; a second display face fights the mockup type instead of
+     adding voice. Weight and size carry the hierarchy instead. The mono face
+     is for section labels and figures only. */
+  --font-sans: "Plus Jakarta Sans", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Radii. Large on panels — the page's one piece of softness. */
+  --radius-card: 1.25rem;
+  --radius-panel: 2rem;
+  --radius-tile: 0.625rem;
+
+  /* Vertical rhythm. Every section uses one of these two, so the page has a
+     consistent beat rather than per-section padding guesses. */
+  --spacing-section: 5.5rem;
+  --spacing-section-lg: 7.5rem;
+
+  /* Soft layered shadows, tinted toward the brand hue rather than neutral
+     grey, so cards lift off the white ground without going muddy at the edge. */
+  --shadow-soft:  0 2px 8px -2px rgba(15, 33, 64, 0.06), 0 8px 24px -8px rgba(15, 33, 64, 0.08);
+  --shadow-lift:  0 4px 14px -4px rgba(15, 33, 64, 0.10), 0 18px 44px -14px rgba(21, 72, 174, 0.16);
+  --shadow-panel: 0 8px 24px -8px rgba(15, 33, 64, 0.12), 0 40px 80px -32px rgba(21, 72, 174, 0.28);
+
+  /* Ambient loops. Decorative only — all are killed under reduced motion. */
+  --animate-marquee: marquee 46s linear infinite;
+  --animate-breathe: breathe 4.5s ease-in-out infinite;
+  --animate-pulse-dot: pulse-dot 2.4s ease-in-out infinite;
+}
+
+/* ---------------------------------------------------------------------------
+ * Motion base state
+ *
+ * Anything the JS will animate starts hidden HERE, not in an inline style, so
+ * there is no flash of un-animated content between paint and GSAP running.
+ *
+ * The contract this creates: landing_motion.js MUST clear these on every early
+ * return (no GSAP, reduced motion), or the page renders blank. See revealAll().
+ *
+ * A stagger GROUP stays visible and its CHILDREN hide — the group is usually a
+ * grid whose own box must keep laying out.
+ * ------------------------------------------------------------------------- */
+[data-motion="reveal"],
+[data-motion="blur-in"],
+[data-motion="stagger"] > * {
+  opacity: 0;
+}
+
+/* No JS at all: the rule above would leave the page blank forever, so the
+   markup carries a .no-js class on <html> that a one-line inline script
+   removes. If the script never runs, this wins. */
+.no-js [data-motion="reveal"],
+.no-js [data-motion="blur-in"],
+.no-js [data-motion="stagger"] > * {
+  opacity: 1;
+}
+
+/* ---------------------------------------------------------------------------
+ * Keyframes
+ * ------------------------------------------------------------------------- */
+
+/* Marquee: the track holds two identical copies of the list, so translating
+   exactly -50% lands copy 2 where copy 1 began and the loop is seamless. */
+@keyframes marquee {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(-50%, 0, 0); }
+}
+
+/* Idle drift for the workflow diagram's seats. A CSS keyframe, deliberately:
+   a dozen simultaneous scripted tweens for a purely decorative 4px wobble pegs
+   the animation engine every frame and buys nothing. */
+@keyframes breathe {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-4px); }
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1;   transform: scale(1); }
+  50%      { opacity: 0.4; transform: scale(0.82); }
+}
+
+/* ---------------------------------------------------------------------------
+ * Page texture
+ * ------------------------------------------------------------------------- */
+
+/* Fine grid lines, fading out at the edges so the pattern never ends on a hard
+   cut. Used behind the hero and the section intros. */
+@utility grid-field {
+  background-image:
+    linear-gradient(to right,  color-mix(in srgb, var(--color-ink-900) 4%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--color-ink-900) 4%, transparent) 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+
+/* Same lattice in white for the dark bands, where the ink version is invisible. */
+@utility grid-dark {
+  background-image:
+    linear-gradient(to right,  rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 58px 58px;
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 40%, #000 20%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 40%, #000 20%, transparent 78%);
+}
+
+/* Film grain over the whole page. Fixed, ~2.5% — at any higher opacity it
+   reads as a dirty screen rather than as texture. An inline SVG turbulence
+   rather than a PNG: no extra request, and it scales to any viewport. */
+@utility noise-overlay {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
+  opacity: 0.025;
+}
+
+/* Hero ground: sky at the top resolving to white, with a soft bloom behind the
+   headline so the type sits on light rather than on a flat tint. */
+@utility hero-wash {
+  background:
+    radial-gradient(ellipse 110% 65% at 50% -10%, var(--color-sky-200) 0%, transparent 62%),
+    linear-gradient(to bottom, var(--color-sky-100) 0%, var(--color-sky-50) 42%, #ffffff 88%);
+}
+
+/* Edge fade for the logo marquee, so logos enter and leave instead of popping. */
+@utility fade-x {
+  mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+}
+
+/* ---------------------------------------------------------------------------
+ * Type
+ * ------------------------------------------------------------------------- */
+
+/* Display sizes only. At 4rem+ the default tracking reads loose and the
+   default leading opens a visible gap between the two headline lines. */
+@utility tracking-display {
+  letter-spacing: -0.045em;
+  line-height: 1.02;
+}
+
+/* No hero-display utility on purpose. The hero h1 sets its own clamp inline,
+   because that clamp is the only one on the page that also measures against
+   viewport HEIGHT (svh) — a two-line display headline is what overflows a
+   short laptop screen — and because the h1's em-based max-width has to resolve
+   against the same element that carries the font-size. Splitting the two apart
+   is what made every word wrap onto its own line. */
+
+@utility section-display {
+  font-size: clamp(1.9rem, 4.4vw, 3.1rem);
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+}
+
+@utility stat-display {
+  font-size: clamp(2.6rem, 7vw, 4rem);
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+
+@utility banner-display {
+  font-size: clamp(2.1rem, 5.2vw, 3.8rem);
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+}
+
+/* The rotating word in the hero, and the "second half dimmed" heading tone. */
+/* Gradient-filled text.
+ *
+ * `background-clip: text` paints the glyphs with the element's BACKGROUND, and
+ * with color:transparent that background is the only thing drawn — so any part
+ * of a glyph outside the background box is simply not painted.
+ *
+ * On an inline element that box is the line-height, which at these display
+ * sizes is shorter than the font's full ascender-to-descender span: the tail of
+ * a "g" in "Your ledger" fell below it and vanished. inline-block plus a little
+ * vertical padding gives the background a box tall enough to cover the
+ * descenders; the negative margin cancels the padding so the extra space does
+ * not shift the line. Do not remove the padding to "tidy" this. */
+@utility text-gradient-brand {
+  background-image: linear-gradient(100deg, var(--color-brand-500) 0%, var(--color-brand-400) 45%, var(--color-ink-700) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  display: inline-block;
+  padding-block: 0.14em;
+  margin-block: -0.14em;
+}
+
+/* Tabular figures for anything money- or count-shaped, so digits do not jitter
+   as the pricing total animates and columns of dollars stay aligned. */
+@utility nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* ---------------------------------------------------------------------------
+ * Buttons
+ * ------------------------------------------------------------------------- */
+
+/* Glossy gradient primary, with a sheen that sweeps across on hover.
+   The sheen is a ::after skewed bar translated from -120% to 120%; it is
+   clipped by the button's own overflow-hidden.
+
+   The gradient runs brand-500 → brand-700, NOT brand-400 → brand-600. White
+   label text has to clear 4.5:1 against the LIGHTEST stop, and that is the
+   top of the gradient: brand-400 gives only 2.87:1 and brand-500 only 4.39:1,
+   so a button that looked fine at its midpoint failed AA along its top edge.
+   Starting at brand-500 puts the worst case at 4.39 — still short — so the
+   stops are pulled one step darker again. Do not lighten the first stop. */
+@utility btn-primary {
+  position: relative;
+  overflow: hidden;
+  background-image: linear-gradient(180deg, #2f6ae0 0%, var(--color-brand-600) 52%, var(--color-brand-700) 100%);
+  box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.28) inset,
+              0 6px 20px -6px rgba(43, 113, 245, 0.55);
+  transition: box-shadow 200ms ease, transform 200ms ease;
+}
+.btn-primary::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -120%;
+  width: 55%;
+  transform: skewX(-20deg);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  transition: left 620ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+.btn-primary:hover::after { left: 130%; }
+.btn-primary:hover {
+  box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.28) inset,
+              0 10px 28px -8px rgba(43, 113, 245, 0.65);
+}
+
+@utility btn-ghost {
+  border: 1px solid var(--color-sky-200);
+  background: #ffffff;
+  box-shadow: var(--shadow-soft);
+  transition: border-color 200ms ease, color 200ms ease;
+}
+.btn-ghost:hover { border-color: var(--color-brand-300); color: var(--color-brand-600); }
+
+/* Focus. Every interactive element gets the same visible ring — one rule
+   rather than per-component focus styles that drift out of sync. */
+:where(a, button, summary, input, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-brand-600);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Workflow diagram
+ *
+ * Every state change here is a CSS transition on the page's one curve, driven
+ * by a data-active attribute the inline script toggles. GSAP only runs the
+ * packets and the hub's landing pulse.
+ * ------------------------------------------------------------------------- */
+@keyframes wf-dash   { to { stroke-dashoffset: -3.6; } }
+@keyframes wf-spin   { to { transform: rotate(360deg); } }
+@keyframes wf-ripple {
+  0%   { transform: scale(1);    opacity: 0.55; }
+  100% { transform: scale(1.75); opacity: 0; }
+}
+
+/* Seats keep their full brand colour at rest — dimming a logo makes it read as
+   disabled, not as "waiting its turn". Rest is just a touch smaller and
+   quieter; active lifts it and rings it in the tool's own hue. */
+.wf-seat {
+  transform: scale(0.94);
+  opacity: 0.82;
+  transition:
+    transform 700ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 500ms ease,
+    border-color 500ms ease,
+    box-shadow 700ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.wf-seat[data-active] {
+  transform: scale(1.12);
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--seat-hue) 45%, #ffffff);
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--seat-hue) 14%, transparent),
+    0 14px 30px -10px color-mix(in srgb, var(--seat-hue) 60%, transparent);
+}
+.wf-seat-label {
+  opacity: 0;
+  transform: translate(-50%, -4px);
+  transition: opacity 400ms ease, transform 500ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.wf-seat[data-active] .wf-seat-label {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* Live spoke: dashes that flow seat → centre (the line is drawn in that
+   direction, so a negative dash offset carries them inward). */
+.wf-flow {
+  stroke-dasharray: 1.2 2.4;
+  opacity: 0;
+  transition: opacity 600ms ease;
+  animation: wf-dash 0.9s linear infinite;
+}
+.wf-flow[data-active] { opacity: 1; }
+
+.wf-orbit {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wf-spin 90s linear infinite;
+}
+
+.wf-ripple { animation: wf-ripple 3.2s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+
+/* The tab rail's sliding pill. Position and size are set inline by the
+   script; this only says how to travel between them. */
+.wf-pill {
+  transition:
+    transform 550ms cubic-bezier(0.16, 1, 0.3, 1),
+    width 550ms cubic-bezier(0.16, 1, 0.3, 1),
+    height 550ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Stage bodies share one grid cell and crossfade. The outgoing one leaves
+   first; the incoming one waits a beat (transition-delay) so the two never
+   sit fully on top of each other mid-swap. visibility flips after the fade,
+   which also takes the hidden stages out of the accessibility tree. */
+.wf-body {
+  opacity: 0;
+  transform: translateY(10px);
+  filter: blur(4px);
+  visibility: hidden;
+  transition:
+    opacity 350ms ease,
+    transform 500ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 350ms ease,
+    visibility 0s linear 500ms;
+}
+.wf-body[data-active] {
+  opacity: 1;
+  transform: none;
+  filter: none;
+  visibility: visible;
+  transition-delay: 160ms, 160ms, 160ms, 0s;
+}
+
+/* ---------------------------------------------------------------------------
+ * Dark CTA band — ambient background
+ *
+ * Four layers, back to front:
+ *   1. aurora   — three heavily blurred brand-blue glows drifting on long,
+ *                 out-of-phase loops, so the light never visibly repeats
+ *   2. grid     — the grid-dark lattice, already masked to a centred ellipse
+ *   3. beams    — short light pulses running ALONG the grid lines. They sit
+ *                 on exact multiples of the lattice pitch (--cta-pitch) and
+ *                 share its mask, so they read as current in the grid rather
+ *                 than as lines laid on top of it
+ *   4. spotlight— a soft glow under the pointer (fine pointers only, set by
+ *                 the inline script through --cta-x / --cta-y)
+ *
+ * Only transform and opacity animate, so every loop stays on the compositor.
+ * The script adds .is-paused while the band is off screen.
+ * ------------------------------------------------------------------------- */
+.cta-ambient {
+  --cta-pitch: 58px;   /* must match grid-dark's background-size */
+  overflow: hidden;
+  isolation: isolate;
+}
+.cta-ambient.is-paused *,
+.cta-ambient.is-paused *::before { animation-play-state: paused; }
+
+.cta-aurora {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(80px);
+  opacity: 0.55;
+  will-change: transform;
+}
+.cta-aurora--a {
+  width: 46rem; height: 30rem; left: -12rem; top: -14rem;
+  background: radial-gradient(closest-side, var(--color-brand-500), transparent);
+  animation: cta-drift-a 22s ease-in-out infinite alternate;
+}
+.cta-aurora--b {
+  width: 40rem; height: 28rem; right: -10rem; bottom: -14rem;
+  background: radial-gradient(closest-side, var(--color-brand-400), transparent);
+  opacity: 0.4;
+  animation: cta-drift-b 27s ease-in-out infinite alternate;
+}
+.cta-aurora--c {
+  width: 30rem; height: 20rem; left: 50%; top: 50%; margin: -10rem 0 0 -15rem;
+  background: radial-gradient(closest-side, var(--color-ink-700), transparent);
+  opacity: 0.9;
+  animation: cta-drift-c 18s ease-in-out infinite alternate;
+}
+@keyframes cta-drift-a {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  50%  { transform: translate3d(18rem, 6rem, 0) scale(1.15); }
+  100% { transform: translate3d(34rem, 2rem, 0) scale(0.95); }
+}
+@keyframes cta-drift-b {
+  0%   { transform: translate3d(0, 0, 0) scale(1.05); }
+  50%  { transform: translate3d(-20rem, -6rem, 0) scale(0.9); }
+  100% { transform: translate3d(-32rem, -2rem, 0) scale(1.1); }
+}
+@keyframes cta-drift-c {
+  0%   { transform: translate3d(-6rem, 0, 0) scale(1); }
+  100% { transform: translate3d(6rem, -2rem, 0) scale(1.25); }
+}
+
+/* Halo directly behind the headline, breathing slowly so the type always
+   sits on light whatever the aurora is doing. */
+.cta-halo {
+  position: absolute;
+  left: 50%; top: 42%;
+  width: min(52rem, 110vw); height: 22rem;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--color-brand-500) 35%, transparent), transparent);
+  animation: cta-breathe 7s ease-in-out infinite;
+}
+@keyframes cta-breathe {
+  0%, 100% { opacity: 0.55; transform: translate(-50%, -50%) scale(1); }
+  50%      { opacity: 0.9;  transform: translate(-50%, -50%) scale(1.08); }
+}
+
+/* Beams. The layer is a size container so a beam can travel exactly the
+   band's height or width (cqh / cqw) whatever the copy makes it. */
+/* Two masks intersected: the grid's own ellipse (so beams fade where the
+   lattice fades), minus a soft hole behind the copy — a beam crossing the
+   headline reads as a strike-through. The hole is wider on phones, where the
+   copy spans nearly the whole band. */
+.cta-beams {
+  --hole: ellipse 62% 30% at 50% 45%;
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  mask-image:
+    radial-gradient(ellipse 80% 70% at 50% 40%, #000 20%, transparent 78%),
+    radial-gradient(var(--hole), transparent 70%, #000 100%);
+  mask-composite: intersect;
+  -webkit-mask-image:
+    radial-gradient(ellipse 80% 70% at 50% 40%, #000 20%, transparent 78%),
+    radial-gradient(var(--hole), transparent 70%, #000 100%);
+  -webkit-mask-composite: source-in;
+}
+@media (min-width: 640px) {
+  .cta-beams { --hole: ellipse 30% 30% at 50% 45%; }
+}
+.cta-beam {
+  position: absolute;
+  opacity: 0;
+  animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  animation-iteration-count: infinite;
+}
+/* Vertical: falls down a column line. Bright head at the bottom. */
+.cta-beam--v {
+  top: 0;
+  left: calc(var(--cta-pitch) * var(--col));
+  width: 1px;
+  height: 7.5rem;
+  background: linear-gradient(to bottom, transparent, var(--color-brand-300) 85%, #ffffff);
+  box-shadow: 0 0 10px 1px color-mix(in srgb, var(--color-brand-300) 60%, transparent);
+  animation-name: cta-fall;
+}
+/* Horizontal: runs along a row line. Bright head on the right. */
+.cta-beam--h {
+  left: 0;
+  top: calc(var(--cta-pitch) * var(--row));
+  height: 1px;
+  width: 9rem;
+  background: linear-gradient(to right, transparent, var(--color-brand-300) 85%, #ffffff);
+  box-shadow: 0 0 10px 1px color-mix(in srgb, var(--color-brand-300) 60%, transparent);
+  animation-name: cta-run;
+}
+@keyframes cta-fall {
+  0%   { transform: translateY(-100%); opacity: 0; }
+  10%  { opacity: 1; }
+  70%  { opacity: 1; }
+  100% { transform: translateY(100cqh); opacity: 0; }
+}
+@keyframes cta-run {
+  0%   { transform: translateX(-100%); opacity: 0; }
+  10%  { opacity: 1; }
+  70%  { opacity: 1; }
+  100% { transform: translateX(100cqw); opacity: 0; }
+}
+
+.cta-spotlight {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 500ms ease;
+  background: radial-gradient(28rem circle at var(--cta-x, 50%) var(--cta-y, 50%),
+              color-mix(in srgb, var(--color-brand-400) 16%, transparent), transparent 70%);
+}
+.cta-ambient[data-pointer] .cta-spotlight { opacity: 1; }
+
+/* ---------------------------------------------------------------------------
+ * FAQ accordion
+ *
+ * Built on <details>, so it works with no JavaScript and is keyboard-operable
+ * for free. Only the marker and the open-state rotation need CSS.
+ * ------------------------------------------------------------------------- */
+.faq-item summary { list-style: none; cursor: pointer; }
+.faq-item summary::-webkit-details-marker { display: none; }
+.faq-item summary::marker { content: ""; }
+.faq-item[open] .faq-chevron { transform: rotate(45deg); }
+
+/* Answers slide rather than snap. The grid-rows trick animates to auto height
+   without measuring anything in JS. */
+.faq-answer {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.faq-item[open] .faq-answer { grid-template-rows: 1fr; }
+.faq-answer > div { overflow: hidden; }
+
+/* ---------------------------------------------------------------------------
+ * Legal pages (home/_legal_page)
+ *
+ * Long-form copy written as plain HTML, so the views stay readable as text
+ * rather than every <p> carrying its own utility string. No typography plugin:
+ * this is the only prose on the site and it needs a dozen rules, not a plugin.
+ * ------------------------------------------------------------------------- */
+.legal-prose {
+  color: var(--color-slate-body);
+  font-size: 1rem;
+  line-height: 1.75;
+}
+/* Clears the sticky 4rem header when a contents link jumps here. */
+.legal-prose section { scroll-margin-top: 6rem; }
+.legal-prose section + section {
+  margin-top: 3rem;
+  padding-top: 3rem;
+  border-top: 1px solid var(--color-line);
+}
+.legal-prose h2 {
+  color: var(--color-ink-900);
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+.legal-prose h3 {
+  margin-top: 1.75rem;
+  color: var(--color-ink-900);
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+.legal-prose p,
+.legal-prose ul,
+.legal-prose ol { margin-top: 1rem; }
+.legal-prose ul { list-style: disc; padding-left: 1.25rem; }
+.legal-prose ol { list-style: decimal; padding-left: 1.25rem; }
+.legal-prose li + li { margin-top: 0.5rem; }
+.legal-prose li::marker { color: var(--color-brand-500); }
+.legal-prose strong { color: var(--color-ink-900); font-weight: 700; }
+.legal-prose a {
+  color: var(--color-brand-600);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--color-sky-300);
+  text-underline-offset: 3px;
+}
+.legal-prose a:hover { text-decoration-color: currentColor; }
+/* Callout for the points a reader most needs: the data-deletion steps, the
+   no-selling promise. */
+.legal-prose .legal-note {
+  margin-top: 1.25rem;
+  border: 1px solid var(--color-sky-200);
+  border-radius: var(--radius-tile);
+  background: var(--color-sky-50);
+  padding: 1rem 1.25rem;
+}
+.legal-prose .legal-note > :first-child { margin-top: 0; }
+
+/* ---------------------------------------------------------------------------
+ * Blog posts (blogs/show): HTML from BlogMarkdown, so plain tags, styled here
+ * like .legal-prose but at reading size, with images, quotes and code.
+ * ------------------------------------------------------------------------- */
+.blog-prose {
+  color: var(--color-slate-body);
+  font-size: 1.07rem;
+  line-height: 1.8;
+}
+.blog-prose > :first-child { margin-top: 0; }
+.blog-prose h2, .blog-prose h3, .blog-prose h4 { color: var(--color-ink-900); scroll-margin-top: 6rem; }
+.blog-prose h2 { margin-top: 2.75rem; font-size: 1.6rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.25; }
+.blog-prose h3 { margin-top: 2rem; font-size: 1.25rem; font-weight: 700; line-height: 1.35; }
+.blog-prose h4 { margin-top: 1.75rem; font-size: 1.05rem; font-weight: 700; }
+.blog-prose p, .blog-prose ul, .blog-prose ol, .blog-prose pre, .blog-prose blockquote, .blog-prose figure { margin-top: 1.25rem; }
+.blog-prose ul { list-style: disc; padding-left: 1.4rem; }
+.blog-prose ol { list-style: decimal; padding-left: 1.4rem; }
+.blog-prose li + li { margin-top: 0.45rem; }
+.blog-prose li::marker { color: var(--color-brand-500); }
+.blog-prose strong { color: var(--color-ink-900); font-weight: 700; }
+.blog-prose a {
+  color: var(--color-brand-600); font-weight: 600;
+  text-decoration: underline; text-decoration-color: var(--color-sky-300); text-underline-offset: 3px;
+}
+.blog-prose a:hover { text-decoration-color: currentColor; }
+.blog-prose blockquote {
+  border-left: 3px solid var(--color-brand-500); background: var(--color-sky-50);
+  border-radius: 0 var(--radius-tile) var(--radius-tile) 0; padding: 0.9rem 1.25rem;
+  color: var(--color-ink-900); font-size: 1.1rem;
+}
+.blog-prose blockquote p:first-child { margin-top: 0; }
+.blog-prose code {
+  border-radius: 6px; background: var(--color-sky-50); border: 1px solid var(--color-line);
+  padding: 0.1rem 0.35rem; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.88em; color: var(--color-ink-900);
+}
+.blog-prose pre {
+  overflow-x: auto; border-radius: var(--radius-tile); background: var(--color-ink-900); padding: 1rem 1.25rem;
+  font-size: 0.88rem; line-height: 1.6;
+}
+.blog-prose pre code { border: 0; background: none; padding: 0; color: #e6efff; }
+.blog-prose img { max-width: 100%; height: auto; border-radius: var(--radius-tile); border: 1px solid var(--color-line); }
+.blog-prose figcaption { margin-top: 0.6rem; text-align: center; font-size: 0.85rem; color: var(--color-slate-muted); }
+.blog-prose hr { margin: 2.5rem 0; border: 0; border-top: 1px solid var(--color-line); }
+/* A post with no cover image: the brand gradient in its place. */
+.blog-cover-fallback {
+  background:
+    radial-gradient(ellipse 80% 90% at 85% 10%, color-mix(in srgb, var(--color-brand-400) 70%, transparent) 0%, transparent 60%),
+    linear-gradient(135deg, var(--color-ink-900) 0%, var(--color-brand-700) 100%);
+}
+
+/* ---------------------------------------------------------------------------
+ * Reduced motion
+ *
+ * Kills every animation and transition on the page. The marquee track is
+ * translated by an animation; with the animation gone it simply sits still,
+ * which is correct — the duplicate copy is hidden from assistive tech either
+ * way.
+ * ------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* The rule above shortens durations but leaves transition-DELAYS alone, so
+     the outgoing stage would stay visible for its 500ms visibility delay and
+     sit on top of the incoming one. Swap instantly instead. */
+  .wf-body,
+  .wf-body[data-active] { transition: none; }
+
+  /* The JS reveals these itself, but only if it runs at all. */
+  [data-motion="reveal"],
+  [data-motion="blur-in"],
+  [data-motion="stagger"] > * {
+    opacity: 1;
+  }
+}

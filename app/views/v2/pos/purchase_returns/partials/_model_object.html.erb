@@ -1,0 +1,136 @@
+<tr id="row_<%= model_object.id %>">
+  <td>
+    <label for="model_<%= model_object.id %>" class="custom-checkbox">
+      <%= check_box_tag 'object_ids[]', model_object.id, false, id: "model_#{model_object.id}", class: "hidden-checkbox" %>
+      <div class="checkbox-box checkbox-checked"></div>
+      <div class="checkbox-box checkbox-unchecked"></div>
+    </label>
+  </td>
+
+  <td><%= model_object.id %></td>
+  <td><%= model_object.bill_no.presence || model_object.code_or_number %></td>
+  <td>
+    <% kind_classes = { 'Purchase' => 'badge-primary', 'Sale' => 'badge-success', 'PurchaseReturn' => 'badge-warning', 'SaleReturn' => 'badge-warning', 'InWard' => 'badge-info', 'OutWard' => 'badge-info', 'InwardReturn' => 'badge-secondary', 'OutWardReturn' => 'badge-secondary' } %>
+    <span class="badge <%= kind_classes[model_object.kind.to_s] || 'badge-secondary' %>"><%= model_object.kind.to_s.titleize %></span>
+  </td>
+  <td><%= model_object.sys_user&.name %></td>
+  <td><%= model_object.account&.title %></td>
+  <td class="text-right"><%= number_with_precision(model_object.total_bill.to_f, precision: 2, delimiter: ",") %></td>
+  <td class="text-right"><%= number_with_precision(model_object.amount.to_f, precision: 2, delimiter: ",") %></td>
+  <td class="text-right"><%= number_with_precision((model_object.total_bill.to_f - model_object.amount.to_f), precision: 2, delimiter: ",") %></td>
+  <td><%= model_object.status %></td>
+
+  <td class="p-2">
+    <div
+      x-data="{
+        openDropDown: false,
+        positionClass: 'mt-2',
+        toggle($el) {
+          this.openDropDown = !this.openDropDown;
+          if (this.openDropDown) {
+            const tableBody = $el.closest('.fixed-table-body');
+            const tableRect = tableBody.getBoundingClientRect();
+            const rect = $el.getBoundingClientRect();
+            const spaceBelow = tableRect.bottom - rect.bottom;
+            const spaceAbove = rect.top - tableRect.top;
+            if (spaceBelow < 200 && spaceAbove > spaceBelow) {
+              this.positionClass = 'bottom-full top-unset mb-2';
+            } else {
+              this.positionClass = 'top-full mt-2';
+            }
+          }
+        }
+      }"
+      class="custom-dropdown-wrapper relative"
+      data-index="<%= model_object_counter %>"
+    >
+      <span @click="toggle($el)" class="custom-dropdown-toggle cursor-pointer">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <path fill-rule="evenodd" clip-rule="evenodd"
+            d="M6 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S4.25 12.972 4.25 12v-.01c0-.967.783-1.745 1.75-1.745Zm12 0c.967 0 1.75.783 1.75 1.75v.01c0 .967-.783 1.75-1.75 1.75S16.25 12.972 16.25 12v-.01c0-.967.783-1.745 1.75-1.745ZM12 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S10.25 12.972 10.25 12v-.01c0-.967.783-1.745 1.75-1.745Z"
+            fill="currentColor"/>
+        </svg>
+      </span>
+
+      <div
+        x-show="openDropDown && activeTab === 'search'"
+        @click.outside="openDropDown = false"
+        :class="positionClass"
+        x-transition
+        class="custom-dropdown-menu"
+        style="display: none;"
+      >
+        <% if check_can_update(@module_permission) %>
+          <%= link_to v2_route("edit_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", model_object), class: "custom-dropdown-item" do %>
+            Edit
+          <% end %>
+        <% end %>
+
+        <% if check_can_create(@module_permission) && !model_object.kind.to_s.include?('Return') %>
+          <%= link_to v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", return_id: model_object.id), class: "custom-dropdown-item" do %>
+            Create Return
+          <% end %>
+        <% end %>
+
+        <% if check_can_delete(@module_permission) %>
+          <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", model_object),
+                      method: :delete,
+                      data: { title: 'Confirmation', confirm: "Are you sure you want to delete voucher #{model_object.code_or_number}?", commit: 'Confirm', turbo: false },
+                      remote: true,
+                      class: 'delete custom-dropdown-item' do %>
+            Delete
+          <% end %>
+        <% end %>
+
+        <% if check_can_read(@module_permission) %>
+          <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", model_object), class: "custom-dropdown-item" do %>
+            View More
+          <% end %>
+        <% end %>
+
+        <% if check_can_download_pdf(@module_permission) %>
+          <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", format: :html, 'q[id_eq]': model_object.id, 'pdf': 'show'),
+                      title: 'Download PDF', class: "custom-dropdown-item" do %>
+            Export PDF
+          <% end %>
+        <% end %>
+
+        <% if check_can_download_csv(@module_permission) %>
+          <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", format: :csv, 'q[id_eq]': model_object.id, 'csv': 'show'),
+                      title: 'Download CSV', class: "custom-dropdown-item" do %>
+            Export CSV
+          <% end %>
+        <% end %>
+      </div>
+
+      <div
+        x-show="openDropDown && activeTab === 'archived'"
+        @click.outside="openDropDown = false"
+        :class="positionClass"
+        x-transition
+        class="custom-dropdown-menu"
+        style="display: none;"
+      >
+        <div class="my-view custom-dropdown-item">
+          <%= link_to v2_route("restore_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", model_object),
+                method: :patch, remote: true, data: { turbo: false },
+                class: "custom-dropdown-item" do %>
+            Restore
+          <% end %>
+        </div>
+
+        <% if check_can_delete(@module_permission) %>
+          <div class="my-view custom-dropdown-item">
+            <%= link_to v2_route("really_destroy_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", model_object),
+                  method: :delete,
+                  data: { confirm: "This will permanently delete voucher #{model_object.code_or_number}. Are you sure?", turbo: false },
+                  remote: true,
+                  class: "delete icon-div custom-dropdown-item" do %>
+              Delete
+            <% end %>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </td>
+</tr>

@@ -1,0 +1,411 @@
+<div id="custom-alert" class="alert alert-danger d-none">
+  <span class="custom-alert-text"></span>
+  <button type="button" class="close" data-bs-dismiss="alert" aria-label="Close">
+    <span aria-hidden="true">×</span>
+  </button>
+</div>
+<%@monthly_wage=0%>
+<%@short_pay=0%>
+<%@balance=0%>
+<div class="row-lg-12 m-4">
+    <div class="float-left">
+      <h2 class="ml-2 logo-back"><i class="fa fa-user-tag mr-2"></i>Staffs</h2>
+      <ol class="breadcrumb">
+        <li class="breadcrumb-item">
+          <a href="<%= root_path %>">Dashboard</a>
+        </li>
+        <li class="breadcrumb-item active">
+          <a href="<%= hscheme_staffs_path %>">Staffs</a>
+        </li>
+      </ol>
+    </div>
+    <%= search_form_for @q, url: hscheme_staffs_path, class: "admin-controls mb-4", method: "get" do |f| %>
+      <% if check_can_create(@module_permission) %>
+        <div class="float-right mt-3 mr-1">
+          <%= link_to payable_hscheme_staffs_path, class: "btn btn-outline-primary  mt-3 " do %>
+              Payable
+          <% end %>
+          <%= link_to receiveable_hscheme_staffs_path, class: "btn btn-outline-danger  mt-3 " do %>
+              Receiveable
+          <% end %>
+          <%= link_to dasti_hscheme_staffs_path, class: "btn btn-outline-success  mt-3 " do %>
+              Dasti
+          <% end %>
+          <%= link_to loan_salaries_path, class: "btn btn-outline-secondary mt-3 " do %>
+              Loan/Pashgyi
+          <% end %>
+          <button class="form-control btn btn-outline-danger  mt-3" style="width: 100px;" name="submit_remove_wege_debit" type="submit" value="Short Pay 0">ShortPay</button>
+          <% if !@pos_setting&.extra_settings&.try(:[], 'no_access_to_transfer').present? %>
+            <%= link_to transfer_staff_ledger_books_path, class: "btn btn-outline-info  mt-3 " do %>
+                Payment Transfer
+            <% end %>
+          <% end %>
+          <%= link_to new_hscheme_staff_path, style:"width: 150px;", class: "btn btn-success mt-3" do %>
+              <i class="fa fa-plus-circle"></i>
+              Create
+          <% end %>
+        </div>
+      <% end %>  
+    <% end %>
+  </div>
+<div class="clearfix"></div>
+<div class="hidden m-4" id="staff_list"> 
+        <div class="float-right">
+          <div class="dropdown">
+           <span class="btn btn-outline-info btn-sm mt-2" title= "About This page"><i class="fa fa-question-circle mr-1"></i>Help</span>
+            <div class="dropdown-content">
+              <% if @help.present? %>
+              <% @help&.help_links.each do |link| %>
+              <a type="button" class="" target="_blank" href="<%= link[1] %>" >Help in <%= link[0] %></a>
+               <% end %>
+              <% end %>
+            </div>
+          </div>
+        </div>
+        <div class="row">
+          <ul class="nav nav-tabs mb-2" role="tablist">
+            <li class="nav-item">
+              <a class="nav-link tab-label staff-search-exp-tab active" data-bs-toggle="tab" href="#search" role="tab"><i class="fa fa-search mr-2"></i>Search</a>
+            </li> 
+            <li class="nav-item">
+              <a class="nav-link tab-label staff-search-exp-tab" data-bs-toggle="tab" href="#analytics" data-remote="true" role="tab"><i class="fa fa-signal mr-2"></i>Analytics</a>
+            </li>
+            <%if (check_can_import_export(@module_permission))%>
+              <li class="nav-item">
+               <a class="nav-link tab-label staff-search-exp-tab" data-bs-toggle="tab" href="#import-export" role="tab"><i class="fa fa-exchange-alt mr-2"></i>Import/Export</a>
+              </li>
+            <% end %>
+            <li class="nav-item">
+              <a class="nav-link tab-label staff-logs-tab" data-bs-toggle="tab" href="#logs" role="tab"><i class="fa fa-history mr-2"></i>Logs</a>
+            </li>
+          </ul>
+        </div>
+      <%= hidden_field_tag "staffCount", @staff_count, { :id => "staffCount" } %>
+      <%= hidden_field_tag "balanceSum", @balance_sum, { :id => "balanceSum" } %>
+      <%= hidden_field_tag "depTitle", @dep_title, { :id => "depTitle" } %>
+      <%= hidden_field_tag "depCount", @dep_user, { :id => "depCount" } %>
+        <div class="tab-content mb-2">
+          <div class="tab-pane active no-tab-border" id="search" role="tabpanel">
+            <%= search_form_for @q, url: hscheme_staffs_path, class: "admin-controls mb-4", method: "get" do |f| %>
+              <div class="card shadow mb-3 p-3">
+                <div class="row d-flex mt-3">
+                  <div class="col-lg-3 form-group float-left">
+                    <%= f.select :id_eq, options_from_collection_for_select(@staff_names, "id", ->(st){"#{st.name} \u{27F6} #{st.father} \u{27F6} #{st.code}"},@name),{:include_blank => "Select Staff"},:class=>"form-control chosen-select" %>
+                  </div>
+                  <div class="col-lg-3 form-group float-left">
+                    <%= f.select :department_id_eq, options_from_collection_for_select(@departments, 'id', 'title', @department), {hide_label:true,title: "Select the Department" ,prompt: "Select the Department"},:class=>"form-control chosen-select"%>
+                  </div>
+                  <div class="col-lg-2 form-group float-left">
+                    <%= f.select :staff_type_eq, Staff.staff_types.map { |key, value| [key.humanize, value] }, {include_blank: "Select the Status", hide_label:true, required: true },:class=>"form-control  chosen-select"%>
+                  </div>
+                  <div class="col-lg-3 form-group float-left">
+                    <%= f.search_field :phone_eq, class: "form-control chosen-select", placeholder: "Search by Mobile no" %>
+                  </div>
+                  <div class="col-lg-1 form-group float-left">
+                    <button class="form-control btn btn-primary" name="search_submit" style="width: 80px;" type="submit" value="Search"><i class="fa fa-search"></i></button>
+                    <button type='submit' class='dynamic-submit-btn d-none' formtarget='_blank'></button>
+                  </div>
+                </div>
+              </div> 
+            <% end %> 
+            <div class="card shadow p-3 staff-book-index-card">
+              <div class="row d-flex" style="position: absolute;">
+                <div>
+                  <%if (check_can_delete(@module_permission))%>
+	                  <button class="btn btn-danger file-btn-color delete-selected mt-4 ml-3" type='button' value='Staff'>
+	                  	<i class="fa fa-trash"></i>
+	                  </button>		
+                  <%end%>
+                </div> 
+                <div class="mt-4 ml-3">
+                  <% if check_can_download_csv(@module_permission)%>
+                    <div class="dropdown my-dropdown mr-2 float-right">
+                      <button type="button" class="form-control btn btn-warning file-btn-color" style="width:80px">CSV</button>
+                      <div class="dropdown-content my-dropdown-content p-2">
+                        <button class="btn btn-warning file-btn-color files-download-btn d-flex ml-2 mr-2 mt-2" name="submit_csv" type="submit" style="width: 100px;" value="Full CSV A4">Staff</button>
+                        <button class="btn btn-warning file-btn-color files-download-btn d-flex ml-2 mr-2 mt-2" name="wage_submit_csv" type="submit" style="width: 100px;" value="Full CSV A4">Wage</button>
+                        <button class="btn btn-warning file-btn-color files-download-btn d-flex ml-2 mr-2 mt-2"name="salary_submit_csv" type="submit" style="width: 100px;" value="Full CSV A4">Salary</button>
+                      </div>
+                    </div>
+                  <% end %> 
+                  <% if check_can_download_pdf(@module_permission)%>
+                    <div class="dropdown my-dropdown mr-2 float-right">
+                      <button type="button" class="form-control btn btn-danger file-btn-color" style="width:80px">PDF</button>
+                      <div class="dropdown-content my-dropdown-content p-2">
+                        <button class="btn btn-danger file-btn-color files-download-btn ml-2 mr-2 mt-2 d-flex" style="width: 100px;" name="submit_pdf" type="submit" value="Full PDF A4" formtarget="_blank">Staff</button>
+                        <button class="btn btn-danger file-btn-color files-download-btn ml-2 mr-2 mt-2 d-flex" style="width: 100px;" name="wage_submit_pdf" type="submit" value="Full PDF A4" formtarget="_blank">Wage</button>
+                        <button class="btn btn-danger file-btn-color files-download-btn ml-2 mr-2 mt-2 d-flex" style="width: 100px;" name="salary_submit_pdf" type="submit" value="Full PDF A4" formtarget="_blank">Salary</button>
+                      </div>
+                    </div>
+                  <% end %>
+                </div> 
+              </div>
+              <%= render 'map_columns/map_column_partials' %>
+              <div class="mt-3">
+              <table data-toggle="table" data-search="true" class="overflow-hidden border-radius-1 content-table">
+                <thead>
+                  <tr>
+                    <th><input type="checkbox" id="master" class='select-all-checkbox'></th>
+                    <th><%= sort_link(@q, :staff_type, 'DP') %></th>
+                    <th><%= sort_link(@q, :staff_type, 'Status') %></th>
+                    <th><%= sort_link(@q, :code, 'Code') %></th>
+                    <th class="urdu-font"><%= sort_link(@q, :name, 'Name') %></th>
+                    <th><%= sort_link(@q, :phone, 'Phone') %></th>
+                    <th><%= sort_link(@q, :department_id, 'Department') %></th>
+                    <th><%= sort_link(@q, :monthly_salary, 'Monthly') %></th>
+                    <th><%= sort_link(@q, :wage_debit, 'Short Pay') %></th>
+                    <th><%= sort_link(@q, :balance, 'Balance') %></th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% @staffs.each do |staff| %>
+                    <tr>
+                      <td><%= check_box_tag 'object_ids[]', staff.id %></td>
+                      <td>
+                        <div>
+                          <% if  staff.profile_image.attached? %>
+                            <%= image_tag staff.profile_image.service_url, class:"shadow border-radius-1 dp-size" %>
+                          <% end %>
+                        </div>  
+                      </td>
+                      <td><%= staff.staff_type %></td>
+                      <td><%= staff.code %></td>
+                      <td class="urdu-font">
+                        <%=link_to staff_ledger_books_path('q[staff_id_eq]':staff.id) do%>
+                          <i class="fa fa-address-book"></i><%= staff.full_name %>
+                        <%end %>
+                      </td>
+                      <td><%= staff.phone%></td>
+                      <td><%= staff.department.present? ? staff.department.title : ""%>:<%= staff.staff_raw_products.present? ? staff.staff_raw_products_titles : ""%></td>
+                      <td><%= number_with_delimiter(staff.staff_salary_or_wage.to_f) %><% @monthly_wage += staff.staff_salary_or_wage.to_f.round(2) %></td>
+                      <td><%= number_with_delimiter(staff.wage_debit.to_f.round(2)) %><% @short_pay += staff.wage_debit.to_f.round(2) %></td>
+                      <td>
+                      <div class="icon-container">
+                        <span class="mt-2 mr-1"><%= number_with_delimiter(staff.balance.to_f.round(2)) %><% @balance += staff.balance.to_f.round(2) %></span>
+                          <%if staff.balance.to_f > 0  %>
+                            <div class="my-icon my-view float-right">
+                              <div class="my-tooltip text-primary">
+                                Jama/Payable
+                              </div>
+                                <%= link_to hscheme_staff_path(staff), remote: true, class:"icon-div" do %>
+                                  <i class="fa fa-arrow-up mt-2 text-primary" aria-hidden="true"></i>
+                                <%end %>
+                            </div>
+                          <% end %> 
+                          <%if staff.balance.to_f < 0  %>
+                            <div class="my-icon my-view">
+                              <div class="my-tooltip text-danger">
+                                Benam/Recievable
+                              </div>
+                                <%= link_to hscheme_staff_path(staff), remote: true, class:"icon-div" do %>
+                                  <i class="fa fa-arrow-down mt-2 text-danger" aria-hidden="true"></i>
+                                <%end %>
+                            </div>
+                          <% end %> 
+                          <%if staff.balance.to_f == 0  %>
+                            <div class="my-icon my-view">
+                              <div class="my-tooltip text-success">
+                                Nil
+                              </div>
+                                <%= link_to hscheme_staff_path(staff), remote: true, class:"icon-div" do %>
+                                  <i class="fa fa-check mt-2 text-success" aria-hidden="true"></i>
+                                <%end %>
+                            </div>
+                          <% end %>  
+                        </div>      
+                      </td>
+                      <% already_paid = staff_paid_this_month_salary?(staff) %>
+                      <td>
+                      <% if already_paid %>
+                          <div class="" style="background-color:chartreuse;margin: -12px;padding: 5px;">
+                            <%= link_to 'Paid Salary', "javascript:void(0)", title: "Salary already paid for this month", class: "isDisabled" %><br>
+                          </div>
+                      <%else%>
+                      <div class="icon-container-1">
+                        <div class="my-icon-1 my-view-1">
+                          <div class="my-tooltip-1">
+                            <div class="icon-container">
+                                <div class="my-icon my-view">
+                                  <div class="my-tooltip">
+                                    Pay Salary
+                                  </div>
+                                    <% if can?(:add, :all) %>
+                                      <%= link_to new_salary_path(:staff_id=>staff.id), title: "pay salary of staff", class: "icon-div" do %>
+                                        <i class="fa fa-envelope-open mt-2" aria-hidden="true"></i>
+                                      <%end %>
+                                    <% end %>
+                                </div>
+                                <% if check_can_update(@module_permission) %>
+                                  <div class="my-icon my-view">
+                                    <div class="my-tooltip">
+                                      Edit
+                                    </div>
+                                      <%= link_to edit_hscheme_staff_path(staff), class: "icon-div" do %>
+                                        <i class="fa fa-edit mt-2" aria-hidden="true"></i>
+                                      <%end %>
+                                  </div>
+                                <% end %>
+                                <% if check_can_delete(@module_permission) %>
+                                  <div class="my-icon my-view">
+                                    <div class="my-tooltip">
+                                      Delete
+                                    </div>
+                                    <%= link_to hscheme_staff_path(staff), method: :delete, data: {title: 'Confirmation' ,confirm: 'Are you sure?', commit: 'Sure!'}, :remote => true, :class => 'delete icon-div' do %>
+                                      <i class="fa fa-trash mt-2" aria-hidden="true"></i>
+                                    <%end %>
+                                  </div>
+                                <% end %>
+                                <div class="my-icon my-view">
+                                  <div class="my-tooltip">
+                                    Show
+                                  </div>
+                                  <%= link_to hscheme_staff_path(staff), remote: true, class: "icon-div" do %>
+                                    <i class="fa fa-eye mt-2" aria-hidden="true"></i>
+                                  <%end %>
+                                </div>
+                                <div class="my-icon my-view">
+                                  <div class="my-tooltip">
+                                    Ledger Book
+                                  </div>
+                                  <%=link_to staff_ledger_books_path('q[staff_id_eq]':staff.id), class: "icon-div" do%>
+                                    <i class="fa fa-address-book mt-2"></i>
+                                  <%end %>
+                                </div>
+                                 </div>
+                              </div>
+                                <span class="icon-div-1">
+                                  <i class="fa fa-ellipsis-v mt-2" aria-hidden="true"></i>
+                                </span>
+                              </div>
+                            </div>
+                      <%end%>
+                    </td>
+                    </tr>
+                  <% end %>
+                  <tr>
+                    <td colspan="6"><h5>Total</h5></td>
+                    <td></td>
+                    <td><h4><%= number_with_delimiter(@monthly_wage.to_i.round(2)) if @monthly_wage.present?%><h4></td>
+                    <td><h4><%= number_with_delimiter(@total.first.last.to_i.round(2)) %><h4></td>
+                    <td><h4><%= number_with_delimiter(@total.first.second.to_i.round(2)) %><h4></td>
+                    <td></td>
+                  </tr>
+                </tbody>
+              </table>
+              </div>
+              <div class="col-lg-12 digg_pagination mt-3">
+                <div class="float-left page_info">
+                  <%= page_entries_info @staffs %>
+                </div>
+                <div class="float-right">
+                <%= paginate @staffs, :container => false %>
+                </div>
+              </div>
+            </div> 
+          </div>
+          <div class="tab-pane card shadow p-5" id="analytics" role="tabpanel">
+            <div class="row d-flex">
+              <div class="col-lg-6">
+                <div class="my-chart-Container">
+                  <div class="mychartBox shadow mt-2">
+                    <canvas id="myChart"></canvas>
+                  </div> 
+                </div>
+              </div>
+              <div class="col-lg-6">
+                <div class="my-chart-Container">
+                  <div class="mychartBox shadow mt-2">
+                    <canvas id="myChart4"></canvas>
+                  </div> 
+                </div>
+              </div>
+            </div>
+            <div class="col-lg-6">  
+              <div class="my-chart-Container">
+                <div class="mychartBox shadow mt-2">
+                  <canvas id="myChart1"></canvas>
+                </div> 
+              </div>
+            </div> 
+          </div>
+          <div class="tab-pane card shadow p-3" id="import-export" role="tabpanel">
+              <p>
+                <%= search_form_for @q, url: hscheme_staffs_path, class: "admin-controls", method: "get" do |f| %>
+                  <div class="d-flex ml-2">
+                    <button class="btn btn-danger ml-2" name="export_data" type="submit" value="export_data">Export Data</button>
+                    <button class="btn btn-info ml-2" type="button" data-bs-toggle="modal" data-bs-target="#importFile">Import Data</button>
+                  </div>
+                <% end %>
+              </p>
+          </div>
+          <div class="tab-pane card shadow mt-2" id="logs" role="tabpanel">
+            <p>
+              <div class="d-flex">
+                <%= link_to view_history_hscheme_staffs_path, class: "btn btn-success d-none", id: "staff-logs", remote:true do %>
+                  show logs
+                <% end %>
+                <div id = "show-logs"></div>
+              </div>
+              <div class="my-loader mx-auto"></div>
+            </p>
+          </div>
+        </div>
+
+  <div class="clearfix"></div>
+  
+</div>
+<%= form_for :bulk_import, url: bulk_import_data_path, method: :post, html: {class: "bulk-import-form"} do |f| %>
+  <div class="modal fade" id="importFile" tabindex="-1" role="dialog" aria-labelledby="importFileTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="exampleModalLongTitle">Import file</h5>
+          <button type="button" class="close" data-bs-dismiss="modal" aria-label="Close">
+            <span aria-hidden="true">&times;</span>
+          </button>
+        </div>
+        <div class="modal-body">
+          <%= f.file_field :file, required: true, accept: '.csv' %>
+          <%= f.hidden_field :table_name, value: 'Staff' %>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+          <%= f.submit 'Import', class: 'btn btn-primary' %>
+        </div>
+      </div>
+    </div>
+  </div>
+<% end %>
+<div class="show-data"></div>
+
+<script>
+  $(document).ready(function() {
+    if ($(".bootstrap-table").length == 0){
+      $("table").bootstrapTable();
+    }
+    $("#staff_list").removeClass('hidden');
+    FontAwesome.dom.i2svg();
+
+    $('.staff-logs-tab').on('click', function(){
+      $('#staff-logs').click();
+      $('.staff-book-index-card').addClass('d-none')
+    })
+    
+    $('.files-download-btn').on('click', function(){
+      var name_btn = $(this).attr('name')
+      $('.dynamic-submit-btn').attr('name', name_btn)
+      $('.dynamic-submit-btn').val($(this).val())
+      $('.dynamic-submit-btn').click()
+    })
+
+
+    $('.staff-search-exp-tab').on('click', function(){
+      $('.staff-book-index-card').removeClass('d-none')
+    })
+  });
+
+  $(function() {
+    setTimeout(function() { $(".my-loader").fadeOut(1500); }, 5000)
+  })
+</script>

@@ -1,0 +1,88 @@
+<div id="chart_monthly_purchase"></div>
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+function renderMonthlyPurchaseChart() {
+  const chartEl = document.querySelector("#chart_monthly_purchase");
+  if (!chartEl) return;
+
+  if (chartEl._chart) chartEl._chart.destroy();
+
+  const months = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+  const purchasePayload = <%= raw (@purchase_chart_data || { daily: [], monthly: [], yearly_labels: [], yearly_totals: [] }).to_json %>;
+  const sales = Array.isArray(purchasePayload.monthly)
+    ? purchasePayload.monthly.map(Number)
+    : months.map(() => 0);
+
+  const options = {
+    series: [{ name: 'Monthly Purchase', data: sales }],
+    chart: { type: 'area', height: 400, zoom: { enabled: false } },
+    stroke: { curve: 'smooth', width: 2.5 },
+    markers: { size: 0 },
+    xaxis: { categories: months },
+    dataLabels: { enabled: false },
+    tooltip: {
+      y: {
+        formatter: (val) =>
+          Number(val).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+      }
+    },
+    title: { text: 'Current Year Monthly Purchase', align: 'center', style: { fontSize: '14px', fontWeight: 600, color: '#6f1b16' } },
+    grid: { borderColor: '#e7dcc2', strokeDashArray: 4, row: { colors: ['#faf4e2', 'transparent'], opacity: 0.4 } }
+  };
+
+  chartEl._chart = new ApexCharts(chartEl, options);
+  chartEl._chart.render();
+}
+
+function initMonthlyPurchaseChart() {
+  renderMonthlyPurchaseChart();
+}
+
+// Cleanup before page cache
+document.addEventListener("turbolinks:before-cache", function() {
+  const chartEl = document.querySelector("#chart_monthly_purchase");
+  if (chartEl && chartEl._chart) {
+    try {
+      chartEl._chart.destroy();
+    } catch (e) {
+      // Ignore errors if element already removed
+    }
+    chartEl._chart = null;
+  }
+});
+document.addEventListener("turbo:before-cache", function() {
+  const chartEl = document.querySelector("#chart_monthly_purchase");
+  if (chartEl && chartEl._chart) {
+    try {
+      chartEl._chart.destroy();
+    } catch (e) {
+      // Ignore errors if element already removed
+    }
+    chartEl._chart = null;
+  }
+});
+
+document.addEventListener("DOMContentLoaded", initMonthlyPurchaseChart);
+document.addEventListener("turbo:load", initMonthlyPurchaseChart);
+document.addEventListener("turbolinks:load", initMonthlyPurchaseChart);
+
+// Handle browser back/forward cache restore
+window.addEventListener("pageshow", function(event) {
+  if (event.persisted || (performance.getEntriesByType("navigation")[0] || {}).type === "back_forward") {
+    initMonthlyPurchaseChart();
+  }
+});
+
+$('a[data-bs-toggle="pill"]').on('shown.bs.tab', function(e) {
+  if ($(e.target).attr('href') === '#pills-monthly-purchase') {
+    setTimeout(renderMonthlyPurchaseChart, 100);
+  }
+});
+
+$('#collapseMonthlyPurchase').on('shown.bs.collapse', function() {
+  renderMonthlyPurchaseChart();
+});
+</script>

@@ -1,0 +1,96 @@
+<%#
+  Sale Deals index, on the Tailwind shell.
+
+  One controller serves two lists, chosen by q[transaction_type_eq]:
+  8 = Re-Sale, 9 = Fresh Sale. That is unchanged — the param is what the
+  sidebar's two entries link to, and it still rides along with every search.
+
+  What it was: a Bootstrap page with a float-left/float-right header, a
+  single-item nav-tabs strip driven by data-bs-toggle (one tab, labelled
+  "Search", so the tab bar selected nothing), nine filter inputs all carrying
+  class "chosen-select" — four of them plain text fields Chosen never touches —
+  a moment.js daterangepicker writing two hidden Ransack fields, a
+  bootstrap-table with a second search box of its own, PDF/CSV buttons in a
+  div positioned `absolute` over the table's first header cell, and a per-row
+  hover stack of icon links with CSS tooltips.
+
+  None of Chosen, moment.js, daterangepicker, bootstrap-table or the Bootstrap
+  bundle is loaded on this shell, so every one of those controls was inert
+  markup here. What replaces each, all of it in crm_scaffold.js:
+
+    the one-tab nav-tabs strip       -> dropped; there is one pane
+    Chosen                           -> data-crm-multi (on the real selects)
+    daterangepicker + moment.js      -> shared/crm_date_range (same hidden fields)
+    bootstrap-table                  -> the crm table plus one labelled row filter
+    the hover icon stack             -> a <details> row menu
+    the absolute-positioned buttons  -> the table toolbar
+
+  Two things the old page did that were not right, both fixed here:
+
+    * the three stamp cards (_transaction_type_8_row) filtered the list when
+      clicked, but nothing on the page then showed that a filter was on — the
+      tiles mark the active slice now, and offer a Clear;
+    * the Requested button rendered `@requested_count` for super admins only,
+      while the count itself was computed for everyone on every request. It is
+      a tab-style action in the header now, still super-admin only.
+
+  Every endpoint, every Ransack param and both export buttons are unchanged.
+%>
+<% deal_type = params.dig('q', 'transaction_type_eq').to_s.presence || '9' %>
+<% resale    = deal_type == '8' %>
+<% can_create = check_can_create(@module_permission) %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-tag",
+        title: resale ? "Re-Sale Deals" : "Fresh Sale Deals",
+        crumb: "Sale Deals",
+        actions: capture {
+          if can_create
+            concat(link_to(new_sale_deal_path(type: resale ? 'ReSaleDeal' : 'NewSaleDeal'),
+                           class: "crm-btn crm-btn--primary") do
+              concat tag.i(nil, class: "fas fa-plus", aria: { hidden: true })
+              concat(resale ? "Re-Sale Deal" : "Create")
+            end)
+          end
+
+          # The other list, one click away. The two were only reachable from the
+          # sidebar before, so moving between them meant going back to the menu.
+          concat(link_to(sale_deals_path(q: { transaction_type_eq: resale ? 9 : 8 }),
+                         class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-right-left", aria: { hidden: true })
+            concat(resale ? "Fresh Sale" : "Re-Sale")
+          end)
+
+          # Deals awaiting approval. Super admin only, as before — they are the
+          # only role that can clear one.
+          if current_user&.super_admin?
+            concat(link_to(requested_sale_deals_path, class: "crm-btn crm-btn--ghost") do
+              concat tag.i(nil, class: "fas fa-clock", aria: { hidden: true })
+              concat "Requested"
+              if @requested_count.to_i.positive?
+                concat tag.span(@requested_count, class: "crm-badge crm-badge--warn")
+              end
+            end)
+          end
+        } %>
+
+  <%# Re-Sale only: the stamp breakdown. Fresh Sale deals carry no stamp. %>
+  <% if resale %>
+    <%= render "sale_deals/summary" %>
+  <% end %>
+
+  <div class="crm-panel">
+    <%# The filters and the table share ONE form, because the PDF and CSV
+        buttons in the table's toolbar submit the search params they are
+        looking at. Splitting them would mean duplicating every filter field
+        into a second form to keep the exports honouring the current search. %>
+    <%= search_form_for @q, url: sale_deals_path,
+          class: "crm-filters", id: "search-form-deals", method: "get" do |f| %>
+      <%= render "sale_deals/index_filters", f: f, deal_type: deal_type %>
+      <%= render "sale_deals/deals_table",   f: f, deal_type: deal_type %>
+    <% end %>
+  </div>
+</div>

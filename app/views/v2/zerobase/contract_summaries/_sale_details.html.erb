@@ -1,0 +1,167 @@
+<%# Contract Summary — Reports.
+
+    This partial previously opened with a verbatim copy of the four KPI cards
+    from index.html.erb, INCLUDING their element ids (today-contracts,
+    contracts-count, week-change-pct...). Both copies sat in the DOM at once, so
+    every getElementById on this page resolved to whichever came first. The
+    duplicate block is gone: the strip in the Analytics panel is the one place
+    those figures are stated.
+
+    What remains is what a Reports tab is for — the rollups, at three grains,
+    with the same period control the other summary screens use. %>
+<section class="ss-panel" aria-labelledby="v2cs-overview-title">
+  <header class="ss-panel-head">
+    <div>
+      <h2 class="ss-panel-title" id="v2cs-overview-title">Contracts overview</h2>
+      <p class="ss-panel-sub">Signed against expiring, per period.</p>
+    </div>
+    <div class="ss-panel-tools">
+      <div class="ss-viewtabs ss-viewtabs-row v2cs-filter-group" role="tablist" aria-label="Overview period">
+        <button type="button" class="ss-viewtab-sm is-active" role="tab" aria-selected="true" data-target="contractsDayTable">Last 30 days</button>
+        <button type="button" class="ss-viewtab-sm" role="tab" aria-selected="false" data-target="contractsMonthTable">Months</button>
+        <button type="button" class="ss-viewtab-sm" role="tab" aria-selected="false" data-target="contractsYearTable">Years</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="ss-panel-body ss-panel-body--flush">
+    <%# Three grains, one markup shape. Rows are emitted for every bucket in
+        range including zeros, so a quiet month reads as quiet rather than
+        collapsing to a shorter table. %>
+    <% [
+         { id: 'contractsDayTable',   rows: @overview_by_day,   head: 'Date',  page: 'contracts-day-pagination',   body: 'contracts-overview-by-day' },
+         { id: 'contractsMonthTable', rows: @overview_by_month, head: 'Month', page: 'contracts-month-pagination', body: 'contracts-overview-by-month' },
+         { id: 'contractsYearTable',  rows: @overview_by_year,  head: 'Year',  page: 'contracts-year-pagination',  body: 'contracts-overview-by-year' }
+       ].each_with_index do |grain, gi| %>
+      <div id="<%= grain[:id] %>" class="v2cs-grain<%= ' d-none' if gi.positive? %>">
+        <div class="ss-tablewrap">
+          <table class="ss-table">
+            <thead>
+              <tr>
+                <th class="ss-t-rank">#</th>
+                <th><%= grain[:head] %></th>
+                <th class="ss-t-num">Signed</th>
+                <th class="ss-t-num">Expiring</th>
+                <th class="ss-t-num">Net</th>
+              </tr>
+            </thead>
+            <tbody id="<%= grain[:body] %>">
+              <% if grain[:rows].present? %>
+                <% grain[:rows].each_with_index do |row, idx| %>
+                  <% net = row[:signed] - row[:expiring] %>
+                  <tr class="v2cs-paginated-row" data-index="<%= idx %>">
+                    <td class="ss-t-rank"><%= idx + 1 %></td>
+                    <td class="ss-t-name"><%= row[:label] %></td>
+                    <td class="ss-t-num ss-nums"><%= number_with_delimiter(row[:signed]) %></td>
+                    <td class="ss-t-num ss-nums"><%= number_with_delimiter(row[:expiring]) %></td>
+                    <%# Net is the only figure here that carries a direction, so
+                        it is the only one that gets a colour. %>
+                    <td class="ss-t-num ss-nums <%= net.positive? ? 'ss-t-credit' : (net.negative? ? 'ss-t-alert' : 'ss-t-muted') %>">
+                      <%= net.positive? ? "+#{net}" : net %>
+                    </td>
+                  </tr>
+                <% end %>
+              <% else %>
+                <tr><td colspan="5"><p class="ss-empty">No contract activity in this period.</p></td></tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+        <%# Matches the pager idiom used by the other summary screens: the count
+            on the left of a panel foot, the page buttons pushed to the right. %>
+        <div id="<%= grain[:page] %>" class="ss-panel-foot d-none"></div>
+      </div>
+    <% end %>
+  </div>
+</section>
+
+<script>
+  // Period switch. Scoped to this panel's own group class so it cannot reach
+  // the filter groups on other summary screens.
+  (function () {
+    function bindContractSummaryGrains() {
+      document.querySelectorAll('#contract_summary_reports .v2cs-filter-group').forEach(function (group) {
+        if (group.dataset.bound === 'true') return;
+        group.dataset.bound = 'true';
+
+        var buttons = group.querySelectorAll('.ss-viewtab-sm');
+        buttons.forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            buttons.forEach(function (b) {
+              b.classList.remove('is-active');
+              b.setAttribute('aria-selected', 'false');
+            });
+            btn.classList.add('is-active');
+            btn.setAttribute('aria-selected', 'true');
+
+            document.querySelectorAll('#contract_summary_reports .v2cs-grain').forEach(function (pane) {
+              pane.classList.add('d-none');
+            });
+            var target = document.getElementById(btn.getAttribute('data-target'));
+            if (target) target.classList.remove('d-none');
+          });
+        });
+      });
+    }
+
+    var PAGE_SIZE = 12;
+
+    function paginate(bodyId, pagerId) {
+      var body = document.getElementById(bodyId);
+      var pager = document.getElementById(pagerId);
+      if (!body || !pager) return;
+
+      var rows = Array.prototype.slice.call(body.querySelectorAll('.v2cs-paginated-row'));
+
+      // A pager for a single page is chrome with nothing to do, so the foot
+      // stays hidden rather than rendering a disabled Previous/Next pair.
+      if (rows.length <= PAGE_SIZE) { pager.classList.add('d-none'); pager.innerHTML = ''; return; }
+      pager.classList.remove('d-none');
+
+      var totalPages = Math.ceil(rows.length / PAGE_SIZE);
+      var page = 1;
+
+      function render() {
+        var start = (page - 1) * PAGE_SIZE;
+        rows.forEach(function (row, i) {
+          row.classList.toggle('d-none', i < start || i >= start + PAGE_SIZE);
+        });
+
+        var shown = Math.min(start + PAGE_SIZE, rows.length);
+        pager.innerHTML =
+          '<span class="ss-pg-total">Showing ' + (start + 1) + '–' + shown + ' of ' + rows.length + '</span>' +
+          '<span class="ss-pager">' +
+          '<button type="button" class="ss-pg' + (page === 1 ? ' is-disabled' : '') + '" data-dir="prev">Prev</button>' +
+          '<span class="ss-pg is-active">' + page + '</span>' +
+          '<button type="button" class="ss-pg' + (page === totalPages ? ' is-disabled' : '') + '" data-dir="next">Next</button>' +
+          '</span>';
+
+        pager.querySelectorAll('[data-dir]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            if (btn.getAttribute('data-dir') === 'prev' && page > 1) page--;
+            else if (btn.getAttribute('data-dir') === 'next' && page < totalPages) page++;
+            render();
+          });
+        });
+      }
+
+      render();
+    }
+
+    // No bootstrap-table teardown here: this page runs on the Tailwind shell,
+    // whose `$` is a small shim without .data(), so the old destroy() call
+    // threw on every load and killed the rest of this initialiser with it.
+    window.initContractSummaryOverviewTables = function () {
+      bindContractSummaryGrains();
+      paginate('contracts-overview-by-day', 'contracts-day-pagination');
+      paginate('contracts-overview-by-month', 'contracts-month-pagination');
+      paginate('contracts-overview-by-year', 'contracts-year-pagination');
+    };
+
+    function schedule() { setTimeout(window.initContractSummaryOverviewTables, 0); }
+
+    document.addEventListener('turbolinks:load', schedule);
+    if (document.readyState !== 'loading') schedule();
+    else document.addEventListener('DOMContentLoaded', schedule);
+  })();
+</script>

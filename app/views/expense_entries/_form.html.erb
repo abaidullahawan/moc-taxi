@@ -1,0 +1,95 @@
+<%#
+  Expense entry form, as the BODY of the shared <dialog> in _entry_dialogs.
+
+  Problems in the old version besides the shell:
+
+    * the submit button always read "Update", including on #new, because the
+      label was hard-coded rather than taken from the record's state;
+    * the Cancel button was `data-bs-dismiss="modal"`, so it worked only while
+      Bootstrap's modal plugin was loaded — here it would do nothing. It is
+      data-dz-close now (dash_modal.js);
+    * `status` was a bare number_field labelled "Status". It is an integer
+      column with no enum anywhere on the model, so the field asked the user to
+      type a magic number. Kept (the strong params permit it and existing rows
+      carry values) but labelled for what it is;
+    * the two selects carried .chosen-select, a jQuery plugin not loaded here.
+
+  Same fields, same names, same endpoint. expense_id stays readonly — an
+  entry's parent expense is set by the expense form, not here.
+
+  remote: true, so crm_scaffold.js's initRemoteForms posts it over fetch and
+  runs the update.js.erb that comes back: the dialog closes and the row updates
+  in place, instead of the list navigating away from under the dialog.
+%>
+<%= form_with(model: expense_entry, local: false,
+              html: { class: "crm-form", data: { turbo: false } }) do |form| %>
+
+  <% if expense_entry.errors.any? %>
+    <%# #error_explanation is the conventional hook and crm_components.css
+        already styles it inside .crm-page. %>
+    <div id="error_explanation" role="alert">
+      <h2><%= pluralize(expense_entry.errors.count, "error") %> prevented this entry from being saved:</h2>
+      <ul>
+        <% expense_entry.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <%# data-crm-history: the comments last written on expense entries, listed
+      under the Comment for the expense type picked (comment_history.js). %>
+  <div class="crm-form-grid crm-form-grid--pairs"
+       data-crm-history="<%= recent_comments(ExpenseEntry, key: :expense_type_id).to_json %>">
+    <div class="crm-field">
+      <%= form.label :expense_type_id, "Expense type", class: "crm-label" %>
+      <%= form.select :expense_type_id,
+            options_from_collection_for_select(@expense_types, 'id', 'title',
+                                               form.object.expense_type_id),
+            { prompt: "Select the expense type" },
+            { required: true, class: "crm-select", data: { crm_single: true, crm_history_key: true } } %>
+    </div>
+
+    <div class="crm-field">
+      <%= form.label :account_id, "Account", class: "crm-label" %>
+      <%= form.select :account_id,
+            options_from_collection_for_select(@accounts, 'id', 'title',
+                                               form.object.account_id.presence || @account),
+            { prompt: "Select the account" },
+            { required: true, class: "crm-select", data: { crm_single: true } } %>
+    </div>
+
+    <div class="crm-field">
+      <%= form.label :amount, "Amount", class: "crm-label" %>
+      <%= form.text_field :amount, placeholder: "0.00", class: "crm-input crm-amount" %>
+    </div>
+
+    <div class="crm-field">
+      <%= form.label :expense_id, "Expense", class: "crm-label" %>
+      <%= form.text_field :expense_id, readonly: true, class: "crm-input",
+            placeholder: "Not linked" %>
+      <p class="crm-field-note">
+        <i class="fas fa-circle-info" aria-hidden="true"></i>Set from the expense this entry belongs to.
+      </p>
+    </div>
+
+    <div class="crm-field">
+      <%= form.label :status, "Status code", class: "crm-label" %>
+      <%= form.number_field :status, class: "crm-input", placeholder: "—" %>
+    </div>
+
+    <div class="crm-form-full crm-field">
+      <%= form.label :comment, "Comment", class: "crm-label" %>
+      <%= form.text_area :comment, rows: 3, class: "crm-input urdu-font",
+            placeholder: "Enter comment or description…", data: { crm_history_target: true } %>
+      <%= crm_comment_history_list %>
+    </div>
+  </div>
+
+  <div class="crm-form-foot">
+    <button type="button" class="crm-btn crm-btn--ghost" data-dz-close>Cancel</button>
+    <%= form.submit(form.object.new_record? ? "Create" : "Update",
+          class: form.object.new_record? ? "create-btn" : "update-btn",
+          data: { disable_with: form.object.new_record? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

@@ -1,0 +1,122 @@
+<%= search_form_for @q, url: v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"), class: "admin-controls", id: "search-form", method: "get" do |f| %>
+  <div class="p-3">
+    <div class="row mx-n2">
+      <div class="col-lg-3 col-md-6 col-12 px-2 mb-3">
+        <%= f.select :id_in,
+              options_for_select(@options_for_select.map { |p| ["#{p.code_or_number} #{p.bill_no.presence || p.kind} #{p.created_at&.strftime('%d/%m/%y')}", p.id] }, f.object.id_in),
+              { include_blank: "Select Voucher" },
+              { multiple: true, class: "form-control chosen-select",
+                data: { placeholder: "Select Voucher" } } %>
+      </div>
+      <div class="col-lg-3 col-md-6 col-12 px-2 mb-3">
+        <%= f.select :kind_eq,
+              options_for_select(@options_for_kind_select.keys.map { |k| [k.titleize, k] }, f.object.kind_eq),
+              { include_blank: "Select Kind" },
+              { class: "form-control chosen-select", data: { placeholder: "Select Kind" } } %>
+      </div>
+      <div class="col-lg-3 col-md-6 col-12 px-2 mb-3">
+        <%= f.search_field :bill_no_or_user_name_or_comment_or_id_cont,
+              class: "form-control",
+              placeholder: "Search by ID / Bill No / User / Comment" %>
+      </div>
+      <div class="col-lg-3 col-md-6 col-12 px-2 mb-3">
+        <div class="pagination-limit">
+          <span class="label-text">Show</span>
+          <div class="select-wrapper">
+            <%= select_tag :limit,
+                  options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+                  class: "limit-select", id: "pagination-limit", style: "cursor: pointer;" %>
+          </div>
+          <span class="label-text">entries</span>
+        </div>
+      </div>
+      <div class="col-12 px-2 mt-1">
+        <button class="search-btn" title="search <%= @table_name %>" name="search_submit" type="submit" value="Search">
+          <i class="fa fa-search"></i>Search
+        </button>
+        <button type='submit' class='dynamic-submit-btn crm-hidden' formtarget='_blank'></button>
+      </div>
+    </div>
+  </div>
+<% end %>
+
+<div class="relative border-t p-3">
+  <div class="mb-3 flex flex-wrap items-center gap-2 border-b pb-3">
+    <div>
+      <% if check_can_delete(@module_permission) %>
+        <button class="delete-selected crm-btn crm-btn--ghost crm-btn--sm" type='button' value="<%= @model_name %>" data-delete-type="soft">
+          Bulk Delete
+        </button>
+      <% end %>
+    </div>
+    <div x-data="{ open: false }" class="custom-dropdown-wrapper ml-3">
+      <span @click="open = !open" @click.away="open = false" type="button" class="crm-btn crm-btn--ghost crm-btn--sm"
+            id="reportDropdown" aria-haspopup="true" :aria-expanded="open.toString()">
+        Download Report
+      </span>
+      <div x-show="open" x-transition class="custom-dropdown-menu" aria-labelledby="reportDropdown">
+        <% @reports.each do |report| %>
+          <div class="custom-dropdown-item flex items-center justify-between">
+            <span><%= report.title %></span>
+            <div class="ms-2 flex items-center gap-1">
+              <% if check_can_download_pdf(@module_permission) %>
+                <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", params.to_unsafe_h.merge(pdf: 'index', report: report.id)),
+                      title: 'Download PDF',
+                      class: "crm-badge crm-badge--danger" do %>
+                  PDF
+                <% end %>
+              <% end %>
+              <% if check_can_download_pdf(@module_permission) %>
+                <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", params.to_unsafe_h.merge(csv: 'index', report: report.id)),
+                      title: 'Download CSV',
+                      class: "crm-badge crm-badge--success" do %>
+                  CSV
+                <% end %>
+              <% end %>
+            </div>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <table data-toggle="table" data-search="true" id="<%= @object_name %>_table" class="content-table">
+      <thead>
+        <tr>
+          <th>
+            <label for="master" class="custom-checkbox">
+              <input type="checkbox" id="master" class="hidden-checkbox select-all-checkbox">
+              <div class="checkbox-box checkbox-checked"></div>
+              <div class="checkbox-box checkbox-unchecked"></div>
+            </label>
+          </th>
+          <th>ID<div class="float-right"><%= sort_link(@q, :id, "", {}, class: 'sorting-button') %></div></th>
+          <th>Voucher / Bill No<div class="float-right"><%= sort_link(@q, :bill_no, "", {}, class: 'sorting-button') %></div></th>
+          <th>Kind<div class="float-right"><%= sort_link(@q, :kind, "", {}, class: 'sorting-button') %></div></th>
+          <th>Sys User<div class="float-right"><%= sort_link(@q, :sys_user_name, "", {}, class: 'sorting-button') %></div></th>
+          <th>Account<div class="float-right"><%= sort_link(@q, :account_title, "", {}, class: 'sorting-button') %></div></th>
+          <th>Total Bill<div class="float-right"><%= sort_link(@q, :total_bill, "", {}, class: 'sorting-button') %></div></th>
+          <th>Amount<div class="float-right"><%= sort_link(@q, :amount, "", {}, class: 'sorting-button') %></div></th>
+          <th>Balance</th>
+          <th>Status<div class="float-right"><%= sort_link(@q, :status, "", {}, class: 'sorting-button') %></div></th>
+          <th class="border_none">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        <%= render partial: "/v2/zerobase/#{@table_name}/partials/model_object", collection: @model_listing %>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="border-t pt-4">
+    <div class="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+      <p class="crm-note-line m-0 text-center xl:text-start">
+        <%= page_entries_info @model_listing, entry_name: @model_name.titleize %>
+      </p>
+      <div class="flex items-center justify-center xl:justify-end">
+        <%= paginate @model_listing, outer_window: 0, window: 1 %>
+      </div>
+    </div>
+  </div>
+</div>

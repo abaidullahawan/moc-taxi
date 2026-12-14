@@ -1,0 +1,102 @@
+<%#
+  One expense entry line, rendered both for the rows already on the form and as
+  the template cocoon's Add entry button clones.
+
+  The old version had two nearly identical branches, new and edit, whose only
+  real difference was which amount field they showed — but they also used
+  different column widths, so a row changed shape the moment it was saved. One
+  layout now, with just the amount field varying.
+
+  Which amount field to show, in order:
+    an existing entry keeps whatever side it was saved on;
+    a new one follows the mode the expense was opened in (@is_credit /
+    @is_debit), which is what the Create > Credit / Debit menu picks.
+
+  That is also why the JS that used to rename the inserted row's [amount] field
+  to [credit] is gone: link_to_add_association renders THIS partial with the
+  same is_credit / is_debit locals, so the template already carries the right
+  field name. In debit mode the old rename was [amount] -> [amount] anyway.
+
+  data-crm-amount is what the running total in the form's side panel adds up
+  (initLineTotals in crm_scaffold.js), replacing the onchange="expenseUpdate()"
+  handlers and the jQuery function behind them.
+
+  locals:
+    f:         the fields_for builder for this entry
+    is_credit / is_debit: the mode the parent expense was opened in
+%>
+<% entry       = f.object %>
+<% has_credit  = entry.credit.present? && entry.credit.to_f.positive? %>
+<% has_debit   = entry.amount.present? && entry.amount.to_f.positive? %>
+<% credit_side = has_credit || (!has_debit && local_assigns[:is_credit]) %>
+
+<div class="nested-fields crm-nested-row">
+  <%= f.hidden_field :expense_id %>
+  <%= f.hidden_field :id %>
+
+  <div class="crm-nested-grid crm-nested-grid--wide">
+    <%# number_field, not text_field, with min/step mirroring ExpenseEntry's
+        validations — see the note in the expense_vouchers partial. These were
+        free text over a model with no validations, so "abc" cast to 0.0 and a
+        zero-value line saved silently. This side matters more than the voucher
+        one: an ExpenseEntry writes the Payment row that the expense analytics
+        count, so a junk line here lands in the ledger.
+
+        `amount` is the debit column on ExpenseEntry (credit is its own). %>
+    <% amount_opts = { required: true, placeholder: "0.00",
+                       class: "crm-amount", min: 0.01,
+                       max: ExpenseEntry::MAX_AMOUNT, step: 0.01,
+                       inputmode: "decimal",
+                       data: { crm_amount: true } } %>
+    <% if credit_side %>
+      <%= f.number_field :credit, label: "Credit", **amount_opts %>
+    <% else %>
+      <%= f.number_field :amount, label: "Debit", **amount_opts %>
+    <% end %>
+
+    <%= f.select :expense_type_id,
+          options_from_collection_for_select(@all_expense_types || ExpenseType.all, 'id', 'title', entry.expense_type_id),
+          { prompt: "Select expense type", label: "Expense type" },
+          { required: true, class: "expense-entry-type", data: { crm_single: true, crm_history_key: true } } %>
+
+    <% default_account_id = entry.account_id.presence || (@account.respond_to?(:id) ? @account.id : @account) %>
+    <%= f.select :account_id,
+          options_from_collection_for_select(@accounts || Account.all, 'id', 'title', default_account_id),
+          { prompt: "Select account", label: "Account" },
+          { required: true, class: "expense-entry-account", data: { crm_single: true } } %>
+
+    <%= f.select :supplier_id,
+          options_from_collection_for_select(@suppliers || SysUser.where(user_group: ['Supplier', 'Both']).order(:name),
+                                             'id', 'name', entry.try(:supplier_id)),
+          { prompt: "Select supplier", label: "Supplier" },
+          { class: "expense-entry-supplier", data: { crm_single: true } } %>
+
+    <%# This line's own amount spelled out, as the side panel spells the total.
+        Filled by paintTotal in crm_scaffold.js, from this row's
+        [data-crm-amount], on load and on every keystroke. %>
+    <div class="crm-nested-wide crm-row-words">
+      <span class="crm-row-words-label"><%= credit_side ? "Credit" : "Debit" %> in words</span>
+      <span class="crm-row-words-value" data-crm-row-words aria-live="polite"></span>
+    </div>
+
+    <div class="crm-nested-wide">
+      <%= f.text_area :comment, label: "Comment", rows: 1,
+            placeholder: "Enter comment or description…",
+            class: "expense-entry-comment", data: { crm_history_target: true } %>
+      <%# The comments last added on expense entries (this row's expense type
+          once one is picked); clicking one fills the Comment. Drawn by
+          comment_history.js from the section's data-crm-history. %>
+      <%= crm_comment_history_list %>
+    </div>
+
+    <div class="crm-nested-del">
+      <% if entry.id.nil? || check_can_delete(@module_permission) %>
+        <%= link_to_remove_association f,
+              class: "crm-btn crm-btn--danger-ghost crm-btn--sm",
+              title: "Remove this entry" do %>
+          <i class="fas fa-trash" aria-hidden="true"></i>Remove
+        <% end %>
+      <% end %>
+    </div>
+  </div>
+</div>

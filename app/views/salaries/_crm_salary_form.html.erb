@@ -1,0 +1,267 @@
+<%#
+  Pay Salary form, on the Tailwind shell (salaries#new, and #create when a save
+  fails).
+
+  Replaces the Bootstrap _form for this screen: bootstrap_form_for stacks, a
+  Chosen staff picker, inline onchange / onfocusout handlers into common.js,
+  and the salary figures in fields that stayed hidden until a staff member was
+  picked. _form is KEPT for salaries#edit, which is still on the Bootstrap
+  shell.
+
+  Posts exactly what _form posted: staff_id, leaves_in_month, advance,
+  paid_salary, payment_type, account_id, created_at and comment. Salary per
+  day is a working figure only (staff_salary_per_day, outside salary[]), as
+  before.
+
+  set_staff_salary_info / set_staff_salary_detail / calculate_teach_staff_salary
+  lived in common.js and are jQuery, which this shell does not load; the script
+  at the bottom ports them with the same endpoint and the same arithmetic:
+    on picking staff  paid = monthly salary - advance
+    on a change       paid = per day x (days this month - leaves) - advance
+  It recalculates as the figures are typed, where the old page waited for the
+  leaves field to lose focus or a Re-Calculate button.
+
+  locals:
+    salary: the Salary being built (payment_type Salary)
+%>
+<% staff_id = params[:staff_id].presence || salary.staff_id %>
+
+<div class="crm-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-money-check-dollar",
+        title: "Pay Salary",
+        crumb: "Pay Salary",
+        actions: capture {
+          concat(link_to(advance_salaries_path, class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-hand-holding-dollar", aria: { hidden: true })
+            concat "Pay advance"
+          end)
+          concat(link_to(salaries_path, class: "crm-btn crm-btn--ghost") do
+            concat tag.i(nil, class: "fas fa-list", aria: { hidden: true })
+            concat "All salaries"
+          end)
+        } %>
+
+  <%= form_for salary, html: { class: "crm-form", id: "salary-form" } do |f| %>
+    <% if salary.errors.any? %>
+      <div class="crm-tb-proof crm-tb-proof--off" role="alert">
+        <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+        <span>
+          <strong><%= pluralize(salary.errors.count, "error") %></strong>
+          prevented this salary from being saved:
+          <%= safe_join(salary.errors.full_messages, ", ") %>.
+        </span>
+      </div>
+    <% end %>
+
+    <div class="crm-card">
+      <div class="crm-card-head"><h2 class="crm-card-title">Salary details</h2></div>
+      <div class="crm-card-body">
+        <div class="crm-form-split">
+          <div class="crm-form-main">
+            <div class="crm-form-grid">
+              <div class="crm-field crm-form-full">
+                <%= f.label :staff_id, "Staff", class: "crm-label" %>
+                <%= f.select :staff_id,
+                      options_from_collection_for_select(@staffs_list, "id",
+                        ->(st) { arrow_label(st.name, st.father, st.code) }, staff_id),
+                      { prompt: "Select the staff member" },
+                      { class: "crm-input crm-input--select", required: true,
+                        data: { crm_single: true, staff_select: true } } %>
+              </div>
+
+              <div class="crm-field">
+                <%= f.label :leaves_in_month, "Leaves this month", class: "crm-label" %>
+                <%= f.number_field :leaves_in_month, min: 0, step: 1, class: "crm-input",
+                      placeholder: "0", data: { salary_input: true } %>
+              </div>
+
+              <div class="crm-field">
+                <%= label_tag "staff_salary_per_day", "Salary per day", class: "crm-label" %>
+                <%= number_field_tag "staff_salary_per_day", nil, step: "any", min: 0, class: "crm-input",
+                      placeholder: "0.00", data: { salary_input: true } %>
+              </div>
+
+              <div class="crm-field">
+                <%= f.label :advance, "Advance deducted", class: "crm-label" %>
+                <%= f.number_field :advance, step: "any", min: 0, class: "crm-input",
+                      placeholder: "0.00", data: { salary_input: true } %>
+                <span class="crm-field-note">The staff member's advance, which this salary settles.</span>
+              </div>
+
+              <div class="crm-field">
+                <%= f.label :paid_salary, "Paid amount", class: "crm-label" %>
+                <%= f.number_field :paid_salary, step: "any", required: true, class: "crm-input",
+                      placeholder: "0.00" %>
+                <span class="crm-field-note">Worked out as you fill in the figures; you can change it.</span>
+              </div>
+
+              <div class="crm-field">
+                <%= f.label :account_id, "Paid from", class: "crm-label" %>
+                <%= f.select :account_id,
+                      options_from_collection_for_select(@accounts, "id", "title",
+                        f.object.account_id.presence || @account),
+                      { prompt: "Select the account" },
+                      { class: "crm-input crm-input--select", required: true,
+                        data: { crm_single: true } } %>
+              </div>
+
+              <div class="crm-field">
+                <%= f.label :created_at, "Date", class: "crm-label" %>
+                <%= f.datetime_field :created_at,
+                      value: (f.object.created_at || Time.current).strftime("%Y-%m-%dT%H:%M"),
+                      class: "crm-input" %>
+              </div>
+
+              <%= crm_comment_history(Salary, class: "crm-field crm-form-full") do %>
+                <%= f.label :comment, "Comment", class: "crm-label" %>
+                <%= f.text_area :comment, rows: 3, class: "crm-input urdu-font",
+                      placeholder: "Optional note for this salary", data: { crm_history_target: true } %>
+              <% end %>
+            </div>
+          </div>
+
+          <%# What will be paid, how it was worked out, and the picked staff
+              member's figures -- which the old page showed only as a
+              "Balance" in its title bar and two fields that stayed hidden
+              until a staff member was picked. %>
+          <aside class="crm-form-aside">
+            <div class="crm-total-card">
+              <span class="crm-total-label">To pay</span>
+              <span class="crm-total-value" data-paid-out>0.00</span>
+              <span class="crm-total-hint" data-working>Select a staff member to fill in their salary.</span>
+
+              <div class="crm-total-split" data-crm-words-for="<%= f.field_id(:paid_salary) %>">
+                <span class="crm-total-label">Paid in words</span>
+                <span class="crm-total-words" data-crm-words-out></span>
+              </div>
+
+              <div class="crm-total-split crm-total-pair">
+                <div>
+                  <span class="crm-total-label">Monthly salary</span>
+                  <span class="crm-total-overall" data-field="monthly_salary">—</span>
+                </div>
+                <div>
+                  <span class="crm-total-label">Per day</span>
+                  <span class="crm-total-overall" data-field="daily_Salary">—</span>
+                </div>
+              </div>
+
+              <div class="crm-total-split crm-total-pair">
+                <div>
+                  <span class="crm-total-label">Advance</span>
+                  <span class="crm-total-overall" data-field="advance_amount">—</span>
+                </div>
+                <div>
+                  <span class="crm-total-label">Balance</span>
+                  <span class="crm-total-overall" id="balance" data-field="balance">—</span>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <div class="crm-form-foot">
+          <%= link_to "Cancel", salaries_path, class: "crm-btn crm-btn--ghost" %>
+          <%= f.submit "Save", class: "crm-btn crm-btn--primary" %>
+        </div>
+      </div>
+    </div>
+
+    <%= f.hidden_field :payment_type %>
+  <% end %>
+</div>
+
+<script>
+  // Plain DOM port of common.js's set_staff_salary_info,
+  // set_staff_salary_detail and calculate_teach_staff_salary, which are jQuery
+  // and not loaded on this shell. Same endpoint, same arithmetic.
+  (function () {
+    var form = document.getElementById('salary-form');
+    if (!form) return;
+
+    var select  = form.querySelector('[data-staff-select]');
+    var leaves  = document.getElementById('salary_leaves_in_month');
+    var perDay  = document.getElementById('staff_salary_per_day');
+    var advance = document.getElementById('salary_advance');
+    var paid    = document.getElementById('salary_paid_salary');
+    var paidOut = form.querySelector('[data-paid-out]');
+    var working = form.querySelector('[data-working]');
+    var figures = ['monthly_salary', 'daily_Salary', 'advance_amount', 'balance'];
+
+    // daysInThisMonth(): the current month, as the server's per-day figure uses.
+    var now  = new Date();
+    var days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+
+    function num(el) { var n = parseFloat(el && el.value); return isNaN(n) ? 0 : n; }
+    function money(n) {
+      return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function put(name, value) {
+      var el = form.querySelector('[data-field="' + name + '"]');
+      var n = parseFloat(value);
+      if (el) el.textContent = isNaN(n) ? '—' : money(n);
+    }
+    function showPaid() { paidOut.textContent = money(num(paid)); }
+    // The words line listens for input.
+    function setPaid(amount, how) {
+      paid.value = Math.round(amount);
+      paid.dispatchEvent(new Event('input', { bubbles: true }));
+      working.textContent = how;
+    }
+
+    // calculate_teach_staff_salary: per day x (days this month - leaves), less
+    // the advance.
+    function recalc() {
+      var l = num(leaves), pd = num(perDay), adv = num(advance);
+      setPaid(pd * (days - l) - adv,
+        money(pd) + ' a day × (' + days + ' days − ' + l + (l === 1 ? ' leave' : ' leaves') + ')' +
+        ' − ' + money(adv) + ' advance');
+    }
+
+    function loadStaff(id) {
+      if (!id) {
+        figures.forEach(function (k) { put(k, NaN); });
+        working.textContent = 'Select a staff member to fill in their salary.';
+        return;
+      }
+      fetch('/staffs/' + encodeURIComponent(id) + '/salary_info', {
+        credentials: 'same-origin',
+        headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+      })
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then(function (d) {
+          figures.forEach(function (k) { put(k, d[k]); });
+          perDay.value = d.daily_Salary || 0;
+          advance.value = d.advance_amount || 0;
+          // set_staff_salary_detail: the month's salary less the advance. With
+          // leaves already entered, they come off too.
+          if (num(leaves) > 0) { recalc(); return; }
+          var monthly = parseFloat(d.monthly_salary) || 0;
+          setPaid(monthly - num(advance), money(monthly) + ' monthly − ' + money(num(advance)) + ' advance');
+        })
+        // A failed lookup must not leave the previous staff member's figures
+        // next to a new name.
+        .catch(function () {
+          figures.forEach(function (k) { put(k, NaN); });
+          working.textContent = "Could not load this staff member's salary. Enter the paid amount yourself.";
+        });
+    }
+
+    form.querySelectorAll('[data-salary-input]').forEach(function (el) {
+      el.addEventListener('input', recalc);
+    });
+    // Typed over by hand: the headline follows, the working no longer applies.
+    paid.addEventListener('input', function (e) {
+      showPaid();
+      if (e.isTrusted) working.textContent = 'Entered by hand.';
+    });
+    showPaid();
+    if (select) {
+      select.addEventListener('change', function () { loadStaff(this.value); });
+      if (select.value) loadStaff(select.value);
+    }
+  })();
+</script>

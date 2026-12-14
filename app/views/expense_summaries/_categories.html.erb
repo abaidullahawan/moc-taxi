@@ -1,0 +1,138 @@
+<%# Where the overhead is going, and which parts are accelerating.
+
+    The movement column is the reason this panel is a table rather than a pie.
+    A share tells you Salaries is the biggest line, which you already knew; the
+    change tells you Marketing doubled, which you did not. Overheads are sticky,
+    so the ones that move are the ones worth a conversation. %>
+<%
+  total    = @categories.sum { |c| c[:spend] }
+  max_cat  = @categories.map { |c| c[:spend] }.max.to_f
+  top_two  = @categories.first(2).sum { |c| c[:spend] }
+  weekday_max = @weekdays.map { |w| w[:value] }.max.to_f
+%>
+
+<div class="ss-grid-2">
+  <section class="ss-panel">
+    <div class="ss-panel-head">
+      <div>
+        <h3 class="ss-panel-title">Expense Categories</h3>
+        <p class="ss-panel-sub">Ranked by spend, with movement</p>
+      </div>
+      <div class="ss-panel-tools">
+        <%= link_to expense_summaries_path(period: params[:period], from: params[:from],
+                                           to: params[:to], tab: 'reports', view: 'category'),
+                    class: 'ss-btn' do %>
+          Open in Reports
+        <% end %>
+      </div>
+    </div>
+
+    <div class="ss-panel-body ss-panel-body--flush">
+      <% if @categories.empty? %>
+        <p class="ss-empty">No expenses in this period.</p>
+      <% else %>
+        <div class="ss-tablewrap">
+          <table class="ss-table">
+            <thead>
+              <tr>
+                <th class="ss-t-rank">#</th>
+                <th>Category</th>
+                <th class="ss-t-num">Entries</th>
+                <th class="ss-t-num">Spend</th>
+                <th class="ss-t-num">Change</th>
+                <th class="ss-t-num ss-t-share">Share</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @categories.each_with_index do |cat, i| %>
+                <tr>
+                  <td class="ss-t-rank"><%= format('%02d', i + 1) %></td>
+                  <td><span class="ss-t-name"><%= cat[:name] %></span></td>
+                  <td class="ss-t-num"><%= sales_number(cat[:entries]) %></td>
+                  <td class="ss-t-num ss-t-strong"><%= sales_money(cat[:spend]) %></td>
+                  <td class="ss-t-num">
+                    <%# Rising overhead is bad news, so the sign is inverted
+                        against the usual reading: up is red here. %>
+                    <% change = sales_growth(cat[:spend_prev], cat[:spend]) %>
+                    <% if change.nil? %>
+                      <span class="ss-delta ss-delta--flat">new</span>
+                    <% else %>
+                      <span class="ss-delta ss-delta--<%= change > 0 ? 'down' : 'up' %>">
+                        <%= change >= 0 ? '+' : '−' %><%= number_with_precision(change.abs, precision: 1) %>%
+                      </span>
+                    <% end %>
+                  </td>
+                  <td class="ss-t-num">
+                    <span class="ss-ibar">
+                      <i style="width: <%= max_cat.positive? ? (cat[:spend] / max_cat * 100).round : 0 %>%"></i>
+                    </span><%= number_with_precision(cat[:share], precision: 1) %>%
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+            <tfoot>
+              <tr>
+                <td></td>
+                <td class="ss-t-lab"><%= pluralize(@categories.size, 'category') %></td>
+                <td class="ss-t-num"><%= sales_number(@categories.sum { |c| c[:entries] }) %></td>
+                <td class="ss-t-num"><%= sales_money(total) %></td>
+                <td class="ss-t-num"></td>
+                <td class="ss-t-num">100.0%</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      <% end %>
+    </div>
+
+    <% if @categories.any? && total.positive? %>
+      <div class="ss-panel-foot">
+        <div>
+          <span class="ss-f-label">Largest</span>
+          <span class="ss-f-value ss-f-value--sm"><%= @categories.first[:name] %></span>
+        </div>
+        <div>
+          <span class="ss-f-label">Top 2 share</span>
+          <span class="ss-f-value ss-f-value--sm">
+            <%= number_with_precision(top_two / total * 100, precision: 1) %><span class="ss-f-suffix">%</span>
+          </span>
+        </div>
+      </div>
+    <% end %>
+  </section>
+
+  <%# Overheads that land on one weekday are usually a standing payment —
+      payroll, rent, a weekly delivery. Worth seeing as a shape. %>
+  <section class="ss-panel">
+    <div class="ss-panel-head">
+      <div>
+        <h3 class="ss-panel-title">Spend by Weekday</h3>
+        <p class="ss-panel-sub">Where recurring costs land</p>
+      </div>
+    </div>
+
+    <div class="ss-panel-body">
+      <% if weekday_max.zero? %>
+        <p class="ss-empty">No expenses in this period.</p>
+      <% else %>
+        <div class="ss-bars">
+          <% weekday_total = @weekdays.sum { |w| w[:value] } %>
+          <% @weekdays.each do |day| %>
+            <div class="ss-bar ss-bar--static">
+              <span class="ss-bar-name"><%= day[:name] %></span>
+              <span class="ss-bar-figs">
+                <span class="ss-bar-value"><%= sales_money(day[:value]) %></span>
+                <span class="ss-bar-share">
+                  <%= weekday_total.positive? ? number_with_precision(day[:value] / weekday_total * 100, precision: 1) : '0.0' %>%
+                </span>
+              </span>
+              <span class="ss-bar-track">
+                <i class="ss-bar-fill" style="width: <%= (day[:value] / weekday_max * 100).round(1) %>%"></i>
+              </span>
+            </div>
+          <% end %>
+        </div>
+      <% end %>
+    </div>
+  </section>
+</div>

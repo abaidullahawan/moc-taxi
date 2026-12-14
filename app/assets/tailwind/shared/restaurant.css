@@ -1,0 +1,1218 @@
+/* ==========================================================================
+   Restaurant (app/views/restaurant/): the floor, the order screen, the bill,
+   the kitchen board and the settings page.
+
+   Built on the .crm-page components; every colour is a theme token, so dark
+   mode (dark_theme.css) and the company's brand accent carry over. Text on a
+   tinted background uses the --color-<kind>-on-soft tokens: the solid ones
+   fail contrast on their own tint. A tinted fill is mixed from --color-card,
+   never --color-canvas, which reads as a hard band on a card in dark mode.
+
+   Touch first: the till is often a tablet, so tiles, product buttons and the
+   +/- steppers are at least 48px.
+
+   Selectors start with `.rst-page`, which also clears .crm-page's (0,1,1)
+   header/section padding reset.
+   ========================================================================== */
+
+.rst-page {
+  --rst-radius: 14px;
+  --rst-free: var(--color-success);
+  --rst-free-soft: var(--color-success-soft);
+  --rst-busy: var(--color-warning);
+  --rst-busy-soft: var(--color-warning-soft);
+  color: var(--color-text);
+}
+
+.rst-page .rst-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.rst-page .rst-muted { color: var(--color-muted); }
+.rst-page .rst-num { font-variant-numeric: tabular-nums; }
+.rst-page form.button_to { display: contents; }
+
+/* ---- Floor: counter bar and area tabs ------------------------------------ */
+.rst-page .rst-counter {
+  display: flex; flex-wrap: wrap; gap: .75rem; align-items: center;
+  margin-bottom: 1rem;
+}
+.rst-page .rst-counter .crm-btn { min-height: 3rem; padding-inline: 1.25rem; font-size: .95rem; }
+
+.rst-page .rst-area-tabs {
+  position: sticky; top: 4rem; z-index: 5;
+  display: flex; gap: .5rem; overflow-x: auto; padding: .5rem 0 .75rem;
+  background: var(--color-canvas);
+}
+.rst-page .rst-area-tab {
+  flex: none; display: inline-flex; align-items: center; gap: .5rem;
+  min-height: 2.75rem; padding: 0 1rem; border-radius: 999px;
+  border: 1px solid var(--color-line); background: var(--color-card);
+  color: var(--color-text); font-weight: 600; text-decoration: none;
+}
+.rst-page .rst-area-tab:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.rst-page .rst-area-tab .rst-pill {
+  font-size: .75rem; font-weight: 600; padding: .1rem .5rem; border-radius: 999px;
+  background: var(--rst-busy-soft); color: var(--color-warning-on-soft);
+}
+
+.rst-page .rst-area { margin-bottom: 1.5rem; scroll-margin-top: 8rem; }
+.rst-page .rst-area-head {
+  display: flex; align-items: baseline; gap: .75rem; margin: 0 0 .75rem;
+}
+.rst-page .rst-area-head h2 { font-size: 1.05rem; font-weight: 700; color: var(--color-ink); margin: 0; }
+
+/* ---- Floor: table tiles --------------------------------------------------- */
+.rst-page .rst-tiles {
+  display: grid; gap: .75rem;
+  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+}
+.rst-page .rst-tile {
+  position: relative; display: flex; flex-direction: column; gap: .35rem;
+  min-height: 8.5rem; padding: .9rem; border-radius: var(--rst-radius);
+  border: 1px solid var(--color-line); background: var(--color-card);
+  text-align: left; color: var(--color-text); font: inherit;
+}
+.rst-page .rst-tile-name { font-size: 1.15rem; font-weight: 700; color: var(--color-ink); }
+.rst-page .rst-tile-meta { font-size: .8rem; color: var(--color-muted); }
+.rst-page .rst-tile-state {
+  align-self: flex-start; font-size: .72rem; font-weight: 700; letter-spacing: .02em; text-transform: uppercase;
+  padding: .15rem .5rem; border-radius: 999px;
+}
+
+.rst-page .rst-tile--free { cursor: pointer; border-color: color-mix(in srgb, var(--rst-free) 35%, var(--color-line)); }
+.rst-page .rst-tile--free:hover,
+.rst-page .rst-tile--free:focus-visible {
+  outline: none; border-color: var(--rst-free);
+  background: color-mix(in srgb, var(--rst-free) 7%, var(--color-card));
+}
+.rst-page .rst-tile--free .rst-tile-state { background: var(--rst-free-soft); color: var(--color-success-on-soft); }
+
+.rst-page .rst-tile--busy {
+  border-color: color-mix(in srgb, var(--rst-busy) 45%, var(--color-line));
+  background: color-mix(in srgb, var(--rst-busy) 6%, var(--color-card));
+}
+.rst-page .rst-tile--busy .rst-tile-state { background: var(--rst-busy-soft); color: var(--color-warning-on-soft); }
+.rst-page .rst-tile-total { font-size: 1.1rem; font-weight: 700; color: var(--color-ink); }
+.rst-page .rst-tile-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; margin-top: auto; }
+.rst-page .rst-tile-actions .crm-btn { min-height: 2.75rem; justify-content: center; padding-inline: .5rem; }
+
+/* Takeaway / delivery orders: the same tiles, in their own row. */
+.rst-page .rst-tile--counter .rst-tile-name { font-size: 1rem; }
+
+.rst-page .rst-empty {
+  padding: 1.25rem; border: 1px dashed var(--color-line-strong); border-radius: var(--rst-radius);
+  color: var(--color-muted); text-align: center;
+}
+
+/* ---- Order screen --------------------------------------------------------- */
+/* Two panels: the menu (photo cards) and the cart, which stays in view on a
+   wide screen. A panel is a card with a soft lift rather than a hard border. */
+.rst-page {
+  --rst-panel-radius: 20px;
+  --rst-shadow: 0 1px 2px color-mix(in srgb, var(--color-ink) 6%, transparent),
+                0 10px 30px -14px color-mix(in srgb, var(--color-ink) 22%, transparent);
+  --rst-shadow-hover: 0 2px 4px color-mix(in srgb, var(--color-ink) 8%, transparent),
+                      0 18px 36px -16px color-mix(in srgb, var(--color-ink) 32%, transparent);
+  --rst-sunken: color-mix(in srgb, var(--color-ink) 4%, var(--color-card));
+}
+
+.rst-page .rst-order {
+  display: grid; gap: 1.25rem; align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 1100px) {
+  .rst-page .rst-order { grid-template-columns: minmax(0, 1fr) 25rem; }
+  /* On a short window the whole card scrolls and its buttons stay pinned to
+     the bottom (.rst-cart-actions below). Scrolling the line list on its own
+     squeezed it to a single row. */
+  .rst-page .rst-cart-card { position: sticky; top: 5rem; max-height: calc(100vh - 6rem); overflow-y: auto; overscroll-behavior: contain; }
+  .rst-page .rst-cart-card .rst-cart-actions {
+    position: sticky; bottom: -1.25rem; z-index: 1;
+    margin-inline: -1.25rem; margin-bottom: -1.25rem; padding: .85rem 1.25rem 1.25rem;
+    background: var(--color-card);
+    box-shadow: 0 -10px 16px -14px color-mix(in srgb, var(--color-ink) 40%, transparent);
+  }
+}
+
+.rst-page .rst-panel {
+  background: var(--color-card); border: 1px solid color-mix(in srgb, var(--color-line) 70%, transparent);
+  border-radius: var(--rst-panel-radius); box-shadow: var(--rst-shadow);
+  padding: 1.25rem;
+}
+.rst-page .rst-panel-title { margin: 0; font-size: 1.15rem; font-weight: 800; letter-spacing: -.01em; color: var(--color-ink); }
+.rst-page .rst-panel-sub { margin: .15rem 0 0; font-size: .82rem; color: var(--color-muted); }
+
+/* Menu head: title and search */
+.rst-page .rst-menu-head {
+  display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: center; justify-content: space-between;
+  margin-bottom: 1rem;
+}
+.rst-page .rst-search {
+  position: relative; flex: 1 1 16rem; max-width: 24rem;
+  display: flex; align-items: center;
+}
+.rst-page .rst-search i { position: absolute; left: 1rem; color: var(--color-muted); font-size: .9rem; pointer-events: none; }
+.rst-page .rst-search input {
+  width: 100%; height: 2.875rem; padding: 0 1rem 0 2.6rem; border-radius: 999px;
+  border: 1px solid transparent; background: var(--rst-sunken); color: var(--color-ink); font: inherit;
+  transition: border-color .15s, background .15s, box-shadow .15s;
+}
+.rst-page .rst-search input::placeholder { color: var(--color-muted); }
+.rst-page .rst-search input:focus {
+  outline: none; background: var(--color-card); border-color: var(--color-accent);
+  box-shadow: 0 0 0 4px var(--color-accent-soft);
+}
+
+/* Category chips */
+.rst-page .rst-categories {
+  display: flex; flex-wrap: wrap; gap: .5rem; padding: .15rem .1rem .25rem; margin-bottom: 1rem;
+}
+.rst-page .rst-category {
+  flex: none; display: inline-flex; align-items: center; gap: .5rem;
+  height: 2.75rem; padding: 0 1rem; border-radius: 999px;
+  border: 1px solid var(--color-line); background: var(--color-card);
+  color: var(--color-text); font: inherit; font-size: .9rem; font-weight: 600; cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s, box-shadow .15s;
+}
+.rst-page .rst-category:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.rst-page .rst-category-count {
+  min-width: 1.5rem; padding: .05rem .4rem; border-radius: 999px; font-size: .72rem; font-weight: 700; text-align: center;
+  background: var(--rst-sunken); color: var(--color-muted);
+}
+.rst-page .rst-category.is-active {
+  background: var(--color-accent); border-color: var(--color-accent); color: #fff;
+  box-shadow: 0 6px 16px -8px var(--color-accent);
+}
+.rst-page .rst-category.is-active .rst-category-count { background: color-mix(in srgb, #fff 22%, transparent); color: #fff; }
+
+/* Dish cards */
+.rst-page .rst-products {
+  display: grid; gap: .9rem;
+  grid-template-columns: repeat(auto-fill, minmax(10.25rem, 1fr));
+}
+.rst-page .rst-product {
+  position: relative; display: flex; flex-direction: column; overflow: hidden;
+  padding: 0; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--color-line) 80%, transparent);
+  background: var(--color-card); color: var(--color-text); font: inherit; text-align: left; cursor: pointer;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-ink) 5%, transparent);
+  transition: transform .18s cubic-bezier(.2, .8, .2, 1), box-shadow .18s, border-color .18s;
+}
+.rst-page .rst-product:hover { transform: translateY(-3px); box-shadow: var(--rst-shadow-hover); }
+.rst-page .rst-product:focus-visible { outline: 3px solid var(--color-accent); outline-offset: 2px; }
+.rst-page .rst-product:active { transform: scale(.97); }
+.rst-page .rst-product.is-in-cart { border-color: var(--color-accent); box-shadow: 0 0 0 2px var(--color-accent-soft), var(--rst-shadow); }
+
+.rst-page .rst-product-media { position: relative; display: block; aspect-ratio: 4 / 3; overflow: hidden; }
+.rst-page .rst-product-media .rst-dish-img { position: absolute; inset: 0; }
+.rst-page .rst-product:hover .rst-dish-img img { transform: scale(1.05); }
+.rst-page .rst-product-count {
+  position: absolute; top: .55rem; right: .55rem; min-width: 2rem; padding: .2rem .55rem; border-radius: 999px;
+  background: var(--color-accent); color: #fff; font-size: .8rem; font-weight: 800; text-align: center;
+  box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--color-ink) 50%, transparent);
+}
+.rst-page .rst-product-body { display: flex; flex-direction: column; gap: .5rem; flex: 1; padding: .7rem .8rem .8rem; }
+.rst-page .rst-product-title {
+  font-weight: 700; font-size: .92rem; line-height: 1.3; color: var(--color-ink);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.rst-page .rst-product-foot { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-top: auto; }
+.rst-page .rst-product-price { font-size: 1rem; font-weight: 800; color: var(--color-ink); font-variant-numeric: tabular-nums; }
+.rst-page .rst-product-add {
+  display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 999px;
+  background: var(--color-accent-soft); color: var(--color-accent); font-size: .85rem;
+  transition: background .15s, color .15s, transform .15s;
+}
+.rst-page .rst-product:hover .rst-product-add { background: var(--color-accent); color: #fff; transform: rotate(90deg); }
+.rst-page .rst-product.is-added { animation: rst-pop .35s ease; }
+@keyframes rst-pop { 40% { transform: scale(.95); } 100% { transform: scale(1); } }
+
+/* Loading cards */
+.rst-page .rst-product--skeleton { pointer-events: none; }
+.rst-page .rst-product--skeleton .rst-product-media,
+.rst-page .rst-product--skeleton .rst-product-body span {
+  background: linear-gradient(90deg, var(--rst-sunken) 25%, color-mix(in srgb, var(--color-ink) 9%, var(--color-card)) 50%, var(--rst-sunken) 75%);
+  background-size: 200% 100%; animation: rst-shimmer 1.2s linear infinite;
+}
+.rst-page .rst-product--skeleton .rst-product-body span { display: block; height: .8rem; border-radius: 6px; }
+.rst-page .rst-product--skeleton .rst-product-body span + span { width: 45%; }
+@keyframes rst-shimmer { to { background-position: -200% 0; } }
+
+.rst-page .rst-menu-empty { padding: 2.5rem 1rem; text-align: center; color: var(--color-muted); }
+.rst-page .rst-menu-empty i { font-size: 2rem; margin-bottom: .5rem; opacity: .6; }
+.rst-page .rst-menu-note { margin: 1rem 0 0; font-size: .78rem; color: var(--color-muted); }
+.rst-page .rst-menu-note a { color: var(--color-accent); }
+.rst-page [data-rst-menu][aria-busy="true"] .rst-products { opacity: .55; transition: opacity .15s; }
+
+/* A dish's picture: its photo over art in its category's hue (rst_dish_image). */
+.rst-page .rst-dish-art {
+  --rst-hue: 210;
+  display: grid; place-items: center; overflow: hidden;
+  background:
+    radial-gradient(circle at 25% 20%, hsl(var(--rst-hue) 90% 80% / .55), transparent 55%),
+    linear-gradient(135deg, hsl(var(--rst-hue) 72% 58%), hsl(calc(var(--rst-hue) + 38) 70% 44%));
+}
+.rst-page .rst-dish-initials {
+  color: #fff; font-weight: 800; font-size: 1.9rem; letter-spacing: .02em;
+  text-shadow: 0 2px 10px hsl(var(--rst-hue) 60% 25% / .45);
+}
+.rst-page .rst-dish-art img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+  transition: transform .35s cubic-bezier(.2, .8, .2, 1);
+}
+
+/* The cart */
+.rst-page .rst-cart-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
+.rst-page .rst-place-chip {
+  display: inline-flex; align-items: center; gap: .4rem; margin-top: .4rem; padding: .25rem .65rem; border-radius: 999px;
+  background: var(--color-accent-soft); color: var(--color-accent); font-size: .78rem; font-weight: 700;
+}
+.rst-page .rst-cart-count {
+  display: inline-grid; place-items: center; min-width: 2.5rem; height: 2.5rem; padding: 0 .5rem; border-radius: 999px;
+  background: var(--rst-sunken); color: var(--color-ink); font-weight: 800; font-variant-numeric: tabular-nums;
+}
+.rst-page .rst-kot-links { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: 0 0 .5rem; font-size: .78rem; color: var(--color-muted); }
+.rst-page .rst-kot-links i { margin-right: .15rem; }
+.rst-page .rst-kot-links a { padding: .1rem .45rem; border-radius: 6px; background: var(--rst-sunken); color: var(--color-ink); font-weight: 700; text-decoration: none; }
+
+.rst-page .rst-cart-lines { list-style: none; margin: 0; padding: 0; }
+.rst-page .rst-line {
+  display: grid; gap: .35rem .75rem; align-items: start;
+  grid-template-columns: 3.25rem minmax(0, 1fr) auto;
+  padding: .8rem 0; border-bottom: 1px dashed var(--color-line);
+}
+.rst-page .rst-line:last-child { border-bottom: 0; }
+.rst-page .rst-line.is-new { animation: rst-slide .25s ease-out; }
+@keyframes rst-slide { from { opacity: 0; transform: translateY(-4px); } }
+.rst-page .rst-line-thumb { position: relative; width: 3.25rem; height: 3.25rem; border-radius: 12px; }
+.rst-page .rst-line-thumb .rst-dish-initials { font-size: .95rem; }
+.rst-page .rst-line-body { min-width: 0; }
+.rst-page .rst-line-title { font-weight: 700; color: var(--color-ink); line-height: 1.3; }
+.rst-page .rst-line-sub { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-top: .15rem; font-size: .78rem; color: var(--color-muted); }
+.rst-page .rst-line-kot { font-weight: 600; }
+.rst-page .rst-line-note { margin-top: .2rem; font-size: .78rem; font-style: italic; color: var(--color-text); }
+.rst-page .rst-line-amount { font-weight: 800; color: var(--color-ink); text-align: right; font-variant-numeric: tabular-nums; }
+.rst-page .rst-line-controls { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.rst-page .rst-line-controls .rst-note-input { flex: 1 1 8rem; min-width: 0; min-height: 2.75rem; }
+.rst-page .rst-line.is-removed { opacity: .45; }
+.rst-page .rst-line.is-removed .rst-line-title { text-decoration: line-through; }
+.rst-page .rst-line.is-void .rst-line-title { text-decoration: line-through; color: var(--color-muted); }
+.rst-page .rst-line.is-void .rst-line-thumb { filter: grayscale(1); opacity: .5; }
+
+.rst-page .rst-link-btn {
+  display: inline-flex; align-items: center; gap: .35rem; min-height: 2.75rem; padding: 0 .75rem; border-radius: 10px;
+  border: 0; background: transparent; color: var(--color-muted); font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer;
+}
+.rst-page .rst-link-btn:hover { background: var(--rst-sunken); color: var(--color-ink); }
+.rst-page .rst-link-btn--danger { color: var(--color-danger-on-soft); }
+.rst-page .rst-link-btn--danger:hover { background: var(--color-danger-soft); color: var(--color-danger-on-soft); }
+
+.rst-page .rst-stepper {
+  display: inline-flex; align-items: center; gap: .15rem; padding: .2rem; border-radius: 999px;
+  background: var(--rst-sunken);
+}
+.rst-page .rst-stepper button {
+  width: 2.5rem; height: 2.5rem; border: 0; border-radius: 999px; background: var(--color-card); color: var(--color-ink);
+  font-size: 1.15rem; font-weight: 700; cursor: pointer;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-ink) 12%, transparent);
+  transition: background .15s, color .15s, transform .1s;
+}
+.rst-page .rst-stepper button:hover { background: var(--color-accent); color: #fff; }
+.rst-page .rst-stepper button:active { transform: scale(.92); }
+.rst-page .rst-stepper button:disabled { opacity: .4; cursor: default; }
+.rst-page .rst-stepper input {
+  width: 2.75rem; height: 2.5rem; border: 0; background: transparent; color: var(--color-ink);
+  text-align: center; font: inherit; font-weight: 800; font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+}
+.rst-page .rst-stepper input:focus { outline: none; }
+.rst-page .rst-stepper input::-webkit-inner-spin-button { -webkit-appearance: none; }
+
+.rst-page .rst-status {
+  display: inline-block; font-size: .66rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em;
+  padding: .12rem .45rem; border-radius: 999px;
+  background: var(--rst-sunken); color: var(--color-text);
+}
+.rst-page .rst-status--pending { background: var(--color-accent-soft); color: var(--color-accent); }
+.rst-page .rst-status--sent,
+.rst-page .rst-status--preparing { background: var(--rst-busy-soft); color: var(--color-warning-on-soft); }
+.rst-page .rst-status--ready,
+.rst-page .rst-status--served { background: var(--rst-free-soft); color: var(--color-success-on-soft); }
+.rst-page .rst-status--void { background: var(--color-danger-soft); color: var(--color-danger-on-soft); }
+
+.rst-page .rst-cart-empty { padding: 2rem .5rem 1.5rem; text-align: center; color: var(--color-muted); font-size: .88rem; }
+.rst-page .rst-cart-empty p { margin: 0; }
+.rst-page .rst-cart-empty-icon {
+  display: inline-grid; place-items: center; width: 3.5rem; height: 3.5rem; margin-bottom: .75rem; border-radius: 999px;
+  background: var(--color-accent-soft); color: var(--color-accent); font-size: 1.3rem;
+}
+.rst-page .rst-cart-empty-title { font-weight: 700; color: var(--color-ink); margin-bottom: .2rem !important; }
+
+.rst-page .rst-totals {
+  display: grid; gap: .45rem; margin-top: .75rem; padding: 1rem; border-radius: 14px; background: var(--rst-sunken);
+  font-size: .88rem;
+}
+.rst-page .rst-total-row { display: flex; justify-content: space-between; gap: 1rem; color: var(--color-text); font-variant-numeric: tabular-nums; }
+.rst-page .rst-total-row--grand {
+  margin-top: .3rem; padding-top: .6rem; border-top: 1px dashed var(--color-line-strong);
+  font-size: 1.35rem; font-weight: 800; color: var(--color-ink);
+}
+.rst-page .rst-cart-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin-top: 1rem; }
+.rst-page .rst-cart-actions .crm-btn { min-height: 3rem; justify-content: center; border-radius: 12px; }
+/* Order first, then payment: the cart's main action, across the full width. */
+.rst-page .rst-cart-actions .rst-pay {
+  grid-column: 1 / -1; min-height: 3.75rem; border-radius: 14px; padding-inline: 1.25rem;
+  justify-content: space-between; font-size: 1.05rem; font-weight: 800;
+  background: linear-gradient(135deg, var(--color-accent), color-mix(in srgb, var(--color-accent) 75%, #000));
+  border-color: transparent; box-shadow: 0 12px 24px -12px var(--color-accent);
+  transition: transform .15s, box-shadow .15s;
+}
+.rst-page .rst-cart-actions .rst-pay:hover { transform: translateY(-1px); box-shadow: 0 16px 28px -12px var(--color-accent); }
+.rst-page .rst-cart-actions .rst-pay span { display: inline-flex; align-items: center; gap: .55rem; }
+.rst-page .rst-cart-actions .rst-pay [data-rst-pay-total] { font-variant-numeric: tabular-nums; font-size: 1.15rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rst-page .rst-product, .rst-page .rst-product-add, .rst-page .rst-dish-art img, .rst-page .rst-line.is-new,
+  .rst-page .rst-product.is-added, .rst-page .rst-product--skeleton * { transition: none; animation: none; }
+}
+
+/* A new order's type: Dine in / Takeaway / Delivery, as one segmented row. */
+.rst-page .rst-type {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: .25rem; padding: .25rem; margin-bottom: .75rem;
+  border-radius: 14px; background: var(--rst-sunken);
+}
+.rst-page .rst-type-option { position: relative; margin: 0; cursor: pointer; }
+.rst-page .rst-type-option input { position: absolute; opacity: 0; pointer-events: none; }
+.rst-page .rst-type-option span {
+  display: flex; align-items: center; justify-content: center; gap: .4rem; min-height: 2.75rem; padding: 0 .5rem;
+  border-radius: 11px; color: var(--color-muted); font-size: .85rem; font-weight: 700; text-align: center;
+  transition: background .15s, color .15s, box-shadow .15s;
+}
+.rst-page .rst-type-option:hover span { color: var(--color-ink); }
+.rst-page .rst-type-option input:checked + span {
+  background: var(--color-card); color: var(--color-accent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--color-ink) 14%, transparent);
+}
+.rst-page .rst-type-option input:focus-visible + span { outline: 3px solid var(--color-accent); outline-offset: 1px; }
+.rst-page .rst-table-pick { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .5rem; }
+.rst-page .rst-table-pick .rst-place-chip { margin-top: 0; }
+.rst-page .rst-table-pick .rst-place-chip i { margin-right: .1rem; }
+
+/* The cart's details: waiter / rider, customer, notes, a delivery's address. */
+.rst-page .rst-cart-details { margin-top: .75rem; border: 1px solid var(--color-line); border-radius: 14px; }
+.rst-page .rst-cart-details summary {
+  display: flex; align-items: center; gap: .5rem; min-height: 2.75rem; padding: 0 1rem;
+  font-size: .85rem; font-weight: 700; color: var(--color-ink); cursor: pointer; list-style: none;
+}
+.rst-page .rst-cart-details summary::-webkit-details-marker { display: none; }
+.rst-page .rst-cart-details summary::after {
+  content: "\f078"; font-family: "Font Awesome 6 Free", "Font Awesome 5 Free"; font-weight: 900; font-size: .7rem;
+  margin-left: auto; color: var(--color-muted); transition: transform .15s;
+}
+.rst-page .rst-cart-details[open] summary::after { transform: rotate(180deg); }
+.rst-page .rst-cart-details summary i { color: var(--color-muted); }
+.rst-page .rst-cart-details-body { display: grid; gap: .75rem; padding: 0 1rem 1rem; }
+.rst-page .rst-cart-details-body .crm-field { margin: 0; }
+.rst-page .rst-delivery-to { display: flex; gap: .5rem; margin: .75rem 0 0; font-size: .85rem; }
+
+/* ---- Payment (a dialog in the cart) --------------------------------------- */
+.rst-page .rst-pay-dialog { width: min(28rem, calc(100vw - 2rem)); }
+.rst-page .rst-pay-dialog .crm-field { margin: 0; }
+.rst-page .rst-cash { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0 .35rem; }
+.rst-page .rst-cash-btn {
+  min-height: 2.75rem; padding: 0 .9rem; border-radius: 10px; border: 1px solid var(--color-line);
+  background: var(--color-card); color: var(--color-ink); font: inherit; font-weight: 700; font-variant-numeric: tabular-nums;
+  cursor: pointer; transition: border-color .15s, background .15s, color .15s;
+}
+.rst-page .rst-cash-btn:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.rst-page .rst-cash-btn.is-active { background: var(--color-accent); border-color: var(--color-accent); color: #fff; }
+.rst-page .rst-pay-note { margin: 0; font-size: .8rem; }
+.rst-page .rst-cash[hidden] { display: none; }
+
+/* Payment method: one button per account (orders/show, Pay). */
+.rst-page .rst-pay-methods { margin: 0; padding: 0; border: 0; min-width: 0; }
+.rst-page .rst-pay-methods legend { padding: 0; margin-bottom: .4rem; }
+.rst-page .rst-pay-method-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: .45rem; }
+.rst-page .rst-pay-method { position: relative; margin: 0; cursor: pointer; }
+.rst-page .rst-pay-method input { position: absolute; opacity: 0; pointer-events: none; }
+.rst-page .rst-pay-method span {
+  display: flex; align-items: center; justify-content: center; gap: .45rem; min-height: 2.75rem; padding: .4rem .7rem;
+  border: 1px solid var(--color-line); border-radius: 10px; background: var(--color-card); color: var(--color-ink);
+  font-weight: 700; text-align: center; line-height: 1.2; transition: border-color .15s, background .15s, color .15s;
+}
+.rst-page .rst-pay-method:hover span { border-color: var(--color-accent); }
+.rst-page .rst-pay-method input:checked + span {
+  /* Accent text stays on (nearly) the card colour, as the order-type toggle. */
+  background: color-mix(in srgb, var(--color-accent) 7%, var(--color-card)); border-color: var(--color-accent);
+  color: var(--color-accent); box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+.rst-page .rst-pay-method input:focus-visible + span { outline: 3px solid var(--color-accent); outline-offset: 1px; }
+
+/* ---- After Pay / Send: what printed (shared/_printed) --------------------- */
+.rst-page .rst-printed {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; margin-bottom: 1rem; padding: .85rem 1rem;
+  border-radius: var(--rst-radius); border: 1px solid color-mix(in srgb, var(--rst-free) 35%, var(--color-line));
+  background: color-mix(in srgb, var(--rst-free) 7%, var(--color-card));
+}
+.rst-page .rst-printed-icon {
+  display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 999px;
+  background: var(--rst-free-soft); color: var(--color-success-on-soft);
+}
+.rst-page .rst-printed-body { flex: 1 1 12rem; min-width: 0; }
+.rst-page .rst-printed-body p { margin: 0; font-size: .82rem; }
+.rst-page .rst-printed-body .rst-printed-title { font-size: .95rem; font-weight: 700; color: var(--color-ink); }
+.rst-page .rst-printed-change { display: grid; text-align: right; font-size: .78rem; }
+.rst-page .rst-printed-change strong { font-size: 1.5rem; font-weight: 800; color: var(--color-ink); }
+/* Printing, not shown: a frame with no size still prints its own document. */
+.rst-page .rst-print-frame { position: absolute; width: 0; height: 0; border: 0; visibility: hidden; }
+
+/* ---- Dialogs (transfer, cancel, void) ------------------------------------- */
+.rst-page .rst-dialog {
+  /* The shell's reset sets margin: 0 on everything, which took away the
+     margin: auto that centres a modal <dialog>. */
+  margin: auto; max-height: calc(100vh - 2rem);
+  width: min(32rem, calc(100vw - 2rem)); padding: 0; border: 1px solid color-mix(in srgb, var(--color-line) 70%, transparent);
+  border-radius: var(--rst-panel-radius, 20px); background: var(--color-card); color: var(--color-text);
+  box-shadow: 0 30px 60px -20px color-mix(in srgb, #000 45%, transparent);
+}
+.rst-page .rst-dialog[open] { animation: rst-dialog-in .18s cubic-bezier(.2, .8, .2, 1); }
+@keyframes rst-dialog-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+.rst-page .rst-dialog::backdrop { background: color-mix(in srgb, #000 45%, transparent); backdrop-filter: blur(3px); }
+.rst-page .rst-dialog-body { padding: 1.5rem; display: grid; gap: 1rem; }
+.rst-page .rst-dialog-body .crm-btn { min-height: 2.75rem; border-radius: 12px; }
+@media (prefers-reduced-motion: reduce) { .rst-page .rst-dialog[open] { animation: none; } }
+.rst-page .rst-dialog-title { margin: 0; font-size: 1.05rem; font-weight: 700; color: var(--color-ink); }
+.rst-page .rst-dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; }
+.rst-page .rst-dialog-tables { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); max-height: 50vh; overflow-y: auto; }
+.rst-page .rst-dialog-tables .rst-tile { min-height: 4.5rem; padding: .6rem; cursor: pointer; text-decoration: none; }
+.rst-page .rst-dialog--wide { width: min(46rem, calc(100vw - 2rem)); }
+.rst-page .rst-dialog--wide .rst-tiles { max-height: 60vh; overflow-y: auto; }
+.rst-page .rst-dialog-area { margin: .25rem 0 -.5rem; font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--color-muted); }
+
+/* ---- Bill screen ---------------------------------------------------------- */
+.rst-page .rst-bill { display: grid; gap: 1rem; align-items: start; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1024px) { .rst-page .rst-bill { grid-template-columns: minmax(0, 1fr) 26rem; } }
+.rst-page .rst-due {
+  display: grid; gap: .25rem; padding: 1rem; border-radius: 12px;
+  background: color-mix(in srgb, var(--color-accent) 7%, var(--color-card));
+}
+.rst-page .rst-due-total { font-size: 2rem; font-weight: 800; color: var(--color-ink); font-variant-numeric: tabular-nums; }
+.rst-page .rst-change { font-weight: 700; font-variant-numeric: tabular-nums; }
+.rst-page .rst-change.is-short { color: var(--color-danger); }
+.rst-page .rst-change.is-change { color: var(--color-success); }
+.rst-page .rst-inline { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: .5rem; }
+.rst-page .rst-paid-input { min-height: 3.25rem; font-size: 1.25rem; font-weight: 700; }
+
+/* ---- Kitchen board -------------------------------------------------------- */
+.rst-page .rst-board {
+  display: grid; gap: 1rem; align-items: start;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+}
+.rst-page .rst-ticket {
+  border: 1px solid var(--color-line); border-radius: var(--rst-radius); background: var(--color-card);
+  overflow: hidden;
+}
+.rst-page .rst-ticket-head {
+  display: flex; justify-content: space-between; gap: .5rem; align-items: baseline;
+  padding: .75rem 1rem; border-bottom: 1px solid var(--color-line);
+  background: color-mix(in srgb, var(--rst-busy) 8%, var(--color-card));
+}
+.rst-page .rst-ticket-head strong { font-size: 1.05rem; color: var(--color-ink); }
+.rst-page .rst-ticket-age.is-late { color: var(--color-danger); font-weight: 700; }
+.rst-page .rst-ticket-lines { list-style: none; margin: 0; padding: .25rem 1rem; }
+.rst-page .rst-ticket-line {
+  display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) auto; gap: .5rem; align-items: center;
+  padding: .6rem 0; border-bottom: 1px solid var(--color-line);
+}
+.rst-page .rst-ticket-line:last-child { border-bottom: 0; }
+.rst-page .rst-ticket-qty { font-size: 1.15rem; font-weight: 800; color: var(--color-ink); }
+.rst-page .rst-ticket-note { display: block; font-size: .8rem; color: var(--color-danger-on-soft); font-style: italic; }
+.rst-page .rst-ticket-line .crm-btn { min-height: 2.75rem; }
+.rst-page .rst-ticket-line.is-done { opacity: .55; }
+/* The whole ticket one step on. */
+.rst-page .rst-ticket-foot { padding: .75rem 1rem 1rem; border-top: 1px solid var(--color-line); }
+.rst-page .rst-ticket-foot .rst-ticket-bump { width: 100%; min-height: 3rem; justify-content: center; font-size: .95rem; }
+.rst-page .rst-live { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; color: var(--color-muted); }
+.rst-page .rst-live::before {
+  content: ""; width: .5rem; height: .5rem; border-radius: 999px; background: var(--color-success);
+}
+.rst-page .rst-live.is-stale::before { background: var(--color-danger); }
+
+/* ---- Settings ------------------------------------------------------------- */
+.rst-page .rst-print-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); }
+.rst-page .rst-print-card { padding: 1rem; border: 1px solid var(--color-line); border-radius: 12px; display: grid; gap: .75rem; }
+.rst-page .rst-print-card h3 { margin: 0; font-size: .95rem; font-weight: 700; color: var(--color-ink); }
+.rst-page .rst-area-row td { background: color-mix(in srgb, var(--color-accent) 5%, var(--color-card)); font-weight: 600; }
+
+.rst-page .rst-details { margin-top: 1rem; }
+.rst-page .rst-off { margin-bottom: 1rem; }
+
+/* ==========================================================================
+   The till (orders/show, .rst-till): kept to what the cashier needs. A slim
+   bar instead of the record header; the menu and the cart side by side from
+   a tablet up, the cart filling the window with its foot -- total, Send to
+   kitchen, Pay -- always in view; below that width the foot is a bar fixed
+   to the bottom of the screen.
+   ========================================================================== */
+.rst-page .rst-pill {
+  display: inline-grid; place-items: center; min-width: 1.4rem; padding: .05rem .45rem; border-radius: 999px;
+  background: var(--rst-busy-soft); color: var(--color-warning-on-soft); font-size: .75rem; font-weight: 700;
+}
+
+.rst-page .rst-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; margin-bottom: 1rem; }
+.rst-page .rst-bar-back {
+  display: inline-flex; align-items: center; gap: .5rem; min-height: 2.75rem; padding: 0 1rem; border-radius: 12px;
+  border: 1px solid var(--color-line); background: var(--color-card); color: var(--color-ink);
+  font-weight: 700; text-decoration: none;
+}
+.rst-page .rst-bar-back:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.rst-page .rst-bar-title { flex: 1 1 12rem; min-width: 0; }
+.rst-page .rst-bar-title h1 { margin: 0; font-size: 1.5rem; font-weight: 800; letter-spacing: -.01em; color: var(--color-ink); line-height: 1.2; }
+.rst-page .rst-bar-title p { margin: .1rem 0 0; font-size: .85rem; color: var(--color-muted); }
+.rst-page .rst-bar-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.rst-page .rst-bar-actions .crm-btn { min-height: 2.75rem; }
+
+/* Layout: two columns from 900px. */
+.rst-till .rst-order { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+@media (min-width: 900px) {
+  .rst-till .rst-order { grid-template-columns: minmax(0, 1fr) 21rem; }
+  .rst-till .rst-cart-card {
+    position: sticky; top: 5rem; display: flex; flex-direction: column;
+    height: calc(100vh - 11rem); min-height: 26rem; max-height: none; overflow: hidden; padding: 0;
+  }
+  .rst-till .rst-cart-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .rst-till .rst-cart-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1rem 1rem .5rem; }
+  .rst-till .rst-cart-foot {
+    padding: .75rem 1rem 1rem; border-top: 1px solid var(--color-line); background: var(--color-card);
+  }
+}
+@media (min-width: 1280px) { .rst-till .rst-order { grid-template-columns: minmax(0, 1fr) 24rem; } }
+/* Narrow screens: the cart sits under the menu and its foot is a bar at the
+   bottom of the screen, so Pay is never a scroll away. */
+@media (max-width: 899.98px) {
+  .rst-till { padding-bottom: 10rem; }
+  .rst-till .rst-cart-foot {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; padding: .6rem 1rem calc(.75rem + env(safe-area-inset-bottom));
+    background: var(--color-card); border-top: 1px solid var(--color-line);
+    box-shadow: 0 -10px 24px -16px color-mix(in srgb, #000 50%, transparent);
+  }
+  .rst-till .rst-cart-foot .rst-totals { padding: .35rem 0; background: none; }
+}
+/* The old sticky rules for the cart do not apply to the till's layout. */
+.rst-till .rst-cart-card .rst-cart-actions { position: static; margin: 0; padding: 0; box-shadow: none; background: none; }
+
+/* Menu: compact cards, more of them on screen. */
+.rst-till .rst-menu-head { margin-bottom: .75rem; }
+.rst-till .rst-search { max-width: none; }
+.rst-till .rst-categories { margin-bottom: .85rem; }
+.rst-till .rst-category { height: 2.75rem; font-size: .95rem; }
+.rst-till .rst-products { gap: .6rem; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); }
+.rst-till .rst-product { border-radius: 14px; }
+.rst-till .rst-product-media { aspect-ratio: auto; height: 4.25rem; }
+.rst-till .rst-dish-initials { font-size: 1.35rem; }
+.rst-till .rst-product-body { padding: .55rem .65rem .65rem; gap: .35rem; }
+.rst-till .rst-product-title { font-size: .9rem; }
+.rst-till .rst-product-price { font-size: .95rem; }
+.rst-till .rst-product-add { width: 2rem; height: 2rem; }
+
+/* Cart */
+.rst-till .rst-cart-head { align-items: center; margin-bottom: .75rem; }
+.rst-till .rst-cart-count { min-width: 2.25rem; height: 2.25rem; }
+.rst-till .rst-type { grid-template-columns: 1fr 1fr; }
+.rst-till .rst-delivery { display: grid; gap: .6rem; margin-bottom: .75rem; }
+.rst-till .rst-delivery .crm-field { margin: 0; }
+/* A delivery's payment: Cash on delivery / Advance, the type row's look. */
+.rst-till .rst-delivery-payment { margin: 0; padding: 0; border: 0; min-width: 0; }
+.rst-till .rst-delivery-payment .rst-type { margin-bottom: 0; }
+.rst-till .rst-pay-note {
+  display: flex; align-items: center; gap: .5rem; margin: 0; padding: .55rem .75rem;
+  border-radius: 10px; background: var(--color-accent-soft); color: var(--color-ink); font-size: .85rem; font-weight: 600;
+}
+.rst-till .rst-pay-note[hidden] { display: none; }
+.rst-till .rst-pay-note i { color: var(--color-accent); }
+.rst-page .rst-tile-cod {
+  display: inline-block; margin-left: .35rem; padding: 0 .4rem; border-radius: 6px; font-size: .7rem; font-weight: 700;
+  background: var(--color-warning-soft); color: var(--color-warning-on-soft);
+}
+
+/* The delivery phone and name: saved customers (restaurant.js initCustomerLookup). */
+.rst-till .rst-lookup-field { position: relative; }
+.rst-till .rst-suggest {
+  position: absolute; z-index: 30; top: calc(100% + .25rem); left: 0; right: 0;
+  max-height: 16rem; overflow-y: auto; margin: 0; padding: .3rem; list-style: none;
+  background: var(--color-card); border: 1px solid var(--color-line-strong); border-radius: 12px;
+  box-shadow: 0 10px 24px -8px color-mix(in srgb, var(--color-ink) 30%, transparent);
+}
+.rst-till .rst-suggest[hidden] { display: none; }
+.rst-till .rst-suggest-item {
+  display: grid; gap: .1rem; padding: .55rem .65rem; border-radius: 8px; cursor: pointer;
+}
+.rst-till .rst-suggest-item:hover,
+.rst-till .rst-suggest-item.is-active { background: var(--color-accent-soft); }
+.rst-till .rst-suggest-name { font-weight: 700; color: var(--color-ink); }
+.rst-till .rst-suggest-meta {
+  font-size: .8rem; color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rst-till .rst-phone-status {
+  display: flex; align-items: center; gap: .4rem; margin: .4rem 0 0; font-size: .85rem; color: var(--color-muted);
+}
+.rst-till .rst-phone-status[hidden] { display: none; }
+.rst-till .rst-phone-status .fa-user-check { color: var(--color-success); }
+.rst-till .rst-phone-status strong { color: var(--color-ink); }
+
+.rst-till .rst-line { gap: .25rem .6rem; padding: .65rem 0; }
+.rst-till .rst-line--sent { grid-template-columns: 2.25rem minmax(0, 1fr) auto auto; align-items: center; }
+.rst-till .rst-line--new { grid-template-columns: minmax(0, 1fr) auto; }
+.rst-till .rst-line--new .rst-line-controls { grid-column: 1 / -1; }
+.rst-till .rst-line-qty { font-weight: 800; color: var(--color-ink); font-variant-numeric: tabular-nums; }
+.rst-till .rst-line-sub { gap: .4rem; }
+.rst-till .rst-line-note { margin: 0; }
+.rst-page .rst-icon-btn {
+  display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 10px;
+  border: 0; background: transparent; color: var(--color-muted); cursor: pointer;
+}
+.rst-page .rst-icon-btn:hover { background: var(--rst-sunken); color: var(--color-ink); }
+.rst-page .rst-icon-btn--danger:hover { background: var(--color-danger-soft); color: var(--color-danger-on-soft); }
+.rst-till .rst-cart-empty { padding: 2.5rem .5rem; }
+
+.rst-till .rst-totals { margin-top: 0; padding: .65rem .85rem; gap: .3rem; }
+.rst-till .rst-total-row--grand { margin: 0; padding: 0; border-top: 0; font-size: 1.4rem; }
+.rst-till .rst-cart-actions { display: grid; grid-template-columns: 1fr 1.35fr; gap: .6rem; margin-top: .75rem; }
+.rst-till .rst-cart-actions .crm-btn { min-height: 3.5rem; border-radius: 14px; justify-content: center; font-size: 1rem; font-weight: 800; }
+.rst-till .rst-cart-actions .rst-pay {
+  grid-column: auto; padding-inline: 1rem; font-size: 1.15rem;
+  background: linear-gradient(135deg, var(--color-accent), color-mix(in srgb, var(--color-accent) 75%, #000));
+  border-color: transparent; box-shadow: 0 12px 24px -12px var(--color-accent);
+}
+.rst-till .rst-cart-actions .crm-btn:disabled { opacity: .45; box-shadow: none; cursor: not-allowed; }
+/* Slip: a slim row of its own above Send and Pay, which keep their size. */
+.rst-till .rst-cart-actions .rst-slip-btn {
+  grid-column: 1 / -1; min-height: 2.6rem; font-size: .9rem; font-weight: 700; border-radius: 12px;
+}
+
+/* The slip's preview: the thermal page in a frame, on its grey "desk". */
+.rst-page .rst-slip-dialog { width: min(27rem, calc(100vw - 2rem)); }
+.rst-page .rst-slip-dialog .rst-dialog-body { gap: .85rem; }
+.rst-page .rst-slip-head { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.rst-page .rst-slip-head .rst-muted { font-size: .85rem; font-variant-numeric: tabular-nums; }
+.rst-page .rst-slip-paper {
+  border: 1px solid var(--color-line); border-radius: 12px; overflow: hidden; background: #e5e5e5;
+}
+.rst-page .rst-slip-frame { display: block; width: 100%; height: min(60vh, 34rem); border: 0; background: #e5e5e5; }
+.rst-page .rst-slip-dialog .rst-dialog-actions { flex-wrap: wrap; }
+
+/* Pay */
+.rst-page .rst-pay-dialog { width: min(26rem, calc(100vw - 2rem)); }
+.rst-page .rst-pay-dialog .rst-dialog-body { gap: .9rem; }
+.rst-page .rst-pay-dialog .rst-due { text-align: center; padding: 1rem; }
+.rst-page .rst-pay-dialog .rst-due > span { font-size: .85rem; color: var(--color-muted); }
+.rst-page .rst-pay-dialog .rst-due-total { font-size: 2.4rem; line-height: 1.1; }
+.rst-page .rst-pay-dialog .rst-paid-input { min-height: 3.5rem; font-size: 1.6rem; text-align: center; }
+.rst-page .rst-pay-change {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: .75rem 1rem; border-radius: 12px;
+  background: var(--rst-sunken); color: var(--color-text); font-weight: 600;
+}
+.rst-page .rst-pay-change strong { font-size: 1.6rem; font-weight: 800; color: var(--color-ink); font-variant-numeric: tabular-nums; }
+.rst-page .rst-pay-change.is-change { background: var(--rst-free-soft); color: var(--color-success-on-soft); }
+.rst-page .rst-pay-change.is-change strong { color: var(--color-success-on-soft); }
+.rst-page .rst-pay-change.is-short { background: var(--color-danger-soft); color: var(--color-danger-on-soft); }
+.rst-page .rst-pay-change.is-short strong { color: var(--color-danger-on-soft); }
+.rst-page .rst-pay-more summary {
+  display: inline-flex; align-items: center; gap: .45rem; min-height: 2.5rem; color: var(--color-muted);
+  font-size: .88rem; font-weight: 700; cursor: pointer; list-style: none;
+}
+.rst-page .rst-pay-more summary::-webkit-details-marker { display: none; }
+.rst-page .rst-pay-more[open] summary { color: var(--color-ink); }
+.rst-page .rst-pay-actions { display: grid; grid-template-columns: 1fr 2fr; gap: .6rem; }
+.rst-page .rst-pay-actions .crm-btn { min-height: 3.5rem; justify-content: center; border-radius: 14px; font-size: 1rem; font-weight: 800; }
+
+/* More (an order's rarer actions) */
+.rst-page .rst-menu-list { display: grid; gap: .5rem; }
+.rst-page .rst-menu-item {
+  display: flex; align-items: center; gap: .9rem; width: 100%; min-height: 3.5rem; padding: .6rem 1rem; border-radius: 12px;
+  border: 1px solid var(--color-line); background: var(--color-card); color: var(--color-ink);
+  font: inherit; text-align: left; text-decoration: none; cursor: pointer;
+}
+.rst-page .rst-menu-item:hover { border-color: var(--color-accent); }
+.rst-page .rst-menu-item > i { width: 1.25rem; text-align: center; color: var(--color-muted); }
+.rst-page .rst-menu-item span { display: grid; }
+.rst-page .rst-menu-item small { color: var(--color-muted); font-size: .78rem; }
+.rst-page .rst-menu-item--danger,
+.rst-page .rst-menu-item--danger > i { color: var(--color-danger-on-soft); }
+.rst-page .rst-menu-item--danger:hover { border-color: var(--color-danger); background: var(--color-danger-soft); }
+
+/* Tables: a whole tile is the tap target. */
+.rst-page a.rst-tile { text-decoration: none; cursor: pointer; }
+.rst-page a.rst-tile--busy:hover,
+.rst-page a.rst-tile--busy:focus-visible {
+  outline: none; border-color: var(--rst-busy); background: color-mix(in srgb, var(--rst-busy) 12%, var(--color-card));
+}
+.rst-page .rst-tile-state { margin-top: auto; }
+
+/* ==========================================================================
+   Tables (floor/show): the room at a glance. A strip of four figures, then
+   tiles that read at arm's length -- a free table quiet, with its seats and a
+   green dot; a busy one with a coloured edge, its running total large and a
+   clock chip that turns red past an hour (restaurant.js, data-rst-late).
+   ========================================================================== */
+.rst-page .rst-stats {
+  display: grid; gap: .75rem; margin: 0 0 1.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+}
+.rst-page .rst-stat {
+  position: relative; overflow: hidden; padding: .95rem 1.1rem .95rem 1.35rem; border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--color-line) 70%, transparent); background: var(--color-card);
+  box-shadow: var(--rst-shadow);
+}
+.rst-page .rst-stat::before {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--color-line-strong);
+}
+.rst-page .rst-stat--free::before { background: var(--rst-free); }
+.rst-page .rst-stat--busy::before { background: var(--rst-busy); }
+.rst-page .rst-stat--money::before { background: var(--color-accent); }
+.rst-page .rst-stat dt {
+  margin: 0; font-size: .7rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--color-muted);
+}
+.rst-page .rst-stat dd {
+  display: flex; align-items: baseline; gap: .4rem; margin: .35rem 0 0;
+  font-size: 1.7rem; font-weight: 800; line-height: 1.1; letter-spacing: -.02em; color: var(--color-ink);
+}
+.rst-page .rst-stat dd small { font-size: .8rem; font-weight: 600; letter-spacing: 0; color: var(--color-muted); }
+
+.rst-page .rst-area { margin-bottom: 1.75rem; }
+.rst-page .rst-area-head { margin-bottom: .85rem; }
+.rst-page .rst-area-head h2 { font-size: 1.1rem; font-weight: 800; letter-spacing: -.01em; }
+.rst-page .rst-area-head .rst-muted { font-size: .85rem; }
+
+.rst-page .rst-tiles { gap: .85rem; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); }
+.rst-page .rst-tile {
+  overflow: hidden; gap: .3rem; min-height: 8.25rem; padding: 1rem 1.05rem; border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--color-line) 85%, transparent); background: var(--color-card);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-ink) 5%, transparent);
+  transition: transform .16s cubic-bezier(.2, .8, .2, 1), box-shadow .16s, border-color .16s;
+}
+.rst-page a.rst-tile:hover,
+.rst-page a.rst-tile:focus-visible { outline: none; transform: translateY(-2px); box-shadow: var(--rst-shadow-hover); }
+.rst-page a.rst-tile:active { transform: translateY(0) scale(.99); }
+.rst-page .rst-tile-top { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; }
+.rst-page .rst-tile-name {
+  display: inline-flex; align-items: center; gap: .45rem; min-width: 0;
+  font-size: 1.3rem; font-weight: 800; letter-spacing: -.01em; line-height: 1.2; color: var(--color-ink);
+}
+.rst-page .rst-tile-name i { font-size: .95rem; color: var(--color-muted); }
+.rst-page .rst-tile-meta { font-size: .78rem; color: var(--color-muted); }
+
+/* Free */
+.rst-page .rst-tile--free { border-color: color-mix(in srgb, var(--color-line) 85%, transparent); background: var(--color-card); }
+.rst-page a.rst-tile--free:hover,
+.rst-page a.rst-tile--free:focus-visible { border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-line)); background: var(--color-card); }
+.rst-page .rst-tile-seats {
+  display: inline-flex; align-items: center; gap: .3rem; flex: none; padding: .2rem .55rem; border-radius: 999px;
+  background: var(--rst-sunken); color: var(--color-muted); font-size: .75rem; font-weight: 700;
+}
+.rst-page .rst-tile-seats i { font-size: .62rem; }
+.rst-page .rst-tile--free .rst-tile-state {
+  display: inline-flex; align-items: center; gap: .45rem; margin-top: auto; padding: 0; background: none;
+  color: var(--color-success-on-soft); font-size: .85rem; font-weight: 700; letter-spacing: 0; text-transform: none;
+}
+.rst-page .rst-dot { width: .5rem; height: .5rem; border-radius: 999px; background: var(--rst-free); box-shadow: 0 0 0 3px var(--rst-free-soft); }
+.rst-page .rst-tile-cta {
+  position: absolute; right: 1.05rem; bottom: 1rem; display: inline-flex; align-items: center; gap: .35rem;
+  font-size: .82rem; font-weight: 700; color: var(--color-accent);
+  opacity: 0; transform: translateX(-4px); transition: opacity .16s, transform .16s;
+}
+.rst-page a.rst-tile--free:hover .rst-tile-cta,
+.rst-page a.rst-tile--free:focus-visible .rst-tile-cta { opacity: 1; transform: none; }
+
+/* Busy */
+.rst-page .rst-tile--busy {
+  border-color: color-mix(in srgb, var(--rst-busy) 32%, var(--color-line));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--rst-busy) 8%, var(--color-card)), var(--color-card) 75%);
+}
+.rst-page .rst-tile--busy::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--rst-busy); }
+.rst-page a.rst-tile--busy:hover,
+.rst-page a.rst-tile--busy:focus-visible {
+  border-color: var(--rst-busy);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--rst-busy) 11%, var(--color-card)), var(--color-card) 75%);
+}
+.rst-page .rst-tile-time {
+  display: inline-flex; align-items: center; gap: .3rem; flex: none; padding: .2rem .55rem; border-radius: 999px;
+  background: var(--rst-busy-soft); color: var(--color-warning-on-soft);
+  font-size: .75rem; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.rst-page .rst-tile-time::before { content: "\f017"; font-family: "Font Awesome 6 Free", "Font Awesome 5 Free"; font-weight: 900; font-size: .68rem; }
+.rst-page .rst-tile-total { margin-top: auto; font-size: 1.45rem; font-weight: 800; line-height: 1.15; letter-spacing: -.01em; color: var(--color-ink); }
+.rst-page .rst-tile-total--none { font-size: .95rem; font-weight: 600; font-style: italic; letter-spacing: 0; color: var(--color-muted); }
+/* Open more than an hour: the clock, the edge and the tint turn red. */
+.rst-page .rst-tile-time.is-late { background: var(--color-danger-soft); color: var(--color-danger-on-soft); }
+.rst-page .rst-tile--busy:has(.rst-tile-time.is-late) {
+  border-color: color-mix(in srgb, var(--color-danger) 32%, var(--color-line));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--color-danger) 6%, var(--color-card)), var(--color-card) 75%);
+}
+.rst-page .rst-tile--busy:has(.rst-tile-time.is-late)::before { background: var(--color-danger); }
+
+@media (prefers-reduced-motion: reduce) {
+  .rst-page .rst-tile, .rst-page .rst-tile-cta { transition: none; }
+  .rst-page a.rst-tile:hover { transform: none; }
+}
+/* Takeaway / delivery: a longer word than a table's name beside the clock. */
+.rst-page .rst-tile--counter .rst-tile-name { font-size: 1.05rem; }
+/* The clock goes under the name when both do not fit on one line. */
+.rst-page .rst-tile-top { flex-wrap: wrap; }
+.rst-page .rst-tile-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* "(optional)" beside a field's label, in the label's case but quieter. */
+.rst-page .rst-optional { font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--color-faint, var(--color-muted)); }
+/* Tables' area tabs filter (FloorController#area_filter): the chosen one is filled. */
+.rst-page .rst-area-tab.is-active { background: var(--color-accent); border-color: var(--color-accent); color: #fff; }
+.rst-page .rst-area-tab.is-active .rst-pill { background: color-mix(in srgb, #fff 22%, transparent); color: #fff; }
+.rst-page .rst-area-tab.is-active:hover { color: #fff; }
+
+/* ==========================================================================
+   Staff check-in (attendance/show): a card per person, with where they
+   stand -- on shift (green), not in (grey), done (muted) -- and one large
+   button. The shift clock reuses the tables' chip, red past 12 hours.
+   ========================================================================== */
+.rst-page .rst-staff-grid { display: grid; gap: .85rem; grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr)); }
+.rst-page .rst-staff {
+  position: relative; display: flex; flex-direction: column; gap: .85rem; overflow: hidden;
+  padding: 1rem 1.05rem; border-radius: 16px; background: var(--color-card);
+  border: 1px solid color-mix(in srgb, var(--color-line) 85%, transparent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-ink) 5%, transparent);
+}
+.rst-page .rst-staff--on {
+  border-color: color-mix(in srgb, var(--rst-free) 35%, var(--color-line));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--rst-free) 7%, var(--color-card)), var(--color-card) 70%);
+}
+.rst-page .rst-staff--on::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--rst-free); }
+.rst-page .rst-staff--on:has(.rst-tile-time.is-late) {
+  border-color: color-mix(in srgb, var(--color-danger) 35%, var(--color-line));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--color-danger) 6%, var(--color-card)), var(--color-card) 70%);
+}
+.rst-page .rst-staff--on:has(.rst-tile-time.is-late)::before { background: var(--color-danger); }
+
+.rst-page .rst-staff-head { display: flex; align-items: center; gap: .75rem; }
+.rst-page .rst-avatar {
+  display: inline-grid; place-items: center; flex: none; width: 2.75rem; height: 2.75rem; border-radius: 999px;
+  background: var(--color-accent-soft); color: var(--color-accent); font-size: .9rem; font-weight: 800; letter-spacing: .02em;
+}
+.rst-page .rst-staff--on .rst-avatar { background: var(--rst-free-soft); color: var(--color-success-on-soft); }
+.rst-page .rst-staff-who { flex: 1; min-width: 0; }
+.rst-page .rst-staff-who h2 { margin: 0; font-size: 1.05rem; font-weight: 800; line-height: 1.25; color: var(--color-ink); overflow-wrap: anywhere; }
+.rst-page .rst-staff-who p { margin: .05rem 0 0; font-size: .78rem; color: var(--color-muted); }
+.rst-page .rst-staff-state {
+  display: inline-flex; align-items: center; gap: .4rem; flex: none; font-size: .78rem; font-weight: 700; color: var(--color-muted);
+}
+.rst-page .rst-staff-state .rst-dot { background: var(--color-line-strong); box-shadow: none; }
+.rst-page .rst-staff--on .rst-staff-state { color: var(--color-success-on-soft); }
+.rst-page .rst-staff--on .rst-staff-state .rst-dot { background: var(--rst-free); box-shadow: 0 0 0 3px var(--rst-free-soft); }
+
+.rst-page .rst-staff-body { flex: 1; font-size: .88rem; color: var(--color-text); }
+.rst-page .rst-staff-body p { margin: 0; }
+.rst-page .rst-staff-since { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.rst-page .rst-staff-since strong { color: var(--color-ink); }
+.rst-page .rst-staff-since .rst-tile-time { background: var(--rst-free-soft); color: var(--color-success-on-soft); }
+.rst-page .rst-staff-since .rst-tile-time.is-late { background: var(--color-danger-soft); color: var(--color-danger-on-soft); }
+.rst-page .rst-staff-shifts { display: grid; gap: .25rem; margin: 0; padding: 0; list-style: none; }
+.rst-page .rst-staff-shifts li { display: flex; justify-content: space-between; gap: .75rem; color: var(--color-muted); }
+.rst-page .rst-staff-shifts .rst-num { font-weight: 700; color: var(--color-ink); }
+
+.rst-page .rst-staff-btn { width: 100%; min-height: 3rem; justify-content: center; border-radius: 12px; font-size: .95rem; font-weight: 800; }
+.rst-page .rst-staff-btn--out:hover { border-color: var(--color-danger); color: var(--color-danger-on-soft); background: var(--color-danger-soft); }
+
+/* ==========================================================================
+   Reports (reports/show): the period filter first, figures, then charts in
+   one hue (the accent) -- columns at most 24px wide with a 4px rounded top
+   and 2px between, hairline gridlines, a tooltip on hover or keyboard focus
+   -- and ranked bar lists. Text is in text tokens, never the bar colour.
+   ========================================================================== */
+.rst-page .rst-filter {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem;
+  margin: 0 0 1.25rem; padding: .6rem; border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--color-line) 70%, transparent); background: var(--color-card);
+  box-shadow: var(--rst-shadow);
+}
+.rst-page .rst-filter-presets { display: flex; flex-wrap: wrap; gap: .35rem; }
+.rst-page .rst-chip {
+  display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0 .95rem; border-radius: 999px;
+  color: var(--color-text); font-size: .88rem; font-weight: 700; text-decoration: none;
+}
+.rst-page .rst-chip:hover { background: var(--rst-sunken); color: var(--color-ink); }
+.rst-page .rst-chip.is-active { background: var(--color-accent); color: #fff; box-shadow: 0 6px 14px -8px var(--color-accent); }
+.rst-page .rst-filter-custom { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .2rem .25rem .2rem .75rem; border-radius: 12px; }
+.rst-page .rst-filter-custom.is-active { background: var(--color-accent-soft); }
+.rst-page .rst-filter-custom .crm-input { width: auto; min-height: 2.5rem; }
+.rst-page .rst-filter-custom .crm-btn { min-height: 2.5rem; }
+
+.rst-page .rst-stats--report { grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr)); }
+.rst-page .rst-stats--report .rst-stat dd { font-size: 1.5rem; }
+.rst-page .rst-delta {
+  display: inline-flex; align-items: center; gap: .3rem; margin-top: .4rem;
+  font-size: .76rem; font-weight: 600; color: var(--color-muted);
+}
+.rst-page .rst-delta i { font-size: .65rem; }
+.rst-page .rst-delta.is-good { color: var(--color-success-on-soft); }
+.rst-page .rst-delta.is-bad { color: var(--color-danger-on-soft); }
+.rst-page .rst-report-empty { margin-bottom: 1.25rem; }
+
+.rst-page .rst-report-charts { display: grid; gap: 1rem; margin-bottom: 1rem; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1100px) { .rst-page .rst-report-charts:not(.is-single) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
+.rst-page .rst-chart { padding: 1.1rem 1.2rem; margin: 0; }
+.rst-page .rst-chart-head { margin-bottom: 1rem; }
+.rst-page .rst-chart-head p { margin: .15rem 0 0; font-size: .8rem; }
+.rst-page .rst-chart-title { margin: 0; font-size: 1rem; font-weight: 800; color: var(--color-ink); }
+
+.rst-page .rst-cols { display: grid; grid-template-columns: 3rem minmax(0, 1fr); grid-template-rows: 12rem auto; column-gap: .5rem; }
+.rst-page .rst-cols-axis { position: relative; }
+.rst-page .rst-cols-axis span {
+  position: absolute; right: 0; transform: translateY(50%);
+  font-size: .7rem; color: var(--color-muted); font-variant-numeric: tabular-nums;
+}
+.rst-page .rst-cols-plot {
+  position: relative; display: grid; grid-template-columns: repeat(var(--rst-n), minmax(0, 1fr)); gap: 2px;
+  align-items: end; border-bottom: 1px solid var(--color-line-strong);
+}
+.rst-page .rst-cols-line { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid var(--color-line); pointer-events: none; }
+.rst-page .rst-col { position: relative; display: flex; align-items: flex-end; justify-content: center; height: 100%; cursor: default; outline: none; }
+.rst-page .rst-col-bar {
+  width: min(24px, 80%); border-radius: 4px 4px 0 0; background: var(--color-accent);
+  transition: filter .12s;
+}
+.rst-page .rst-col:hover .rst-col-bar,
+.rst-page .rst-col:focus-visible .rst-col-bar { filter: brightness(1.12) saturate(1.1); }
+.rst-page .rst-col:hover,
+.rst-page .rst-col:focus-visible { background: color-mix(in srgb, var(--color-accent) 7%, transparent); border-radius: 6px 6px 0 0; }
+/* Above the plot, centred on its column. */
+.rst-page .rst-col-tip {
+  position: absolute; top: -.25rem; left: 50%; z-index: 5; transform: translate(-50%, -100%);
+  display: none; flex-direction: column; gap: .1rem; padding: .45rem .65rem; border-radius: 10px; white-space: nowrap;
+  background: var(--color-ink); color: var(--color-card); font-size: .75rem; line-height: 1.3;
+  box-shadow: 0 10px 24px -10px color-mix(in srgb, #000 50%, transparent); pointer-events: none;
+}
+.rst-page .rst-col-tip strong { font-size: .9rem; font-variant-numeric: tabular-nums; }
+.rst-page .rst-col:hover .rst-col-tip,
+.rst-page .rst-col:focus-visible .rst-col-tip { display: flex; }
+.rst-page .rst-cols-x {
+  grid-column: 2; display: grid; grid-template-columns: repeat(var(--rst-n), minmax(0, 1fr)); gap: 2px; padding-top: .4rem;
+}
+.rst-page .rst-cols-x span { overflow: visible; white-space: nowrap; text-align: center; font-size: .7rem; color: var(--color-muted); }
+.rst-page .rst-chart-table { margin-top: .85rem; }
+.rst-page .rst-chart-table summary { display: inline-flex; min-height: 2rem; align-items: center; font-size: .8rem; font-weight: 700; color: var(--color-accent); cursor: pointer; }
+.rst-page .rst-chart-table .crm-table { margin-top: .5rem; }
+
+.rst-page .rst-report-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); }
+.rst-page .rst-bars { margin: 0; padding: 1.1rem 1.2rem; }
+.rst-page .rst-bars .rst-chart-title { margin-bottom: .85rem; }
+.rst-page .rst-bars-empty { margin: 0; font-size: .88rem; }
+.rst-page .rst-bars-list { display: grid; gap: .8rem; margin: 0; padding: 0; list-style: none; }
+.rst-page .rst-bars-row { display: flex; justify-content: space-between; gap: 1rem; font-size: .88rem; }
+.rst-page .rst-bars-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--color-ink); }
+.rst-page .rst-bars-value { flex: none; font-weight: 800; color: var(--color-ink); }
+.rst-page .rst-bars-track { height: 8px; margin-top: .35rem; border-radius: 999px; background: var(--rst-sunken); overflow: hidden; }
+.rst-page .rst-bars-track span { display: block; height: 100%; border-radius: 999px; background: var(--color-accent); }
+.rst-page .rst-bars-sub { margin: .3rem 0 0; font-size: .75rem; color: var(--color-muted); }
+.rst-page .rst-bars-foot {
+  display: flex; justify-content: space-between; gap: 1rem; margin: 1rem 0 0; padding-top: .75rem;
+  border-top: 1px solid var(--color-line); font-size: .85rem; color: var(--color-text);
+}
+.rst-page .rst-facts { display: grid; gap: .65rem; margin: 0; }
+.rst-page .rst-facts > div {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 1rem;
+  padding-bottom: .65rem; border-bottom: 1px solid var(--color-line);
+}
+.rst-page .rst-facts > div:last-child { border-bottom: 0; padding-bottom: 0; }
+.rst-page .rst-facts dt { font-size: .85rem; color: var(--color-text); }
+.rst-page .rst-facts dd { display: flex; align-items: baseline; gap: .5rem; margin: 0; font-size: 1.15rem; font-weight: 800; color: var(--color-ink); }
+.rst-page .rst-facts dd small { font-size: .8rem; font-weight: 600; color: var(--color-muted); }
+.rst-page .rst-facts-head { margin: 1rem 0 .45rem; font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--color-muted); }
+.rst-page .rst-reasons { display: grid; gap: .3rem; margin: 0; padding: 0; list-style: none; font-size: .85rem; }
+.rst-page .rst-reasons li { display: flex; justify-content: space-between; gap: 1rem; color: var(--color-text); }
+.rst-page .rst-reasons li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media print {
+  .rst-page .rst-filter, .rst-page .rst-chart-table summary { display: none; }
+  .rst-page .rst-chart-table[open] .crm-table, .rst-page .rst-chart-table .crm-table { display: table; }
+}
+/* Six figures: 2 x 3, or one row of six on a wide screen -- never 5 + 1. */
+.rst-page .rst-stats--report { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 760px) { .rst-page .rst-stats--report { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1500px) { .rst-page .rst-stats--report { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+/* Cards in the report's grids line up: the crm stack's card-after-card margin does not apply here. */
+.rst-page.rst-report .rst-report-grid > .crm-card,
+.rst-page.rst-report .rst-report-charts > .crm-card { margin: 0; }
+
+/* ---- Reports: tabs, clickable figures, full reports ----------------------- */
+.rst-page .rst-report-tabs {
+  display: flex; gap: .25rem; overflow-x: auto; margin: 0 0 1rem; padding-bottom: .1rem;
+  border-bottom: 1px solid var(--color-line); scrollbar-width: thin;
+}
+.rst-page .rst-report-tab {
+  display: inline-flex; align-items: center; gap: .45rem; flex: none; min-height: 2.75rem; padding: 0 .9rem;
+  margin-bottom: -1px; border-bottom: 2px solid transparent;
+  color: var(--color-muted); font-size: .9rem; font-weight: 700; text-decoration: none; white-space: nowrap;
+}
+.rst-page .rst-report-tab i { font-size: .8rem; }
+.rst-page .rst-report-tab:hover { color: var(--color-ink); }
+.rst-page .rst-report-tab.is-active { color: var(--color-accent); border-bottom-color: var(--color-accent); }
+
+/* A figure that opens its report: the label is the link, stretched over the tile. */
+.rst-page .rst-stat-link { color: inherit; text-decoration: none; display: inline-flex; align-items: center; gap: .35rem; }
+.rst-page .rst-stat-link::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.rst-page .rst-stat-link i { font-size: .6rem; opacity: 0; transform: translateX(-3px); transition: opacity .15s, transform .15s; }
+.rst-page .rst-stat.is-link { transition: transform .15s, box-shadow .15s, border-color .15s; }
+.rst-page .rst-stat.is-link:hover,
+.rst-page .rst-stat.is-link:focus-within { transform: translateY(-2px); box-shadow: var(--rst-shadow-hover); border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-line)); }
+.rst-page .rst-stat.is-link:hover .rst-stat-link i,
+.rst-page .rst-stat.is-link:focus-within .rst-stat-link i { opacity: 1; transform: none; color: var(--color-accent); }
+.rst-page .rst-stat-link:focus-visible { outline: none; }
+.rst-page .rst-stat.is-link:focus-within { outline: 3px solid var(--color-accent-soft); }
+.rst-page .rst-stats--four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 900px) { .rst-page .rst-stats--four { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+.rst-page .rst-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: .85rem; }
+.rst-page .rst-card-head .rst-chart-title { margin-bottom: 0; }
+.rst-page .rst-card-link {
+  display: inline-flex; align-items: center; gap: .35rem; flex: none;
+  font-size: .8rem; font-weight: 700; color: var(--color-accent); text-decoration: none; white-space: nowrap;
+}
+.rst-page .rst-card-link i { font-size: .65rem; transition: transform .15s; }
+.rst-page .rst-card-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.rst-page .rst-card-link:hover i { transform: translateX(2px); }
+
+.rst-page .rst-report-chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 1rem; }
+.rst-page .rst-report-chips .rst-chip { border: 1px solid var(--color-line); background: var(--color-card); }
+.rst-page .rst-report-chips .rst-chip.is-active { border-color: var(--color-accent); }
+
+.rst-page .rst-report-table { margin: 0 0 1rem; padding: 1.1rem 1.2rem; }
+.rst-page .rst-report-table .crm-table-wrap { margin: 0 -1.2rem; }
+.rst-page .rst-report-table .crm-table th:first-child,
+.rst-page .rst-report-table .crm-table td:first-child { padding-left: 1.2rem; }
+.rst-page .rst-report-table .crm-table th:last-child,
+.rst-page .rst-report-table .crm-table td:last-child { padding-right: 1.2rem; }
+.rst-page .rst-report-table .crm-pagefoot { margin: .75rem -1.2rem -1.1rem; }
+.rst-page .rst-row-quiet td { color: var(--color-muted); }
+.rst-page .rst-due-text { color: var(--color-danger-on-soft); }
+.rst-page .rst-col-share { width: 34%; }
+.rst-page .rst-share { display: flex; align-items: center; gap: .6rem; }
+.rst-page .rst-share .rst-bars-track { flex: 1; margin: 0; }
+.rst-page .rst-share .rst-num { min-width: 3rem; text-align: right; font-size: .8rem; color: var(--color-muted); }
+.rst-page .rst-report-split { display: grid; gap: 1rem; align-items: start; grid-template-columns: minmax(0, 1fr); margin-bottom: 1rem; }
+@media (min-width: 1100px) { .rst-page .rst-report-split { grid-template-columns: minmax(18rem, 1fr) minmax(0, 2.2fr); } }
+.rst-page.rst-report .rst-report-split > .crm-card { margin: 0; }
+.rst-page .rst-report-note { margin: 0; font-size: .8rem; color: var(--color-muted); }
+
+/* Printed: the report, without the app around it or the controls. */
+@media print {
+  body:has(.rst-report) #dash-sidebar,
+  body:has(.rst-report) .dash-nav,
+  body:has(.rst-report) #dash-scrim,
+  .rst-report .rst-report-tabs, .rst-report .rst-filter, .rst-report .rst-report-chips,
+  .rst-report .crm-head-actions, .rst-report .rst-card-link, .rst-report .crm-pagefoot-nav,
+  .rst-report .rst-chart-table summary, .rst-report .crm-crumbs { display: none !important; }
+  body:has(.rst-report) main#content { padding: 0 !important; }
+  .rst-report .crm-card, .rst-report .rst-stat { box-shadow: none !important; break-inside: avoid; }
+  .rst-report .rst-chart-table > .crm-table { display: table; }
+}
+
+/* Reports' first page: a button per report (reports/show). */
+.rst-page .rst-report-menu { display: grid; gap: .85rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); }
+.rst-page .rst-report-button {
+  display: flex; align-items: flex-start; gap: .9rem; min-height: 6.5rem; padding: 1.1rem 1.15rem; border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--color-line) 80%, transparent); background: var(--color-card);
+  color: var(--color-text); text-decoration: none; box-shadow: var(--rst-shadow);
+  transition: transform .16s cubic-bezier(.2, .8, .2, 1), box-shadow .16s, border-color .16s;
+}
+.rst-page .rst-report-button:hover,
+.rst-page .rst-report-button:focus-visible {
+  outline: none; transform: translateY(-2px); box-shadow: var(--rst-shadow-hover);
+  border-color: color-mix(in srgb, var(--color-accent) 50%, var(--color-line));
+}
+.rst-page .rst-report-button-icon {
+  display: inline-grid; place-items: center; flex: none; width: 2.9rem; height: 2.9rem; border-radius: 14px;
+  background: var(--color-accent-soft); color: var(--color-accent); font-size: 1.1rem;
+}
+.rst-page .rst-report-button-text { display: grid; gap: .25rem; flex: 1; min-width: 0; }
+.rst-page .rst-report-button-text strong { font-size: 1.02rem; font-weight: 800; color: var(--color-ink); }
+.rst-page .rst-report-button-text span { font-size: .82rem; line-height: 1.45; color: var(--color-muted); }
+.rst-page .rst-report-button-go { align-self: center; color: var(--color-muted); font-size: .85rem; transition: transform .16s, color .16s; }
+.rst-page .rst-report-button:hover .rst-report-button-go,
+.rst-page .rst-report-button:focus-visible .rst-report-button-go { color: var(--color-accent); transform: translateX(3px); }
+@media (prefers-reduced-motion: reduce) { .rst-page .rst-report-button { transition: none; } .rst-page .rst-report-button:hover { transform: none; } }
+/* Report tables fill their card; a cell stays on one line and a wide table
+   scrolls inside its card rather than being cut off. */
+.rst-page .rst-report-table .crm-table { width: 100%; }
+.rst-page .rst-report-table .crm-table th,
+.rst-page .rst-report-table .crm-table td { white-space: nowrap; }
+.rst-page .rst-report-table .crm-table-wrap { overflow-x: auto; }
+/* The order-type card above the Sales summary's day-by-day table. */
+.rst-page.rst-report > .rst-bars { margin: 0 0 1rem; }
+.rst-page .rst-report-chips .rst-chip.is-active { border-color: var(--color-accent); background: var(--color-accent); color: #fff; }
+/* The wrap reaches the card's edges: no fixed width beside the negative margins. */
+.rst-page .rst-report-table .crm-table-wrap { width: auto; max-width: none; }
+
+/* ==========================================================================
+   Restaurant check-in (openings/show): the restaurant open (green) or closed
+   (grey), its business day and figures, Open / Close. Also the strip of
+   opening hours on the Sales summary and the closed notice on Tables.
+   ========================================================================== */
+.rst-page .rst-opening {
+  position: relative; overflow: hidden; display: grid; gap: 1.25rem; align-items: center; margin: 0 0 1.25rem;
+  padding: 1.5rem 1.5rem 1.5rem 1.75rem; border-radius: 20px; background: var(--color-card);
+  border: 1px solid color-mix(in srgb, var(--color-line) 80%, transparent); box-shadow: var(--rst-shadow);
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 900px) {
+  .rst-page .rst-opening { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main actions" "figures figures"; }
+  .rst-page .rst-opening-main { grid-area: main; }
+  .rst-page .rst-opening-actions { grid-area: actions; }
+  .rst-page .rst-opening-figures { grid-area: figures; padding-top: 1rem; border-top: 1px solid var(--color-line); }
+}
+.rst-page .rst-opening::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--color-line-strong); }
+.rst-page .rst-opening.is-open {
+  border-color: color-mix(in srgb, var(--rst-free) 35%, var(--color-line));
+  background: linear-gradient(120deg, color-mix(in srgb, var(--rst-free) 8%, var(--color-card)), var(--color-card) 60%);
+}
+.rst-page .rst-opening.is-open::before { background: var(--rst-free); }
+.rst-page .rst-opening-main { display: flex; align-items: center; gap: 1.1rem; min-width: 0; }
+.rst-page .rst-opening-icon {
+  display: inline-grid; place-items: center; flex: none; width: 3.75rem; height: 3.75rem; border-radius: 18px;
+  background: var(--rst-sunken); color: var(--color-muted); font-size: 1.5rem;
+}
+.rst-page .rst-opening.is-open .rst-opening-icon { background: var(--rst-free-soft); color: var(--color-success-on-soft); }
+.rst-page .rst-opening-state {
+  display: inline-flex; align-items: center; gap: .45rem; margin: 0;
+  font-size: .75rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--color-muted);
+}
+.rst-page .rst-opening-state .rst-dot { background: var(--color-line-strong); box-shadow: none; }
+.rst-page .rst-opening.is-open .rst-opening-state { color: var(--color-success-on-soft); }
+.rst-page .rst-opening.is-open .rst-opening-state .rst-dot { background: var(--rst-free); box-shadow: 0 0 0 3px var(--rst-free-soft); }
+.rst-page .rst-opening-title { margin: .2rem 0 .25rem; font-size: 1.6rem; font-weight: 800; letter-spacing: -.01em; color: var(--color-ink); }
+.rst-page .rst-opening-main p.rst-muted { margin: 0; font-size: .88rem; }
+.rst-page .rst-opening-figures { display: flex; gap: 1.75rem; margin: 0; }
+.rst-page .rst-opening-figures dt { font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--color-muted); }
+.rst-page .rst-opening-figures dd { margin: .2rem 0 0; font-size: 1.35rem; font-weight: 800; color: var(--color-ink); }
+.rst-page .rst-opening-figures dd a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.rst-page .rst-opening-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .6rem; }
+.rst-page .rst-opening-btn { min-height: 3.25rem; padding-inline: 1.5rem; border-radius: 14px; font-size: 1rem; font-weight: 800; }
+.rst-page .rst-opening-btn:disabled { opacity: .45; cursor: not-allowed; }
+.rst-page .rst-opening-actions > .crm-btn { min-height: 3.25rem; border-radius: 14px; }
+.rst-page .rst-opening-block {
+  flex-basis: 100%; display: flex; align-items: center; gap: .45rem; margin: 0; justify-content: flex-end;
+  font-size: .82rem; color: var(--color-warning-on-soft);
+}
+.rst-page .rst-opening-block a { color: inherit; font-weight: 700; }
+
+.rst-page .rst-openings { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+.rst-page .rst-openings li {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: .45rem; padding: .5rem .85rem; border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--rst-free) 30%, var(--color-line)); background: var(--color-card);
+  font-size: .85rem; color: var(--color-text);
+}
+.rst-page .rst-openings li > i { color: var(--color-success-on-soft); }
+.rst-page .rst-openings strong { color: var(--color-ink); }
+
+.rst-page .rst-closed-notice {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin: 0 0 1rem; padding: .75rem 1rem;
+  border-radius: 14px; border: 1px dashed var(--color-line-strong); background: var(--color-card); color: var(--color-text);
+}
+.rst-page .rst-closed-notice > i { color: var(--color-muted); }
+.rst-page .rst-closed-notice p { flex: 1 1 16rem; margin: 0; font-size: .88rem; }
+.rst-page .rst-closed-notice strong { color: var(--color-ink); }
+.rst-page .rst-opening-title [data-rst-since] { white-space: nowrap; }
+.rst-page .rst-opening-block { max-width: 22rem; text-align: right; }

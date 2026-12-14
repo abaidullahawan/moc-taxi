@@ -1,0 +1,279 @@
+<%#
+  Customer / supplier record, on the Tailwind shell.
+
+  What it replaces: a Bootstrap card grid whose left column stacked three cards
+  (avatar, four identity lines, a five-row list-group) beside a right column of
+  fourteen row/col pairs separated by <hr>, plus an "Update Profile" Bootstrap
+  modal.
+
+  Four things the old page got wrong:
+
+    * The header read "New User" on every record, including this one.
+    * The left card labelled a line "Opening Balance:" and rendered
+      `@sys_user.balance` — the wrong column. Both are shown, correctly
+      labelled, now.
+    * Every contact line was `@sys_user.contact.x rescue nil`, so a missing
+      contact rendered as a blank after a bold label and read as a broken
+      page. Absent values are stated.
+    * The "Update Profile" modal was data-bs-toggle, which is inert on this
+      shell — the button opened nothing. Editing goes to the full form, which
+      carries every field rather than the four that modal held.
+
+  Nothing about the record or its routes changed.
+%>
+<%
+  u       = @sys_user
+  group   = u.user_group.to_s
+  is_cust = group == 'Customer'
+  back    = is_cust ? customer_pos_sys_users_path : supplier_pos_sys_users_path
+
+  contact = begin
+    u.contact
+  rescue StandardError
+    nil
+  end
+
+  # The listing's Contact column reads `occupation`, which on this tenant holds
+  # a phone number on 10,874 of 13,257 rows. Shown under its own heading here
+  # rather than as "Occupation", for the same reason.
+  occupation = u.occupation.to_s.strip
+  phoneish   = occupation.match?(/\A[+0-9][0-9 ()\-]{6,}\z/)
+
+  identity = [
+    ['Code',       u.code],
+    ['CNIC',       u.cnic],
+    ['Father',     u.father],
+    ['User type',  u.user_type&.title],
+    ['User group', group]
+  ]
+
+  contact_rows = [
+    ['Mobile',  contact&.mobile],
+    ['Email',   contact&.email],
+    ['Home',    contact&.home],
+    ['Office',  contact&.office],
+    ['Fax',     contact&.fax],
+    ['City',    (contact&.city&.title rescue nil)],
+    ['Country', (contact&.country&.title rescue nil)],
+    ['Address', contact&.address],
+    ['Comment', contact&.comment]
+  ]
+
+  nominee = [
+    ['Name',     u.nom_name],
+    ['Father',   u.nom_father],
+    ['CNIC',     u.nom_cnic],
+    ['Relation', u.nom_relation]
+  ]
+  has_nominee = nominee.any? { |_, v| v.present? }
+%>
+
+<div class="crm-page">
+  <%# crm_record_header prepends its own "Dashboard" crumb, so the list below
+      starts at the listing — passing another rendered "Dashboard > Dashboard". %>
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: is_cust ? "fa-user" : "fa-truck-field",
+        title: u.name.presence || "##{u.id}",
+        badge: "##{u.id}",
+        sub: [u.code.presence, u.user_type&.title].compact.join(" · ").presence,
+        crumbs: [
+          { label: is_cust ? "Customer Details" : "Supplier Details", path: back },
+          { label: u.name.presence || "##{u.id}" }
+        ],
+        actions: [
+          (check_can_update(@module_permission) ?
+            { label: "Edit", path: edit_pos_sys_user_path(u), icon: "fa-pen", style: "primary" } : nil),
+          { label: "Ledger book", path: ledger_books_path('q[sys_user_id_eq]': u.id),
+            icon: "fa-address-book", style: "ghost" }
+        ].compact %>
+
+  <div class="crm-detail-split">
+    <div class="crm-detail-main">
+      <section class="crm-card">
+        <header class="crm-card-head">
+          <h2 class="crm-card-title">Identity</h2>
+        </header>
+        <div class="crm-card-body">
+          <dl class="crm-kv">
+            <% identity.each do |label, value| %>
+              <div class="crm-kv-row">
+                <dt class="crm-kv-key"><%= label %></dt>
+                <dd class="crm-kv-val">
+                  <% if value.present? %>
+                    <span class="<%= 'urdu-font' if label == 'Father' %>"><%= value %></span>
+                  <% else %>
+                    <span class="crm-kv-empty">Not recorded</span>
+                  <% end %>
+                </dd>
+              </div>
+            <% end %>
+
+            <div class="crm-kv-row">
+              <dt class="crm-kv-key"><%= phoneish ? 'Contact number' : 'Occupation' %></dt>
+              <dd class="crm-kv-val">
+                <% if occupation.blank? %>
+                  <span class="crm-kv-empty">Not recorded</span>
+                <% elsif phoneish %>
+                  <%= link_to occupation, "tel:#{occupation.delete(' ()-')}", class: "crm-link" %>
+                <% else %>
+                  <%= occupation %>
+                <% end %>
+              </dd>
+            </div>
+
+            <div class="crm-kv-row">
+              <dt class="crm-kv-key">Added</dt>
+              <dd class="crm-kv-val"><%= u.created_at&.strftime('%d %b %Y') || 'Unknown' %></dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="crm-card">
+        <header class="crm-card-head">
+          <h2 class="crm-card-title">Contact</h2>
+        </header>
+        <div class="crm-card-body">
+          <% if contact.nil? %>
+            <%# Stated rather than rendered as nine blank rows. The old page ran
+                every line through `rescue nil`, so a record with no contact
+                looked like a template failure. %>
+            <p class="crm-kv-empty">No contact record is linked to this <%= is_cust ? 'customer' : 'supplier' %>.</p>
+          <% else %>
+            <dl class="crm-kv">
+              <% contact_rows.each do |label, value| %>
+                <div class="crm-kv-row">
+                  <dt class="crm-kv-key"><%= label %></dt>
+                  <dd class="crm-kv-val">
+                    <% if value.blank? %>
+                      <span class="crm-kv-empty">Not recorded</span>
+                    <% elsif label == 'Email' %>
+                      <%= mail_to value, class: "crm-link" %>
+                    <% elsif %w[Mobile Home Office].include?(label) && (dial = WhatsappShare.dial_phone(value)) %>
+                      <%= link_to value, "tel:#{dial}", class: "crm-link" %>
+                    <% elsif label == 'Address' %>
+                      <span class="urdu-font"><%= value %></span>
+                    <% else %>
+                      <%= value %>
+                    <% end %>
+                  </dd>
+                </div>
+              <% end %>
+            </dl>
+          <% end %>
+        </div>
+      </section>
+
+      <% if has_nominee %>
+        <section class="crm-card">
+          <header class="crm-card-head">
+            <h2 class="crm-card-title">Nominee</h2>
+          </header>
+          <div class="crm-card-body">
+            <dl class="crm-kv">
+              <% nominee.each do |label, value| %>
+                <% next if value.blank? %>
+                <div class="crm-kv-row">
+                  <dt class="crm-kv-key"><%= label %></dt>
+                  <dd class="crm-kv-val"><%= value %></dd>
+                </div>
+              <% end %>
+            </dl>
+          </div>
+        </section>
+      <% end %>
+    </div>
+
+    <div class="crm-detail-side">
+      <section class="crm-card">
+        <%# No avatar component exists in crm_components.css, so the three
+            rules this card needs are inline rather than inventing class names
+            that the stylesheet would not define. Colours come from tokens, so
+            it still follows dark mode. %>
+        <div class="crm-card-body" style="text-align:center;">
+          <% if u.profile_image.attached? %>
+            <%= image_tag u.profile_image, alt: u.name.to_s,
+                  style: "width:104px;height:104px;border-radius:50%;object-fit:cover;margin:0 auto .75rem;display:block;border:3px solid var(--color-line);" %>
+          <% else %>
+            <%= image_tag "profile_icon.png", alt: "",
+                  style: "width:104px;height:104px;border-radius:50%;object-fit:cover;margin:0 auto .75rem;display:block;border:3px solid var(--color-line);" %>
+          <% end %>
+          <h3 class="urdu-font" style="margin:0 0 .5rem;font-size:1rem;font-weight:700;color:var(--color-ink);"><%= u.name.presence || "##{u.id}" %></h3>
+          <% status = u.status.to_s %>
+          <span class="crm-pill <%= { 'Active' => 'crm-pill--success',
+                                      'Passive' => 'crm-pill--muted',
+                                      'Deleted' => 'crm-pill--danger' }[status] %>">
+            <%= status.presence || 'Unknown' %>
+          </span>
+        </div>
+      </section>
+
+      <section class="crm-card">
+        <header class="crm-card-head">
+          <h2 class="crm-card-title">Account</h2>
+        </header>
+        <div class="crm-card-body">
+          <dl class="crm-kv">
+            <%# Both balances, each under its own heading. The old card headed
+                one line "Opening Balance" and rendered `balance`. %>
+            <div class="crm-kv-row">
+              <dt class="crm-kv-key">Opening balance</dt>
+              <dd class="crm-kv-val"><%= crm_amount(u.opening_balance) %></dd>
+            </div>
+            <div class="crm-kv-row">
+              <dt class="crm-kv-key">Balance</dt>
+              <dd class="crm-kv-val"><%= crm_amount(u.balance) %></dd>
+            </div>
+            <%# credit_status is an integer column holding a User id, not a
+                status: the values are 821-845 and they resolve to agent names.
+                V2's CRM index already reads it that way
+                (SysUser.where(credit_status: visible_team_member_ids)). Showing
+                the raw integer printed "828" under a heading reading
+                "Credit status". %>
+            <div class="crm-kv-row">
+              <dt class="crm-kv-key">Assigned agent</dt>
+              <dd class="crm-kv-val">
+                <% agent = User.find_by(id: u.credit_status) if u.credit_status.present? %>
+                <% if agent %>
+                  <%= agent.name.presence || "##{agent.id}" %>
+                <% elsif u.credit_status.present? %>
+                  <span class="crm-kv-empty">Unknown (#<%= u.credit_status %>)</span>
+                <% else %>
+                  <span class="crm-kv-empty">Unassigned</span>
+                <% end %>
+              </dd>
+            </div>
+            <div class="crm-kv-row">
+              <dt class="crm-kv-key">Credit limit</dt>
+              <dd class="crm-kv-val"><%= crm_amount(u.credit_limit) %></dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <% if u.gst.present? || u.ntn.present? %>
+        <section class="crm-card">
+          <header class="crm-card-head">
+            <h2 class="crm-card-title">Tax</h2>
+          </header>
+          <div class="crm-card-body">
+            <dl class="crm-kv">
+              <% if u.gst.present? %>
+                <div class="crm-kv-row">
+                  <dt class="crm-kv-key">GST</dt>
+                  <dd class="crm-kv-val"><%= u.gst %></dd>
+                </div>
+              <% end %>
+              <% if u.ntn.present? %>
+                <div class="crm-kv-row">
+                  <dt class="crm-kv-key">NTN</dt>
+                  <dd class="crm-kv-val"><%= u.ntn %></dd>
+                </div>
+              <% end %>
+            </dl>
+          </div>
+        </section>
+      <% end %>
+    </div>
+  </div>
+</div>

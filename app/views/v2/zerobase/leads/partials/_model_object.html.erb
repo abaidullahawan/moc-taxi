@@ -1,0 +1,268 @@
+<%#
+  One lead row.
+
+  Bootstrap-free rewrite: the Alpine dropdown is a native <details>, the
+  hidden-checkbox/two-div control is a styled native checkbox, and the inline
+  agent picker submits via a small change handler instead of
+  onchange="$(this).closest('form').submit()" (jQuery is not loaded here).
+  Every route, param and permission check is unchanged.
+%>
+<% lead = model_object %>
+<% archived = local_assigns[:archived] || false %>
+<% status = lead.lead_status&.title.to_s.downcase %>
+<% row_tone = status == "in process" ? "crm-row--process" : status == "closed" ? "crm-row--closed" : "" %>
+<%# Came in more than once (LeadDuplicates): the row is flagged and the pill by
+    the number opens partials/_duplicates_dialog with every arrival. &. because
+    rows re-rendered by .js.erb responses don't get @lead_duplicates. %>
+<% dup = @lead_duplicates&.[](lead.id) %>
+<% row_tone = [row_tone, ("crm-row--dup" if dup)].compact_blank.join(" ") %>
+
+<tr id="row_<%= lead.id %>" class="<%= row_tone %>">
+  <td class="crm-col-check">
+    <%= render "v2/zerobase/shared/crm_checkbox", record: lead %>
+  </td>
+
+  <%# Date %>
+  <td class="crm-col-date crm-t-nowrap">
+    <span class="crm-date"><%= lead.created_at&.strftime("%d %b %Y") %></span>
+    <span class="crm-date-time"><%= lead.created_at&.strftime("%I:%M %p") %></span>
+    <% if lead.assigned_at.present? && lead.assigned_at.to_date != lead.created_at&.to_date %>
+      <span class="crm-date-time">Assigned <%= lead.assigned_at.strftime("%d %b %Y") %></span>
+    <% end %>
+  </td>
+
+  <%# Client — urdu_class, not a bare "urdu-font" on the cell: the class is a
+      1.25rem Nastaliq face at line-height 2, which is right for Urdu and wrong
+      for Latin. Applied to the whole column it set every row's height from the
+      name, wrapping "Ayman Shahzad" onto two lines and pushing rows to ~103px.
+      Now only names that actually contain Arabic-script characters get it. %>
+  <td class="crm-col-client crm-cell-client">
+    <%# The flex row is this inner span rather than the <td>: a table cell set to
+        display:flex leaves the table's layout and draws its border at the
+        content width, which put a short rule under every name. %>
+    <span class="crm-cell-client-inner">
+      <%= link_to lead.name.presence || "—",
+            v2_route("v2_#{@pos_setting_sys_type_downcase}_lead_path", lead),
+            class: "crm-link #{urdu_class(lead.name)}" %>
+      <% if lead.contact&.mobile.present? %>
+        <%# dial_phone: the first number only — imported mobiles carry notes. %>
+        <% dial = WhatsappShare.dial_phone(lead.contact.mobile) %>
+        <span class="crm-quick">
+          <% if dial %>
+            <a class="crm-quick-btn" href="tel:<%= dial %>" title="Call" aria-label="Call <%= lead.name %>">
+              <i class="fas fa-phone" aria-hidden="true"></i>
+            </a>
+            <a class="crm-quick-btn" href="sms:<%= dial %>" title="Message" aria-label="Message <%= lead.name %>">
+              <i class="fas fa-comment" aria-hidden="true"></i>
+            </a>
+          <% end %>
+          <%# Opens this lead's chat in the WhatsApp dock (whatsapp_chats/_dock)
+              when the page has one; otherwise, for users without the dock, the
+              wa.me link opens WhatsApp itself on the same chat. %>
+          <% if (wa_phone = WhatsappShare.normalize_phone(lead.contact.mobile)) %>
+            <a class="crm-quick-btn crm-quick-btn--whatsapp" href="https://wa.me/<%= wa_phone %>" target="_blank" rel="noopener"
+               data-wa-chat-number="<%= wa_phone %>" data-wa-chat-name="<%= lead.name %>"
+               title="WhatsApp" aria-label="WhatsApp <%= lead.name %>">
+              <i class="fab fa-whatsapp" aria-hidden="true"></i>
+            </a>
+          <% end %>
+        </span>
+      <% end %>
+    </span>
+    <% if lead.short_details.present? %>
+      <span class="crm-cell-client-details" title="<%= lead.short_details %>"><%= lead.short_details %></span>
+    <% end %>
+  </td>
+
+  <%# Contact info %>
+  <td class="crm-col-info">
+    <% if lead.contact&.mobile.present? || lead.contact&.email.present? %>
+      <% if dup %>
+        <span class="crm-dup-line">
+          <span class="crm-date"><%= lead.contact&.mobile.presence || "—" %></span>
+          <button type="button" class="crm-dup-chip" data-lead-dup="<%= lead.id %>"
+                  title="<%= dup.headline %>. Click to see details."
+                  aria-label="<%= dup.headline(lead.name.presence || 'This lead') %>, show details">
+            <i class="fas fa-clone" aria-hidden="true"></i><%= dup.count %>×
+          </button>
+        </span>
+        <%= render "v2/zerobase/leads/partials/duplicates_list", lead: lead, dup: dup %>
+      <% else %>
+        <span class="crm-date"><%= lead.contact&.mobile.presence || "—" %></span>
+      <% end %>
+      <% if lead.contact&.email.present? %>
+        <span class="crm-date-time" title="<%= lead.contact.email %>"><%= lead.contact.email %></span>
+      <% end %>
+    <% else %>
+      <span class="crm-muted">—</span>
+    <% end %>
+  </td>
+
+  <%# Agent %>
+  <td class="crm-col-agent">
+    <% if can_edit_lead_assignment? %>
+      <%
+        agents_for_row = @assignable_agents ? @assignable_agents.to_a : []
+        if lead.assigned_to_id.present? && lead.assigned_user && agents_for_row.map(&:id).exclude?(lead.assigned_to_id)
+          agents_for_row = [lead.assigned_user] + agents_for_row
+        end
+      %>
+      <%= form_with url: v2_route("update_assigned_to_v2_#{@pos_setting_sys_type_downcase}_lead_path", lead),
+            method: :patch, html: { data: { remote: true, type: :script } },
+            class: "assigned-to-form", id: "assigned-to-form-#{lead.id}" do |f| %>
+        <%= select_tag :assigned_to_id,
+              # Imported agent names are all-caps ("MR MUHAMMAD AHMAD"); shown raw they
+              # shout over the row and eat the column width. Title-cased for display
+              # only -- the stored value is untouched.
+              options_from_collection_for_select(agents_for_row, :id, ->(u) { u.name.to_s.titleize }, lead.assigned_to_id),
+              { include_blank: "Unassigned",
+                class: "crm-cell-select assigned-to-select #{'is-empty' if lead.assigned_to_id.blank?}",
+                data: { crm_submit_on_change: true, crm_submit_label: "Agent" } } %>
+      <% end %>
+    <% else %>
+      <%= lead.assigned_user&.name.presence || content_tag(:span, "—", class: "crm-muted") %>
+    <% end %>
+  </td>
+
+  <%# Deal status — lead_status, posted to update_deal_status. First of the two
+      statuses; Lead status follows it so they read side by side. %>
+  <td class="crm-col-deal">
+    <% if can_edit_lead_assignment? && @lead_statuses.present? %>
+      <%= form_with url: v2_route("update_deal_status_v2_#{@pos_setting_sys_type_downcase}_lead_path", lead),
+            method: :patch, html: { data: { remote: true, type: :script } },
+            class: "deal-status-form", id: "deal-status-form-#{lead.id}" do %>
+        <%= select_tag :lead_status_id,
+              options_from_collection_for_select(@lead_statuses, :id, ->(s) { s.title.to_s.titleize }, lead.lead_status_id),
+              { include_blank: "No deal status",
+                class: "crm-cell-select crm-status-select #{'is-empty' if lead.lead_status_id.blank?}",
+                data: { crm_submit_on_change: true, crm_submit_label: "Deal status" } } %>
+      <% end %>
+    <% else %>
+      <%= lead.lead_status&.title&.titleize.presence || content_tag(:span, "—", class: "crm-muted") %>
+    <% end %>
+  </td>
+
+  <%# Status (the lead status) — for anyone who may edit assignment an inline
+      picker posting to the existing update_client_status endpoint, the same way
+      the Agent cell does; everyone else keeps the read-only pill. It follows Deal
+      status; the follow-up and notes chips have their own column after both,
+      so the two statuses sit side by side. %>
+  <td class="crm-col-status">
+    <span class="crm-col-status-cell">
+      <% if can_edit_lead_assignment? && @client_statuses.present? %>
+        <%= form_with url: v2_route("update_client_status_v2_#{@pos_setting_sys_type_downcase}_lead_path", lead),
+              method: :patch, html: { data: { remote: true, type: :script } },
+              class: "client-status-form", id: "client-status-form-#{lead.id}" do %>
+          <%= select_tag :client_status_id,
+                options_from_collection_for_select(@client_statuses, :id, ->(s) { s.title.to_s.titleize }, lead.client_status_id),
+                { include_blank: "No status",
+                  class: "crm-cell-select crm-status-select #{'is-empty' if lead.client_status_id.blank?}",
+                  data: { crm_submit_on_change: true, crm_submit_label: "Client status" } } %>
+        <% end %>
+      <% elsif lead.client_status&.title.present? %>
+        <span class="crm-pill crm-pill--muted"><%= lead.client_status.title.titleize %></span>
+      <% end %>
+    </span>
+  </td>
+
+  <td class="crm-col-activity">
+    <span class="crm-col-status-cell">
+      <%# Follow-up and notes chips: the count when the lead has any, a "+" (or
+          the bare note icon) when it has none. A click opens the popup in
+          partials/_activity_dialog — history plus an add form — via the data-*
+          below; the href is the no-JS / new-tab fallback to the lead's page.
+          &. because rows re-rendered by .js.erb responses don't get the
+          index's @total_followups / @total_notes. %>
+      <% sys = @pos_setting_sys_type_downcase %>
+      <% followups_count = @total_followups&.[](lead.id).to_i %>
+      <%= link_to v2_route("v2_#{sys}_lead_path", lead),
+            class: "crm-followup-chip #{'crm-followup-chip--add' if followups_count.zero?}",
+            title: followups_count.zero? ? "Add follow up" : "Follow ups",
+            data: { lead_activity: true, kind: "follow_ups", lead_name: lead.name,
+                    panel_url: v2_route("activity_panel_v2_#{sys}_lead_path", lead, kind: "follow_ups") } do %>
+        <i class="fas <%= followups_count.zero? ? 'fa-plus' : 'fa-bell' %>" aria-hidden="true"></i><%= followups_count if followups_count.positive? %>
+      <% end %>
+      <% notes_count = @total_notes&.[](lead.id).to_i %>
+      <%= link_to v2_route("v2_#{sys}_lead_path", lead, anchor: "lead-notes"),
+            class: "crm-followup-chip #{'crm-followup-chip--add' if notes_count.zero?}",
+            title: notes_count.zero? ? "Add note" : "Notes",
+            data: { lead_activity: true, kind: "notes", lead_name: lead.name,
+                    panel_url: v2_route("activity_panel_v2_#{sys}_lead_path", lead, kind: "notes") } do %>
+        <i class="fas fa-sticky-note" aria-hidden="true"></i><%= notes_count if notes_count.positive? %>
+      <% end %>
+    </span>
+  </td>
+
+  <td class="crm-col-proj"><%= lead.lead_project&.title&.titleize.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+  <td class="crm-col-src"><%= lead_source_badge(lead.lead_source) %></td>
+
+  <td class="crm-col-action">
+    <details class="crm-row-menu dash-row-menu">
+      <summary class="crm-row-menu-btn" aria-label="Actions for <%= lead.name %>">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path fill-rule="evenodd" clip-rule="evenodd"
+            d="M6 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S4.25 12.972 4.25 12v-.01c0-.967.783-1.745 1.75-1.745Zm12 0c.967 0 1.75.783 1.75 1.75v.01c0 .967-.783 1.75-1.75 1.75S16.25 12.972 16.25 12v-.01c0-.967.783-1.745 1.75-1.745ZM12 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S10.25 12.972 10.25 12v-.01c0-.967.783-1.745 1.75-1.745Z"
+            fill="currentColor"/>
+        </svg>
+      </summary>
+      <div class="crm-menu crm-menu--right">
+        <% if archived %>
+          <%= link_to v2_route("restore_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", lead),
+                method: :patch, data: { turbo: false }, class: "crm-menu-item" do %>
+            <i class="fas fa-rotate-left" aria-hidden="true"></i>Restore
+          <% end %>
+          <% if check_can_delete(@module_permission) %>
+            <%= link_to v2_route("really_destroy_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", lead),
+                  method: :delete,
+                  data: { confirm: "This will permanently delete #{lead.name}. Are you sure?", turbo: false },
+                  class: "crm-menu-item crm-menu-item--danger delete" do %>
+              <i class="fas fa-trash" aria-hidden="true"></i>Delete permanently
+            <% end %>
+          <% end %>
+        <% else %>
+          <% if check_can_create(@module_permission) %>
+            <%= link_to v2_route("convert_to_sys_user_v2_#{@pos_setting_sys_type_downcase}_lead_path", lead),
+                  class: "crm-menu-item" do %>
+              <i class="fas fa-user-check" aria-hidden="true"></i>Make it user
+            <% end %>
+          <% end %>
+          <% if check_can_update(@module_permission) %>
+            <%= link_to v2_route("edit_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", lead),
+                  class: "crm-menu-item" do %>
+              <i class="fas fa-pen" aria-hidden="true"></i>Edit
+            <% end %>
+          <% end %>
+          <% if check_can_read(@module_permission) %>
+            <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", lead),
+                  class: "crm-menu-item" do %>
+              <i class="fas fa-eye" aria-hidden="true"></i>View details
+            <% end %>
+          <% end %>
+          <% if check_can_download_pdf(@module_permission) %>
+            <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+                  format: :html, 'q[id_eq]': lead.id, 'pdf': 'show'),
+                  title: 'Download PDF', class: "crm-menu-item" do %>
+              <i class="fas fa-file-pdf" aria-hidden="true"></i>Export PDF
+            <% end %>
+          <% end %>
+          <% if check_can_download_csv(@module_permission) %>
+            <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+                  format: :csv, 'q[id_eq]': lead.id, 'csv': 'show'),
+                  title: 'Download CSV', class: "crm-menu-item" do %>
+              <i class="fas fa-file-csv" aria-hidden="true"></i>Export CSV
+            <% end %>
+          <% end %>
+          <% if check_can_delete(@module_permission) %>
+            <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", lead),
+                  method: :delete,
+                  data: { title: 'Confirmation', confirm: "Are you sure you want to delete #{lead.name}?",
+                          commit: 'Confirm', turbo: false },
+                  class: 'crm-menu-item crm-menu-item--danger delete' do %>
+              <i class="fas fa-trash" aria-hidden="true"></i>Delete
+            <% end %>
+          <% end %>
+        <% end %>
+      </div>
+    </details>
+  </td>
+</tr>

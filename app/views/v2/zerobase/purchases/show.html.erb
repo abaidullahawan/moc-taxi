@@ -1,0 +1,79 @@
+<%#
+  Purchase / sales invoice detail page, on the Tailwind shell.
+
+  Was Bootstrap cards whose bodies were `collapse` panels and an activity log
+  drawn with inline hex colours — none of which lay out on this shell (the
+  collapse bodies would render blank). It now uses the shared record header,
+  .crm-card and the shared activity log, like the other converted record
+  screens (see v2/zerobase/expenses/show).
+
+  Rendered for purchases (v2/pos/purchases/show renders this template) and for
+  sales invoices (v2/zerobase/sales_invoices/show does the same). The actions
+  and data are the ones the old page had.
+%>
+<% sys        = @pos_setting_sys_type_downcase %>
+<% labels     = voucher_index_labels %>
+<% index_path = v2_route("v2_#{sys}_#{@table_name}_path") %>
+<% crumb      = t("system_type.#{sys}.#{@object_name}.breadcrumb", default: labels[:title] || @model_name.titleize.pluralize) %>
+<% title      = t("system_type.#{sys}.#{@object_name}.title", default: labels[:record] || @model_name.titleize) %>
+<% can_edit   = check_can_update(@module_permission) %>
+<% return_route = { 'purchases' => 'purchase_return', 'sales_invoices' => 'sale_return' }[@table_name] %>
+<% can_return = return_route && check_can_create(@module_permission) &&
+                !@model_object.kind.to_s.include?('Return') %>
+<%# A further payment towards a sale or purchase (DepositsForVoucher), while
+    something is left to pay: bill less discount less paid and deposits, as the
+    list's Remaining and status pill work it out. %>
+<% remaining   = @model_object.total_bill.to_f - @model_object.discount_price.to_f -
+                 @model_object.amount.to_f - @deposits_total.to_f %>
+<% can_deposit = @deposits_enabled && check_can_create(@module_permission) &&
+                 @model_object.takes_deposits? && @model_object.sys_user_id.present? &&
+                 remaining >= 0.01 %>
+<%# Damage / Settlement against this invoice (its party, link and lines). %>
+<% settle_route = { 'purchases' => 'purchase_settlement', 'sales_invoices' => 'sale_settlement' }[@table_name] %>
+<%# A Production voucher (Settlement) belongs to its Daily Production, which is
+    where it is edited -- it has no party, nothing to pay and nothing to copy. %>
+<% production_run = @model_object.try(:kind_Production?) ? @model_object.daily_production : nil %>
+<%# The voucher's code (VoucherCode), else its number. %>
+<% record_name = @model_object.try(:code).presence || "##{@model_object.id}" %>
+
+<div class="crm-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: labels[:icon],
+        title: title,
+        badge: record_name,
+        sub: (production_run ? "Production voucher of Daily production ##{production_run.id}" : @model_object.sys_user&.name.presence),
+        crumbs: [{ label: crumb, path: index_path }, { label: record_name }],
+        actions: [
+          ({ label: "Open daily production", icon: "fa-industry",
+             path: daily_production_path(production_run) } if production_run),
+          ({ label: "Edit", icon: "fa-edit",
+             path: v2_route("edit_v2_#{sys}_#{@object_name}_path", @model_object) } if can_edit && !production_run),
+          # The legacy voucher page was the printable invoice; here it is one click.
+          { label: "Print invoice", icon: "fa-print", style: "ghost", target: "_blank",
+            path: v2_route("v2_#{sys}_#{@object_name}_path", @model_object, pdf: true) },
+          ({ label: "Duplicate", icon: "fa-copy", style: "ghost",
+             path: v2_route("new_v2_#{sys}_#{@object_name}_path", duplicate: true, id: @model_object.id) } if check_can_create(@module_permission) && !production_run),
+          ({ label: "Create return", icon: "fa-rotate-left", style: "ghost",
+             path: v2_route("new_v2_#{sys}_#{return_route}_path", return_id: @model_object.id) } if can_return),
+          ({ label: "Add #{labels[:deposit]}", icon: "fa-wallet", style: "ghost",
+             path: deposit_new_path(@model_object) } if can_deposit),
+          ({ label: "Damage / settlement", icon: "fa-house-damage", style: "ghost",
+             path: v2_route("new_v2_#{sys}_#{settle_route}_path", source_id: @model_object.id) } if settle_route && check_can_create(@module_permission)),
+          { label: "Back to list", icon: "fa-arrow-left", style: "ghost", path: index_path }
+        ].compact %>
+
+  <div class="crm-cols">
+    <div class="crm-col">
+      <%= render partial: "/v2/zerobase/purchases/partials/show",
+            locals: { model_object: @model_object } %>
+    </div>
+
+    <div class="crm-col">
+      <%= render "v2/zerobase/shared/crm_activity_log",
+            versions: @versions,
+            user_list: @user_list,
+            view_all_path: v2_route("v2_#{sys}_#{@table_name}_path",
+                                q: { item_id_eq: params[:id] }, tab: "logs") %>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,98 @@
+<%#
+  Server-side (Ransack) filter bar for voucher entries.
+
+  The old bar was a .row of four col-lg cells: a Chosen expense-type select,
+  two bare text inputs the Bootstrap datetimepicker attached to, and a submit
+  button squeezed into col-lg-1. Chosen and that datepicker are both jQuery
+  plugins and neither is loaded on this shell, so the select carries
+  data-crm-multi and the dates go through shared/crm_date_range — the same
+  widget every converted index uses, presets included.
+
+  Two predicates are new:
+
+    expense_voucher_id_in   the v2 vouchers index links here as
+                            ?q[expense_voucher_id_eq]=N, so arriving from a
+                            voucher scoped the list — but the bar had no
+                            control for it, so the first Search you ran threw
+                            the scope away silently.
+    comment_cont            there was no text search at all on the server side;
+                            bootstrap-table's box only filtered the page.
+
+  expense_type_id_eq became _in so the control can stay a multi-select like
+  every other filter on these pages. A single selection posts the same rows.
+%>
+<%
+  raw_q = params[:q]
+  date_part = lambda do |key|
+    raw = raw_q&.dig(key.to_s)
+    next '' if raw.blank?
+    begin
+      Time.zone.parse(raw.to_s).strftime('%Y-%m-%d')
+    rescue StandardError
+      ''
+    end
+  end
+%>
+
+<%= search_form_for @q, url: expense_entry_vouchers_path,
+      class: "crm-filters", id: "search-form-records", method: "get" do |f| %>
+
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label">Expense type</label>
+      <%= f.select :expense_type_id_in,
+            options_for_select(@expense_types.map { |t| [arrow_label(t.title, t.code), t.id] },
+                               f.object.expense_type_id_in),
+            {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "All expense types" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Voucher</label>
+      <%# Seeded from expense_voucher_id_eq as well as _in: the vouchers index
+          links here with the _eq form, and dropping it here is what used to
+          throw that scope away on the first Search. %>
+      <% selected_vouchers = Array(f.object.expense_voucher_id_in).presence ||
+                             Array(raw_q&.dig('expense_voucher_id_eq')).reject(&:blank?) %>
+      <%= f.select :expense_voucher_id_in,
+            options_for_select(@expense_vouchers.map { |v|
+                                 [arrow_label(v.code.presence || "##{v.id}", truncate(v.comment.to_s, length: 40)), v.id]
+                               },
+                               selected_vouchers.map(&:to_i)),
+            {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "All vouchers" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Search</label>
+      <%= f.search_field :comment_cont, class: "crm-input", placeholder: "Comment text" %>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_date_range",
+          label: "Entry date", id_prefix: "entry_created_range",
+          gteq_id: "q_created_at_gteq_records", lteq_id: "q_created_at_lteq_records",
+          from_value: date_part.call(:created_at_gteq), to_value: date_part.call(:created_at_lteq) %>
+
+    <%# The fields Ransack actually reads; the range widget above writes them. %>
+    <div class="crm-hidden">
+      <%= f.search_field :created_at_gteq, id: "q_created_at_gteq_records" %>
+      <%= f.search_field :created_at_lteq, id: "q_created_at_lteq_records" %>
+    </div>
+
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit-records">Per page</label>
+      <%= select_tag :limit,
+            options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+            class: "crm-input crm-input--select", id: "pagination-limit-records" %>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+      <%= link_to "Reset", expense_entry_vouchers_path, class: "crm-btn crm-btn--ghost" %>
+    </div>
+  </div>
+<% end %>

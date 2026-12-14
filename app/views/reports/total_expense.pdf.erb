@@ -1,0 +1,345 @@
+<style>
+  .border-bottom{
+    border-bottom: double 4px;
+  }
+  .text-center{
+    text-align: center;
+  }
+   .text_color {
+    color: red;
+  }
+  .text_color1 {
+    color: green;
+  }
+   h6{
+    margin-bottom: 0px !important;
+    padding-bottom: 0px !important;
+  }
+  hr{
+  background-color: black;
+  height: 5px;
+  margin-top: -10px;
+  margin-bottom: 10px;
+}
+.t_bg{
+  background-color: #cccccc;
+  padding: 10px;
+  color: black;
+}
+.bottom_sign{
+  margin-bottom: 20px !important;
+}
+.sign_line{
+  color: #060F36 !important;
+}
+.custom-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.custom-table th, .custom-table td {
+  border: 0.5px solid #ccc;
+  padding: 6px;
+}
+.custom-table td {
+  background-color: #fff;
+}
+.t_one{
+  background-color: #dddddd;
+}
+
+</style>
+<p style="border-bottom: double 4px;  margin: 0;"></p>
+<h1 style="text-align: center; marginy: 2px;" class="t_bg">Expense Report </h1>
+<p style="border-bottom: double 4px;  margin: 0;"></p>
+<p class="t_bg" style="height: 50px; padding: 5px; font-size: 30px;">Expense
+ <span style="text-align: right; font-size: 15px; float: right; margin-top: 10px;">
+  From: <%= @start_date %>  To: <%= @end_date %>
+ </span>
+</p>
+<div class="col mr-2">
+  <br>
+  <table class="expense-b-table custom-table">
+		<thead class="t_bg" style="text-align:center; font-size:15px;,font-family: Arial Black, Gadget, sans-serif">
+      <tr style="text-align: center;">
+	      <th>ID</th>
+	      <th>Type wise</th>
+	      <th>Expense</th>
+				<th>Paid By</th>
+	      <th>Summary</th>
+	      <th>created_at</th>
+      </tr>
+    </thead>
+    <tbody>
+		  <% @expenses.each do |expense| %>
+        <tr style="text-align: center;">
+          <td><%= expense.id %></td>
+          <td>
+            <%expense.expense_entries.joins(:expense_type).group(:expense_type).sum(:amount).each do |expense| %>
+              <%= expense.first.title %> : <%= number_with_delimiter(expense.last.to_f.round(2)) %>
+              <br>
+            <%end%>
+          </td>
+          <td><%= number_with_delimiter(expense.expense.to_f.round(2)) %></td>
+					<td>
+            <%=Account.where(id: expense.expense_entries.distinct.pluck(:account_id)).pluck(:title)  %>
+          </td>
+          <td class="urdu-font"><%= expense.comment %> <%=expense.expense_entries.distinct.pluck(:comment) %></td>
+          <td>
+            <%if expense.created_at.strftime("%d%b%y")!=expense.updated_at.strftime("%d%b%y")%>
+              <%= expense.created_at.present? ? expense.created_at.strftime("%d%b%y , %I:%M") : '' %> | <%= expense.updated_at.present? ? expense.updated_at.strftime("%d%b%y , %I:%M") : '' %>
+            <%else%>
+              <%= expense.created_at.present? ? expense.created_at.strftime("%d%b%y , %I:%M") : '' %>
+            <%end%>
+          </td>
+        </tr>
+      <% end %>
+      <tr>
+        <th class="t_one">Total Expense</th>
+			  <td></td>
+        <td></td>
+        <td></td>
+        <td></td>
+			  <td><h5><%=number_with_delimiter(@expense_total.to_f.round(2))%></h5></td>
+			</tr>
+    </tbody>
+  </table>
+</div>
+<p class="t_bg" style="  height: 50px; padding: 5px; font-size: 30px;">Salaries 
+ <span style="text-align: right; font-size: 15px; float: right; margin-top: 10px;">
+    From: <%= @start_date %>  To: <%= @end_date %>
+ </span>
+ </p>
+<div class="col mr-2">
+  <br>
+  <% grand_total = 0 %>
+  <% @salaries_by_department.each do |department, salaries| %>
+    <p class="t_bg" style="  height: 50px; padding: 5px; font-size: 20px;">Department => <%= department.title %></p>
+    <table class="custom-table">
+      <thead class="t_bg" style="text-align:center; font-size:15px;,font-family: Arial Black, Gadget, sans-serif">
+        <tr style="text-align: center;">
+          <th>ID</th>
+          <th>Name</th>
+          <th>paid</th>
+          <th>Balance</th>
+          <th>outst Balance</th>
+          <th>Leaves</th>
+          <th>Paid By</th>
+          <th>Date/Time</th>
+          <th>Comment</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% total = 0 %>
+        <% salaries.each do |salary| %>
+          <tr style="text-align: center;">
+            <td><%= salary.id %></td>
+            <td><%= salary&.staff&.full_name %></td>
+            <td>
+              <% paid =  salary.paid_salary.present? ? salary.paid_salary.to_f : salary.advance.to_f %>
+              <%= number_with_delimiter(paid.round(2)) %>
+              <% total += paid %>
+            </td>
+            <td><%= number_with_delimiter(salary.staff.wage_debit.to_f.round(2)) %></td>
+            <td><%= number_with_delimiter(salary.total_balance.to_f.round(2)) %></td>
+            <td><%= salary.leaves_in_month %></td>
+            <td><%= salary.account_id.present? ? salary.account.title : '' %></td>
+            <td>
+              <%if salary.created_at.strftime("%d%b%y")!=salary.updated_at.strftime("%d%b%y")%>
+                <%= salary.created_at.present? ? salary.created_at.strftime("%d%b%y , %I:%M") : '' %> | <%= salary.updated_at.present? ? salary.updated_at.strftime("%d%b%y , %I:%M") : '' %>
+              <%else%>
+                <%= salary.created_at.present? ? salary.created_at.strftime("%d%b%y , %I:%M") : '' %>
+              <%end%>
+            </td>
+            <td><%= salary.comment %> | <%= salary.payment_type %></td>
+          </tr>
+        <% end %>
+        <tr>
+          <th class="t_one">Total Paid salaries</th>
+          <td></td>
+          <td>
+            <% grand_total += total %>
+            <h5><%= number_with_delimiter(total.to_f.round(2)) %></h5>
+          </td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
+  <% end %>
+  <div><h3>Grand Total: <%= number_with_delimiter(grand_total.to_f.round(2)) %></h3></div>
+</div>
+
+<p class="t_bg" style="  height: 50px; padding: 5px; font-size: 30px;">Ledger Book Debit
+ <span style="text-align: right; font-size: 15px; float: right; margin-top: 10px;">
+   From: <%= @start_date %>  To: <%= @end_date %>
+ </span>
+</p>
+<div class="col mr-2">
+  <br>
+  <table class="custom-table">
+		<thead class="t_bg" style="text-align:center; font-size:15px;,font-family: Arial Black, Gadget, sans-serif">
+      <tr style="text-align: center;">
+        <th>ID/P</th>
+        <th>Customer/Supplier</th>
+        <th>Debit</th>
+				<th>Credit</th>
+        <th>Balance</th>
+				<th>Voucher</th>
+				<th>Comment</th>
+				<th>created_at</th>
+      </tr>
+    </thead>
+    <tbody>
+		  <% @ledger_books.each do |ledger| %>
+        <tr style="text-align: center;">
+          <td><%= ledger&.id %></td>
+          <td class="urdu-font">
+            <%= ledger.sys_user.name %>
+          </td>
+				  <td><%= number_with_delimiter(ledger.debit.to_f.round(2))%></td>
+					<td><%= number_with_delimiter(ledger.credit.to_f.round(2)) %></td>
+					<td>
+					  <div class="float-left"><%= number_with_delimiter(ledger.balance.to_f.round(2)) %></div>
+            <div class="icon-container float-right">
+              <div class="my-icon my-view">
+                <% if ledger.balance&.negative? %>
+                  <div class="my-tooltip text-danger">
+                    Benam/Receivable
+                  </div>
+                  <div class='icon-div'>
+                    <i class="fa fa-arrow-up mt-2 text-danger" aria-hidden="true"></i>
+                  </div>
+                <% elsif ledger.balance&.positive? %>
+                  <div class="my-tooltip text-primary">
+                    Jama/Payable
+                  </div>
+                  <div class='icon-div'>
+                    <i class="fa fa-arrow-down mt-2 text-primary" aria-hidden="true"></i>
+                  </div>
+                <% else %>
+                  <div class="my-tooltip text-success">
+                    Nil
+                  </div>
+                  <div class='icon-div'>
+                   <i class="fa fa-check mt-2 text-success" aria-hidden="true"></i>
+                  </div>
+                <% end %>
+              </div>
+            </div>
+					</td>
+					<td>
+					  <% if ledger.voucher.present? %>
+              <%= 'Sale' if ledger.voucher.transaction_type=="Sale"%>
+              <%= 'Purchase' if ledger.voucher.transaction_type=="Purchase"%>
+              <%= 'SaleReturn' if ledger.voucher.transaction_type=="SaleReturn"%>
+              <%= 'PurchaseReturn' if ledger.voucher.transaction_type=="PurchaseReturn"%>
+            <% elsif ledger.order.present? %>
+              <%= 'Sale Order' if ledger.order.transaction_type=="Sale"%>
+              <%= 'Purchase Order' if ledger.order.transaction_type=="Purchase"%>
+            <%else%>
+              Ledger Book
+            <% end %>
+					</td>
+					<td>
+            <%if ledger.order.present? || ledger.voucher.present? %>
+             <%= ledger.comment %>
+            <%else%>
+            <%= ledger.comment %>
+            <%# ledger.created_at.strftime("%d/%m/%Y at %I:%M%p") %>
+            <%end%>
+            <% if ledger.account.present?%>
+            <p>
+              <span><%=ledger.account.title%></span>
+            </p>
+            <%end%>
+            <% if ledger.order.present? %>
+              <%if ledger.order.order_items_names_and_quantity!=0%>
+                <%ledger.order.order_items_names_and_quantity.each do |name_quantity|%>
+                <p>
+                  <span><%=name_quantity[8].to_s+'-'+name_quantity&.first.to_s%></span>
+                  Qty: <span><%=name_quantity.second%></span>
+                  Rate:<span><%=name_quantity.third%></span>
+                  Total:<span><%=name_quantity.fourth%></span>
+                </p>
+                <%end%>
+                <p>
+                  Total: <span><%=ledger.order.total_bill%></span>
+                </p>
+              <%end%>
+            <%elsif ledger.voucher.present?%>
+              <p>Comment:   <%= ledger.voucher.comment %></p>
+              <p>Version: <span><%=ledger.voucher.versions.count%></span></p>
+              <%if ledger.voucher.purchase_sale_items_names_and_quantity!=0%>
+                <% ledger.voucher.purchase_sale_items_names_and_quantity.each do |name_quantity|%>
+                  <p>
+                    <span><%=name_quantity[8].to_s+'-'+name_quantity&.first.to_s%></span>
+                    Qty:  <span><%=name_quantity.second%></span>
+                  </p>
+                <%end%>
+                <%if ledger.voucher.with_gst.present?%>
+                  <p>
+                    GST: <span><%= ledger.voucher.line_items.sum(:gst_amount)%></span>
+                  </p>
+                <%end%>
+              <%end%>
+              <p><span>PO#: </span> <%=ledger&.voucher&.bill_no%></p>
+            <%end%>
+          </td>
+          <td><%= ledger.created_at.strftime("%d/%b/%Y , %I:%M")%></td>
+        </tr>
+      <% end %>
+      <tr>
+				<th class="t_one">Total Ledger Book Debit</th>
+				<td></td>
+        <td></td>
+        <td></td>
+        <td></td>
+        <td></td>
+        <td></td>
+				<td><h5><%= number_with_delimiter(@debit_total.to_f.round(2))%></h5></td>
+			</tr>
+    </tbody>
+  </table>
+</div>
+<p>---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------</p>
+<p>---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------</p>
+
+<table class="card custom-table">
+  <tr class="float-right">
+    <th class="t_bg">Total Expense</th>
+    <th></th>
+    <th></th>
+    <th></th>
+    <th></th>
+    <th><%=number_with_delimiter(@expense_total.to_f.round(2))%></th>
+  </tr>
+  <tr>
+    <th class="t_bg">Total Salary Paid</th>
+    <th></th>
+    <th></th>
+    <th></th>
+    <th></th>
+		<th><%= number_with_delimiter(grand_total.to_f.round(2)) %></th>
+  </tr>
+  <tr>
+    <th class="t_bg">Total ledger book Debit</th>
+    <th></th>
+    <th></th>
+    <th></th>
+    <th></th>
+		<th><%= number_with_delimiter(@debit_total.to_f.round(2))%></th>
+  </tr>
+  <tr class="text-center">
+    <th class="t_one"><h2> Sum of All</h2></th>
+    <th></th>
+    <th></th>
+    <th></th>
+    <th></th>
+    <th><%= number_with_delimiter((@expense_total.to_f + grand_total.to_f + @debit_total.to_f).round(2))%></th>
+  </tr>
+</table>
+

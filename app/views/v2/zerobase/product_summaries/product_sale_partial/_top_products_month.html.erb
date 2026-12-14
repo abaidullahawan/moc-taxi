@@ -1,0 +1,223 @@
+<div class="card p-3">
+  <h6 class="mb-3">Top 10 Products (<%= Time.zone.today.year %>)</h6>
+  <div id="topProductsMonthChart" style="min-height: 420px;"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initTopProductsMonthChart(payload) {
+    var el = document.querySelector("#topProductsMonthChart");
+    if (!el) return;
+
+    var TOP_N = 10;
+    var yearMonths = [];
+    var categories = [];
+    var meta = [];
+    var series = [];
+    var hasV2Data = false;
+
+    function fmtNum(n) {
+      return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+    }
+
+    function truncateLabel(text, maxLen) {
+      maxLen = maxLen || 14;
+      if (!text) return "";
+      var str = String(text);
+      return str.length <= maxLen ? str : str.slice(0, maxLen) + "\u2026";
+    }
+
+    if (payload && payload.top_products && payload.top_products.year_by_month && payload.top_products.year_by_month.length) {
+      yearMonths = payload.top_products.year_by_month;
+      hasV2Data = true;
+    } else if (typeof SalesPageV2 !== "undefined" && SalesPageV2.isV2 && SalesPageV2.isV2()) {
+      yearMonths = [];
+    }
+
+    if (yearMonths.length) {
+      categories = yearMonths.map(function (d) {
+        return d.month || "";
+      });
+
+      for (var rank = 0; rank < TOP_N; rank++) {
+        var data = [];
+
+        yearMonths.forEach(function (monthRow, monthIdx) {
+          var prods = monthRow.products || [];
+          var p = prods[rank];
+
+          if (!meta[monthIdx]) meta[monthIdx] = [];
+          meta[monthIdx][rank] = p || null;
+
+          data.push(p && p.value ? p.value : 0);
+        });
+
+        series.push({
+          name: "Product " + (rank + 1),
+          data: data
+        });
+      }
+    } else if (!hasV2Data) {
+      categories = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+      ];
+
+      for (var r = 0; r < TOP_N; r++) {
+        var demoData = [];
+
+        for (var mi = 0; mi < categories.length; mi++) {
+          demoData.push(Math.max(0, 50 - r * 4 - (mi % 5)));
+        }
+
+        series.push({
+          name: "Product " + (r + 1),
+          data: demoData
+        });
+      }
+    } else {
+      categories = ["—"];
+      series = [{ name: "Sales", data: [0] }];
+    }
+
+    var section = el.closest(".sale-section");
+    if (section && section.classList.contains("d-none")) {
+      el.dataset.pendingInit = "true";
+      return;
+    }
+
+    if (el._topProductsMonthChart) {
+      el._topProductsMonthChart.destroy();
+      el._topProductsMonthChart = null;
+    }
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 420,
+        toolbar: { show: false },
+        zoom: { enabled: false }
+      },
+
+      series: series.length ? series : [{ name: "Sales", data: [0] }],
+
+      stroke: {
+        curve: "smooth",
+        width: 2
+      },
+
+      fill: {
+        type: "gradient",
+        gradient: {
+          shadeIntensity: 1,
+          opacityFrom: 0.45,
+          opacityTo: 0.05,
+          stops: [0, 90, 100]
+        }
+      },
+
+      xaxis: {
+        categories: categories.length ? categories : ["—"],
+        title: { text: "Month" },
+        labels: { rotate: 0 }
+      },
+
+      yaxis: {
+        labels: {
+          formatter: function (val) {
+            return fmtNum(val);
+          }
+        }
+      },
+
+      dataLabels: {
+        enabled: true,
+        offsetY: -8,
+        formatter: function (val, opts) {
+          if (!val) return "";
+
+          var monthIdx = opts.dataPointIndex;
+          var rank = opts.seriesIndex;
+          var p = meta[monthIdx] && meta[monthIdx][rank];
+
+          return p && p.name ? truncateLabel(p.name) : "";
+        },
+        style: {
+          fontSize: "9px",
+          colors: ["#333"]
+        }
+      },
+
+      colors: [
+        "#31572c",
+        "#4361ee",
+        "#ff7d00",
+        "#6a040f",
+        "#dc2f02",
+        "#7f5539",
+        "#002855",
+        "#0466c8",
+        "#403d39",
+        "#3c096c"
+      ],
+
+      legend: { show: false },
+
+      grid: {
+        padding: { top: 28 }
+      },
+
+      tooltip: {
+        shared: true,
+        intersect: false,
+        custom: function (ctx) {
+          var monthIdx = ctx.dataPointIndex;
+          var rank = ctx.seriesIndex;
+          var p = meta[monthIdx] && meta[monthIdx][rank];
+
+          if (!p || !p.name) return "";
+
+          return (
+            '<div class="px-2 py-2" style="min-width:180px;">' +
+            '<div class="font-weight-bold mb-1">' + p.name + "</div>" +
+            "<div>Month: " + (categories[monthIdx] || "") + "</div>" +
+            "<div>Total Sales: " + fmtNum(p.value) + "</div>" +
+            "<div>Total Cost: " + fmtNum(p.cost) + "</div>" +
+            "<div>Total Stock: " + fmtNum(p.stock) + "</div>" +
+            "<div>Sold Units: " + fmtNum(p.quantity) + "</div>" +
+            "</div>"
+          );
+        }
+      }
+    };
+
+    el._topProductsMonthChart = new ApexCharts(el, options);
+    el._topProductsMonthChart.render();
+    el.dataset.initialized = "true";
+    delete el.dataset.pendingInit;
+  }
+
+  window.initTopProductsMonthChartWhenVisible = function (payload) {
+    var el = document.querySelector("#topProductsMonthChart");
+    if (!el) return;
+    delete el.dataset.initialized;
+    initTopProductsMonthChart(payload || window.salesDashboardPayload || null);
+  };
+
+  (function () {
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.onReady) {
+      SalesPageV2.onReady(function (p) {
+        initTopProductsMonthChart(p);
+      });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () {
+        initTopProductsMonthChart(null);
+      });
+
+      document.addEventListener("turbolinks:load", function () {
+        initTopProductsMonthChart(null);
+      });
+    }
+  })();
+</script>

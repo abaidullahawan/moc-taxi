@@ -1,0 +1,109 @@
+<%# Sales Activity — a heatmap answering a question no line chart on this page
+    answers: *when* does trade happen. Restrained blue intensity only; the hour
+    axis is the hours the shop actually trades, not a fixed 00–23 grid. %>
+<%
+  days  = %w[Mon Tue Wed Thu Fri Sat Sun]
+  hours = @activity[:hours]
+  grid  = @activity[:grid]
+  max   = grid.values.max.to_f
+  (peak_day, peak_hour), peak_value = @activity[:peak]
+%>
+
+<div class="ss-grid-2">
+  <section class="ss-panel">
+    <div class="ss-panel-head">
+      <div>
+        <h3 class="ss-panel-title">Sales Activity</h3>
+        <p class="ss-panel-sub">Revenue intensity by weekday and hour</p>
+      </div>
+    </div>
+
+    <div class="ss-panel-body">
+      <% if grid.empty? %>
+        <p class="ss-empty">No timestamped sales in this period.</p>
+      <% else %>
+        <div class="ss-heat" style="--ss-heat-cols: <%= hours.size %>">
+          <div></div>
+          <% hours.each do |hour| %>
+            <div class="ss-heat-col"><%= format('%02d', hour) %></div>
+          <% end %>
+
+          <% days.each_with_index do |day, d| %>
+            <div class="ss-heat-lab"><%= day %></div>
+            <% hours.each do |hour| %>
+              <% value = grid[[d, hour]] || 0.0 %>
+              <span class="ss-heat-cell"
+                    style="opacity: <%= number_with_precision(sales_heat_opacity(value, max), precision: 3) %>"
+                    title="<%= day %> <%= format('%02d', hour) %>:00 — <%= sales_money(value) %>"></span>
+            <% end %>
+          <% end %>
+        </div>
+
+        <div class="ss-heat-scale">
+          <span>Lower</span>
+          <i style="opacity:.1"></i><i style="opacity:.3"></i><i style="opacity:.52"></i>
+          <i style="opacity:.76"></i><i style="opacity:1"></i>
+          <span>Higher</span>
+          <% if peak_day %>
+            <span class="ss-heat-peak">
+              Peak · <%= days[peak_day] %> <%= format('%02d', peak_hour) %>:00 · <%= sales_money(peak_value) %>
+            </span>
+          <% end %>
+        </div>
+      <% end %>
+    </div>
+  </section>
+
+  <section class="ss-panel">
+    <div class="ss-panel-head">
+      <div>
+        <h3 class="ss-panel-title">Revenue by Weekday</h3>
+        <p class="ss-panel-sub">Which days carry the week</p>
+      </div>
+    </div>
+
+    <div class="ss-panel-body">
+      <% if @weekdays.empty? %>
+        <p class="ss-empty">No sales in this period.</p>
+      <% else %>
+        <% max_day = @weekdays.map { |w| w[:revenue] }.max.to_f %>
+        <div class="ss-bars">
+          <% @weekdays.each_with_index do |day, i| %>
+            <div class="ss-bar ss-bar--static">
+              <span class="ss-bar-name"><%= day[:name] %></span>
+              <span class="ss-bar-figs">
+                <span class="ss-bar-value"><%= sales_money(day[:revenue]) %></span>
+                <span class="ss-bar-share"><%= number_with_precision(day[:share], precision: 1) %>%</span>
+              </span>
+              <span class="ss-bar-track">
+                <i class="ss-bar-fill"
+                   style="width: <%= max_day.positive? ? (day[:revenue] / max_day * 100).round(1) : 0 %>%;
+                          opacity: <%= [1 - (i * 0.1), 0.25].max %>"></i>
+              </span>
+            </div>
+          <% end %>
+        </div>
+      <% end %>
+    </div>
+
+    <% if @weekdays.any? %>
+      <div class="ss-panel-foot">
+        <div>
+          <span class="ss-f-label">Strongest</span>
+          <span class="ss-f-value ss-f-value--sm"><%= @weekdays.first[:name] %></span>
+        </div>
+        <div>
+          <span class="ss-f-label">Weakest</span>
+          <span class="ss-f-value ss-f-value--sm"><%= @weekdays.last[:name] %></span>
+        </div>
+        <div>
+          <span class="ss-f-label">Spread</span>
+          <span class="ss-f-value ss-f-value--sm">
+            <% low = @weekdays.last[:revenue] %>
+            <%= low.positive? ? "#{number_with_precision(@weekdays.first[:revenue] / low, precision: 1)}×" : '—' %>
+          </span>
+        </div>
+      </div>
+    <% end %>
+  </section>
+</div>

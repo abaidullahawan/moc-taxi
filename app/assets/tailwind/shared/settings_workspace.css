@@ -1,0 +1,1169 @@
+/* =========================================================================
+   SETTINGS WORKSPACE  —  pos_settings#edit
+   =========================================================================
+
+   The System Settings screen, rebuilt as a two-column workspace: a quiet
+   section rail on the left, one long form on the right split into panes.
+
+   Everything here is scoped to .crm-page .settings-ws, and everything is
+   built on the --color-* tokens, so:
+
+     * it inherits the record-page vocabulary already defined in
+       crm_components.css (.crm-card, .crm-form-grid, .form-control, the
+       datetime picker chrome) rather than restating it, and
+     * dark mode needs no rules of its own — shared/dark_theme.css shadows
+       the tokens at runtime and this file follows automatically.
+
+   The rail is driven by the EXISTING tab machinery in crm_scaffold.js
+   (data-crm-tabs / data-crm-tab / data-crm-pane). That is deliberate: it
+   already carries the behaviour this page needs, including initRequiredGuard
+   opening the pane that holds a rejected field. The rail is only a different
+   skin over the same buttons — hence .crm-tab rules below rather than a
+   parallel component.
+   ========================================================================= */
+
+.crm-page .settings-ws {
+  display: grid;
+  gap: 1.25rem;
+  align-items: start;
+  grid-template-columns: 224px minmax(0, 1fr);
+}
+/* The form column is capped rather than the page: the rail should stay put
+   against the sidebar while the fields keep a readable measure. */
+.crm-page .settings-main { min-width: 0; max-width: 1180px; }
+
+@media (max-width: 1024px) {
+  .crm-page .settings-ws { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* --- Section rail --------------------------------------------------------
+   Sticky under the 64px navbar. Not a card: a bordered panel here would put a
+   second box beside the form's box and read as two competing surfaces. Just
+   type on the canvas, with one hairline separating it from the content. */
+.crm-page .settings-rail {
+  position: sticky; top: 84px;
+  align-self: start;
+  min-width: 0;
+}
+.crm-page .settings-rail-title {
+  margin: 0 0 0.6rem 0.7rem;
+  font-size: 0.7rem; font-weight: 700; letter-spacing: 0.07em;
+  text-transform: uppercase; color: var(--color-faint);
+}
+.crm-page .settings-nav {
+  display: flex; flex-direction: column; gap: 0.1rem;
+}
+/* The rail's own group captions (GENERAL / DOCUMENTS / ...). */
+.crm-page .settings-nav-group {
+  margin: 0.85rem 0 0.3rem 0.7rem;
+  font-size: 0.68rem; font-weight: 700; letter-spacing: 0.07em;
+  text-transform: uppercase; color: var(--color-faint);
+}
+.crm-page .settings-nav-group:first-child { margin-top: 0; }
+
+/* Re-skin of .crm-tab for the rail. The tab bar's underline treatment is
+   horizontal by nature; here the active marker is a left rule instead. */
+.crm-page .settings-nav .crm-tab {
+  display: flex; align-items: center; gap: 0.55rem;
+  width: 100%; padding: 0.5rem 0.7rem;
+  border: 0; border-left: 2px solid transparent; border-radius: 0 7px 7px 0;
+  background: transparent;
+  font-size: 0.83rem; font-weight: 500; text-align: left;
+  color: var(--color-muted);
+  cursor: pointer;
+  transition: background-color .15s, color .15s, border-color .15s;
+}
+.crm-page .settings-nav .crm-tab:hover {
+  background: var(--color-canvas); color: var(--color-ink);
+}
+.crm-page .settings-nav .crm-tab.is-active {
+  border-left-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-ink); font-weight: 600;
+}
+.crm-page .settings-nav .crm-tab i {
+  width: 15px; flex-shrink: 0;
+  font-size: 0.82rem; color: var(--color-faint);
+}
+.crm-page .settings-nav .crm-tab.is-active i { color: var(--color-accent); }
+/* Count of fields the required-field guard rejected inside a pane. */
+.crm-page .settings-nav .crm-tab.is-invalid { color: var(--color-danger); }
+.crm-page .settings-nav .crm-tab.is-invalid i { color: var(--color-danger); }
+
+/* Small-screen rail: the column collapses, so the nav becomes a scrolling
+   strip above the form rather than a shrunken sidebar. */
+@media (max-width: 1024px) {
+  .crm-page .settings-rail {
+    position: static;
+    padding-bottom: 0.3rem;
+    border-bottom: 1px solid var(--color-line);
+  }
+  .crm-page .settings-rail-title { display: none; }
+  .crm-page .settings-nav {
+    flex-direction: row; gap: 0.35rem;
+    overflow-x: auto; scrollbar-width: none;
+  }
+  .crm-page .settings-nav::-webkit-scrollbar { display: none; }
+  .crm-page .settings-nav-group { display: none; }
+  .crm-page .settings-nav .crm-tab {
+    width: auto; flex-shrink: 0;
+    border-left: 0; border-bottom: 2px solid transparent; border-radius: 7px 7px 0 0;
+    white-space: nowrap;
+  }
+  .crm-page .settings-nav .crm-tab.is-active {
+    border-left-color: transparent; border-bottom-color: var(--color-accent);
+  }
+}
+
+/* --- Search --------------------------------------------------------------
+   Filters the rail to the sections that contain a match, and marks the
+   matching fields inside them. Sits above the nav, deliberately plain. */
+.crm-page .settings-search { position: relative; margin-bottom: 0.8rem; }
+.crm-page .settings-search input {
+  width: 100%; height: 34px;
+  padding: 0 0.6rem 0 1.85rem;
+  border: 1px solid var(--color-line-strong); border-radius: 8px;
+  background: var(--color-card);
+  font-size: 0.8rem; color: var(--color-text);
+}
+.crm-page .settings-search input::placeholder { color: var(--color-faint); }
+.crm-page .settings-search input:focus {
+  outline: none; border-color: var(--color-accent-400);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 12%, transparent);
+}
+.crm-page .settings-search i {
+  position: absolute; left: 0.62rem; top: 50%; transform: translateY(-50%);
+  font-size: 0.75rem; color: var(--color-faint); pointer-events: none;
+}
+/* A rail entry with no match for the current query. */
+.crm-page .settings-nav .crm-tab[hidden] { display: none; }
+.crm-page .settings-search-empty {
+  padding: 0.5rem 0.7rem;
+  font-size: 0.78rem; color: var(--color-faint);
+}
+
+/* A field the search matched. Outlining the whole group rather than the input
+   keeps the label — which is usually what matched — inside the highlight. */
+.crm-page .settings-hit {
+  border-radius: 9px;
+  box-shadow: 0 0 0 2px var(--color-accent-soft), 0 0 0 3px var(--color-accent-400);
+}
+
+/* --- Panes and sections --------------------------------------------------
+   One .crm-card per pane. Inside it, sections are separated by a rule and a
+   small-caps heading — the "no giant gray bars" treatment — reusing
+   .crm-form-section from crm_components.css for the divider and spacing. */
+.crm-page .settings-pane[hidden] { display: none; }
+
+.crm-page .settings-section-head { margin-bottom: 1rem; }
+.crm-page .settings-section-title {
+  margin: 0;
+  font-size: 0.95rem; font-weight: 700; letter-spacing: -0.005em;
+  color: var(--color-ink);
+  /* overrides .crm-form-section-title's uppercase small-caps: these are real
+     section headings with a description under them, not field-group captions */
+  text-transform: none;
+}
+.crm-page .settings-section-desc {
+  margin-top: 0.2rem;
+  font-size: 0.78rem; line-height: 1.5; color: var(--color-muted);
+  max-width: 62ch;
+}
+/* Caption for a group of fields WITHIN a section (PDF Margins, Styling). */
+.crm-page .settings-group-title {
+  margin: 1.3rem 0 0.75rem;
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--color-muted);
+}
+.crm-page .settings-group-title:first-child { margin-top: 0; }
+
+/* Marks a setting that changes how documents or accounting output behave. */
+.crm-page .settings-flag {
+  display: inline-flex; align-items: center; gap: 0.3rem;
+  margin-left: 0.45rem; padding: 0.1rem 0.4rem;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 30%, transparent);
+  border-radius: 5px;
+  background: var(--color-warning-soft);
+  font-size: 0.64rem; font-weight: 700; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--color-warning);
+  vertical-align: middle;
+}
+
+/* --- Company identity ----------------------------------------------------
+   Logo on the left at a fixed 200px, fields filling the rest. Below 760px the
+   logo goes full width above the fields rather than squeezing the grid. */
+.crm-page .settings-identity {
+  display: grid; gap: 1.25rem;
+  grid-template-columns: 200px minmax(0, 1fr);
+  align-items: start;
+}
+@media (max-width: 760px) {
+  .crm-page .settings-identity { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* --- Logo upload ---------------------------------------------------------
+   Replaces the native "Choose Files / No file chosen". The real <input
+   type=file> stays in the DOM (it is what posts) but is visually hidden; the
+   label below it is the control the user sees and clicks. */
+/* Every hidden native input on the page, not only the logo's: the stamps
+   input sat outside .settings-logo-field and showed a raw "Choose Files" bar. */
+.crm-page input[type="file"].settings-file-native {
+  position: absolute; width: 1px; height: 1px;
+  padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.crm-page .settings-logo-frame {
+  display: grid; place-items: center;
+  width: 100%; aspect-ratio: 1 / 1;
+  padding: 0.75rem;
+  border: 1px solid var(--color-line-strong); border-radius: 10px;
+  background: var(--color-canvas);
+  overflow: hidden;
+}
+.crm-page .settings-logo-frame img {
+  max-width: 100%; max-height: 100%;
+  object-fit: contain;
+}
+/* Empty state: a mark, not an illustration. */
+.crm-page .settings-logo-empty {
+  display: grid; place-items: center; gap: 0.35rem;
+  color: var(--color-faint); text-align: center;
+}
+.crm-page .settings-logo-empty i { font-size: 1.5rem; }
+.crm-page .settings-logo-empty span { font-size: 0.72rem; font-weight: 600; }
+
+/* Change and Remove sit under the 200px frame. Natural widths overflowed it by
+   a few pixels and dropped Remove onto a second line; an equal split instead
+   clipped "Change logo", because the two labels are nowhere near the same
+   length. Sizing each to its content and letting only the wider one shrink
+   keeps both on one line and both readable. */
+.crm-page .settings-logo-actions {
+  display: flex; align-items: stretch; gap: 0.35rem;
+  margin-top: 0.55rem;
+}
+.crm-page .settings-logo-actions > * {
+  justify-content: center;
+  padding: 0.4rem 0.45rem;
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+.crm-page .settings-logo-actions .settings-file-btn { flex: 1 1 auto; min-width: 0; }
+.crm-page .settings-logo-actions .crm-btn { flex: 0 0 auto; }
+/* The upload glyph is the first thing to go when space is tight — the label
+   carries the meaning on its own. */
+@media (max-width: 1280px) {
+  .crm-page .settings-logo-actions .settings-file-btn i { display: none; }
+}
+/* The visible file trigger. A <label for> the hidden input, so it needs no JS
+   and keeps the native keyboard behaviour. */
+.crm-page .settings-file-btn {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  padding: 0.42rem 0.75rem;
+  border: 1px solid var(--color-line-strong); border-radius: 8px;
+  background: var(--color-card);
+  font-size: 0.8rem; font-weight: 600; color: var(--color-text);
+  cursor: pointer;
+  /* .crm-form label:not(...) sets these on every label in the form. */
+  text-transform: none; letter-spacing: normal; margin-bottom: 0;
+}
+.crm-page .settings-file-btn:hover {
+  border-color: var(--color-accent-400); color: var(--color-accent);
+}
+.crm-page .settings-logo-hint {
+  margin-top: 0.4rem;
+  font-size: 0.72rem; line-height: 1.45; color: var(--color-faint);
+}
+/* Filenames picked but not yet uploaded, listed by initSettingsFileNames. */
+.crm-page .settings-file-list {
+  display: flex; flex-direction: column; gap: 0.3rem;
+  margin-top: 0.5rem;
+}
+.crm-page .settings-file-row {
+  display: flex; align-items: center; gap: 0.4rem;
+  font-size: 0.76rem; color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+.crm-page .settings-file-row i { color: var(--color-faint); flex-shrink: 0; }
+
+/* Extra images: a row of thumbnails plus an add tile. */
+.crm-page .settings-thumbs {
+  display: flex; flex-wrap: wrap; gap: 0.6rem;
+}
+.crm-page .settings-thumb {
+  position: relative;
+  width: 92px; height: 92px;
+  border: 1px solid var(--color-line-strong); border-radius: 9px;
+  background: var(--color-canvas);
+  overflow: hidden;
+}
+.crm-page .settings-thumb img {
+  width: 100%; height: 100%; object-fit: contain; display: block;
+}
+.crm-page .settings-thumb-remove {
+  position: absolute; top: 3px; right: 3px;
+  display: grid; place-items: center;
+  width: 20px; height: 20px;
+  border: 0; border-radius: 6px;
+  background: rgba(15, 29, 89, .62); color: #fff;
+  font-size: 0.62rem; line-height: 1; text-decoration: none;
+  opacity: 0; transition: opacity .15s;
+}
+.crm-page .settings-thumb:hover .settings-thumb-remove,
+.crm-page .settings-thumb-remove:focus-visible { opacity: 1; color: #fff; }
+/* The add tile is the same 92px square as a thumbnail so the row stays even. */
+.crm-page .settings-thumb-add {
+  display: grid; place-items: center; gap: 0.2rem;
+  width: 92px; height: 92px;
+  border: 1px dashed var(--color-line-strong); border-radius: 9px;
+  background: transparent;
+  font-size: 0.68rem; font-weight: 600; color: var(--color-faint);
+  cursor: pointer;
+  text-transform: none; letter-spacing: normal; margin-bottom: 0;
+  transition: border-color .15s, color .15s;
+}
+.crm-page .settings-thumb-add:hover {
+  border-color: var(--color-accent-400); color: var(--color-accent);
+}
+.crm-page .settings-thumb-add i { font-size: 0.95rem; }
+
+/* --- Read-only value -----------------------------------------------------
+   For system-generated values (Created at). Rendered as a value on a tinted
+   plate rather than a disabled input, so it does not invite editing. */
+.crm-page .settings-readonly {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  min-height: 40px; padding: 0.5rem 0.7rem;
+  border: 1px solid var(--color-line); border-radius: 9px;
+  background: var(--color-canvas);
+}
+.crm-page .settings-readonly-value {
+  font-size: 0.85rem; font-weight: 600; color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+.crm-page .settings-readonly-note {
+  flex-shrink: 0;
+  font-size: 0.7rem; font-weight: 600; letter-spacing: 0.03em;
+  text-transform: uppercase; color: var(--color-faint);
+}
+
+/* --- Feature toggle rows -------------------------------------------------
+   Name + one-line explanation + switch. A row, not a card: five bordered
+   boxes in a grid is the "oversized toggle cards" look the brief rules out. */
+.crm-page .settings-switches {
+  display: grid; gap: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 900px) {
+  .crm-page .settings-switches--split { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
+}
+/* crm_components.css styles EVERY label in a .crm-form as a field caption:
+     .crm-page .crm-form label:not(.form-check-label):not(.crm-toggle):not(.crm-perm-head)
+   which is specificity (0,4,1) — it sets display:block, uppercase, 700 weight
+   and a small size, and those inherit down into the row's spans. A plain
+   `.crm-page .settings-switch` (0,2,0) loses to it outright, which is what
+   flattened this row into uppercase text with no switch beside it.
+
+   Matching its shape rather than reaching for !important: the extra :not()s
+   below are inert (a settings-switch is none of those classes) and exist only
+   to carry the same specificity, so ordinary source order decides — and this
+   file is imported after crm_components.css. */
+.crm-page .crm-form label.settings-switch:not(.form-check-label):not(.crm-toggle):not(.crm-perm-head),
+.crm-page label.settings-switch {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem;
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--color-line);
+  cursor: pointer;
+  text-transform: none; letter-spacing: normal; margin-bottom: 0;
+  font-size: 0.85rem; font-weight: 400; color: var(--color-text);
+}
+/* The rule belongs between rows, so the first in each column drops it. The
+   doubled class keeps these at the same specificity as the block above. */
+.crm-page .settings-switch.settings-switch:first-child { border-top: 0; }
+@media (min-width: 900px) {
+  .crm-page .settings-switches--split > .settings-switch.settings-switch:nth-child(2) { border-top: 0; }
+}
+/* The spans inherit text-transform/letter-spacing from the label, so each
+   states its own rather than relying on the reset above. */
+.crm-page .settings-switch-text { min-width: 0; text-transform: none; }
+.crm-page .settings-switch-name {
+  display: block;
+  font-size: 0.85rem; font-weight: 600; color: var(--color-ink);
+  line-height: 1.35; text-transform: none; letter-spacing: normal;
+}
+.crm-page .settings-switch-desc {
+  display: block; margin-top: 0.15rem;
+  font-size: 0.76rem; font-weight: 400; line-height: 1.45; color: var(--color-muted);
+  max-width: 46ch; text-transform: none; letter-spacing: normal;
+}
+
+/* The switch itself. The native checkbox sits on top at full size, invisible,
+   so the control keeps native semantics, focus and keyboard toggling. */
+.crm-page .settings-switch .settings-switch-control {
+  position: relative; flex-shrink: 0;
+  display: block;
+  width: 38px; height: 21px; margin-top: 0.15rem;
+}
+/* .crm-page input[type="checkbox"] pins every checkbox to a 17px box with its
+   own border and tick. This one is the invisible hit area over the track, so
+   it has to opt out of all of it — hence the doubled class for specificity. */
+.crm-page .settings-switch .settings-switch-control input[type="checkbox"] {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%; margin: 0;
+  opacity: 0; cursor: pointer; z-index: 2;
+  appearance: none; -webkit-appearance: none;
+  border: 0; background: none; border-radius: 0;
+}
+.crm-page .settings-switch .settings-switch-control input[type="checkbox"]::before {
+  content: none;
+}
+.crm-page .settings-switch .settings-switch-track {
+  position: absolute; inset: 0;
+  display: block;
+  border-radius: 999px;
+  background: var(--color-line-strong);
+  transition: background-color .18s;
+  pointer-events: none;
+}
+.crm-page .settings-switch .settings-switch-track::before {
+  content: ""; position: absolute;
+  top: 2px; left: 2px; width: 17px; height: 17px;
+  border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 29, 89, .25);
+  transition: transform .18s;
+}
+.crm-page .settings-switch .settings-switch-control input:checked ~ .settings-switch-track {
+  background: var(--color-accent);
+}
+.crm-page .settings-switch .settings-switch-control input:checked ~ .settings-switch-track::before {
+  transform: translateX(17px);
+}
+.crm-page .settings-switch .settings-switch-control input:focus-visible ~ .settings-switch-track {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 22%, transparent);
+}
+
+/* --- Progressive disclosure ---------------------------------------------
+   SMS credentials only exist once SMS is on. Hidden outright rather than
+   dimmed: a disabled block of four fields is still four fields of noise. */
+.crm-page .settings-reveal[hidden] { display: none; }
+.crm-page .settings-reveal {
+  margin-top: 1rem; padding: 1rem;
+  border: 1px solid var(--color-line); border-radius: 10px;
+  background: var(--color-canvas);
+}
+
+/* --- Document preview ----------------------------------------------------
+   A scaled page that redraws from the margin / logo / header inputs. It is a
+   configuration instrument, so it reads as a technical drawing: a sheet, the
+   content box the margins leave, and blocks where the real elements land. */
+.crm-page .settings-doc {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 1.25rem;
+  align-items: start;
+}
+@media (max-width: 1180px) {
+  .crm-page .settings-doc { grid-template-columns: minmax(0, 1fr); }
+}
+.crm-page .settings-preview {
+  position: sticky; top: 84px;
+  border: 1px solid var(--color-line); border-radius: 10px;
+  background: var(--color-canvas);
+  overflow: hidden;
+}
+@media (max-width: 1180px) {
+  .crm-page .settings-preview { position: static; }
+}
+.crm-page .settings-preview-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem;
+  padding: 0.6rem 0.8rem;
+  border-bottom: 1px solid var(--color-line);
+}
+.crm-page .settings-preview-title {
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--color-muted);
+}
+.crm-page .settings-preview-meta {
+  font-size: 0.7rem; color: var(--color-faint);
+  font-variant-numeric: tabular-nums;
+}
+.crm-page .settings-preview-stage {
+  display: grid; place-items: center;
+  padding: 0.9rem;
+}
+/* The sheet. Aspect ratio is set inline from the selected page size. */
+.crm-page .settings-sheet {
+  position: relative;
+  width: 100%; max-width: 224px;
+  background: #fff;
+  border: 1px solid var(--color-line-strong);
+  box-shadow: 0 1px 3px rgba(15, 29, 89, .10);
+}
+/* The printable area the four margins leave behind. */
+.crm-page .settings-sheet-inner {
+  position: absolute;
+  display: flex; flex-direction: column;
+  outline: 1px dashed color-mix(in srgb, var(--color-accent) 35%, transparent);
+  outline-offset: 0;
+}
+.crm-page .settings-sheet-header {
+  display: flex; align-items: center; gap: 4px;
+  flex-shrink: 0;
+  border-bottom: 1px solid #d7dded;
+  overflow: hidden;
+}
+.crm-page .settings-sheet-header[data-align="center"] { justify-content: center; }
+.crm-page .settings-sheet-header[data-align="right"]  { flex-direction: row-reverse; }
+.crm-page .settings-sheet-logo {
+  flex-shrink: 0;
+  display: grid; place-items: center;
+  background: color-mix(in srgb, var(--color-accent) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 30%, transparent);
+  border-radius: 1px;
+  overflow: hidden;
+}
+.crm-page .settings-sheet-logo img {
+  width: 100%; height: 100%; object-fit: contain; display: block;
+}
+.crm-page .settings-sheet-title {
+  min-width: 0;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.crm-page .settings-sheet-title b {
+  display: block; height: 4px; width: 54px;
+  border-radius: 1px; background: #0f1d59;
+}
+.crm-page .settings-sheet-title i {
+  display: block; height: 2px; width: 34px;
+  border-radius: 1px; background: #b9c2d8;
+}
+/* Body: ruled lines standing in for the document table. */
+.crm-page .settings-sheet-body {
+  flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column; gap: 3px;
+  padding-top: 4px; overflow: hidden;
+}
+.crm-page .settings-sheet-body span {
+  display: block; height: 2px; flex-shrink: 0;
+  border-radius: 1px; background: #e4e8f2;
+}
+.crm-page .settings-sheet-body span:first-child { background: #c9d1e4; }
+.crm-page .settings-sheet-foot {
+  flex-shrink: 0;
+  display: flex; padding-top: 3px;
+  border-top: 1px solid #e4e8f2;
+}
+.crm-page .settings-sheet-foot[data-align="center"] { justify-content: center; }
+.crm-page .settings-sheet-foot[data-align="right"]  { justify-content: flex-end; }
+.crm-page .settings-sheet-foot i {
+  display: block; height: 2px; width: 42px;
+  border-radius: 1px; background: #c9d1e4;
+}
+/* The preview draws a real sheet of paper; it stays white in dark mode, so
+   the legend under it is what carries the theme. */
+.crm-page .settings-preview-legend {
+  display: flex; flex-wrap: wrap; gap: 0.15rem 0.85rem;
+  padding: 0.55rem 0.8rem;
+  border-top: 1px solid var(--color-line);
+  font-size: 0.68rem; color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.crm-page .settings-preview-legend b {
+  font-weight: 600; color: var(--color-ink);
+}
+
+/* --- Document tags reference -------------------------------------------- */
+.crm-page .settings-ref {
+  border: 1px solid var(--color-line); border-radius: 10px;
+  background: var(--color-canvas);
+  overflow: hidden;
+}
+.crm-page .settings-ref-head {
+  padding: 0.6rem 0.8rem;
+  border-bottom: 1px solid var(--color-line);
+}
+.crm-page .settings-ref-title {
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--color-muted);
+}
+.crm-page .settings-ref-body { padding: 0.8rem; }
+.crm-page .settings-ref-label {
+  margin-bottom: 0.4rem;
+  font-size: 0.72rem; font-weight: 600; color: var(--color-muted);
+}
+.crm-page .settings-ref-label + .settings-ref-tags { margin-bottom: 0.9rem; }
+.crm-page .settings-ref-tags {
+  display: flex; flex-wrap: wrap; gap: 0.3rem;
+}
+.crm-page .settings-tag {
+  padding: 0.15rem 0.4rem;
+  border: 1px solid var(--color-line-strong); border-radius: 5px;
+  background: var(--color-card);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem; color: var(--color-ink);
+}
+.crm-page .settings-ref-example {
+  margin-top: 0.2rem; padding: 0.5rem 0.6rem;
+  border: 1px solid var(--color-line); border-radius: 7px;
+  background: var(--color-card);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem; line-height: 1.5; color: var(--color-muted);
+  overflow-x: auto;
+}
+
+/* --- Code-style textarea (Extra settings, QR links, templates) ----------- */
+.crm-page textarea.settings-code {
+  min-height: 190px;
+  padding: 0.65rem 0.75rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem; line-height: 1.6;
+  tab-size: 2;
+  /* pre-wrap, not pre: these columns hold their JSON on ONE long line, which
+     under `pre` scrolls sideways out of view. Wrapping keeps the whole value
+     readable while still preserving the indentation of a formatted one. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.crm-page textarea.settings-code--sm { min-height: 108px; }
+/* Validation for the JSON-ish fields, set by initSettingsJsonValidate. */
+.crm-page .settings-code-status {
+  display: flex; align-items: center; gap: 0.35rem;
+  margin-top: 0.3rem;
+  font-size: 0.74rem; font-weight: 600;
+}
+.crm-page .settings-code-status[data-state="ok"]   { color: var(--color-success); }
+.crm-page .settings-code-status[data-state="bad"]  { color: var(--color-danger); }
+.crm-page .settings-code-status[data-state="idle"] { display: none; }
+.crm-page textarea.settings-code.is-bad {
+  border-color: var(--color-danger);
+}
+
+/* Inline validation message under any field. */
+.crm-page .settings-note {
+  display: block; margin-top: 0.28rem;
+  font-size: 0.74rem; line-height: 1.4; color: var(--color-muted);
+}
+.crm-page .settings-note[data-state="ok"]  { color: var(--color-success); }
+.crm-page .settings-note[data-state="bad"] { color: var(--color-danger); }
+.crm-page .settings-note[data-state="idle"] { display: none; }
+
+/* --- Sticky save bar -----------------------------------------------------
+   Pinned to the bottom of the viewport for the life of the page. It replaces
+   .crm-form-foot, which put Save at the end of a very long scroll. */
+/* Sits at the END of the page rather than pinned to the viewport: the panes
+   are short enough that a floating bar spent most of its life covering content
+   it did not need to cover. It still spans the full content column by pulling
+   out to the edges of the <main> padding. */
+.crm-page .settings-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  margin: 1.25rem -1rem -1.25rem;
+  padding: 0.7rem 1rem;
+  border-top: 1px solid var(--color-line);
+  background: var(--color-card);
+}
+@media (min-width: 640px) {
+  .crm-page .settings-bar { margin: 1.25rem -1.5rem -1.5rem; padding: 0.7rem 1.5rem; }
+}
+.crm-page .settings-bar-state {
+  display: flex; align-items: center; gap: 0.45rem;
+  min-width: 0;
+  font-size: 0.8rem; color: var(--color-muted);
+}
+.crm-page .settings-bar-dot {
+  width: 7px; height: 7px; flex-shrink: 0;
+  border-radius: 50%; background: var(--color-line-strong);
+}
+.crm-page .settings-bar.is-dirty .settings-bar-dot { background: var(--color-warning); }
+.crm-page .settings-bar.is-dirty .settings-bar-state { color: var(--color-ink); font-weight: 600; }
+.crm-page .settings-bar-actions {
+  display: flex; align-items: center; gap: 0.5rem; flex-shrink: 0;
+}
+
+@media (max-width: 560px) {
+  .crm-page .settings-bar { flex-direction: column; align-items: stretch; gap: 0.6rem; }
+  .crm-page .settings-bar-actions > * { flex: 1 1 0; justify-content: center; }
+}
+
+/* =========================================================================
+   SETTINGS OVERVIEW  —  pos_settings#index
+   =========================================================================
+   The landing screen for System Settings. It replaced a seven-column
+   bootstrap-table of a one-row collection: identity, then the same section
+   groups the workspace uses, each showing its current values and linking into
+   the pane that owns them.
+   ========================================================================= */
+
+/* --- Identity header ----------------------------------------------------- */
+.crm-page .settings-overview-head {
+  display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap;
+  padding: 1.1rem;
+  border-bottom: 1px solid var(--color-line);
+}
+.crm-page .settings-overview-mark {
+  display: grid; place-items: center;
+  width: 52px; height: 52px; flex-shrink: 0;
+  padding: 5px;
+  border: 1px solid var(--color-line); border-radius: 11px;
+  background: var(--color-canvas);
+  overflow: hidden;
+}
+.crm-page .settings-overview-mark img {
+  max-width: 100%; max-height: 100%; object-fit: contain;
+}
+/* Fallback when no logo is set: the company initial, not a placeholder icon. */
+.crm-page .settings-overview-initial {
+  font-size: 1.25rem; font-weight: 700; color: var(--color-accent);
+  text-transform: uppercase; line-height: 1;
+}
+.crm-page .settings-overview-id { min-width: 0; flex: 1 1 16rem; }
+.crm-page .settings-overview-name {
+  margin: 0;
+  font-size: 1.05rem; font-weight: 700; color: var(--color-ink);
+  line-height: 1.25;
+}
+.crm-page .settings-overview-meta {
+  display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;
+  margin: 0.2rem 0 0;
+  font-size: 0.78rem; color: var(--color-muted);
+}
+.crm-page .settings-overview-dot { color: var(--color-faint); }
+.crm-page .settings-overview-actions {
+  display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;
+  margin-left: auto;
+}
+
+/* --- Value groups --------------------------------------------------------
+   Three columns on a wide screen, stacking down to one. Separated by rules
+   rather than nested cards: a card inside a card is the "giant cards" look. */
+.crm-page .settings-overview-groups {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 1100px) {
+  .crm-page .settings-overview-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .crm-page .settings-overview-groups { grid-template-columns: minmax(0, 1fr); }
+}
+.crm-page .settings-overview-group {
+  padding: 1rem 1.1rem;
+  border-right: 1px solid var(--color-line);
+  min-width: 0;
+}
+/* The rule belongs BETWEEN columns, so the last in each row drops it. Written
+   per breakpoint because the column count changes. */
+.crm-page .settings-overview-group:last-child { border-right: 0; }
+@media (max-width: 1100px) {
+  .crm-page .settings-overview-group:nth-child(2n) { border-right: 0; }
+  .crm-page .settings-overview-group:nth-child(n + 3) { border-top: 1px solid var(--color-line); }
+}
+@media (max-width: 700px) {
+  .crm-page .settings-overview-group { border-right: 0; }
+  .crm-page .settings-overview-group + .settings-overview-group {
+    border-top: 1px solid var(--color-line);
+  }
+}
+
+.crm-page .settings-overview-group-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem;
+  margin-bottom: 0.7rem;
+}
+.crm-page .settings-overview-group-title {
+  display: flex; align-items: center; gap: 0.4rem;
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--color-muted);
+}
+.crm-page .settings-overview-group-title i { color: var(--color-faint); font-size: 0.8rem; }
+.crm-page .settings-overview-link {
+  flex-shrink: 0;
+  font-size: 0.75rem; font-weight: 600; color: var(--color-accent);
+  text-decoration: none;
+}
+.crm-page .settings-overview-link:hover { text-decoration: underline; }
+
+/* --- Label / value rows -------------------------------------------------- */
+.crm-page .settings-overview-rows { display: grid; gap: 0.4rem; margin: 0; }
+/* 84px wrapped "Company mask" onto two lines while its value stayed on the
+   first, so the pair no longer read as one row. Wide enough for the longest
+   label in any group, and `start` rather than `baseline` keeps a label that
+   does wrap aligned with the top of its value. */
+.crm-page .settings-overview-row {
+  display: grid; gap: 0.5rem;
+  grid-template-columns: minmax(86px, 104px) minmax(0, 1fr);
+  align-items: start;
+}
+/* The label is a step smaller than the value, so with `align-items: start` its
+   text sits a shade high; the line-height pulls it back onto the value's line. */
+.crm-page .settings-overview-row dt {
+  font-size: 0.74rem; line-height: 1.55; color: var(--color-faint);
+}
+.crm-page .settings-overview-row dd {
+  margin: 0; min-width: 0;
+  font-size: 0.8rem; font-weight: 500; color: var(--color-ink);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+/* An unset value reads as unset rather than as a missing row. */
+.crm-page .settings-overview-row dd.is-unset {
+  font-weight: 400; color: var(--color-faint);
+}
+
+/* --- Feature state chips -------------------------------------------------
+   Booleans are state, so they read as on/off chips rather than "true"/"false"
+   in a value column. Off is quiet grey, not red: a disabled feature is a
+   setting, not an error. */
+.crm-page .settings-flags { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.crm-page .settings-state {
+  display: inline-flex; align-items: center; gap: 0.3rem;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid var(--color-line); border-radius: 6px;
+  font-size: 0.74rem; font-weight: 600;
+}
+.crm-page .settings-state i { font-size: 0.62rem; }
+.crm-page .settings-state.is-on {
+  border-color: color-mix(in srgb, var(--color-success) 28%, transparent);
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+.crm-page .settings-state.is-off {
+  background: var(--color-canvas);
+  color: var(--color-faint);
+}
+
+/* --- Footer -------------------------------------------------------------- */
+.crm-page .settings-overview-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 0.75rem; flex-wrap: wrap;
+}
+.crm-page .settings-overview-warn { color: var(--color-warning); font-weight: 600; }
+
+@media (max-width: 560px) {
+  .crm-page .settings-overview-actions { width: 100%; margin-left: 0; }
+  .crm-page .settings-overview-hide-sm { display: none; }
+}
+
+/* --- Urdu input face -----------------------------------------------------
+   .urdu-font (app/assets/stylesheets/common.scss) sets the Nastaleeq family
+   AND `font-size: 20px !important`. The size is what makes an Urdu-capable
+   field tower over the Inter field next to it, and the !important means the
+   input styling cannot win. The face is the useful half, so inside this page
+   the size is normalised back to the other controls and only the family and a
+   little extra line-height (Nastaleeq has tall descenders) are kept.
+
+   This applies only when Multi Language is on — see urdu_class in _form. */
+.crm-page .settings-form .form-control.urdu-font {
+  font-size: 0.95rem !important;
+  line-height: 1.8;
+  font-weight: 400;
+}
+
+/* --- Read-only view extras (pos_settings#show) ---------------------------
+   The show page is the overview components plus two things the overview does
+   not need: a full-width block for the long stored values, and a smaller
+   thumbnail for the branding images. */
+.crm-page .settings-show-code {
+  padding: 1rem 1.1rem;
+  border-top: 1px solid var(--color-line);
+}
+.crm-page .settings-show-code-label {
+  margin: 0.85rem 0 0.3rem;
+  font-size: 0.74rem; font-weight: 600; color: var(--color-muted);
+}
+.crm-page .settings-show-code-label:first-of-type { margin-top: 0; }
+/* Stored JSON arrives on one long line; wrap rather than scroll it sideways. */
+.crm-page .settings-show-code .settings-ref-example {
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 220px; overflow-y: auto;
+}
+.crm-page .settings-thumbs--sm .settings-thumb { width: 62px; height: 62px; }
+.crm-page .settings-overview-none {
+  font-size: 0.8rem; color: var(--color-faint);
+}
+
+/* =========================================================================
+   BRAND IDENTITY  —  the Branding pane of pos_settings#edit
+   =========================================================================
+   Logo, display name, tagline, brand colour and stamps on the left; a live
+   preview of the three surfaces they reach on the right (app header, browser
+   tab, invoice header). Drawn by initBrand in settings_workspace.js.
+   ========================================================================= */
+
+/* A one-line pointer from one pane to another. The button switches panes in
+   place (data-settings-goto) rather than reloading and losing edits. */
+.crm-page .settings-crosslink {
+  display: flex; align-items: center; gap: 0.55rem;
+  margin: 0 0 1.1rem; padding: 0.6rem 0.8rem;
+  border: 1px solid var(--color-line); border-radius: 9px;
+  background: var(--color-canvas);
+  font-size: 0.8rem; color: var(--color-muted);
+}
+.crm-page .settings-crosslink > i { color: var(--color-accent); }
+.crm-page [data-settings-goto] {
+  padding: 0; border: 0; background: none;
+  font: inherit; font-weight: 600; color: var(--color-accent);
+  cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
+}
+
+.crm-page .settings-brand {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 1.5rem;
+  align-items: start;
+}
+@media (max-width: 1180px) {
+  .crm-page .settings-brand { grid-template-columns: minmax(0, 1fr); }
+}
+.crm-page .settings-brand-form { min-width: 0; }
+
+/* --- Logo: frame beside its explanation and actions --------------------- */
+.crm-page .settings-brand-logo {
+  display: grid; gap: 1rem;
+  grid-template-columns: 132px minmax(0, 1fr);
+  align-items: start;
+}
+@media (max-width: 520px) {
+  .crm-page .settings-brand-logo { grid-template-columns: 96px minmax(0, 1fr); gap: 0.8rem; }
+}
+.crm-page .settings-brand-logo .settings-logo-hint { margin: 0 0 0.6rem; }
+.crm-page .settings-brand-logo .settings-logo-actions { margin-top: 0; flex-wrap: wrap; }
+.crm-page .settings-brand-logo .settings-logo-actions > * { flex: 0 0 auto; padding: 0.42rem 0.75rem; }
+/* The 1280px rule strips the upload glyph for the narrow 200px frame; this
+   row is wide enough to keep it. */
+.crm-page .settings-brand-logo .settings-logo-actions .settings-file-btn i { display: inline; }
+
+.crm-page .settings-brand-warn {
+  display: flex; align-items: flex-start; gap: 0.45rem;
+  margin: 0.7rem 0 0; padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  background: var(--color-warning-soft);
+  font-size: 0.76rem; line-height: 1.45; color: var(--color-warning-on-soft);
+}
+.crm-page .settings-brand-warn[hidden] { display: none; }
+.crm-page .settings-brand-warn i { margin-top: 0.15rem; }
+.crm-page .settings-brand-warn [data-settings-goto] { color: inherit; }
+
+.crm-page .settings-brand-count { color: var(--color-faint); font-variant-numeric: tabular-nums; }
+.crm-page .settings-images-hint { margin: 0 0 0.6rem; }
+
+/* --- Colour ---------------------------------------------------------------- */
+.crm-page .settings-swatches {
+  display: flex; flex-wrap: wrap; gap: 0.45rem;
+  margin-bottom: 0.8rem;
+}
+.crm-page .settings-swatch {
+  position: relative;
+  display: grid; place-items: center;
+  width: 34px; height: 34px; padding: 0;
+  /* Mixed toward ink, not black: ink flips light in dark mode, so a navy
+     swatch keeps an edge against the dark card instead of vanishing into it. */
+  border: 1px solid color-mix(in srgb, var(--swatch, transparent) 70%, var(--color-ink));
+  border-radius: 9px;
+  background: var(--swatch);
+  cursor: pointer;
+  transition: transform .12s, box-shadow .12s;
+}
+.crm-page .settings-swatch:hover { transform: translateY(-1px); }
+.crm-page .settings-swatch:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+/* Selected: a ring in the page colour then one in ink, so it reads on any
+   swatch and in either theme. */
+.crm-page .settings-swatch.is-on {
+  box-shadow: 0 0 0 2px var(--color-card), 0 0 0 4px var(--color-ink);
+}
+.crm-page .settings-swatch.is-on::after {
+  content: "\f00c"; font-family: "Font Awesome 6 Free"; font-weight: 900;
+  font-size: 0.72rem; color: var(--swatch-on, #fff);
+}
+.crm-page .settings-swatch--none {
+  border: 1px dashed var(--color-line-strong);
+  background: var(--color-canvas);
+  color: var(--color-faint); font-size: 0.8rem;
+}
+.crm-page .settings-swatch--none.is-on::after { content: none; }
+
+.crm-page .settings-color-custom {
+  display: flex; align-items: flex-end; gap: 0.6rem;
+  max-width: 16rem;
+}
+.crm-page .settings-color-picker {
+  flex-shrink: 0;
+  width: 42px; height: 38px; padding: 3px;
+  border: 1px solid var(--color-line-strong); border-radius: 8px;
+  background: var(--color-card);
+  cursor: pointer;
+}
+.crm-page .settings-color-picker::-webkit-color-swatch-wrapper { padding: 0; }
+.crm-page .settings-color-picker::-webkit-color-swatch { border: 0; border-radius: 5px; }
+.crm-page .settings-color-picker::-moz-color-swatch { border: 0; border-radius: 5px; }
+.crm-page .settings-color-hex { flex: 1 1 auto; min-width: 0; }
+.crm-page .settings-color-hex .form-control {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-transform: lowercase;
+}
+
+/* The two upload triggers are <label for> the hidden inputs, so the form-wide
+   caption rule (0,4,1 — see .settings-switch above) turned them into
+   uppercase blocks: "UPLOAD LOGO", and an Add tile whose icon and text no
+   longer stacked. Same specificity-matching fix as the switch row. */
+.crm-page .crm-form label.settings-file-btn:not(.form-check-label):not(.crm-toggle):not(.crm-perm-head) {
+  display: inline-flex; margin-bottom: 0;
+  font-size: 0.8rem; font-weight: 600; letter-spacing: normal;
+  text-transform: none; color: var(--color-text);
+}
+.crm-page .crm-form label.settings-file-btn:not(.form-check-label):not(.crm-toggle):not(.crm-perm-head):hover {
+  color: var(--color-accent);
+}
+.crm-page .crm-form label.settings-thumb-add:not(.form-check-label):not(.crm-toggle):not(.crm-perm-head) {
+  display: grid; align-content: center; justify-items: center; margin-bottom: 0;
+  font-size: 0.68rem; font-weight: 600; letter-spacing: normal;
+  text-transform: none; color: var(--color-faint);
+}
+.crm-page .crm-form label.settings-thumb-add:not(.form-check-label):not(.crm-toggle):not(.crm-perm-head):hover {
+  color: var(--color-accent);
+}
+
+/* --- Live preview --------------------------------------------------------- */
+.crm-page .settings-brand-preview {
+  position: sticky; top: 84px;
+  border: 1px solid var(--color-line); border-radius: 10px;
+  background: var(--color-canvas);
+  overflow: hidden;
+}
+@media (max-width: 1180px) {
+  .crm-page .settings-brand-preview { position: static; }
+}
+.crm-page .settings-brand-stage { padding: 0.35rem 0.85rem 0.95rem; }
+.crm-page .settings-brand-caption {
+  margin: 0.75rem 0 0.35rem;
+  font-size: 0.66rem; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--color-faint);
+}
+
+.crm-page .settings-brand-caption-note {
+  margin-left: 0.3rem; font-weight: 500; letter-spacing: 0; text-transform: none;
+}
+
+/* App header — the real topbar in miniature, on the card surface so it
+   follows the theme like the real one does. */
+.crm-page .bp-app {
+  display: flex; align-items: center; gap: 0.55rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--color-line); border-radius: 9px;
+  background: var(--color-card);
+}
+.crm-page .bp-mark {
+  position: relative;
+  display: grid; place-items: center; flex-shrink: 0;
+  width: 32px; height: 32px;
+  border-radius: 8px;
+  background-image: linear-gradient(135deg, #0f1d59 0%, #2563eb 100%);
+  color: #fff; overflow: hidden;
+}
+.crm-page .bp-mark > * { grid-area: 1 / 1; }
+.crm-page .bp-mark[data-mode="logo"] {
+  background: #fff; border: 1px solid var(--color-line); padding: 2px;
+}
+.crm-page .bp-mark[data-mode="color"] {
+  background-image: none; background-color: var(--bp-color); color: var(--bp-on);
+}
+.crm-page .bp-mark-logo { display: none; width: 100%; height: 100%; }
+.crm-page .bp-mark-logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.crm-page .bp-mark-initials { display: none; font-size: 0.72rem; font-weight: 800; letter-spacing: -0.01em; }
+.crm-page .bp-mark-cube { display: block; }
+.crm-page .bp-mark[data-mode="logo"] .bp-mark-logo { display: block; }
+.crm-page .bp-mark[data-mode="color"] .bp-mark-initials { display: block; }
+.crm-page .bp-mark:not([data-mode="cube"]) .bp-mark-cube { display: none; }
+
+.crm-page .bp-app-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.crm-page .bp-app-text b {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 0.82rem; font-weight: 700; color: var(--color-ink);
+}
+.crm-page .bp-app-text i {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 0.66rem; font-style: normal; font-weight: 500; color: var(--color-faint);
+}
+.crm-page .bp-app-text i:empty { display: none; }
+.crm-page .bp-app-chrome { display: flex; gap: 4px; margin-left: auto; flex-shrink: 0; }
+.crm-page .bp-app-chrome span {
+  width: 14px; height: 14px; border-radius: 4px;
+  background: var(--color-canvas); border: 1px solid var(--color-line);
+}
+
+/* Browser tab. */
+.crm-page .bp-tab {
+  display: flex; align-items: center; gap: 0.45rem;
+  max-width: 230px;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--color-line); border-bottom: 0;
+  border-radius: 9px 9px 0 0;
+  background: var(--color-card);
+  box-shadow: 0 1px 0 var(--color-card);
+}
+.crm-page .bp-tab-icon {
+  display: grid; place-items: center; flex-shrink: 0;
+  width: 16px; height: 16px; border-radius: 4px; overflow: hidden;
+}
+.crm-page .bp-tab-icon img, .crm-page .bp-tab-icon svg { width: 100%; height: 100%; object-fit: contain; display: block; }
+.crm-page .bp-tab-title {
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 0.74rem; color: var(--color-text);
+}
+.crm-page .bp-tab > i { font-size: 0.6rem; color: var(--color-faint); }
+
+/* Invoice header — paper, so it stays white in dark mode like the PDF. */
+.crm-page .bp-doc {
+  padding: 0.8rem 0.85rem 0.9rem;
+  border: 1px solid var(--color-line-strong); border-radius: 4px;
+  background: #fff; color: #0f172a;
+  box-shadow: 0 1px 3px rgba(15, 29, 89, .10);
+}
+.crm-page .bp-doc-head {
+  display: flex; align-items: center; justify-content: center; gap: 0.55rem;
+  min-height: 34px;
+}
+.crm-page .bp-doc-head[data-align="right"] { flex-direction: row-reverse; }
+.crm-page .bp-doc-head[data-align="left"] .bp-doc-name,
+.crm-page .bp-doc-head[data-align="right"] .bp-doc-name { flex: 1 1 auto; text-align: center; }
+.crm-page .bp-doc-logo {
+  display: grid; place-items: center; flex-shrink: 0;
+  width: 34px; height: 34px; overflow: hidden;
+}
+.crm-page .bp-doc-logo[hidden] { display: none; }
+.crm-page .bp-doc-logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
+/* No logo uploaded yet: a dashed placeholder where it will print. */
+.crm-page .bp-doc-logo.is-empty { border: 1px dashed #b9c2d8; border-radius: 3px; }
+.crm-page .bp-doc-name {
+  min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 0.95rem; font-weight: 800; letter-spacing: -0.01em;
+}
+.crm-page .bp-doc-name[hidden] { display: none; }
+.crm-page .bp-doc-contact {
+  margin: 0.35rem 0 0; padding-bottom: 0.55rem;
+  border-bottom: 1px solid #d7dded;
+  font-size: 0.64rem; line-height: 1.45; color: #5b6478; text-align: center;
+  overflow-wrap: anywhere;
+}
+.crm-page .bp-doc-contact:empty { display: none; }
+.crm-page .bp-doc-lines { display: grid; gap: 5px; margin-top: 0.6rem; }
+.crm-page .bp-doc-lines span { height: 3px; border-radius: 2px; background: #e4e8f2; }
+.crm-page .bp-doc-lines span:first-child { background: #c9d1e4; }
+.crm-page .bp-doc-lines span:nth-child(3) { width: 72%; }
+.crm-page .bp-doc-lines span:last-child { width: 46%; }
+
+/* Overview / show: the monogram takes the brand colour when one is set. */
+.crm-page .settings-overview-mark.is-branded {
+  border-color: transparent;
+  background: var(--brand);
+}
+.crm-page .settings-overview-mark.is-branded .settings-overview-initial {
+  color: var(--brand-on); font-size: 1.05rem; font-weight: 800;
+}
+.crm-page .settings-overview-tagline {
+  margin: 0.1rem 0 0;
+  font-size: 0.82rem; color: var(--color-muted);
+}
+.crm-page .settings-overview-swatch {
+  display: inline-block; width: 0.8rem; height: 0.8rem;
+  margin-right: 0.35rem; vertical-align: -0.1rem;
+  border-radius: 3px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}

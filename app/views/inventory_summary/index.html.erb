@@ -1,0 +1,91 @@
+<%# Inventory Summary — Analytics ("what is on the shelf, and what needs doing?")
+    and Reports ("which products, exactly?"). Both tabs read the same instance
+    variables set in InventorySummaryController#index.
+
+    Reuses the shared ss-* system and the standard summary tiles (doc/design.md
+    §5), so this screen and the other four summaries are one product.
+
+    One thing differs from the other summary screens, deliberately: stock is a
+    position, not a flow. The tiles and the category panel are "as of now" and
+    ignore the period selector; only Stock Movement is period-scoped, and it
+    says so in its subtitle. %>
+<% active_tab = params[:tab] == 'reports' ? 'reports' : 'analytics' %>
+<% filters = { period: params[:period], from: params[:from], to: params[:to] } %>
+
+<div class="sales-summary-page crm-summary-page inventory-summary-page">
+  <div class="ss-head">
+    <div class="ss-head-left">
+      <span class="ss-head-mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96 12 12.01l8.73-5.05"/><path d="M12 22.08V12"/></svg>
+      </span>
+      <div class="ss-head-text">
+        <h1 class="ss-title">Inventory Summary</h1>
+        <ol class="ss-crumb">
+          <li><a href="<%= root_path %>">Dashboard</a></li>
+          <li aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 17 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M6.0765 12.667L10.2432 8.50033L6.0765 4.33366" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </li>
+          <li class="active"><a href="<%= inventory_summary_index_path %>">Inventory</a></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="ss-head-right">
+      <%= form_with url: inventory_summary_index_path, method: :get, local: true, class: 'ss-periodform' do %>
+        <%= hidden_field_tag :tab, active_tab %>
+        <%= hidden_field_tag :view, @report_view %>
+        <%= select_tag :period,
+                       options_for_select(sales_period_options, params[:period] || 'month'),
+                       class: 'ss-select', onchange: 'this.form.submit()' %>
+      <% end %>
+
+      <div class="ss-viewtabs" role="tablist" aria-label="Summary view">
+        <%= link_to inventory_summary_index_path(filters.merge(tab: 'analytics')),
+                    class: "ss-viewtab #{'active' if active_tab == 'analytics'}",
+                    role: 'tab', 'aria-selected': (active_tab == 'analytics').to_s do %>
+          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6,9,3,12,0,9v6H16V5L9,12ZM9,8,6,5,3,8,0,5V7l3,3L6,7l3,3,7-7V1Z"></path></svg>
+          Analytics
+        <% end %>
+        <%= link_to inventory_summary_index_path(filters.merge(tab: 'reports', view: @report_view)),
+                    class: "ss-viewtab #{'active' if active_tab == 'reports'}",
+                    role: 'tab', 'aria-selected': (active_tab == 'reports').to_s do %>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M4 5V19C4 20.6569 5.34315 22 7 22H17C18.6569 22 20 20.6569 20 19V9C20 7.34315 18.6569 6 17 6H5C4.44772 6 4 5.55228 4 5ZM7.25 12C7.25 11.5858 7.58579 11.25 8 11.25H16C16.4142 11.25 16.75 11.5858 16.75 12C16.75 12.4142 16.4142 12.75 16 12.75H8C7.58579 12.75 7.25 12.4142 7.25 12ZM7.25 15.5C7.25 15.0858 7.58579 14.75 8 14.75H13.5C13.9142 14.75 14.25 15.0858 14.25 15.5C14.25 15.9142 13.9142 16.25 13.5 16.25H8C7.58579 16.25 7.25 15.9142 7.25 15.5Z" fill="currentColor"></path><path d="M4.40879 4.0871C4.75727 4.24338 5 4.59334 5 5H17C17.3453 5 17.6804 5.04375 18 5.12602V4.30604C18 3.08894 16.922 2.15402 15.7172 2.32614L4.91959 3.86865C4.72712 3.89615 4.55271 3.97374 4.40879 4.0871Z" fill="currentColor"></path></svg>
+          Reports
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <p class="ss-period-note">
+    <%# The position figures are current; only the movement panel reads the
+        period. Saying so here stops the two being read as one window. %>
+    Stock position as of <%= Date.current.strftime('%-d %B %Y') %> ·
+    <%= pluralize(@position[:skus], 'product') %> ·
+    movement shown for <%= @period_label %>
+    <% if @position[:out].positive? || @position[:low].positive? %>
+      <span class="ss-period-flag">
+        <%= @position[:out] + @position[:low] %> need ordering
+      </span>
+    <% end %>
+  </p>
+
+  <% if @products.empty? %>
+    <div class="ss-panel">
+      <div class="ss-panel-body">
+        <p class="ss-empty">
+          No products with stock records. Add stock against a product to see figures here.
+        </p>
+      </div>
+    </div>
+  <% elsif active_tab == 'reports' %>
+    <%= render 'inventory_summary/reports' %>
+  <% else %>
+    <%= render 'inventory_summary/tiles' %>
+    <%= render 'inventory_summary/attention' %>
+    <%= render 'inventory_summary/movement' %>
+    <%= render 'inventory_summary/categories' %>
+    <%= render 'inventory_summary/notes' %>
+  <% end %>
+</div>

@@ -1,0 +1,96 @@
+<div class="card h-100 p-2">
+  <h6 class="mb-0">Month Recovery</h6>
+  <div id="monthRecoveryChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initMonthRecoveryChart(payload) {
+    var el = document.querySelector("#monthRecoveryChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+
+    var categories = Array.from({ length: 31 }, function (_, i) {
+      return (i + 1).toString();
+    });
+    var sales = [
+      120, 150, 100, 170, 200, 90, 130, 160, 140, 120, 180, 110, 90, 150, 200, 170, 160, 120, 100, 130,
+      140, 160, 180, 190, 120, 110, 100, 150, 170, 160, 140
+    ];
+    var payments = [
+      150, 180, 120, 200, 220, 100, 160, 180, 160, 150, 200, 130, 120, 170, 220, 200, 180, 140, 120, 150,
+      170, 190, 210, 220, 150, 140, 120, 170, 200, 190, 160
+    ];
+    if (payload && payload.recovery && payload.recovery.month) {
+      var m = payload.recovery.month;
+      if (m.categories) categories = m.categories;
+      if (m.sales) sales = m.sales;
+      if (m.payments) payments = m.payments;
+    } else if (typeof SalesPageV2 !== "undefined" && SalesPageV2.isV2 && SalesPageV2.isV2()) {
+      sales = Array(31).fill(0);
+      payments = Array(31).fill(0);
+    }
+
+    var periodKey = "month";
+    window.RecoverySummaryData = window.RecoverySummaryData || {};
+    window.RecoverySummaryData[periodKey] = { categories: categories, sales: sales, payments: payments };
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 260,
+        toolbar: { show: false },
+        zoom: { enabled: false },
+        events: {
+          dataPointSelection: function (_event, _chartContext, config) {
+            if (!window.SalesSummary) return;
+            var i = config.dataPointIndex;
+            if (i < 0) return;
+            window.SalesSummary.set("recovery-summary", {
+              label: "Day " + categories[i],
+              metrics: { sales: sales[i], payments: payments[i] }
+            });
+          }
+        }
+      },
+      series: [
+        { name: "Sales", data: sales },
+        { name: "Payments", data: payments }
+      ],
+      colors: ["#28a745", "#17a2b8"],
+      stroke: { curve: "smooth", width: 3 },
+      markers: { size: 0 },
+      dataLabels: { enabled: false },
+      fill: {
+        type: "gradient",
+        gradient: { shadeIntensity: 0.3, opacityFrom: 0.5, opacityTo: 0.1, stops: [0, 90, 100] }
+      },
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val, ctx) {
+            var seriesIndex = ctx.seriesIndex;
+            var i = ctx.dataPointIndex;
+            var s = sales[i] || 0;
+            var p = payments[i] || 0;
+            var pct = s > 0 ? ((p / s) * 100).toFixed(1) : "0.0";
+            if (seriesIndex === 0) return val + " (100%)";
+            if (seriesIndex === 1) return val + " (" + pct + "%)";
+            return val;
+          }
+        }
+      }
+    };
+    new ApexCharts(el, options).render();
+  }
+  (function () {
+    if (typeof SalesPageV2 !== "undefined" && SalesPageV2.onReady) {
+      SalesPageV2.onReady(function (p) { initMonthRecoveryChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initMonthRecoveryChart(null); });
+      document.addEventListener("turbolinks:load", function () { initMonthRecoveryChart(null); });
+    }
+  })();
+</script>

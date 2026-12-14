@@ -1,0 +1,121 @@
+<%# SECTION — Brands & models.
+
+    For the Sales period. Brands are item_types, which is how the shop files
+    its stock: Hikvision, Dahua, TP-Link, or "CHINA" for unbranded goods.
+
+      Brands   takings per brand and its share of the period. For the owner
+               there is also a margin, because the brand that sells most is
+               often not the one that earns most.
+      Models   the products bringing in the most, with units and (owner)
+               margin. Thin-margin best sellers are the ones to re-price.
+
+    Each name opens its serials on Warranties In & Out. %>
+<%
+  b = shop[:brands]
+  rows = b[:rows]
+  bmax = rows.map { |r| r[:revenue] }.max.to_f
+  total = b[:total].to_f
+  models = shop[:models]
+  owner = dashboard_shows_profit?
+  qty = ->(v) { number_with_delimiter(v.to_f % 1 == 0 ? v.to_i : v.to_f.round(1)) }
+  margin_cls = ->(m) { m.nil? ? 'dzk-zero' : (m.negative? ? 'dzk-neg' : (m < 5 ? 'dzm-thin' : '')) }
+%>
+
+<section class="dza-section" id="shop-brands">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Brands &amp; models</h3>
+    <span class="dza-section-sub"><%= shop[:label] %></span>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-5">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">By brand</h4>
+          <span class="dza-panel-sub">share of takings</span>
+          <% if respond_to?(:flattened_item_types_path) %>
+            <span class="dza-panel-tools"><%= link_to 'Brands', flattened_item_types_path, class: 'dza-btn-ghost' %></span>
+          <% end %>
+        </div>
+        <div class="dza-panel-body">
+          <% if rows.any? %>
+            <div class="dza-bars dzf-bars">
+              <% rows.each do |r| %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name">
+                    <%= r[:id] ? link_to(r[:title], product_warranties_path(q: { product_item_type_id_eq: r[:id] }), class: 'dzm-link') : r[:title] %>
+                  </span>
+                  <span class="dza-bar-value">
+                    Rs. <%= number_with_delimiter(r[:revenue].round) %>
+                    <span class="dza-bar-share">
+                      <%= total.positive? ? (r[:revenue] / total * 100).round : 0 %>% · <%= qty.(r[:units]) %> units<% if owner && r[:revenue].positive? %> · <span class="<%= margin_cls.((r[:profit] / r[:revenue] * 100).round(1)) %>"><%= (r[:profit] / r[:revenue] * 100).round(1) %>% margin</span><% end %>
+                    </span>
+                  </span>
+                  <span class="dza-bar-track"><span class="dza-bar-fill" style="width: <%= dza_bar_width(r[:revenue], bmax) %>%"></span></span>
+                </div>
+              <% end %>
+            </div>
+            <% if b[:other] %>
+              <p class="dzk-note">
+                <%= pluralize(b[:other][:count], 'other brand') %>: Rs. <%= number_with_delimiter(b[:other][:revenue].round) %>
+                (<%= total.positive? ? (b[:other][:revenue] / total * 100).round : 0 %>%).
+              </p>
+            <% end %>
+          <% else %>
+            <p class="dza-empty">Nothing sold in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-7">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Top models</h4>
+          <span class="dza-panel-sub">by takings</span>
+          <% if respond_to?(:flattened_products_path) %>
+            <span class="dza-panel-tools"><%= link_to 'Products', flattened_products_path, class: 'dza-btn-ghost' %></span>
+          <% end %>
+        </div>
+        <div class="dza-panel-body dza-panel-body--flush">
+          <% if models.any? %>
+            <div class="dza-table-wrap">
+              <table class="dza-table dzf-table">
+                <thead>
+                  <tr>
+                    <th>Model</th>
+                    <th class="dzm-hide-sm">Brand</th>
+                    <th class="dza-num">Units</th>
+                    <th class="dza-num">Takings</th>
+                    <% if owner %><th class="dza-num">Margin</th><% end %>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% models.each do |m| %>
+                    <tr>
+                      <td class="dza-strong">
+                        <%= link_to m[:title], product_warranties_path(q: { product_id_eq: m[:id] }), class: 'dzm-link' %>
+                      </td>
+                      <td class="dzk-muted dzm-hide-sm"><%= m[:brand] || '—' %></td>
+                      <td class="dza-num"><%= qty.(m[:units]) %></td>
+                      <td class="dza-num"><%= number_with_delimiter(m[:revenue].round) %></td>
+                      <% if owner %>
+                        <td class="dza-num <%= margin_cls.(m[:margin]) %>"><%= m[:margin] ? "#{m[:margin]}%" : '—' %></td>
+                      <% end %>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+            <% if owner && models.any? { |m| m[:margin] && m[:margin] < 5 } %>
+              <p class="dzk-note dzm-pad">Margins under 5% are marked: these models sell, but earn little on each unit.</p>
+            <% end %>
+          <% else %>
+            <p class="dza-empty">Nothing sold in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

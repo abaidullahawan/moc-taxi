@@ -1,0 +1,167 @@
+<%# CRM → Lead Automations → one automation (LeadFlowsController#show).
+
+    An n8n-style workflow editor: a pan/zoom canvas of nodes (Facebook
+    trigger → Map Fields → Create CRM Lead → optional Google Sheets) joined by
+    connections; double-clicking a node opens its node view (Input ·
+    Parameters · Output). "Test workflow" runs the newest Facebook lead
+    through every node without saving and shows each node's data. The
+    Executions tab lists every lead the flow has run; any of them can be
+    opened on the canvas.
+
+    The server renders this frame; _builder_script draws the canvas, the node
+    view and the executions from #lf-data and saves through the JSON actions.
+    Styles: shared/lead_flows.css. %>
+<%
+  boot = {
+    flow: flow_payload(@flow),
+    tab: @tab,
+    accounts: @accounts.map { |a| { id: a.id, name: a.name, picture: a.picture_url, reconnect: a.needs_reconnect? } },
+    options: @options,
+    meta_configured: @meta_configured,
+    google_accounts: @google_accounts.map { |a| { id: a.id, name: a.name, email: a.email, picture: a.picture_url, reconnect: a.needs_reconnect? } },
+    google_configured: GoogleApi.configured?,
+    picker_configured: GoogleApi.picker_configured?,
+    urls: {
+      index: lead_flows_path,
+      connect: facebook_connect_lead_flows_path(flow_id: @flow.id),
+      google_connect: google_connect_lead_flows_path(flow_id: @flow.id),
+      google_token: google_token_lead_flows_path,
+      pages: facebook_pages_lead_flows_path,
+      forms: facebook_forms_lead_flows_path,
+      testing_tool: 'https://developers.facebook.com/tools/lead-ads-testing'
+    }
+  }
+%>
+<div class="crm-page lf-page" id="lf-builder">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <div class="lf-topbar">
+    <%= link_to lead_flows_path, class: 'lf-back', title: 'All automations' do %>
+      <i class="fas fa-arrow-left" aria-hidden="true"></i><span class="lf-sr">All automations</span>
+    <% end %>
+    <div class="lf-title-wrap">
+      <span class="lf-crumb"><%= link_to 'Lead Automations', lead_flows_path %></span>
+      <label class="lf-sr" for="lf-name">Automation name</label>
+      <input id="lf-name" class="lf-title-input" value="<%= @flow.name %>" maxlength="120" autocomplete="off">
+    </div>
+    <span class="lf-save-state" id="lf-save-state" aria-live="polite"><i class="fas fa-check" aria-hidden="true"></i> Saved</span>
+    <div class="lf-tabs" role="tablist">
+      <button type="button" class="lf-tab" role="tab" data-tab="editor"><i class="fas fa-diagram-project" aria-hidden="true"></i> Editor</button>
+      <button type="button" class="lf-tab" role="tab" data-tab="activity"><i class="fas fa-list-check" aria-hidden="true"></i> Executions <span class="lf-tab-count" id="lf-run-count"><%= @flow.runs_count %></span></button>
+    </div>
+    <div class="lf-topbar-actions">
+      <span class="lf-pill lf-pill--<%= @flow.status %>" id="lf-status-pill"><%= @flow.status.capitalize %></span>
+      <label class="lf-switch">
+        <input type="checkbox" id="lf-active" <%= 'checked' if @flow.active? %>>
+        <span class="lf-switch-track" aria-hidden="true"></span>
+        <span id="lf-active-label"><%= @flow.active? ? 'Live' : 'Off' %></span>
+      </label>
+      <%= button_to lead_flow_path(@flow), method: :delete, class: 'lf-btn lf-btn--danger', title: 'Delete automation',
+                    form: { 'data-lf-confirm': 'Delete this automation and its history? Leads already in the CRM stay.', style: 'display:contents' } do %>
+        <i class="fas fa-trash-can" aria-hidden="true"></i> Delete
+      <% end %>
+    </div>
+  </div>
+
+  <% unless @meta_configured %>
+    <div class="lf-callout" role="note">
+      <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+      <div>
+        <strong>Facebook isn’t set up on this server yet</strong>
+        Set <code>META_APP_ID</code>, <code>META_APP_SECRET</code> and <code>META_WEBHOOK_VERIFY_TOKEN</code>
+        (see <code>doc/facebook_lead_ads.md</code>), then connect a Facebook account here.
+      </div>
+    </div>
+  <% end %>
+
+  <div data-panel="editor">
+    <div class="lf-canvas" id="lf-canvas" aria-label="Workflow canvas">
+      <div class="lf-world" id="lf-world">
+        <svg class="lf-edges" aria-hidden="true">
+          <defs>
+            <marker id="lf-arrow" class="lf-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker>
+            <marker id="lf-arrow-ok" class="lf-arrow lf-arrow--ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+          <g id="lf-edge-paths"></g>
+        </svg>
+        <div id="lf-overlay"></div>
+        <div id="lf-nodes"></div>
+      </div>
+
+      <span class="lf-canvas-hint"><i class="fas fa-computer-mouse" aria-hidden="true"></i> Double-click a node to open it · drag to move · Ctrl + scroll to zoom</span>
+      <div class="lf-exec-banner" id="lf-exec-banner" hidden></div>
+
+      <div class="lf-zoom" role="group" aria-label="Canvas view">
+        <button type="button" class="lf-zoom-btn" data-zoom="fit" title="Zoom to fit (1)"><i class="fas fa-expand" aria-hidden="true"></i><span class="lf-sr">Zoom to fit</span></button>
+        <button type="button" class="lf-zoom-btn" data-zoom="in" title="Zoom in (+)"><i class="fas fa-magnifying-glass-plus" aria-hidden="true"></i><span class="lf-sr">Zoom in</span></button>
+        <button type="button" class="lf-zoom-btn" data-zoom="out" title="Zoom out (-)"><i class="fas fa-magnifying-glass-minus" aria-hidden="true"></i><span class="lf-sr">Zoom out</span></button>
+        <button type="button" class="lf-zoom-btn" data-zoom="reset" title="Reset zoom (0)"><i class="fas fa-arrows-to-dot" aria-hidden="true"></i><span class="lf-sr">Reset zoom</span></button>
+        <button type="button" class="lf-zoom-btn" data-zoom="tidy" title="Tidy up the layout"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i><span class="lf-sr">Tidy up</span></button>
+      </div>
+
+      <div class="lf-runbar">
+        <button type="button" class="lf-btn lf-btn--primary lf-btn--run" id="lf-test-btn" data-run-test><i class="fas fa-flask" aria-hidden="true"></i> Test workflow</button>
+      </div>
+
+      <aside class="lf-creator" id="lf-creator" aria-label="Add a node" aria-hidden="true">
+        <div class="lf-creator-head">
+          <div>
+            <h2 class="lf-creator-title">What happens next?</h2>
+            <p class="lf-creator-sub">Runs after the lead is saved in the CRM.</p>
+          </div>
+          <button type="button" class="lf-btn lf-btn--quiet lf-btn--sm" data-creator-close title="Close"><i class="fas fa-xmark" aria-hidden="true"></i><span class="lf-sr">Close</span></button>
+        </div>
+        <div class="lf-search-wrap lf-creator-search">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+          <input class="lf-search" id="lf-creator-q" placeholder="Search nodes…" autocomplete="off" aria-label="Search nodes">
+        </div>
+        <div class="lf-creator-list" id="lf-creator-list"></div>
+      </aside>
+    </div>
+  </div>
+
+  <div data-panel="activity" hidden>
+    <div class="lf-activity">
+      <div class="lf-activity-bar">
+        <div class="lf-filters" id="lf-filters"></div>
+        <div class="lf-activity-tools">
+          <label class="lf-sr" for="lf-sync-days">Sync period</label>
+          <select id="lf-sync-days" class="lf-select">
+            <option value="1">Last 24 hours</option>
+            <option value="7" selected>Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="90">Last 90 days</option>
+          </select>
+          <button type="button" class="lf-btn lf-btn--ghost lf-btn--sm" id="lf-sync-btn"><i class="fas fa-cloud-arrow-down" aria-hidden="true"></i> Sync missed leads</button>
+          <button type="button" class="lf-btn lf-btn--quiet lf-btn--sm" id="lf-refresh-btn" title="Refresh"><i class="fas fa-rotate" aria-hidden="true"></i><span class="lf-sr">Refresh</span></button>
+        </div>
+      </div>
+      <ul class="lf-runs" id="lf-runs"></ul>
+      <div class="lf-runs-more" id="lf-runs-more" hidden><button type="button" class="lf-btn lf-btn--ghost lf-btn--sm">Load older</button></div>
+    </div>
+  </div>
+
+  <%# Node view (n8n's NDV): Input · Parameters · Output. %>
+  <dialog class="lf-ndv" id="lf-ndv" aria-labelledby="lf-ndv-title">
+    <div class="lf-ndv-bar">
+      <button type="button" class="lf-btn lf-btn--quiet lf-btn--sm" data-ndv-close><i class="fas fa-arrow-left" aria-hidden="true"></i> Back to canvas</button>
+      <div class="lf-ndv-title" id="lf-ndv-title"></div>
+      <div class="lf-ndv-steps" id="lf-ndv-steps" role="group" aria-label="Other nodes"></div>
+    </div>
+    <div class="lf-ndv-grid" id="lf-ndv-grid">
+      <section class="lf-ndv-pane" id="lf-ndv-in" aria-label="Input data"></section>
+      <section class="lf-ndv-main" aria-label="Parameters">
+        <div class="lf-pane-head">
+          <span class="lf-pane-title">Parameters</span>
+          <button type="button" class="lf-btn lf-btn--primary lf-btn--sm lf-pane-run" id="lf-ndv-run" data-run-test></button>
+        </div>
+        <div class="lf-insp-body" id="lf-ndv-params" aria-live="polite"></div>
+      </section>
+      <section class="lf-ndv-pane" id="lf-ndv-out" aria-label="Output data"></section>
+    </div>
+  </dialog>
+
+  <script type="application/json" id="lf-data"><%= raw json_escape(boot.to_json) %></script>
+</div>
+
+<%= render 'lead_flows/builder_script' %>

@@ -1,0 +1,394 @@
+<%#
+  Customer Relation Management index, rebuilt Bootstrap-free for the Tailwind
+  shell.
+
+  index_admin and index_superadmin were byte-identical and index_staff differed
+  only in which columns it showed, so all three now render this one file and
+  pass `variant`. Everything the old page needed from jQuery/Bootstrap is
+  replaced by app/assets/dashboard/crm_scaffold.js: Bootstrap tabs, Chosen,
+  bootstrap-table, daterangepicker and the Bootstrap modals.
+
+  Note this page lists SysUser records (CRM contacts), NOT Lead records — it is
+  a different table from /v2/pos/leads despite the similar look.
+
+  locals:
+    variant: :admin (full controls) or :staff (no agent assignment / bulk tools)
+%>
+<% variant = local_assigns[:variant] || :admin %>
+<% full = variant == :admin %>
+<%
+  q_raw = params[:q]
+  date_part = lambda do |key|
+    raw = q_raw&.dig(key.to_s) || q_raw&.dig(key.to_sym)
+    next '' if raw.blank?
+    begin
+      Time.zone.parse(raw.to_s).strftime('%Y-%m-%d')
+    rescue StandardError
+      ''
+    end
+  end
+%>
+
+<div class="crm-page crm-index-page">
+  <%# Target for the flash messages crm_scaffold.js raises (bulk actions,
+      inline agent assignment). Replaces the old #custom-alert. %>
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-users",
+        title: "Customer Relation Management",
+        crumb: "Customer Relation Management",
+        new_path: (check_can_create(@module_permission) ? new_crm_path : nil),
+        new_label: "New contact" %>
+
+  <% if check_can_create(@module_permission) %>
+    <div class="crm-subactions">
+      <%= link_to follow_ups_path('q[followable_type_eq]': 'SysUser'),
+            class: "crm-btn crm-btn--ghost crm-btn--sm" do %>
+        <i class="fas fa-bell" aria-hidden="true"></i>Follow ups
+      <% end %>
+    </div>
+  <% end %>
+
+  <%# --- Deal status KPI tiles --------------------------------------------- %>
+  <% if @deal_status_count.present? %>
+    <%= render "v2/zerobase/shared/crm_stat_tiles",
+          tiles: @deal_status_count.map { |deal_status, count|
+            label = deal_status.to_s == '""' || deal_status.blank? ? "No status" : deal_status.to_s.titleize
+            { url: crms_path(q: { cms_data_i_cont: deal_status }),
+              tone: (case label.downcase
+                     when 'closed' then 'teal'
+                     when 'in process' then 'amber'
+                     when 'no status' then 'accent'
+                     else 'rose' end),
+              icon: 'fa-chart-line', title: label, subtitle: 'Deals', count: count }
+          } %>
+  <% end %>
+
+  <%# The chart data the analytics tab reads; unchanged contract. %>
+  <%= hidden_field_tag "agentName", @agent_name, id: "agentName" %>
+  <%= hidden_field_tag "agentCount", @agent_count, id: "agentCount" %>
+  <%= hidden_field_tag "clientName", @ct_name, id: "clientName" %>
+  <%= hidden_field_tag "clientType", @ct_type, id: "clientType" %>
+  <%= hidden_field_tag "dealStatus", @deal_status, id: "dealStatus" %>
+  <%= hidden_field_tag "dealCount", @deal_count, id: "dealCount" %>
+  <%= hidden_field_tag "ctgName", @ctg_name, id: "ctgName" %>
+  <%= hidden_field_tag "ctgCount", @ctg_count, id: "ctgCount" %>
+  <%= hidden_field_tag "prgName", @prg_name, id: "prgName" %>
+  <%= hidden_field_tag "prgCount", @prg_count, id: "prgCount" %>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="search">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: 'search',
+          help: @help,
+          tabs: [
+            { key: 'search',    label: 'Search' },
+            { key: 'analytics', label: 'Analytics' },
+            ( check_can_import_export(@module_permission) ? { key: 'import', label: 'Import / Export' } : nil ),
+            { key: 'logs',      label: 'Logs' }
+          ].compact %>
+
+    <%# --- Search ---------------------------------------------------------- %>
+    <section data-crm-pane="search" role="tabpanel">
+      <%= search_form_for @q, url: crms_path, class: "crm-filters", id: "search-form", method: "get" do |f| %>
+        <div class="crm-filter-grid">
+          <div class="crm-field">
+            <label class="crm-label">Client names</label>
+            <%= f.select :id_in, options_for_select(@all_user.map { |p| [p.name, p.id] }, f.object.id_in), {},
+                  { multiple: true, class: "crm-select",
+                    data: { crm_multi: true, placeholder: "Any client" } } %>
+          </div>
+
+          <% if full %>
+            <div class="crm-field">
+              <label class="crm-label">Agents</label>
+              <%= f.select :credit_status_in,
+                    options_for_select(@all_agents.map { |key, value| [key, value] }, f.object.credit_status_in), {},
+                    { multiple: true, class: "crm-select",
+                      data: { crm_multi: true, placeholder: "Any agent" } } %>
+            </div>
+          <% end %>
+
+          <div class="crm-field">
+            <label class="crm-label">Plot size</label>
+            <%= f.select :ntn_in, options_for_select(@all_plot_sizes, f.object.ntn_in), {},
+                  { multiple: true, class: "crm-select",
+                    data: { crm_multi: true, placeholder: "Any plot size" } } %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label">Client type</label>
+            <%= f.select :cms_data_cont, options_for_select(@client_type, f.object.cms_data_cont),
+                  { include_blank: "Any client type" },
+                  { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label">Category</label>
+            <%= f.select :cms_data_cont_any, options_for_select(@category, f.object.cms_data_cont_any),
+                  { include_blank: "Any category" },
+                  { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label">Project</label>
+            <%= f.select :cms_data_i_cont_any, options_for_select(@project_name, f.object.cms_data_i_cont_any),
+                  { include_blank: "Any project" },
+                  { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label">Deal status</label>
+            <%= f.select :cms_data_i_cont, options_for_select(@deal_stat, f.object.cms_data_i_cont),
+                  { include_blank: "Any deal status" },
+                  { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label">Source</label>
+            <%= f.select :cms_data_i_cont_all, options_for_select(@source, f.object.cms_data_i_cont_all),
+                  { include_blank: "Any source" },
+                  { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label">Block</label>
+            <%= f.search_field :nom_name_cont, class: "crm-input", placeholder: "Search block" %>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label">Client number</label>
+            <%= f.search_field :occupation_cont, class: "crm-input", placeholder: "Search client number" %>
+          </div>
+
+          <% if @pos_setting.try(:extra_settings).try(:[], 'old_date_format').present? %>
+            <div class="crm-field">
+              <label class="crm-label">Created from</label>
+              <%= f.search_field :created_at_gteq, class: 'crm-input', placeholder: "YYYY-MM-DD" %>
+            </div>
+            <div class="crm-field">
+              <label class="crm-label">Created to</label>
+              <%= f.search_field :created_at_lteq, class: 'crm-input', placeholder: "YYYY-MM-DD" %>
+            </div>
+          <% else %>
+            <%# This page's daterangepicker wrote plain YYYY/MM/DD (no time part),
+                so the range widget keeps that format here — see the `format`
+                local — and the Ransack query is unchanged. %>
+            <%= render "v2/zerobase/shared/crm_date_range",
+                  label: "Created date", id_prefix: "crm_created_range", format: "slash",
+                  gteq_id: "q_created_at_gteq", lteq_id: "q_created_at_lteq",
+                  from_value: date_part.call(:created_at_gteq), to_value: date_part.call(:created_at_lteq) %>
+
+            <div class="crm-hidden">
+              <%= f.search_field :created_at_gteq, id: "q_created_at_gteq" %>
+              <%= f.search_field :created_at_lteq, id: "q_created_at_lteq" %>
+            </div>
+          <% end %>
+
+          <div class="crm-field crm-field--narrow">
+            <label class="crm-label" for="pagination-limit">Per page</label>
+            <%= select_tag :limit, options_for_select([5, 10, 15, 20, 25, 50, 100], selected: @custom_pagination),
+                  class: "crm-input crm-input--select", id: "pagination-limit" %>
+          </div>
+
+          <% if full %>
+            <div class="crm-field crm-field--check">
+              <label class="crm-check-row">
+                <%= f.check_box :credit_status_null, { class: "crm-check", include_hidden: false }, "1", "0" %>
+                <span>Show only unassigned</span>
+              </label>
+            </div>
+          <% end %>
+
+          <div class="crm-field crm-field--action">
+            <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+            </button>
+            <%# Kept: the PDF/CSV buttons below drive this hidden submit. %>
+            <button type="submit" class="dynamic-submit-btn crm-hidden" formtarget="_blank"></button>
+          </div>
+        </div>
+      <% end %>
+
+      <% if @sys_users.any? %>
+        <div data-crm-bulk>
+          <div class="crm-toolbar">
+            <div class="crm-toolbar-actions">
+              <% if full && check_can_delete(@module_permission) %>
+                <button class="crm-btn crm-btn--danger-ghost crm-btn--sm delete-selected" type="button"
+                        data-crm-needs-selection value="SysUser" data-delete-type="soft">
+                  <i class="fas fa-trash" aria-hidden="true"></i>Delete selected
+                </button>
+              <% end %>
+
+              <% if current_user.admin? || current_user.super_admin? || current_user.staff? %>
+                <button class="crm-btn crm-btn--ghost crm-btn--sm" type="button" data-dz-modal="bulkAssignAgentModal">
+                  <i class="fas fa-user-plus" aria-hidden="true"></i>Assign agent
+                </button>
+              <% end %>
+
+              <% if check_can_download_pdf(@module_permission) %>
+                <details class="crm-export dash-row-menu">
+                  <summary class="crm-btn crm-btn--ghost crm-btn--sm">
+                    <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+                  </summary>
+                  <div class="crm-menu">
+                    <button class="crm-menu-item files-download-btn" type="button" name="pdf" value="pdf" title="Download CRM PDF">General</button>
+                    <button class="crm-menu-item files-download-btn" type="button" name="pdf_associated_data" value="pdf_with_both" title="With notes and follow ups">Notes &amp; follow ups</button>
+                    <button class="crm-menu-item files-download-btn" type="button" name="pdf_associated_data" value="pdf_with_follow_ups" title="With follow ups">Follow ups only</button>
+                    <button class="crm-menu-item files-download-btn" type="button" name="pdf_associated_data" value="pdf_with_notes" title="With notes">Notes only</button>
+                  </div>
+                </details>
+              <% end %>
+
+              <% if check_can_download_csv(@module_permission) %>
+                <button class="crm-btn crm-btn--ghost crm-btn--sm files-download-btn" type="button"
+                        name="csv" value="csv" title="Download CRM CSV">
+                  <i class="fas fa-file-csv" aria-hidden="true"></i>CSV
+                </button>
+              <% end %>
+            </div>
+
+            <div class="crm-toolbar-filter">
+              <label class="crm-filter">
+                <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+                <input type="search" data-crm-filter placeholder="Filter these results"
+                       aria-label="Filter the rows shown below">
+              </label>
+            </div>
+          </div>
+
+          <div class="crm-table-wrap">
+            <table class="crm-table crm-table--wide" data-crm-table>
+              <thead>
+                <tr>
+                  <% if full %>
+                    <th class="crm-col-check" scope="col">
+                      <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+                    </th>
+                  <% end %>
+                  <th scope="col">Date</th>
+                  <th scope="col">Client <%= sort_link(@q, :name, "", {}, class: 'crm-sort') %></th>
+                  <th scope="col">Contact info</th>
+                  <th scope="col">Agent <%= sort_link(@q, :father, "", {}, class: 'crm-sort') %></th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Project</th>
+                  <th scope="col">Source</th>
+                  <th scope="col">Deal</th>
+                  <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <%= render partial: 'sys_users', collection: @sys_users, locals: { full: full } %>
+              </tbody>
+            </table>
+
+            <div class="crm-nofilter" data-crm-empty hidden>
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+              No rows match that filter.
+            </div>
+          </div>
+
+          <%= render "v2/zerobase/shared/crm_pagination", collection: @sys_users, entry_name: "contact" %>
+        </div>
+      <% else %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-user-group",
+              title: "No contacts found",
+              subtitle: "Nothing matches these filters. Clear them, or add a contact to get started.",
+              new_path: (check_can_create(@module_permission) ? new_crm_path : nil),
+              new_label: "Create contact" %>
+      <% end %>
+    </section>
+
+    <%# --- Analytics ------------------------------------------------------- %>
+    <%#
+      The chart data lives in the hidden fields above; crms/index.js.erb turns
+      it into five Chart.js charts. That file used to be fetched by rails-ujs
+      via data-remote on the old tab, which is not loaded here, so the tab
+      fetches and evals it itself on first open (see the script below).
+
+      Charts must be built while the pane is VISIBLE — Chart.js measures its
+      canvas at construction, and a hidden one comes back 0px and stays blank.
+    %>
+    <section data-crm-pane="analytics" role="tabpanel" hidden>
+      <div class="crm-charts" id="crm-charts">
+        <% if @agent_name.blank? && @deal_status.blank? %>
+          <%= render "v2/zerobase/shared/crm_empty",
+                icon: "fa-chart-line",
+                title: "No analytics yet",
+                subtitle: "Charts appear once contacts have agents and deal statuses assigned." %>
+        <% else %>
+          <% %w[myChart myChart2 myChart3 myChart4 myChart5].each do |chart_id| %>
+            <div class="crm-chart-card">
+              <canvas id="<%= chart_id %>"></canvas>
+            </div>
+          <% end %>
+        <% end %>
+      </div>
+    </section>
+
+    <%# --- Import / Export -------------------------------------------------- %>
+    <% if check_can_import_export(@module_permission) %>
+      <section data-crm-pane="import" role="tabpanel" hidden>
+        <div class="crm-panel-body">
+          <%= search_form_for @q, url: crms_path, class: "crm-inline-form", method: "get" do |f| %>
+            <button class="crm-btn crm-btn--ghost crm-btn--sm" name="export_data" type="submit" value="export_data">
+              <i class="fas fa-file-export" aria-hidden="true"></i>Export data
+            </button>
+          <% end %>
+          <button class="crm-btn crm-btn--primary crm-btn--sm" type="button" data-dz-modal="importFile">
+            <i class="fas fa-file-import" aria-hidden="true"></i>Import data
+          </button>
+        </div>
+      </section>
+    <% end %>
+
+    <%# --- Logs (loaded on first open) --------------------------------------- %>
+    <section data-crm-pane="logs" role="tabpanel" hidden>
+      <%= link_to "Load history", view_history_crms_path, remote: true, id: "cms-logs",
+            class: "crm-lazy-link", data: { crm_lazy: true } %>
+      <div id="show-logs"></div>
+      <div class="my-loader mx-auto"></div>
+    </section>
+  </div>
+
+  <%= render "crms/index_dialogs", full: full %>
+</div>
+
+<script>
+  // Builds the analytics charts the first time that tab is opened.
+  //
+  // The chart configs live in crms/index.js.erb, which the old page received
+  // through rails-ujs (data-remote on the Bootstrap tab). rails-ujs is not
+  // loaded here, and the file cannot simply be fetched either: crms#index ends
+  // in `render 'index_admin'`, so requesting /crms.js returns the HTML page
+  // rather than the script. It is therefore inlined below, wrapped so it runs
+  // only once and only while the pane is VISIBLE — Chart.js measures each
+  // canvas at construction, and building against a hidden one leaves it blank.
+  (function () {
+    'use strict';
+    var built = false;
+
+    function buildCharts() {
+      if (built) return;
+      if (!document.getElementById('myChart')) return;   // no data -> empty state
+      built = true;
+      try {
+        <%# Inlined rather than rendered: `render template:` only resolves HTML
+            formats so it cannot find a .js.erb. The file contains no ERB tags —
+            it is plain JavaScript — so it is read verbatim. %>
+        <%= File.read(Rails.root.join('app/views/crms/index.js.erb')).html_safe %>
+      } catch (e) {
+        built = false;
+      }
+    }
+
+    document.addEventListener('click', function (e) {
+      if (e.target.closest('button[data-crm-tab="analytics"]')) {
+        // Let the pane become visible before Chart.js measures the canvases.
+        setTimeout(buildCharts, 60);
+      }
+    });
+  })();
+</script>

@@ -1,0 +1,91 @@
+<div id="yearlySalaryChart"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+function renderYearlySalaryChart() {
+  const chartEl = document.querySelector("#yearlySalaryChart");
+  if (!chartEl) return;
+
+  // destroy old chart if exists
+  if (chartEl._chart) {
+    chartEl._chart.destroy();
+  }
+
+  const salaryPayload = <%= raw (@salary_chart_data || { daily: [], monthly: [], yearly_labels: [], yearly_totals: [] }).to_json %>;
+  const years = Array.isArray(salaryPayload.yearly_labels)
+    ? salaryPayload.yearly_labels.map(String)
+    : [String(new Date().getFullYear())];
+  const totals = Array.isArray(salaryPayload.yearly_totals)
+    ? salaryPayload.yearly_totals.map(Number)
+    : [0];
+
+  const options = {
+    chart: {
+      type: 'area',
+      height: 400,
+      zoom: { enabled: false },
+      toolbar: { show: true, tools: { download: true } }
+    },
+    series: [{ name: 'Yearly Salary', data: totals }],
+    stroke: { curve: 'smooth', width: 2.5 },
+    markers: { size: 0 },
+    dataLabels: { enabled: false },
+    xaxis: { categories: years },
+    tooltip: {
+      y: { formatter: (val) =>
+          Number(val).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+      }
+    },
+    title: { text: 'Years Salary', align: 'center' , style: { fontSize: '14px', fontWeight: 600, color: '#6f1b16' } },
+    grid: { borderColor: '#e7dcc2', strokeDashArray: 4, row: { colors: ['#faf4e2', 'transparent'], opacity: 0.4 } },
+    theme: { mode: 'light' }
+  };
+
+  chartEl._chart = new ApexCharts(chartEl, options);
+  chartEl._chart.render();
+}
+
+/* ---------------------------
+   Cleanup before page cache
+----------------------------*/
+
+document.addEventListener("turbolinks:before-cache", function() {
+  const chartEl = document.querySelector("#yearlySalaryChart");
+  if (chartEl && chartEl._chart) {
+    try {
+      chartEl._chart.destroy();
+    } catch (e) {
+      // Ignore errors if element already removed
+    }
+    chartEl._chart = null;
+  }
+});
+
+document.addEventListener("turbo:before-cache", function() {
+  const chartEl = document.querySelector("#yearlySalaryChart");
+  if (chartEl && chartEl._chart) {
+    try {
+      chartEl._chart.destroy();
+    } catch (e) {
+      // Ignore errors if element already removed
+    }
+    chartEl._chart = null;
+  }
+});
+
+/* ---------------------------
+   Safe Rendering Events
+----------------------------*/
+
+document.addEventListener("DOMContentLoaded", renderYearlySalaryChart);
+document.addEventListener("turbo:load", renderYearlySalaryChart);
+document.addEventListener("turbolinks:load", renderYearlySalaryChart);
+
+window.addEventListener("pageshow", function(event) {
+  if (event.persisted || 
+     (performance.getEntriesByType("navigation")[0] || {}).type === "back_forward") {
+    renderYearlySalaryChart();
+  }
+});
+</script>

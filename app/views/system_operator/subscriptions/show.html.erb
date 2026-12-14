@@ -1,0 +1,191 @@
+<%# ---------------------------------------------------------------------------
+    Subscription detail — Tailwind, no Bootstrap.
+    Every action link and figure matches the previous Bootstrap version; only
+    the markup changed.
+    --------------------------------------------------------------------------- %>
+
+<%
+  sub = @subscription
+
+  # State-changing actions are button_to (a real form with _method=patch), not
+  # link_to method: :patch — that needs Rails UJS, which application.js
+  # provides and this Bootstrap-free shell deliberately does not load, so the
+  # links degraded to GET and 404'd. Confirms are native for the same reason
+  # (the data-confirm-modal gem is jQuery based).
+  actions = capture do
+    if sub.active?
+      concat(button_to(deactivate_system_operator_subscription_path(sub), method: :patch,
+        form: { onsubmit: "return confirm('Deactivate #{j sub.company_type}? Its users will be logged out and blocked.')" },
+        class: dz_btn(:ghost)) { safe_join([dz_icon(:ban, size: 15), ' Deactivate']) })
+    else
+      concat(button_to(activate_system_operator_subscription_path(sub), method: :patch,
+        class: dz_btn(:primary)) { safe_join([dz_icon(:check, size: 15), ' Activate']) })
+    end
+    concat(button_to(renew_system_operator_subscription_path(sub), method: :patch,
+      form: { onsubmit: "return confirm('Renew #{j sub.company_type} by one month? This bills the new month as due.')" },
+      class: dz_btn(:ghost)) { safe_join([dz_icon(:sync, size: 15), ' Renew +1 month']) })
+    concat(link_to(system_operator_invoices_path(subscription_id: sub.id),
+      class: dz_btn(:primary)) { safe_join([dz_icon(:receipt, size: 15), ' Invoices']) })
+    concat(link_to(system_operator_subscription_payments_path(sub),
+      class: dz_btn(:primary)) { safe_join([dz_icon(:coins, size: 15), ' Manage Payments']) })
+    concat(link_to(edit_system_operator_subscription_path(sub),
+      class: dz_btn(:ghost)) { safe_join([dz_icon(:pen, size: 15), ' Edit']) })
+    if current_user&.developer? && sub.company_type.to_s.match?(TenantRegistry::KEY_FORMAT)
+      concat(link_to(edit_system_operator_company_path(sub.company_type),
+        class: dz_btn(:ghost)) { safe_join([dz_icon(:buildings, size: 15), ' Manage company']) })
+    end
+    concat(link_to(system_operator_subscriptions_path,
+      class: dz_btn(:ghost)) { safe_join([dz_icon(:arrow_left, size: 15), ' Back']) })
+  end
+%>
+
+<%= render 'layouts/shared/page_header',
+      title: sub.company_type,
+      icon: :id_card,
+      crumbs: [['Dashboard', root_path],
+               ['Subscriptions', system_operator_subscriptions_path],
+               [sub.company_type, nil]],
+      actions: actions %>
+
+<%# ------------------------------------------------------------------- Stats %>
+<div class="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+  <%
+    days_left = sub.expires_on ? (sub.expires_on - Date.current).to_i : nil
+    owing     = sub.outstanding_total.to_f
+    tiles = [
+      { label: 'Status', icon: :shield, tone: 'accent',
+        body: (if sub.active_now?  then render('layouts/shared/badge', tone: :success, label: 'Active')
+               elsif sub.inactive? then render('layouts/shared/badge', tone: :danger,  label: 'Inactive')
+               else                     render('layouts/shared/badge', tone: :warning, label: 'Expired') end),
+        hint: "Login #{sub.active_now? ? 'allowed' : 'blocked'}" },
+      { label: 'Valid Till', icon: :calendar, tone: 'success',
+        value: sub.expires_on&.strftime('%d %b %Y') || '—',
+        hint: days_left ? "#{days_left} days left" : 'No end date' },
+      { label: 'Outstanding', icon: :alert, tone: owing.positive? ? 'danger' : 'success',
+        value: number_with_delimiter(sub.outstanding_total),
+        value_cls: owing.positive? ? 'text-danger' : 'text-ink',
+        hint: "#{pluralize(sub.dues_count, 'month')} owing" },
+      { label: 'Monthly Rate', icon: :tag, tone: 'accent',
+        value: sub.amount.present? ? number_with_delimiter(sub.amount) : '—',
+        hint: sub.plan.presence || 'No plan set' },
+    ]
+    tone_ring = { 'accent' => 'bg-accent-soft text-accent', 'success' => 'bg-success-soft text-success',
+                  'danger' => 'bg-danger-soft text-danger' }
+  %>
+  <% tiles.each do |t| %>
+    <div class="flex items-center gap-3.5 rounded-[14px] border border-line bg-card px-4 py-4 shadow-card">
+      <span class="grid h-11 w-11 shrink-0 place-items-center rounded-[12px] <%= tone_ring[t[:tone]] %>">
+        <%= dz_icon(t[:icon], size: 19) %>
+      </span>
+      <div class="min-w-0">
+        <p class="text-[0.68rem] font-bold uppercase tracking-wider text-faint"><%= t[:label] %></p>
+        <div class="mt-1 <%= t[:value] ? "dash-nums text-[1.2rem] font-bold leading-tight #{t[:value_cls] || 'text-ink'}" : '' %>">
+          <%= t[:body] || t[:value] %>
+        </div>
+        <p class="mt-0.5 truncate text-[0.75rem] text-muted"><%= t[:hint] %></p>
+      </div>
+    </div>
+  <% end %>
+</div>
+
+<div class="grid gap-4 xl:grid-cols-2">
+
+  <%# --------------------------------------------------------------- Details %>
+  <section class="overflow-hidden rounded-[16px] border border-line bg-card shadow-card">
+    <header class="flex items-center gap-2 border-b border-line px-5 py-3.5">
+      <span class="text-accent"><%= dz_icon(:info, size: 16) %></span>
+      <h2 class="text-[0.92rem] font-bold text-ink">Subscription details</h2>
+    </header>
+    <dl class="grid grid-cols-1 gap-x-6 px-5 py-4 sm:grid-cols-2">
+      <%
+        rows = [
+          ['Company',      sub.company_type],
+          ['Owner',        @owner || '—'],
+          ['Plan',         sub.plan.presence || '—'],
+          ['Monthly amount', sub.amount.present? ? number_with_delimiter(sub.amount) : '—'],
+          ['Started on',   sub.started_on&.strftime('%d %b %Y') || '—'],
+          ['Expires on',   sub.expires_on&.strftime('%d %b %Y') || '—'],
+          ['Total billed / collected',
+           "#{number_with_delimiter(sub.subscription_payments.sum(:amount))} / #{number_with_delimiter(sub.subscription_payments.sum(:amount_paid))}"],
+          ['Notes',        sub.notes.presence || '—'],
+        ]
+      %>
+      <% rows.each do |label, value| %>
+        <div class="border-b border-line/70 py-2.5 last:border-0">
+          <dt class="text-[0.68rem] font-bold uppercase tracking-wider text-faint"><%= label %></dt>
+          <dd class="mt-0.5 text-[0.88rem] text-text"><%= value %></dd>
+        </div>
+      <% end %>
+    </dl>
+  </section>
+
+  <%# -------------------------------------------------------- Recent payments %>
+  <section class="overflow-hidden rounded-[16px] border border-line bg-card shadow-card">
+    <header class="flex items-center justify-between gap-2 border-b border-line px-5 py-3.5">
+      <div class="flex items-center gap-2">
+        <span class="text-accent"><%= dz_icon(:receipt, size: 16) %></span>
+        <h2 class="text-[0.92rem] font-bold text-ink">Recent invoices</h2>
+      </div>
+      <%= link_to system_operator_invoices_path(subscription_id: sub.id),
+            class: "text-[0.8rem] font-semibold text-accent transition-colors hover:text-ink" do %>
+        View all &rarr;
+      <% end %>
+    </header>
+
+    <% if @recent_payments.any? %>
+      <div class="overflow-x-auto">
+        <table class="w-full min-w-[36rem] border-collapse text-left">
+          <thead>
+            <tr class="border-b border-line bg-canvas/60 text-[0.68rem] font-bold uppercase tracking-wider text-muted">
+              <th class="px-5 py-2.5">Invoice #</th>
+              <th class="px-3 py-2.5">Month</th>
+              <th class="px-3 py-2.5">Charge</th>
+              <th class="px-3 py-2.5">Paid</th>
+              <th class="px-3 py-2.5">Balance</th>
+              <th class="px-3 py-2.5">Status</th>
+              <th class="px-3 py-2.5">Last Payment</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-line">
+            <% @recent_payments.each do |bill| %>
+              <tr class="transition-colors hover:bg-canvas/70">
+                <td class="px-5 py-2.5 text-[0.85rem] font-bold">
+                  <%= link_to bill.invoice_no, system_operator_invoice_path(bill),
+                        class: "text-accent transition-colors hover:text-ink" %>
+                </td>
+                <td class="px-3 py-2.5 text-[0.85rem] font-bold text-ink"><%= bill.month_label %></td>
+                <td class="dash-nums px-3 py-2.5 text-[0.85rem] text-text"><%= number_with_delimiter(bill.amount) %></td>
+                <td class="dash-nums px-3 py-2.5 text-[0.85rem] text-text"><%= number_with_delimiter(bill.amount_paid) %></td>
+                <td class="dash-nums px-3 py-2.5 text-[0.85rem] <%= bill.balance.positive? ? 'font-bold text-danger' : 'text-text' %>">
+                  <%= number_with_delimiter(bill.balance) %>
+                </td>
+                <td class="px-3 py-2.5">
+                  <%# status_class returns Bootstrap contextual names; map them
+                      onto the Tailwind badge tones. %>
+                  <% tone = { 'success' => :success, 'danger' => :danger, 'warning' => :warning,
+                              'info' => :accent, 'secondary' => :muted }[bill.status_class.to_s] || :muted %>
+                  <%= render 'layouts/shared/badge', tone: tone, label: bill.status_label %>
+                </td>
+                <td class="px-3 py-2.5 text-[0.85rem] text-text">
+                  <% if bill.paid_on.blank? %>
+                    —
+                  <% else %>
+                    <%= (bill.paid_on.to_date.strftime('%d %b %Y') rescue bill.paid_on) %>
+                  <% end %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% else %>
+      <div class="flex flex-col items-center gap-2 px-6 py-12 text-center">
+        <span class="grid h-12 w-12 place-items-center rounded-full bg-canvas text-faint">
+          <%= dz_icon(:receipt, size: 20) %>
+        </span>
+        <p class="text-[0.9rem] font-semibold text-ink">No bills yet</p>
+        <p class="text-[0.83rem] text-muted">Renewing this subscription creates its first monthly bill.</p>
+      </div>
+    <% end %>
+  </section>
+</div>

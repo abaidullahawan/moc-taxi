@@ -1,0 +1,161 @@
+<%# SECTION — On the shelf.
+
+    Standing figures, not tied to the Sales period. They cover the whole
+    company: serial_numbers has no branch.
+
+      In stock         serials in stock, valued at the price each one was last
+                       bought for. Loose stock (cable, connectors, boxes) is
+                       valued at product cost, so the two together are the
+                       whole shelf. Also the Find-a-serial box: a customer at
+                       the counter with a camera or phone is answered from the
+                       dashboard.
+      How long it      the serials by how long ago the purchase that brought
+      has sat          them in was made. The tones go from blue to red with
+                       age, like the receivables ageing in Inventory &
+                       receivables.
+      Sitting longest  models with serials older than SHOP_SLOW_DAYS, the most
+                       money tied up first. Candidates for a price cut or a
+                       return to the supplier.
+
+    "In stock" uses the same rule as the warranty pages' Remaining
+    (SerialNumber.in_stock_counts), so the figures agree. %>
+<%
+  sh = shop[:shelf]
+  buckets = sh[:buckets]
+  vtotal = buckets.sum { |b| b[:value] }.to_f
+  qty = ->(v) { number_with_delimiter(v.to_f % 1 == 0 ? v.to_i : v.to_f.round(1)) }
+  age_words = lambda do |time|
+    return '—' unless time
+    days = (Date.current - time.to_date).to_i
+    days >= 365 ? "#{(days / 365.0).round(1)} yr" : (days >= 60 ? "#{(days / 30.0).round} mo" : "#{days} d")
+  end
+  in_stock_path = ->(params = {}) { product_warranties_path({ tab: 'records', status: 'purchase:in_stock' }.merge(params)) }
+%>
+
+<section class="dza-section" id="shop-shelf">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">On the shelf</h3>
+    <span class="dza-section-sub">now · every branch</span>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">In stock</h4>
+          <span class="dza-panel-tools"><%= link_to 'Serials', in_stock_path.call, class: 'dza-btn-ghost' %></span>
+        </div>
+        <div class="dza-panel-body">
+          <dl class="dzs-figs">
+            <div class="dzs-fig">
+              <dt>Serials in stock</dt>
+              <dd><%= number_with_delimiter(sh[:units]) %></dd>
+              <dd class="dzs-fig-hint">across <%= pluralize(sh[:products], 'model') %> · Rs. <%= number_with_delimiter(sh[:value].round) %> at cost</dd>
+            </div>
+            <div class="dzs-fig">
+              <dt>Loose stock</dt>
+              <dd><%= qty.(sh[:other][:units]) %></dd>
+              <dd class="dzs-fig-hint">units without a serial · Rs. <%= number_with_delimiter(sh[:other][:value].round) %> at cost</dd>
+            </div>
+            <div class="dzs-fig">
+              <dt>Shelf at cost</dt>
+              <dd>Rs. <%= number_with_delimiter((sh[:value] + sh[:other][:value]).round) %></dd>
+            </div>
+          </dl>
+
+          <%= form_with url: product_warranties_path, method: :get, local: true, class: 'dzm-find', role: 'search' do %>
+            <%= hidden_field_tag :tab, 'records', id: nil %>
+            <label class="dzs-subhead dzm-find-label" for="dzm-find-serial">Find a serial</label>
+            <div class="dzm-find-row">
+              <input type="search" name="serial" id="dzm-find-serial" class="dzm-find-input"
+                     placeholder="Scan or type a serial / IMEI" autocomplete="off" required>
+              <button type="submit" class="dza-btn-ghost">Find</button>
+            </div>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">How long it has sat</h4>
+          <span class="dza-panel-sub">since bought in, at cost</span>
+        </div>
+        <div class="dza-panel-body">
+          <% if vtotal.positive? %>
+            <div class="dza-aging-bar" role="img"
+                 aria-label="Stock by age: <%= buckets.map { |b| "#{b[:label]} #{(b[:value] / vtotal * 100).round}%" }.join(', ') %>">
+              <% buckets.each_with_index do |b, i| %>
+                <% next if b[:value].zero? %>
+                <span class="dza-aging-seg dza-aging-seg--<%= i %>" style="width: <%= (b[:value] / vtotal * 100).round(2) %>%"></span>
+              <% end %>
+            </div>
+            <div class="dza-aging-list">
+              <% buckets.each_with_index do |b, i| %>
+                <div class="dza-aging-row">
+                  <span class="dza-aging-dot dza-aging-seg--<%= i %>"></span>
+                  <span class="dza-aging-label"><%= b[:label] %> <span class="dzk-muted">· <%= pluralize(b[:units], 'unit') %></span></span>
+                  <span class="dza-aging-amt" title="Rs. <%= number_with_delimiter(b[:value].round) %>"><%= dza_money(b[:value]) %></span>
+                  <span class="dza-aging-share"><%= (b[:value] / vtotal * 100).round %>%</span>
+                </div>
+              <% end %>
+            </div>
+            <% if sh[:slow_count].positive? %>
+              <p class="dzk-note">
+                <b>Rs. <%= number_with_delimiter(sh[:slow_value].round) %></b>
+                (<%= (sh[:slow_value] / vtotal * 100).round %>%) has sat over
+                <%= DashboardMobileShop::SHOP_SLOW_DAYS / 30 %> months.
+              </p>
+            <% end %>
+          <% else %>
+            <p class="dza-empty">No serials in stock.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Sitting longest</h4>
+          <span class="dza-panel-sub">over <%= DashboardMobileShop::SHOP_SLOW_DAYS / 30 %> months</span>
+          <% if sh[:slow_count] > sh[:slow].size %>
+            <span class="dza-panel-sub">· <%= sh[:slow_count] %> models</span>
+          <% end %>
+        </div>
+        <div class="dza-panel-body dza-panel-body--flush">
+          <% if sh[:slow].any? %>
+            <div class="dza-table-wrap">
+              <table class="dza-table dzf-table">
+                <thead>
+                  <tr>
+                    <th>Model</th>
+                    <th class="dza-num">Units</th>
+                    <th class="dza-num">At cost</th>
+                    <th class="dza-num" title="Since the oldest of them was bought">Oldest</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% sh[:slow].each do |r| %>
+                    <tr>
+                      <td class="dza-strong">
+                        <%= link_to r[:title], in_stock_path.call(q: { product_id_eq: r[:product_id] }), class: 'dzm-link', title: r[:brand] %>
+                      </td>
+                      <td class="dza-num"><%= r[:units] %></td>
+                      <td class="dza-num"><%= dza_money(r[:value]) %></td>
+                      <td class="dza-num <%= r[:oldest] && r[:oldest] < 1.year.ago ? 'dzm-old' : 'dzm-thin' %>"><%= age_words.(r[:oldest]) %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">Nothing has sat longer than <%= DashboardMobileShop::SHOP_SLOW_DAYS / 30 %> months.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

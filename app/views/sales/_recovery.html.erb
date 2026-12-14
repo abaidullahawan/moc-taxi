@@ -1,0 +1,88 @@
+<%# Full-width card: the figures that used to sit in a tall side panel are now
+    a stat strip in this card's footer, next to the chart they describe. %>
+<div class="card ss-chart-card sale-card">
+  <div class="ss-chart-head">
+    <h6 class="ss-chart-title">Sales &amp; Payment Recovery</h6>
+    <div class="ss-seg">
+      <button class="btn ss-seg-btn custom-btn filter-btn active" data-target="comparission_days" data-period="week">Weeks</button>
+      <button class="btn ss-seg-btn custom-btn filter-btn" data-target="comparission_months" data-period="month">Months</button>
+      <button class="btn ss-seg-btn custom-btn filter-btn" data-target="comparission_years" data-period="year">Years</button>
+    </div>
+  </div>
+
+  <div id="comparission_days" class="sale-section ">
+    <%= render partial: "sales/recovery_partial/week_recovery" %>
+  </div>
+  <div id="comparission_months" class="sale-section d-none">
+    <%= render partial: "sales/recovery_partial/month_recovery" %>
+  </div>
+  <div id="comparission_years" class="sale-section d-none">
+    <%= render partial: "sales/recovery_partial/year_recovery" %>
+  </div>
+
+  <%= render partial: "sales/summary", locals: {
+    summary_id: "recovery-summary",
+    summary_title: "Summary",
+    selected_label: "Week Total",
+    metrics: [
+      { key: "sales", label: "Sales", value: "-" },
+      { key: "payments", label: "Payments", value: "-" }
+    ]
+  } %>
+</div>
+<script>
+  function initSaleCards() {
+    window.RecoverySummaryData = window.RecoverySummaryData || {};
+
+    window.setRecoverySummaryByPeriod = function(periodKey) {
+      var data = window.RecoverySummaryData[periodKey];
+      if (!data || !window.SalesSummary) return;
+
+      var totalSales = (data.sales || []).reduce(function (sum, n) { return sum + (Number(n) || 0); }, 0);
+      var totalPayments = (data.payments || []).reduce(function (sum, n) { return sum + (Number(n) || 0); }, 0);
+
+      var periodTitle = periodKey.charAt(0).toUpperCase() + periodKey.slice(1);
+      window.SalesSummary.set("recovery-summary", {
+        label: periodTitle + " Total",
+        metrics: {
+          sales: totalSales,
+          payments: totalPayments
+        }
+      });
+    };
+
+    document.querySelectorAll(".sale-card").forEach(card => {
+      if (card.dataset.initialized === "true") return; 
+      card.dataset.initialized = "true";
+
+      const buttons = card.querySelectorAll(".filter-btn");
+      const sections = card.querySelectorAll(".sale-section");
+
+      buttons.forEach(button => {
+        button.addEventListener("click", function () {
+          const target = this.getAttribute("data-target");
+          const period = this.getAttribute("data-period");
+
+          sections.forEach(section => {
+            section.classList.add("d-none");
+          });
+
+          card.querySelector("#" + target).classList.remove("d-none");
+
+          buttons.forEach(b => b.classList.remove("active"));
+          this.classList.add("active");
+
+          if (period && window.setRecoverySummaryByPeriod) {
+            window.setRecoverySummaryByPeriod(period);
+          }
+        });
+      });
+    });
+
+    if (window.setRecoverySummaryByPeriod) {
+      window.setRecoverySummaryByPeriod("week");
+    }
+  }
+  document.addEventListener("DOMContentLoaded", initSaleCards);
+  document.addEventListener("turbolinks:load", initSaleCards);
+</script>

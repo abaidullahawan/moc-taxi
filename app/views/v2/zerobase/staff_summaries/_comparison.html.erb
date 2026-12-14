@@ -1,0 +1,97 @@
+<div class="row">
+  <div class="col-12 col-md-8 mt-3">
+    <div class="card p-3 sale-card h-100" id="comparison-sale-card">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h6 class="mb-0">Receivable vs Payable</h6>
+        
+        <div class="d-flex rounded p-1 t_bg">
+          <button class="btn custom-btn filter-btn active p-1 mr-2" data-target="comparission_days" data-period="week">Week</button>
+          <button class="btn custom-btn filter-btn p-1 mr-2" data-target="comparission_months" data-period="month">Month</button>
+          <button class="btn custom-btn filter-btn p-1" data-target="comparission_years" data-period="year">Year</button>
+        </div>
+      </div>
+      <div id="comparission_days" class="sale-section ">
+        <%= render partial: "v2/zerobase/staff_summaries/comparison_partial/week_comparison" %>
+      </div>
+      <div id="comparission_months" class="sale-section d-none">
+        <%= render partial: "v2/zerobase/staff_summaries/comparison_partial/month_comparison" %>
+      </div>
+      <div id="comparission_years" class="sale-section d-none">
+        <%= render partial: "v2/zerobase/staff_summaries/comparison_partial/year_comparison" %>
+      </div>
+    </div>
+  </div>
+  <div class="col-12 col-md-4 mt-3">
+    <div>
+      <%= render partial: "v2/zerobase/staff_summaries/summary", locals: {
+        summary_id: "comparison-summary",
+        summary_title: "Summary",
+        selected_label: "Week Total",
+        metrics: [
+          { key: "receivable", label: "Receivable", value: "-" },
+          { key: "payable", label: "Payable", value: "-" }
+        ]
+      } %>
+    </div>
+  </div>
+</div>
+<script>
+  function initComparisonCards() {
+    window.ComparisonSummaryData = window.ComparisonSummaryData || {};
+    window.setComparisonSummaryByPeriod = function(periodKey) {
+      var data = window.ComparisonSummaryData[periodKey];
+      if (!data || !window.SalesSummary) return;
+
+      var totalReceivable = (data.receivable || []).reduce(function (sum, n) { return sum + (Number(n) || 0); }, 0);
+      var totalPayable = (data.payable || []).reduce(function (sum, n) { return sum + (Number(n) || 0); }, 0);
+
+      var periodTitle = periodKey.charAt(0).toUpperCase() + periodKey.slice(1);
+      window.SalesSummary.set("comparison-summary", {
+        label: periodTitle + " Total",
+        metrics: {
+          receivable: totalReceivable,
+          payable: totalPayable
+        }
+      });
+    };
+
+    var card = document.getElementById("comparison-sale-card");
+    if (!card || card.dataset.initialized === "true") return;
+    card.dataset.initialized = "true";
+
+      const buttons = card.querySelectorAll(".filter-btn");
+      const sections = card.querySelectorAll(".sale-section");
+
+      buttons.forEach(button => {
+        button.addEventListener("click", function () {
+          const target = this.getAttribute("data-target");
+          const period = this.getAttribute("data-period");
+
+          sections.forEach(section => {
+            section.classList.add("d-none");
+          });
+
+          card.querySelector("#" + target).classList.remove("d-none");
+
+          buttons.forEach(b => b.classList.remove("active"));
+          this.classList.add("active");
+
+          if (period && window.setComparisonSummaryByPeriod) {
+            window.setComparisonSummaryByPeriod(period);
+          }
+
+          setTimeout(function () {
+            var charts = window.ComparisonCharts || {};
+            if (period && charts[period] && charts[period].resize) {
+              charts[period].resize();
+            }
+          }, 50);
+        });
+      });
+
+    if (window.setComparisonSummaryByPeriod) {
+      window.setComparisonSummaryByPeriod("week");
+    }
+  }
+  initComparisonCards();
+</script>

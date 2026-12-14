@@ -1,0 +1,64 @@
+<%#
+  One listing tab of the ledger books index: the shared filter bar over the
+  shared table, with the locals that say what a "party" is in this module.
+
+  All four tabs go through here, which is what keeps them identical. The four
+  copies this replaces were 210, 212, 250 and 247 lines of near-duplicate form
+  and table markup.
+
+  locals:
+    tab:           'records' | 'archived' | 'only_credit' | 'only_debit'
+    search:        the Ransack object for that tab
+    collection:    the paginated records for that tab
+    as:            nil, or :d on archived
+    totals_suffix: '' or '_deleted'
+%>
+<%
+  ledger_locals = {
+    party:       :sys_user,
+    party_label: "Customer / Supplier",
+    people:      @sys_users,
+    party_name:  ->(r) { r.sys_user&.name },
+    party_path:  ->(r) { r.sys_user && v2_route("v2_#{@pos_setting_sys_type_downcase}_sys_users_path", 'q[id_eq]': r.sys_user_id) },
+    # The Voucher cell. Unchanged, including the permission check the old copy
+    # wrapped the document types in — without update rights the cell showed
+    # nothing at all for a document-backed row.
+    voucher: lambda do |r|
+      if r.voucher_linked?
+        next nil unless check_can_update(@module_permission)
+        case r.voucher&.transaction_type
+        when "Sale"           then "Sale"
+        when "Purchase"       then "Purchase"
+        when "SaleReturn"     then "Sale return"
+        when "PurchaseReturn" then "Purchase return"
+        end
+      elsif r.order.present?
+        next nil unless check_can_update(@module_permission)
+        case r.order.transaction_type
+        when "Sale"     then "Sale order"
+        when "Purchase" then "Purchase order"
+        end
+      else
+        "Ledger book"
+      end
+    end,
+    # Edit opens the voucher or order that raised the entry (v1's rule;
+    # LedgerBooksHelper#ledger_entry_source_edit_path).
+    edit_path: ->(r) { ledger_entry_source_edit_path(r) },
+    # The ID opens the payments list searched to the payment behind the entry
+    # (LedgerBook#linked_payment_id), as v1's "ID/P" column did.
+    id_path: ->(r) { (pid = r.linked_payment_id) && v2_route("v2_#{@pos_setting_sys_type_downcase}_payments_path", 'q[id_eq]': pid) },
+    entry_name:      "ledger entry",
+    summary_partial: "v2/zerobase/ledger_books/partials/summary_cell"
+  }
+%>
+
+<%= render "v2/zerobase/shared/crm_ledger_filters",
+      tab: tab, search: search, as: local_assigns[:as],
+      party: ledger_locals[:party], people: ledger_locals[:people] %>
+
+<%= render "v2/zerobase/shared/crm_ledger_table",
+      **ledger_locals.except(:people),
+      tab: tab, search: search, collection: collection,
+      totals_suffix: local_assigns[:totals_suffix].to_s,
+      report_variants: ledger_report_variants %>

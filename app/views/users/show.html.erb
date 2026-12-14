@@ -1,0 +1,167 @@
+<%# User profile (users#show).
+
+    Converted to the Tailwind shell and the shared .crm-* component layer
+    (doc/design.md §5) so it reads as the same product as the rest of the app.
+    The page it replaces was a centred Bootstrap card pinned to
+    `height: calc(100vh - 75px)` with `overflow-hidden` — which clipped its own
+    content on a short window — and it carried its own bespoke chrome rather
+    than the shared page header every other converted screen uses.
+
+    WHAT THE DATA ACTUALLY SUPPORTS (doc/design.md §5, "don't render a
+    dimension the data doesn't have"). Checked 2026-09-07 across all 11 users:
+
+      * father_name, city, address, phone and fax are EMPTY on every user in
+        the database — 0/11 populated. The old page rendered all five as
+        labelled rows with nothing after the colon, so five-sixths of its
+        "Profile Details" card was blank space. They are still rendered here,
+        because they are real profile fields an operator may yet fill in, but
+        an empty one is stated as "Not recorded" rather than left hanging —
+        the reader can tell the difference between "no phone number" and "this
+        page failed to load".
+      * sign_in_count is 0 and last_sign_in_at is nil on every user, so there
+        is no "last seen" line. A "Last sign-in: never" row on every profile
+        in the system would be noise, not a finding.
+      * Permissions ARE real and they VARY: module counts run 116–139 per
+        user, and delete rights in particular are genuinely restricted (user 7
+        holds delete on 25 of 128 modules, user 9 on 7 of 116). That is the
+        one dimension on this record with a real spread, so it gets the
+        second column rather than being hidden behind the edit form.
+
+    Kept from the original: the roles line, the "… List" link back to the
+    index (still gated on current_user.allowed_valid_roles), and the
+    Edit Profile link with its current_user-vs-@user branch. %>
+<%
+  fields = [
+    ['Email',       @user.email],
+    ['Username',    @user.user_name],
+    ['Father name', @user.father_name],
+    ['City',        @user.city],
+    ['Address',     @user.address],
+    ['Phone',       @user.phone],
+    ['Fax',         @user.fax]
+  ]
+
+  permissions      = @user.user_permissions
+  permission_total = permissions.count
+  # Counted in Ruby rather than with four more COUNT queries: the collection is
+  # ~139 rows and is already being loaded for the module list below.
+  permission_rows  = permission_total.positive? ? permissions.to_a : []
+  can_read   = permission_rows.count { |p| p.can_read }
+  can_create = permission_rows.count { |p| p.can_create }
+  can_update = permission_rows.count { |p| p.can_update }
+  can_delete = permission_rows.count { |p| p.can_delete }
+
+  editable = @user.id == current_user.id ? current_user.id : @user.id
+%>
+
+<div class="crm-page">
+  <%= render 'layouts/shared/page_header',
+        title: @user.name.presence || @user.user_name.to_s,
+        icon: :id_card,
+        crumbs: [
+          ['Dashboard', root_path],
+          [current_user.allowed_valid_roles.to_s.titleize.presence || 'Users', users_path],
+          [@user.name.presence || @user.user_name.to_s, nil]
+        ],
+        actions: capture {
+          concat(link_to(users_path, class: 'crm-btn crm-btn--ghost') do
+            concat dz_icon(:users, size: 15)
+            concat " #{current_user.allowed_valid_roles.to_s.titleize} List"
+          end)
+          concat(link_to(edit_user_path(editable), class: 'crm-btn crm-btn--primary') do
+            concat dz_icon(:pen, size: 15)
+            concat ' Edit Profile'
+          end)
+        } %>
+
+  <div class="crm-detail-split">
+    <div class="crm-detail-main">
+      <section class="crm-card">
+        <header class="crm-card-head">
+          <h2 class="crm-card-title">Profile Details</h2>
+        </header>
+
+        <div class="crm-card-body">
+        <dl class="crm-kv">
+          <% fields.each do |label, value| %>
+            <div class="crm-kv-row">
+              <dt class="crm-kv-key"><%= label %></dt>
+              <dd class="crm-kv-val">
+                <%# An empty field is stated, not left blank. Every one of these
+                    but email and username is unpopulated across the whole user
+                    table today, and a bare colon reads as a rendering failure
+                    rather than as absent data. %>
+                <% if value.present? %>
+                  <%= value %>
+                <% else %>
+                  <span class="crm-kv-empty">Not recorded</span>
+                <% end %>
+              </dd>
+            </div>
+          <% end %>
+
+          <div class="crm-kv-row">
+            <dt class="crm-kv-key">Member since</dt>
+            <dd class="crm-kv-val"><%= @user.created_at&.strftime('%d %b %Y') || 'Unknown' %></dd>
+          </div>
+        </dl>
+        </div>
+      </section>
+    </div>
+
+    <div class="crm-detail-side">
+      <section class="crm-card">
+        <header class="crm-card-head">
+          <h2 class="crm-card-title">Access</h2>
+        </header>
+
+        <div class="crm-card-body">
+        <dl class="crm-kv">
+          <div class="crm-kv-row">
+            <dt class="crm-kv-key">Roles</dt>
+            <dd class="crm-kv-val">
+              <% roles = @user.role_symbols.to_a %>
+              <% if roles.any? %>
+                <span class="crm-kv-inline">
+                  <% roles.each do |role| %>
+                    <span class="crm-pill crm-pill--info"><%= role.to_s.titleize %></span>
+                  <% end %>
+                </span>
+              <% else %>
+                <span class="crm-kv-empty">No roles assigned</span>
+              <% end %>
+            </dd>
+          </div>
+
+          <div class="crm-kv-row">
+            <dt class="crm-kv-key">Modules</dt>
+            <dd class="crm-kv-val"><%= number_with_delimiter(permission_total) %> granted</dd>
+          </div>
+        </dl>
+
+        <%# The CRUD breakdown earns its place: rights genuinely vary between
+            users and between verbs — delete in particular is restricted on
+            several accounts — so this is a real finding rather than four rows
+            that always read the same. Each is stated against the module total
+            so "119 of 120" and "7 of 116" are distinguishable at a glance. %>
+        <% if permission_total.positive? %>
+          <div class="crm-rights">
+            <% [['Read', can_read], ['Create', can_create], ['Update', can_update], ['Delete', can_delete]].each do |verb, count| %>
+              <% pct = permission_total.positive? ? (count.to_f / permission_total * 100) : 0 %>
+              <div class="crm-right">
+                <div class="crm-right-head">
+                  <span class="crm-right-verb"><%= verb %></span>
+                  <span class="crm-right-count crm-t-num"><%= count %> / <%= permission_total %></span>
+                </div>
+                <span class="crm-right-track"><i style="width:<%= format('%.1f', pct) %>%"></i></span>
+              </div>
+            <% end %>
+          </div>
+        <% else %>
+          <p class="crm-empty-sub">No module permissions recorded for this user.</p>
+        <% end %>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>

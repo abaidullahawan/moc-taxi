@@ -1,0 +1,225 @@
+<div class="row">
+  <div class="col-12 col-md-8">
+    <div class="card p-3 comparison-card h-100">
+      <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
+        <h6 class="mb-0">Comparission</h6>
+        <div class="d-flex flex-wrap align-items-center">
+          <div class="d-flex rounded p-1 t_bg mr-2 mb-1">
+            <button type="button" class="btn custom-btn comparison-metric-btn active p-1 mr-2" data-metric="sales">Sales</button>
+            <button type="button" class="btn custom-btn comparison-metric-btn p-1 mr-2" data-metric="stock">Stock</button>
+            <button type="button" class="btn custom-btn comparison-metric-btn p-1" data-metric="cost">Cost</button>
+          </div>
+          <div class="d-flex rounded p-1 t_bg mb-1">
+            <button class="btn custom-btn comparison-filter-btn active p-1 mr-2" data-target="comparison_days" data-period="week">Weeks</button>
+            <button class="btn custom-btn comparison-filter-btn p-1 mr-2" data-target="comparison_months" data-period="month">Months</button>
+            <button class="btn custom-btn comparison-filter-btn p-1" data-target="comparison_years" data-period="year">Years</button>
+          </div>
+        </div>
+      </div>
+      <div id="comparison_days" class="comparison-sale-section">
+        <%= render partial: "v2/zerobase/product_summaries/comparission_partial/week_comparission" %>
+      </div>
+      <div id="comparison_months" class="comparison-sale-section d-none">
+        <%= render partial: "v2/zerobase/product_summaries/comparission_partial/month_comparission" %>
+      </div>
+      <div id="comparison_years" class="comparison-sale-section d-none">
+        <%= render partial: "v2/zerobase/product_summaries/comparission_partial/year_comparission" %>
+      </div>
+    </div>
+  </div>
+  <div class="col-12 col-md-4">
+    <div>
+      <%= render partial: "v2/zerobase/product_summaries/summary", locals: {
+        summary_id: "comparison-summary",
+        summary_title: "Summary",
+        selected_label: "Week Total",
+        metrics: [
+          { key: "previous_stock", label: "Previous Stock", value: "-" },
+          { key: "current_stock", label: "Current Stock", value: "-" },
+          { key: "previous_sales", label: "Previous Sales", value: "-" },
+          { key: "current_sales", label: "Current Sales", value: "-" },
+          { key: "previous_cost", label: "Previous Cost", value: "-" },
+          { key: "current_cost", label: "Current Cost", value: "-" }
+        ]
+      } %>
+    </div>
+  </div>
+</div>
+<script>
+  function initComparisonCards() {
+    document.querySelectorAll(".comparison-card").forEach(function(card) {
+      if (card.dataset.initialized === "true") return;
+      card.dataset.initialized = "true";
+
+      var buttons = card.querySelectorAll(".comparison-filter-btn");
+      var metricButtons = card.querySelectorAll(".comparison-metric-btn");
+      var sections = card.querySelectorAll(".comparison-sale-section");
+
+      metricButtons.forEach(function(button) {
+        button.addEventListener("click", function () {
+          if (window.setComparisonMetric) window.setComparisonMetric(this.getAttribute("data-metric"));
+        });
+      });
+
+      buttons.forEach(function(button) {
+        button.addEventListener("click", function () {
+          var target = this.getAttribute("data-target");
+          var period = this.getAttribute("data-period");
+
+          sections.forEach(function(section) { section.classList.add("d-none"); });
+
+          var targetEl = card.querySelector("#" + target);
+          if (targetEl) targetEl.classList.remove("d-none");
+
+          buttons.forEach(function(b) { b.classList.remove("active"); });
+          this.classList.add("active");
+
+          if (period && window.setComparisonSummaryByPeriod) {
+            window.setComparisonSummaryByPeriod(period);
+          }
+        });
+      });
+    });
+
+    if (window.setComparisonMetric) window.setComparisonMetric(window.ComparisonMetric || "sales");
+    if (window.setComparisonSummaryByPeriod) window.setComparisonSummaryByPeriod("week");
+  }
+  document.addEventListener("DOMContentLoaded", initComparisonCards);
+  document.addEventListener("turbolinks:load", initComparisonCards);
+
+
+  (function () {
+    window.ComparisonMetric = window.ComparisonMetric || "sales";
+    window.ComparisonChartRefs = window.ComparisonChartRefs || {};
+
+    window.ProductComparison = window.ProductComparison || {
+      metricLabel: function (metric) {
+        if (metric === "stock") return "Stock";
+        if (metric === "cost") return "Cost";
+        return "Sales";
+      },
+      periodSeries: function (periodData, metric) {
+        if (!periodData) return { previous: [], current: [] };
+        if (periodData[metric]) return periodData[metric];
+        if (metric === "sales") {
+          return { previous: periodData.previous || [], current: periodData.current || [] };
+        }
+        var len = Math.max((periodData.previous || []).length, (periodData.current || []).length);
+        var zeros = Array(len).fill(0);
+        return { previous: zeros.slice(), current: zeros.slice() };
+      },
+      sum: function (arr) {
+        return (arr || []).reduce(function (sum, n) { return sum + (Number(n) || 0); }, 0);
+      },
+      registerChart: function (periodKey, chart) {
+        window.ComparisonChartRefs[periodKey] = chart;
+      },
+      refreshCharts: function () {
+        var metric = window.ComparisonMetric || "sales";
+        var label = this.metricLabel(metric);
+        Object.keys(window.ComparisonChartRefs).forEach(function (periodKey) {
+          var chart = window.ComparisonChartRefs[periodKey];
+          var data = window.ComparisonSummaryData && window.ComparisonSummaryData[periodKey];
+          if (!chart || !data) return;
+          var series = window.ProductComparison.periodSeries(data, metric);
+          chart.updateOptions({
+            series: [
+              { name: "Previous " + label, data: series.previous },
+              { name: "Current " + label, data: series.current }
+            ]
+          }, false, true);
+        });
+      },
+      pointMetrics: function (periodData, index) {
+        var metrics = {};
+        ["stock", "sales", "cost"].forEach(function (metric) {
+          var series = window.ProductComparison.periodSeries(periodData, metric);
+          metrics["previous_" + metric] = (series.previous || [])[index];
+          metrics["current_" + metric] = (series.current || [])[index];
+        });
+        return metrics;
+      },
+      totalMetrics: function (periodData) {
+        var metrics = {};
+        ["stock", "sales", "cost"].forEach(function (metric) {
+          var series = window.ProductComparison.periodSeries(periodData, metric);
+          metrics["previous_" + metric] = window.ProductComparison.sum(series.previous);
+          metrics["current_" + metric] = window.ProductComparison.sum(series.current);
+        });
+        return metrics;
+      },
+      storePeriodData: function (periodKey, categories, periodData) {
+        window.ComparisonSummaryData = window.ComparisonSummaryData || {};
+        window.ComparisonSummaryData[periodKey] = Object.assign({ categories: categories }, periodData || {});
+      },
+      tooltipFormatter: function () {
+        return function (val, opts) {
+          var seriesIndex = opts.seriesIndex;
+          var series = opts.w.globals.series[seriesIndex];
+          var total = series.reduce(function (a, b) { return a + b; }, 0);
+          var percentage = total > 0 ? ((val / total) * 100).toFixed(2) : "0.00";
+          return val + " (" + percentage + "%)";
+        };
+      },
+      baseChartOptions: function (categories, previousLabel, currentLabel, previousData, currentData, periodKey, onPointSelect) {
+        return {
+          chart: {
+            type: "area",
+            height: 260,
+            stacked: false,
+            toolbar: { show: false },
+            zoom: { enabled: false },
+            events: {
+              dataPointSelection: function (_event, _chartContext, config) {
+                if (!window.SalesSummary) return;
+                var i = config.dataPointIndex;
+                if (i < 0) return;
+                onPointSelect(i);
+              }
+            }
+          },
+          series: [
+            { name: previousLabel, data: previousData },
+            { name: currentLabel, data: currentData }
+          ],
+          colors: ["#001427", "#f85e00"],
+          stroke: { curve: "smooth", width: 3 },
+          xaxis: { categories: categories },
+          markers: { size: 0 },
+          dataLabels: { enabled: false },
+          fill: {
+            type: "gradient",
+            gradient: { shadeIntensity: 0.4, opacityFrom: 0.5, opacityTo: 0.1, stops: [0, 90, 100] }
+          },
+          tooltip: {
+            shared: true,
+            intersect: false,
+            y: { formatter: window.ProductComparison.tooltipFormatter() }
+          }
+        };
+      }
+    };
+
+    window.setComparisonMetric = function (metric) {
+      window.ComparisonMetric = metric || "sales";
+      document.querySelectorAll(".comparison-metric-btn").forEach(function (btn) {
+        btn.classList.toggle("active", btn.getAttribute("data-metric") === window.ComparisonMetric);
+      });
+      if (window.ProductComparison) window.ProductComparison.refreshCharts();
+      var activePeriodBtn = document.querySelector(".comparison-card .comparison-filter-btn.active");
+      var period = activePeriodBtn && activePeriodBtn.getAttribute("data-period");
+      if (period && window.setComparisonSummaryByPeriod) window.setComparisonSummaryByPeriod(period);
+    };
+
+    window.setComparisonSummaryByPeriod = function (periodKey) {
+      var data = window.ComparisonSummaryData && window.ComparisonSummaryData[periodKey];
+      if (!data || !window.SalesSummary) return;
+
+      var periodTitle = periodKey.charAt(0).toUpperCase() + periodKey.slice(1);
+      window.SalesSummary.set("comparison-summary", {
+        label: periodTitle + " Total",
+        metrics: window.ProductComparison.totalMetrics(data)
+      });
+    };
+  })();
+</script>

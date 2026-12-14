@@ -1,0 +1,43 @@
+<%#
+  The children of ONE Tree view branch, fetched when that branch is opened
+  (ExpenseVouchersController#tree_children, called by initExpenseTree).
+
+  The tree itself renders collapsed and each branch carries only its own
+  figures, so the first paint no longer has to load and draw every voucher
+  entry in the system. This partial supplies exactly one branch's rows: its
+  child types first, then its own entries.
+
+  It renders the SAME <li> markup the server-rendered tree uses, through the
+  same helpers, so a lazily loaded branch is indistinguishable from one that
+  arrived with the page — including its bars, drill-through arrows and the
+  filter's ability to see it.
+
+  locals:
+    expense_type: the branch being opened
+    totals:       {type_id => {debit:, credit:}} for it and its descendants
+    entries:      its own voucher entries
+    show_empty:   keep child types that carry no figures
+    peak:         the scale every bar in this tree is drawn against
+%>
+<% child_types = Array(expense_type.children) %>
+<% unless show_empty %>
+  <% child_types = child_types.select { |c| tree_branch_populated?(c, totals, {}) } %>
+<% end %>
+
+<% if child_types.blank? && entries.blank? %>
+  <li class="crm-tree-node">
+    <div class="crm-tree-row crm-tree-row--flat crm-tree-row--muted">
+      <span class="crm-tree-label">
+        <span class="crm-tree-name">Nothing booked under this type</span>
+      </span>
+    </div>
+  </li>
+<% else %>
+  <% child_types.sort_by { |c| c.title.to_s.downcase }.each do |child| %>
+    <%= expense_type_tree_node(child, totals, {}, show_empty: show_empty, peak: peak) %>
+  <% end %>
+
+  <% entries.each do |entry| %>
+    <%= expense_entry_row(entry, peak: peak) %>
+  <% end %>
+<% end %>

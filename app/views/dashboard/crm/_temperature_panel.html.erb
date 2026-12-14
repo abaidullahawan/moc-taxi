@@ -1,0 +1,62 @@
+<%# Lead temperature (Hot / Warm / Cold) panel. Shared by the manager layout
+    (dashboard/crm/_quality, beside routing speed) and the personal one
+    (dashboard/crm/_personal_work, beside open follow-ups). %>
+<%
+  temp     = crm[:temperature]
+  temp_max = temp[:rows].map { |r| r[:count] }.max.to_f
+
+  # Hot -> Warm -> Cold reads as a heat scale, so the fills follow it rather
+  # than using the default accent for everything.
+  temp_fill = {
+    'Hot Lead'  => 'dza-bar-fill--danger',
+    'Warm Lead' => '',
+    'Cold Lead' => 'dza-bar-fill--muted'
+  }
+%>
+<div class="dza-panel h-full">
+  <div class="dza-panel-head">
+    <h4 class="dza-panel-title">Lead temperature</h4>
+    <span class="dza-panel-sub">
+      <%= number_with_delimiter(temp[:graded]) %> graded
+    </span>
+  </div>
+  <div class="dza-panel-body">
+    <% if temp[:rows].any? %>
+      <div class="dza-bars">
+        <% temp[:rows].each do |r| %>
+          <%
+            share = temp[:graded].positive? ? ((r[:count].to_f / temp[:graded]) * 100).round(1) : 0
+            path  = crm_path_for(:leads, q: { client_status_id_eq: r[:id] })
+          %>
+          <div class="dza-bar-row">
+            <span class="dza-bar-name" title="<%= r[:title] %>">
+              <% if path %><%= link_to r[:title], path %><% else %><%= r[:title] %><% end %>
+            </span>
+            <span class="dza-bar-value">
+              <%= number_with_delimiter(r[:count]) %>
+              <span class="dza-bar-share"><%= share %>%</span>
+            </span>
+            <span class="dza-bar-track">
+              <span class="dza-bar-fill <%= temp_fill[r[:title]] %>"
+                    style="width: <%= dza_bar_width(r[:count], temp_max) %>%"></span>
+            </span>
+          </div>
+        <% end %>
+      </div>
+
+      <%# The ungraded remainder, stated plainly rather than folded into
+          the bars — shares above are of the graded subset, and without
+          this line they would read as shares of the whole pipeline. %>
+      <% if temp[:ungraded].to_i.positive? %>
+        <p class="dza-empty" style="margin-top:0.75rem; text-align:left;">
+          <%= number_with_delimiter(temp[:ungraded]) %> of
+          <%= number_with_delimiter(temp[:total]) %> leads
+          (<%= ((temp[:ungraded].to_f / temp[:total]) * 100).round %>%) have no grading.
+          Percentages above are of the <%= number_with_delimiter(temp[:graded]) %> that do.
+        </p>
+      <% end %>
+    <% else %>
+      <p class="dza-empty">No leads are graded yet.</p>
+    <% end %>
+  </div>
+</div>

@@ -1,0 +1,90 @@
+<%#
+  One stock-take (a batch of SerialAdjustments): what stayed on the shelf,
+  the serials put on sales saved without them, those written off and those
+  added -- and Undo, which takes all of it back (SerialStockTake.undo!).
+%>
+<% product = @product %>
+<% first = @batch.min_by(&:id) %>
+<% undone = first.deleted_at.present? %>
+<% write_off = @batch.find(&:write_off?) %>
+<% opening = @batch.find { |a| a.kind == "OpeningStock" } %>
+<% titles_of = ->(adjustment) { adjustment ? adjustment.product_warranties.with_deleted.flat_map(&:serial_titles) : [] } %>
+<% written = titles_of.call(write_off) %>
+<% added = titles_of.call(opening) %>
+<% fills = write_off ? write_off.filled_list : [] %>
+<% serial_list = ->(titles) { titles.empty? ? content_tag(:span, "None", class: "crm-muted") : safe_join(titles.map { |t| content_tag(:code, t) }, ", ") } %>
+<% can_undo = !undone && check_can_delete(@module_permission) %>
+
+<div class="crm-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-clipboard-check",
+        title: "Stock-take of #{product&.title}",
+        badge: (undone ? "Undone" : nil),
+        sub: ["#{first.created_at.strftime('%d %b %Y %H:%M')}", first.user_name.presence, first.note.presence].compact.join(" · "),
+        crumbs: [{ label: "Serial stock-take", path: serial_adjustments_path }, { label: product&.title.to_s }],
+        actions: [{ label: "Back to list", path: serial_adjustments_path, icon: "fa-arrow-left", style: "ghost" }] %>
+
+  <div class="crm-stats">
+    <% [["Stock then", first.stock_at.to_f % 1 == 0 ? first.stock_at.to_i : first.stock_at.to_f, "fa-cubes"],
+        ["Serials in stock before", first.in_stock_before.to_i, "fa-barcode"],
+        ["Kept on the shelf", first.kept_list.size, "fa-check"],
+        ["Put on sales", fills.sum { |f| f["serials"].size }, "fa-receipt"],
+        ["Written off", written.size, "fa-trash-can"],
+        ["Added", added.size, "fa-plus"]].each do |label, value, icon| %>
+      <div class="crm-stat crm-stat--static">
+        <span class="crm-stat-icon" aria-hidden="true"><i class="fas <%= icon %>"></i></span>
+        <span class="crm-stat-body"><span class="crm-stat-label"><%= label %></span></span>
+        <span class="crm-stat-count"><%= number_with_delimiter(value) %></span>
+      </div>
+    <% end %>
+  </div>
+
+  <section class="crm-card">
+    <div class="crm-card-body crm-card-body--flush">
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <tbody>
+            <tr><th scope="row">Kept on the shelf</th><td><div class="crm-recon-list"><%= serial_list.call(first.kept_list) %></div></td></tr>
+            <tr>
+              <th scope="row">Put on sales saved without them</th>
+              <td>
+                <% if fills.empty? %>
+                  <span class="crm-muted">None</span>
+                <% else %>
+                  <div class="crm-recon-list">
+                    <% fills.each do |fill| %>
+                      <% sale = @sales[fill["sale_id"]] %>
+                      <div>
+                        <% label = "Sale #{sale&.code_or_number || "##{fill['sale_id']}"}" %>
+                        <% path = sale && !sale.deleted_at && (edit_voucher_record_path(sale, product: true) rescue nil) %>
+                        <%= path ? link_to(label, path) : label %>
+                        <%= "(#{sale.created_at.strftime('%d %b %Y')}#{", #{sale.sys_user&.name}" if sale.sys_user})" if sale %>:
+                        <%= serial_list.call(fill["serials"]) %>
+                      </div>
+                    <% end %>
+                  </div>
+                <% end %>
+              </td>
+            </tr>
+            <tr><th scope="row">Written off</th><td><div class="crm-recon-list"><%= serial_list.call(written) %></div></td></tr>
+            <tr><th scope="row">Added</th><td><div class="crm-recon-list"><%= serial_list.call(added) %></div></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <% if undone %>
+    <p class="crm-field-note">Undone on <%= first.deleted_at.strftime("%d %b %Y %H:%M") %>: these serials are back as they were.</p>
+  <% elsif can_undo %>
+    <div class="crm-form-foot">
+      <%= button_to serial_adjustment_path(first), method: :delete,
+            class: "crm-btn crm-btn--ghost crm-btn--danger-text",
+            form: { data: { turbo: false }, onsubmit: "return confirm('Undo this stock-take? Written-off serials go back in stock, and the serials put on sales come off them.');" } do %>
+        <i class="fas fa-rotate-left" aria-hidden="true"></i>Undo this stock-take
+      <% end %>
+    </div>
+  <% end %>
+</div>

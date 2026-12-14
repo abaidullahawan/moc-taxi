@@ -1,0 +1,529 @@
+<div class="hidden ml-4 mr-2" id="order_list">
+  <% if params[:sale].present?%>
+    <div class="float-left">
+      <h3 class="ml-2 logo-back"><i class="fas fa-shopping-cart"></i>Orders</h3>
+      <ol class="breadcrumb">
+        <li class="breadcrumb-item">
+          <a href="<%= root_path %>">Dashboard</a>
+        </li>
+        <li class="breadcrumb-item active">
+          <a href="<%= taxi_orders_path(sale: 'true') %>">Orders</a>
+        </li>
+      </ol>
+    </div>
+    <% if check_can_create(@module_permission) %>
+      <%= link_to new_taxi_order_path(transaction_type: :sale,product: true), style:"width: 150px;", class: "btn btn-success ml-2 float-right mt-3" do %>
+        <i class="fa fa-plus-circle" aria-hidden="true"></i>
+        Create
+      <% end %>
+    <% end %>
+    <%= link_to follow_ups_path('q[followable_type_eq]': 'Order'), class: "btn btn-outline-info mb-3 ml-2 float-right mt-3" do %>
+      Follow Up
+    <% end %>
+    <div class="clearfix"></div>
+  <% else %>
+    <h1>Purchases</h1>
+    <div class="row">
+      <div class="col-lg-12 col-sm-12">
+        <div class="col-lg-2 form-group float-left">
+          <%= link_to new_taxi_order_path, class: "btn btn-success" do %>
+            <i class="fa fa-shopping-cart" aria-hidden="true"></i>
+            Raw Material Purchase
+          <% end %>
+        </div>
+        <div class="col-lg-2 form-group float-left">
+          <%= link_to new_taxi_order_path(product: true), class: "btn btn-success" do %>
+            <i class="fa fa-shopping-cart" aria-hidden="true"></i>
+            Product Purchase
+          <% end %>
+        </div>
+      </div>
+    </div>
+  <% end %>
+  <div class="row">
+    <ul class="nav nav-tabs ml-3 mt-2" role="tablist">
+	  	<li class="nav-item">
+	  		<a class="nav-link tab-label active order-search-exp-tab" data-bs-toggle="tab" href="#search" role="tab"><i class="fa fa-search mr-2"></i>Search</a>
+	  	</li>
+      <li class="nav-item">
+        <a class="nav-link tab-label order-logs-tab" data-bs-toggle="tab" href="#logs" role="tab"><i class="fa fa-history mr-2"></i>Logs</a>
+      </li>
+	  </ul>
+  </div>
+  <div class="clearfix"></div>
+  <div class="tab-content">
+    <div class="tab-pane active no-tab-border mb-3 mt-2 mr-4 card shadow p-2" id="search" role="tabpanel">
+      <div class="row mt-4">
+        <div class="col-lg-12 col-sm-12">
+          <%= search_form_for @q, url: taxi_orders_path, class: "admin-controls", method: "get" do |f| %>
+            <div class="col-lg-3 form-group float-left">
+              <%= f.select :order_items_product_item_type_id_in, options_from_collection_for_select(ItemType.all, 'id', "title",f.object.order_items_product_item_type_id_eq), {:include_blank => "Select the Line Item"},{:multiple => true,:class=>"form-control chosen-select", :data => {:placeholder => "Select the Line Item"} } %>
+            </div>
+            <div class="col-lg-3 form-group float-left">
+              <%= f.select :order_items_product_id_in, options_from_collection_for_select(@products, 'id', ->(st){"#{st.title} \u{27F6} #{st.code}"}, f.object.order_items_product_id_in), {:include_blank => "Select the Products"},{:multiple => true,:class=>"form-control chosen-select", :data => {:placeholder => "Select the Products"} } %>
+            </div>
+            <div class="col-lg-3 form-group float-left">
+              <%= f.select :sys_user_id_in, options_from_collection_for_select(@customers, 'id', 'name', f.object.sys_user_id_in), {:include_blank => "Select the Customer"},{:multiple => true,:class=>"form-control chosen-select", :data => {:placeholder => "Select the Customer"} } %>
+            </div>
+            <% if params[:sale].present?%>
+              <%=hidden_field_tag 'sale', 'true'%>
+            <% end %>
+            <div class="col-lg-3 form-group float-left">
+              <%= f.search_field :created_at_gteq, class: 'form-control input-sm datepicker',placeholder: "YYYY-MM-DD" %>
+            </div>
+            <div class="col-lg-3 form-group float-left">
+              <%= f.search_field :created_at_lteq,class: 'form-control input-sm datepicker' ,placeholder: "YYYY-MM-DD"%>
+            </div>
+            <div class="col-lg-3 form-group float-left">
+              <%= f.text_field :id_eq, class: "form-control",placeholder: "Voucher Number"%>
+            </div>
+            <div class="col-lg-2 form-group float-left">
+              <button class="form-control btn btn-primary" name="search_submit" type="submit" value="Search" style="width:100px"><i class="fa fa-search"></i></button>
+            </div>
+            <div class="col-lg-0.5 form-group float-left">
+            </div>
+            <div class="col-lg-1.5 form-group float-right mr-3">
+              <% if params[:sale].present?%>
+                <button class="form-control btn btn-danger file-btn-color" name="sale_submit" type="submit" value="Total Sale PDF A8" formtarget="_blank"> Sale</button>
+              <%else%>
+                <button class="form-control btn btn-danger" name="purchase_submit" type="submit" value="Total Purchase PDF A8" formtarget="_blank"> <i class="fa fa-file-pdf mr-2"></i> Purchase &nbsp;</button>
+              <%end%>
+            </div>
+          <% end %>
+        </div>
+      </div>
+    </div>
+    <div class="tab-pane card shadow-sm mt-2 border-radius-1" id="logs" role="tabpanel">
+      <p>
+        <div class="d-flex">
+          <%= link_to view_history_taxi_orders_path(type: @transaction_type_order_logs), class: "btn btn-success d-none", id: "order-logs", remote:true do %>
+            show logs
+          <% end %>
+          <div id = "show-logs"></div>
+        </div>
+        <div class="my-loader mx-auto"></div>
+      </p>
+    </div>
+  </div>
+  <div class = "order-book-index-card card border-radius-1 shadow p-3 mr-3">
+    <table data-toggle="table" data-search="true">
+      <thead>
+        <tr>
+          <th></th>
+          <th>#</th>
+          <th class= "urdu-font"><%= sort_link(@q, :sys_user_name, 'Customers') %></th>
+          <th><%= sort_link(@q, :purchase_sale_item_count, 'Items') %></th>
+          <th><%= sort_link(@q, :total_bill, 'Total Bill') %></th>
+          <th><%= sort_link(@q, :discount_price, 'Discount') %></th>
+          <th><%= sort_link(@q, :amount, 'Paid') %></th>
+          <th><%= sort_link(@q, :amount, 'Remaining') %></th>
+          <th><%= sort_link(@q, :created_at, 'Date/Time') %></th>
+          <th><%= sort_link(@q, :comment, '') %></th>
+          <th><%= sort_link(@q, :comment, 'Comment') %></th>
+          <th>Action</th>
+        </tr>
+      </thead>
+
+      <tbody>
+        <% @orders.each_with_index do |order, index| %>
+          <% demo_id = "demo#{index}"%>
+          <tr class="">
+            <td class="p-4 accordion-toggle acc-pointer" data-bs-toggle="collapse" data-bs-target="#<%= demo_id %>">
+              <i class="fas fa-chevron-circle-down"></i>
+            </td>
+            <td><b style="font-size:20px;color:blue;"><%= order.voucher_id.to_s+'#'+order.id.to_s %></b></td>
+            <td>
+              <b style="font-size:20px;color:blue;">
+                <%= link_to taxi_sys_users_path('q[id_eq]':order.sys_user) do %>
+                  <%= order.sys_user.name %>
+                <%end %>
+              </b>
+            </td>
+            <td><%= order.purchase_sale_items.count rescue 0 %></td>
+            <% purchase_sale_discounts =  order.purchase_sale_details.pluck(:discount_price).compact.sum %>
+            <% purchase_sale_paid =  order.purchase_sale_details.pluck(:amount).compact.sum %>
+            <td><%= number_with_delimiter(order.total_bill.to_f.round(2)) rescue 0 %></td>
+            <td><%= number_with_delimiter(order&.discount_price.to_f + purchase_sale_discounts.to_f)%></td>
+            <td><%= number_with_delimiter(order&.amount.to_f + purchase_sale_paid.to_f) %></td>
+            <% remaining_balance = order.total_bill.to_f - order.discount_price.to_f - order.amount.to_f - purchase_sale_discounts.to_f - purchase_sale_paid.to_f%>
+            <td>
+              <%= number_with_delimiter(remaining_balance&.round(2)) rescue 0%>
+              <div class="icon-container">
+                <%if remaining_balance.to_f > 0  %>
+                  <div class="my-icon my-view float-right">
+                    <div class="my-tooltip text-primary">
+                      Jama/Payable
+                    </div>
+                        <i class="fa fa-arrow-up mt-2 text-primary" aria-hidden="true"></i>
+                  </div>
+                <%elsif remaining_balance.to_f < 0  %>
+                  <div class="my-icon my-view">
+                    <div class="my-tooltip text-danger">
+                      Benam/Recievable
+                    </div>
+                        <i class="fa fa-arrow-down mt-2 text-danger" aria-hidden="true"></i>
+                  </div>
+                <%else%>
+                  <div class="my-icon my-view">
+                    <div class="my-tooltip text-success">
+                      Nil
+                    </div>
+                        <i class="fa fa-check mt-2 text-success" aria-hidden="true"></i>
+                  </div>
+                <% end %>
+              </div>
+            </td>
+            <td>
+              <%if order.created_at.strftime("%d%b%y")!=order.updated_at.strftime("%d%b%y")%>
+                <%= order.created_at.present? ? order.created_at.strftime("%d/%b/%y at %I:%M %p") : '' %> <hr> <%= order.updated_at.present? ? order.updated_at.strftime("%d%b%y at %H:%M%p") : '' %>
+              <%else%>
+                <%= order.created_at.present? ? order.created_at.strftime("%d/%b/%y at %I:%M %p") : '' %>
+              <%end%>
+            </td>
+            <td><%= order.purchase_sale_items.expiry rescue '' %> </td>
+            <td><%= order.comment %></td>
+            <td>
+              <div class="icon-container-1">
+                <div class="my-icon-1 my-view-1">
+                  <div class="my-tooltip-1">
+                    <div class="icon-container">
+                      <div class="my-icon my-view">
+                        <div class="my-tooltip">
+                          PDF
+                        </div>
+                        <%if (check_can_download_pdf(@module_permission))%>
+                          <%if order.with_gst=="true"%>
+                            <%= link_to taxi_order_path(order,with_gst: true),target: "_blank", class: "icon-div" do %>
+                              <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                            <% end %>
+                          <%else%>
+                            <%= link_to taxi_order_path(order),target: "_blank",target: "_blank", class: "icon-div" do %>
+                              <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                            <% end %>
+                          <%end%>
+                        <% end %>
+                      </div>
+                      <div class="my-icon my-view">
+                        <div class="my-tooltip">
+                          Edit
+                        </div>
+                        <%if order.order_items.present?%>
+                          <%if order.order_items.first.product.present? %>
+                            <%if (check_can_update(@module_permission))%>
+                              <%if order.with_gst=="true"%>
+                                <%= link_to edit_taxi_order_path(order,product: true,with_gst: true),  class: "icon-div" do %>
+                                  <i class="fa fa-edit mt-2" aria-hidden="true"></i> 
+                                <% end %>
+                              <%else%>
+                                <%= link_to edit_taxi_order_path(order,product: true),  class: "icon-div" do %>
+                                  <i class="fa fa-edit mt-2" aria-hidden="true"></i> 
+                                <% end %>
+                              <%end%>
+                            <% end %>
+                          <%else%>
+                            <%if (check_can_update(@module_permission))%>
+                              <%= link_to edit_taxi_order_path(order), class: "icon-div" do %>
+                                <i class="fa fa-edit mt-2" aria-hidden="true"></i> 
+                              <% end %>
+                            <% end %>
+                          <%end%>
+                        <%end%>
+                      </div>
+                      <div class="my-icon my-view">
+                        <div class="my-tooltip">
+                          Delete
+                        </div>
+                        <%if (check_can_delete(@module_permission))%>
+                          <%= link_to taxi_order_path(order), method: :delete, data: {title: 'Confirmation' ,confirm: 'Are you sure?', commit: 'Sure!'}, :remote => true, :class => 'delete icon-div' do %>
+                            <i class="fa fa-trash mt-2" aria-hidden="true"></i>
+                          <% end %>
+                        <% end %>   
+                      </div>
+                      <div class="my-icon my-view">
+                        <div class="my-tooltip">
+                          Show
+                        </div>
+                        <%if (check_can_read(@module_permission))%>
+                          <%= link_to taxi_order_path(order), class:"icon-div" do %>
+                            <i class="fa fa-eye mt-2" aria-hidden="true"></i>
+                          <% end %> 
+                        <% end %>    
+                      </div>
+
+                    </div>
+                  </div>
+                  <span class="icon-div-1">
+                        <i class="fa fa-ellipsis-v mt-2" aria-hidden="true"></i>
+                  </span>
+                </div>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td colspan="12" class="hiddenRow">
+              <div class="accordian-body collapse"  id="<%= demo_id %>">  
+              <div class="card border-radius-1 m-5 p-2">
+                <table>
+                  <tr><h5 class="font-weight-bold mt-4 mb-2 ml-2">Order Details</h5></tr>
+                  <tr class='order-details-th'>
+                    <th>Product</th>
+                    <th>Quantity</th>
+                    <th>Rate</th>
+                    <th>Total</th>
+                    <th>Date</th>
+                  </tr>
+                    <%if order.order_items_names_and_quantity!=0%>
+                      <%order.order_items_names_and_quantity.each do |name_quantity|%>
+                        <tr>
+                          <td class="urdu-font"><%=name_quantity.first%></td>
+                          <td><%= number_with_delimiter(name_quantity.second) %></td>
+                          <td><%= number_with_delimiter(name_quantity.third) %></td>
+                          <td><%= number_with_delimiter(name_quantity.fourth) %></td>
+                          <td>
+                            <% if name_quantity.fifth.present? %>
+                              <%=name_quantity.fifth.strftime("%d%b%y")%>
+                            <% end %>
+                          </td>
+                        </tr>  
+                      <%end%>
+                    <%end%>
+                </table>
+
+                <div class="mt-4 ml-2 mr-2">
+                  <div class="float-left"><h5 class="font-weight-bold">Delivery Details</h5></div>
+                  <div class="float-right">
+                    <%= link_to new_taxi_purchase_sale_detail_path(transaction_type: :sale,product: true,sys_user_id: order.sys_user_id, order_id: order.id), class: "btn btn-success mb-1", style:"width: 150px;" do %>
+                      <i class="fa fa-plus" aria-hidden="true"></i>
+                      Add Delivery
+                    <% end %>
+                  </div>
+                </div>
+                <table>
+                  <tr class='delivery-details-th'>
+                    <th></th>
+                    <th>#</th>
+                    <th>Items</th>
+                    <th>Total Bill</th>
+                    <th>Discount</th>
+                    <th>Paid</th>
+                    <th>Remaining</th>
+                    <th>Date/Time</th>
+                    <th>C/L</th>
+                    <th>Expiry</th>
+                    <th>Summary</th>
+                    <th>Action</th>
+                  </tr>
+
+                  <%if order.purchase_sale_details.present?%>
+                    <% order.purchase_sale_details.each do |purchase_sale_detail| %>
+                      <tr style="font-size: 1.2em;">
+                        <% psd_id = "psd_id#{purchase_sale_detail.id}"%>
+                        <td class="p-4 accordion-toggle acc-pointer" data-bs-toggle="collapse" data-bs-target="#<%= psd_id %>">
+                          <i class="fas fa-chevron-circle-down"></i>
+                        </td>
+                        <td><%= purchase_sale_detail.voucher_id.to_s+'#'+purchase_sale_detail.id.to_s %></td>
+                        <td><%= purchase_sale_detail.purchase_sale_items.count rescue 0 %></td>
+                        <td><%= number_with_delimiter(purchase_sale_detail.total_bill.to_f.round(2)) rescue 0 %></td>
+                        <td><%= number_with_delimiter(purchase_sale_detail.discount_price.to_f.round(2)) rescue 0%></td>
+                        <td><%= number_with_delimiter(purchase_sale_detail.amount.to_f.round(2)) rescue 0%></td>
+                        <td><%= number_with_delimiter(purchase_sale_detail.total_bill.to_f.round(2) - purchase_sale_detail.discount_price.to_f.round(2) - purchase_sale_detail.amount.to_f.round(2)) rescue 0%></td>
+                        <td>
+                          <%if purchase_sale_detail.created_at.strftime("%d%b%y")!=purchase_sale_detail.updated_at.strftime("%d%b%y")%>
+                            <%= purchase_sale_detail.created_at.present? ? purchase_sale_detail.created_at.strftime("%d/%b/%y at %I:%M%p") : '' %> <hr> <%= purchase_sale_detail.updated_at.present? ? purchase_sale_detail.updated_at.strftime("%d/%b/%y at %H:%M%p") : '' %>
+                          <%else%>
+                            <%= purchase_sale_detail.created_at.present? ? purchase_sale_detail.created_at.strftime("%d/%b/%y at %I:%M%p") : '' %>
+                          <%end%>
+                        </td>
+                        <td><%=purchase_sale_detail.carriage%> / <%=purchase_sale_detail.loading%></td>
+                        <td><%= purchase_sale_detail.purchase_sale_items.expiry rescue '' %> </td>
+                        <td><%= purchase_sale_detail.comment %></td>
+                        <td>
+                          <div class="icon-container-1">
+                            <div class="my-icon-1 my-view-1">
+                              <div class="my-tooltip-1">
+                                <div class="icon-container">
+                                  <div class="my-icon my-view">
+                                    <div class="my-tooltip">
+                                      Edit
+                                    </div>
+                                    <%if purchase_sale_detail.purchase_sale_items.present?%>
+                                      <%if purchase_sale_detail.purchase_sale_items.first.product.present? %>
+                                        <%if (check_can_update(@module_permission))%>
+                                          <%= link_to edit_taxi_purchase_sale_detail_path(purchase_sale_detail,product: true), class:"icon-div" do %>
+                                            <i class="fa fa-edit mt-2" aria-hidden="true"></i>
+                                          <% end %>
+                                        <% end %>
+                                      <%else%>
+                                        <%if (check_can_update(@module_permission))%>
+                                          <%= link_to edit_taxi_purchase_sale_detail_path(purchase_sale_detail), class:"icon-div" do %>
+                                            <i class="fa fa-edit mt-2" aria-hidden="true"></i>
+                                          <% end %>
+                                        <% end %>
+                                      <%end%>
+                                    <%end%>
+                                  </div>
+                                  <div class="my-icon my-view">
+                                    <div class="my-tooltip">
+                                      Delete
+                                    </div>
+                                    <%if (check_can_delete(@module_permission))%>
+                                      <%= link_to purchase_sale_detail, method: :delete, data: {title: 'Confirmation' ,confirm: 'Are you sure?', commit: 'Sure!'}, :remote => true, :class => 'delete icon-div' do %>
+                                        <i class="fa fa-trash mt-2" aria-hidden="true"></i>
+                                      <% end %>
+                                    <% end %> 
+                                  </div>
+                                  <div class="my-icon my-view">
+                                    <div class="my-tooltip">
+                                      Show
+                                    </div>
+                                    <%if (check_can_read(@module_permission))%>
+                                      <%= link_to purchase_sale_detail, class:"icon-div" do %>
+                                        <i class="fa fa-eye mt-2" aria-hidden="true"></i>
+                                      <% end %>
+                                    <%end%>    
+                                  </div>
+                                  <div class="my-icon my-view">
+                                    <div class="my-tooltip">
+                                      PDF
+                                    </div>
+                                    <%if (check_can_download_pdf(@module_permission))%>
+                                      <%= link_to purchase_sale_detail,target: "_blank", class: "icon-div" do %>
+                                        <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                                      <% end %> 
+                                    <% end %>    
+                                  </div>
+                                </div>
+                              </div>
+                              <span class="icon-div-1">
+                                    <i class="fa fa-ellipsis-v mt-2" aria-hidden="true"></i>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </tr>
+                      <tr>
+                        <td colspan="12" class="hiddenRow">
+                          <div class="accordian-body collapse"  id="<%= psd_id %>">  
+                            <div class="card border-radius-1 m-5">
+                              <%if purchase_sale_detail.purchase_sale_items_names_and_quantity!=0%>
+                                <table>
+                                  <tr class='order-details-th'>
+                                    <th colspan="3">Product</th>
+                                    <th colspan="3">Quantity</th>
+                                    <th colspan="3">Rate</th>
+                                    <th>Total</th>
+                                    <th>Date</th>
+                                  </tr> 
+                                  <%purchase_sale_detail.purchase_sale_items_names_and_quantity.each do |name_quantity|%> 
+                                    <tr>
+                                      <td class="urdu-font" colspan="3"><%=name_quantity.first%></td>
+                                      <td colspan="3"><%=name_quantity.second%></td>
+                                      <td colspan="3"><%= number_with_delimiter(name_quantity.third) %></td>
+                                      <td><%= number_with_delimiter(name_quantity.fourth) %></td>
+                                      <td>
+                                        <% if name_quantity.fifth.present? %>
+                                          <%=name_quantity.fifth.strftime("%d%b%y") %>
+                                        <% end %>
+                                      </td>
+                                    </tr>
+                                  <%end%>
+                                </table>
+                              <%end%>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    <% end %>
+                  <% end %>
+                </table>
+
+                <%if order.purchase_sale_details.present?%>
+                  <table>
+                    <tr class='order-total-th'>
+                      <th>Order Total</th>
+                      <th>Delivery Total</th>
+                      <th>Order Remaining</th>
+                      <th>Balance</th>
+                      <th>Status</th>
+                    </tr>
+                    <tr>
+                      <td><%= number_with_delimiter(order.amount.to_f.round(2)) %></td>
+                      <td><%= number_with_delimiter(order.purchase_sale_details.sum(:total_bill)) %></td>
+                      <td><%= number_with_delimiter(order.amount.to_i-order.purchase_sale_details.sum(:total_bill).to_i) %></td>
+                      <td><%= number_with_delimiter(order.sys_user.balance.to_f.round(2)) rescue ''%></td>
+                      <td>
+                          <%if (order.sys_user.balance > 0 ) %>
+                            <b style="font-size:20px;color:blue;">Jama</b>
+                          <%elsif (order.sys_user.balance < 0 ) %>
+                            <b style="font-size:20px;color:red;">Benam</b>
+                          <%else%>
+                            <b style="font-size:20px;color: #6cec53 ;">Nill</b>
+                          <%end%>
+                      </td>
+                    </tr>
+                  </table>
+                <%end%>
+              </div>
+              </div>
+            </td>    
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+    <div class="col-lg-12 digg_pagination order-book-index-card">
+      <div class="float-left page_info">
+        <%= page_entries_info @orders %>
+      </div>
+      <div class="float-right">
+        <%= paginate @orders, :container => false %>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+
+
+<script>
+  $(document).ready(function() {
+    if ($(".bootstrap-table").length == 0){
+      $("table").bootstrapTable();
+    }
+    $("#order_list").removeClass('hidden');
+    FontAwesome.dom.i2svg();
+
+    $('.accordion-toggle').on('click', function(){
+      $(this).find('.fa-chevron-circle-down').toggleClass('rotate-icon')
+    })
+
+    $('.order-logs-tab').on('click', function(){
+      $('#order-logs').click();
+      $('.order-book-index-card').addClass('d-none')
+    })
+
+
+    $('.order-search-exp-tab').on('click', function(){
+      $('.order-book-index-card').removeClass('d-none')
+    })
+  });
+  $(document).ready(function() {
+    setTimeout(function(){
+      $(".chosen-select").chosen({
+  allow_single_deselect: true,
+  width: '100%'
+});
+    }, 50);
+  });
+
+  $(function() {
+    setTimeout(function() { $(".my-loader").fadeOut(1500); }, 5000)
+  })
+</script>
+<script>
+$('.accordian-body').on('show.bs.collapse', function () {
+    $(this).closest("table")
+        .find(".collapse.in")
+        .not(this)
+        .collapse('toggle')
+})
+</script>

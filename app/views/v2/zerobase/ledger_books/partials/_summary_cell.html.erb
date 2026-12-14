@@ -1,0 +1,71 @@
+<%#
+  The Summary cell for a ledger row: its own comment, the account it posts to,
+  and whatever the document it was raised against adds.
+
+  Lifted out of the row partial unchanged in behaviour — it was ~50 lines of
+  branching in the middle of the table, which is most of why the four listing
+  copies drifted apart. One file now, rendered by the one table.
+
+  The old copy had a dead branch at the top: an if/else on
+  "order present or voucher present" whose two arms both printed
+  record.comment and nothing else. It is one line here.
+
+  locals:
+    record: the ledger entry
+%>
+<div><%= record.comment.presence || content_tag(:span, "—", class: "crm-muted") %></div>
+
+<% if record.account.present? %>
+  <span class="crm-note-line"><%= record.account.title %></span>
+<% end %>
+
+<% if record.order.present? %>
+  <% lines = record.order.order_items_names_and_quantity %>
+  <% if lines != 0 %>
+    <ul class="crm-typelist">
+      <% lines.each do |name_quantity| %>
+        <li>
+          <% if pos_setting_sys_type.eql?('HousingScheme') %>
+            <span class="crm-t-strong">
+              <%= name_quantity[8] %> M
+              <%= record.order&.order_items&.first&.square_feet %> Sq.Ft
+              <%= name_quantity.first %>
+            </span>
+          <% else %>
+            <span class="crm-t-strong"><%= "#{name_quantity[8]}-#{name_quantity.first}" %></span>
+          <% end %>
+          <span class="crm-muted">
+            Qty <%= name_quantity.second %> ·
+            Rate <%= number_with_delimiter(name_quantity.third) %> ·
+            Total <%= number_with_delimiter(name_quantity.fourth) %>
+          </span>
+        </li>
+      <% end %>
+    </ul>
+    <span class="crm-note-line">Total <%= record.order.total_bill %></span>
+  <% end %>
+
+<% elsif record.voucher.present? %>
+  <% psd = record.voucher %>
+  <% if psd.comment.present? %>
+    <span class="crm-note-line"><%= psd.comment %></span>
+  <% end %>
+  <span class="crm-note-line">Version <%= psd.versions.count %></span>
+  <% lines = psd.purchase_sale_items_names_and_quantity %>
+  <% if lines != 0 %>
+    <ul class="crm-typelist">
+      <% lines.each do |name_quantity| %>
+        <li>
+          <span class="crm-t-strong"><%= "#{name_quantity[8]}-#{name_quantity.first}" %></span>
+          <span class="crm-muted">Qty <%= name_quantity.second %></span>
+        </li>
+      <% end %>
+    </ul>
+    <% if psd.with_gst.present? %>
+      <span class="crm-note-line">GST <%= number_with_delimiter(psd.line_items.sum(:gst_amount)) %></span>
+    <% end %>
+  <% end %>
+  <% if psd.bill_no.present? %>
+    <span class="crm-note-line">PO# <%= psd.bill_no %></span>
+  <% end %>
+<% end %>

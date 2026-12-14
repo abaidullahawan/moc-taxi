@@ -1,0 +1,64 @@
+<% items = model_object.cold_storage_inward_items %>
+<% stock_in = @stock_totals[model_object.id].to_f %>
+<% still_held = items.sum { |item| item.balance_qty.to_f } %>
+<tr id="row_<%= model_object.id %>">
+  <td>
+    <label for="model_<%= model_object.id %>" class="custom-checkbox">
+      <%= check_box_tag 'object_ids[]', model_object.id, false, id: "model_#{model_object.id}", class: "hidden-checkbox" %>
+      <div class="checkbox-box checkbox-checked">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M11.6666 3.5L5.24992 9.91667L2.33325 7" stroke="white" stroke-width="1.94437" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </div>
+      <div class="checkbox-box checkbox-unchecked"></div>
+    </label>
+  </td>
+
+  <td><%= model_object.id %></td>
+  <td class="urdu-font"><%= model_object.sys_user&.name %></td>
+  <td>
+    <% items.first(2).each do |item| %>
+      <div class="small"><%= item.marka %> / <%= item.challan_no %></div>
+    <% end %>
+    <% if items.size > 2 %><div class="small text-muted">+<%= items.size - 2 %> more</div><% end %>
+  </td>
+  <td><%= items.map(&:room_no).compact_blank.uniq.sort.join(', ') %></td>
+  <td><%= number_with_delimiter stock_in.round(2) %></td>
+  <td>
+    <% if still_held.abs < 0.005 %>
+      <span class="badge badge-secondary">Cleared</span>
+    <% else %>
+      <span class="badge badge-info"><%= number_with_delimiter still_held.round(2) %></span>
+    <% end %>
+  </td>
+  <td>
+    <% if model_object.order_inward_id %>
+      <%= link_to "##{model_object.order_inward_id}",
+            send("v2_#{@pos_setting_sys_type_downcase}_order_inward_path", model_object.order_inward_id) %>
+    <% end %>
+  </td>
+  <td><%= number_with_delimiter model_object.amount.to_f.round(2) %></td>
+  <td><%= model_object.created_at&.strftime('%d-%b-%y') %></td>
+  <td>
+    <% status = model_object.status.to_s %>
+    <span class="badge badge-<%= status == 'Clear' ? 'success' : (status == 'UnClear' ? 'warning' : 'secondary') %>">
+      <%= status.presence || '-' %>
+    </span>
+  </td>
+  <td><%= number_with_delimiter model_object.discount_price.to_f.round(2) %></td>
+  <td class="small text-muted" title="<%= model_object.comment %>">
+    <%= truncate(model_object.comment.to_s, length: 28) %>
+  </td>
+
+  <td class="p-2">
+    <%= render partial: "/v2/coldstorage/shared/row_actions", locals: {
+          model_object: model_object,
+          counter: model_object_counter,
+          extra_actions: [[
+            'Rent Bill',
+            send("rent_bill_v2_#{@pos_setting_sys_type_downcase}_cold_storage_inward_path", model_object),
+            { target: '_blank' }
+          ]]
+        } %>
+  </td>
+</tr>

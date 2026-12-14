@@ -1,0 +1,230 @@
+<%# ---------------------------------------------------------------------------
+    Manage company — Tailwind, no Bootstrap (ApplicationController::TAILWIND_PAGES).
+    Developer only. Edits a tenant company (ManagedCompany) or deletes it
+    (TenantRemover). Plain forms; the one script below only shows the
+    database options when the name changes and arms the delete button once
+    the key is typed back.
+    --------------------------------------------------------------------------- %>
+<%
+  company   = @company
+  stats     = company.database_stats
+  sub       = company.subscription
+  blocker   = TenantRemover.drop_blocker(company.current_database, company.key)
+  signed_in = current_user.company_type.to_s == company.key
+  readonly_note = 'mt-1.5 text-[0.78rem] text-muted'
+%>
+
+<%= render 'layouts/shared/page_header',
+      title: company.name.presence || company.key,
+      subtitle: 'Manage company',
+      icon: :buildings,
+      crumbs: [['Dashboard', root_path],
+               ['Company Management', system_operator_companies_path],
+               [company.key, nil]],
+      actions: (link_to(system_operator_subscription_path(sub), class: dz_btn(:ghost)) { safe_join([dz_icon(:id_card, size: 15), ' Subscription']) } if sub) %>
+
+<div class="mx-auto max-w-3xl space-y-4" id="manage-company">
+  <% if company.errors.any? %>
+    <div class="rounded-[14px] border border-red-200 bg-danger-soft px-4 py-3.5" role="alert">
+      <p class="flex items-center gap-2 text-[0.88rem] font-bold text-danger">
+        <%= dz_icon(:alert, size: 16) %>
+        <%= pluralize(company.errors.count, 'problem') %>
+      </p>
+      <ul class="mt-2 list-disc space-y-0.5 pl-9 text-[0.84rem] text-danger">
+        <% company.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <%# ------------------------------------------------------------- Summary %>
+  <section class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <% [
+         ['Key', content_tag(:code, company.key, class: 'font-mono')],
+         ['Database', company.current_database ? content_tag(:code, company.current_database, class: 'font-mono break-all') : content_tag(:span, 'No database.yml entry', class: 'text-danger')],
+         ['Tables', stats ? "#{stats[:tables]} · #{number_to_human_size(stats[:bytes])}" : (company.current_database ? content_tag(:span, 'Database missing', class: 'text-danger') : '—')],
+         ['Users', company.user_count]
+       ].each do |label, value| %>
+      <div class="min-w-0 rounded-[14px] border border-line bg-card px-4 py-3">
+        <span class="block text-[0.68rem] font-bold uppercase tracking-wider text-faint"><%= label %></span>
+        <span class="mt-0.5 block break-words text-[0.88rem] font-semibold text-ink"><%= value %></span>
+      </div>
+    <% end %>
+  </section>
+
+  <%# ---------------------------------------------------------------- Edit %>
+  <%= form_with model: company, scope: :managed_company, url: system_operator_company_path(company.key), method: :patch,
+        html: { class: 'overflow-hidden rounded-[16px] border border-line bg-card shadow-card', id: 'manage-company-form' } do |f| %>
+
+    <header class="border-b border-line px-5 py-3.5">
+      <h2 class="text-[0.92rem] font-bold text-ink">Company</h2>
+      <p class="mt-0.5 text-[0.8rem] text-muted">Stored in the company's own database (pos_settings).</p>
+    </header>
+    <div class="grid gap-4 px-5 py-5 sm:grid-cols-2">
+      <% if company.pos_setting %>
+        <div>
+          <%= f.label :name, 'Company name', class: dz_label %>
+          <%= f.text_field :name, required: true, maxlength: 100, class: dz_input %>
+        </div>
+        <div>
+          <%= f.label :display_name, 'Display name', class: dz_label %>
+          <%= f.text_field :display_name, maxlength: 100, placeholder: 'Same as the company name', class: dz_input %>
+        </div>
+        <div>
+          <%= f.label :sys_type, 'System type', class: dz_label %>
+          <%= f.select :sys_type, PosSetting.sys_types.keys.map { |k| [k.titleize, k] }, {}, class: "#{dz_input} cursor-pointer" %>
+        </div>
+      <% else %>
+        <p class="text-[0.84rem] text-muted sm:col-span-2">
+          The company's database could not be read, so its name and system type cannot be edited here.
+        </p>
+      <% end %>
+    </div>
+
+    <header class="border-y border-line px-5 py-3.5">
+      <h2 class="text-[0.92rem] font-bold text-ink">Key and database</h2>
+      <p class="mt-0.5 text-[0.8rem] text-muted">
+        The key is the company's name in config/database.yml and in every user's company. Users of this company are
+        briefly disconnected while it changes.
+      </p>
+    </header>
+    <div class="grid gap-4 px-5 py-5 sm:grid-cols-2">
+      <div>
+        <%= f.label :company_type, 'Company key', class: dz_label %>
+        <%= f.text_field :company_type, required: true, maxlength: 30, pattern: '[a-z][a-z0-9_]{1,29}',
+              autocomplete: 'off', spellcheck: false, class: "#{dz_input} font-mono" %>
+        <p class="<%= readonly_note %>">Renames <code class="font-mono"><%= TenantRegistry.env_key(company.key) %></code> and every user, subscription and token of this company.</p>
+      </div>
+
+      <% if company.registered? %>
+        <div>
+          <%= f.label :database, 'Database name', class: dz_label %>
+          <%= f.text_field :database, required: true, maxlength: 64, pattern: '[a-z][a-z0-9_]{0,63}',
+                autocomplete: 'off', spellcheck: false, class: "#{dz_input} font-mono",
+                data: { current: company.current_database } %>
+          <p class="<%= readonly_note %>">Convention: <code class="font-mono" data-db-hint>&lt;key&gt;_<%= Rails.env %></code>.</p>
+        </div>
+
+        <fieldset class="space-y-2 sm:col-span-2" data-db-mode <%= 'hidden' unless company.database_changed? %>>
+          <legend class="<%= dz_label %>">When the database name changes</legend>
+          <label class="flex cursor-pointer items-start gap-2.5 text-[0.85rem] text-text">
+            <%= f.radio_button :database_mode, 'rename', class: 'mt-0.5 h-4 w-4 cursor-pointer accent-[var(--color-accent)]' %>
+            <span><strong class="text-ink">Rename it</strong> — move every table into the new name and drop the empty old database.</span>
+          </label>
+          <label class="flex cursor-pointer items-start gap-2.5 text-[0.85rem] text-text">
+            <%= f.radio_button :database_mode, 'repoint', class: 'mt-0.5 h-4 w-4 cursor-pointer accent-[var(--color-accent)]' %>
+            <span><strong class="text-ink">Point at an existing database</strong> — e.g. a restored dump. Nothing is moved; the current database is left as it is.</span>
+          </label>
+        </fieldset>
+      <% else %>
+        <p class="text-[0.84rem] text-danger">
+          This company has no <code class="font-mono"><%= TenantRegistry.env_key(company.key) %></code> entry in config/database.yml,
+          so its users are served from the central database.
+        </p>
+      <% end %>
+    </div>
+
+    <header class="border-y border-line px-5 py-3.5">
+      <h2 class="text-[0.92rem] font-bold text-ink">Owner login</h2>
+      <p class="mt-0.5 text-[0.8rem] text-muted">The company's first super admin<%= " (user #{company.owner.id})" if company.owner %>.</p>
+    </header>
+    <div class="grid gap-4 px-5 py-5 sm:grid-cols-2">
+      <% if company.owner %>
+        <div>
+          <%= f.label :owner_name, 'Full name', class: dz_label %>
+          <%= f.text_field :owner_name, required: true, class: dz_input %>
+        </div>
+        <div>
+          <%= f.label :owner_user_name, 'Username', class: dz_label %>
+          <%= f.text_field :owner_user_name, required: true, autocomplete: 'off', class: dz_input %>
+        </div>
+        <div>
+          <%= f.label :owner_email, 'Email', class: dz_label %>
+          <%= f.email_field :owner_email, required: true, autocomplete: 'off', class: dz_input %>
+        </div>
+        <div>
+          <%= f.label :owner_password, 'New password', class: dz_label %>
+          <%= f.password_field :owner_password, value: '', minlength: 6, autocomplete: 'new-password',
+                placeholder: 'Leave blank to keep it', class: dz_input %>
+        </div>
+      <% else %>
+        <p class="text-[0.84rem] text-muted sm:col-span-2">This company has no super-admin user.</p>
+      <% end %>
+    </div>
+
+    <footer class="flex items-center justify-end gap-2 border-t border-line bg-canvas/50 px-5 py-3.5">
+      <%= link_to 'Cancel', system_operator_companies_path, class: dz_btn(:ghost) %>
+      <%= f.submit 'Save changes', data: { disable_with: 'Saving...' }, class: "#{dz_btn(:primary)} cursor-pointer" %>
+    </footer>
+  <% end %>
+
+  <%# ---------------------------------------------------------- Danger zone %>
+  <%= form_with url: system_operator_company_path(company.key), method: :delete, id: 'delete-company-form',
+        html: { class: 'overflow-hidden rounded-[16px] border border-red-200 bg-card shadow-card',
+                onsubmit: "return confirm('Permanently delete #{j company.key}? This cannot be undone.')" } do %>
+    <header class="border-b border-line bg-danger-soft px-5 py-3.5">
+      <h2 class="flex items-center gap-2 text-[0.92rem] font-bold text-danger"><%= dz_icon(:trash, size: 16) %> Delete company</h2>
+      <p class="mt-0.5 text-[0.8rem] text-text">
+        Removes its users (anyone who also works in another company is moved there instead), subscription and payments,
+        API tokens, lead automations, complaints, its database.yml entry and its company-switcher entries.
+      </p>
+    </header>
+    <div class="space-y-4 px-5 py-5">
+      <% if blocker %>
+        <p class="flex items-start gap-2 text-[0.84rem] text-text">
+          <span class="mt-px text-warning"><%= dz_icon(:alert, size: 14) %></span>
+          <span>The database is kept: <%= blocker %>.</span>
+        </p>
+      <% else %>
+        <label class="flex cursor-pointer items-start gap-2.5 text-[0.85rem] text-text">
+          <%= check_box_tag :drop_database, '1', true, class: 'mt-0.5 h-4 w-4 cursor-pointer accent-[var(--color-danger)]' %>
+          <span>Also drop the database <code class="font-mono text-ink"><%= company.current_database %></code><%= " (#{stats[:tables]} tables, #{number_to_human_size(stats[:bytes])})" if stats %> — all of its data is lost. Take a backup first if it may be needed.</span>
+        </label>
+      <% end %>
+
+      <div>
+        <%= label_tag :confirm_key, "Type #{company.key} to confirm", class: dz_label %>
+        <%= text_field_tag :confirm_key, nil, autocomplete: 'off', spellcheck: false, class: "#{dz_input} font-mono sm:max-w-xs",
+              data: { expected: company.key } %>
+      </div>
+    </div>
+    <footer class="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-canvas/50 px-5 py-3.5">
+      <p class="text-[0.78rem] text-muted">
+        <% if signed_in %>You are signed in to this company. Switch to another company to delete it.<% end %>
+      </p>
+      <%= submit_tag 'Delete company', id: 'delete-company-submit', disabled: true,
+            data: { disable_with: 'Deleting...', signed_in: signed_in },
+            class: "#{dz_btn(:danger)} cursor-pointer disabled:cursor-not-allowed disabled:opacity-50" %>
+    </footer>
+  <% end %>
+</div>
+
+<script>
+  (function () {
+    var root = document.getElementById('manage-company');
+    if (!root) return;
+
+    // Database options appear once the name differs from the current one.
+    var db = root.querySelector('[name="managed_company[database]"]');
+    var mode = root.querySelector('[data-db-mode]');
+    var key = root.querySelector('[name="managed_company[company_type]"]');
+    var hint = root.querySelector('[data-db-hint]');
+    var env = <%= raw Rails.env.to_json %>;
+    function syncDb() {
+      if (db && mode) mode.hidden = db.value.trim().toLowerCase() === db.getAttribute('data-current');
+      if (hint && key) hint.textContent = (key.value || '<key>') + '_' + env;
+    }
+    if (db) db.addEventListener('input', syncDb);
+    if (key) key.addEventListener('input', function () { key.value = key.value.toLowerCase(); syncDb(); });
+    syncDb();
+
+    // Delete is armed only when the key is typed back exactly.
+    var confirmField = root.querySelector('[name="confirm_key"]');
+    var submit = document.getElementById('delete-company-submit');
+    var signedIn = submit.getAttribute('data-signed-in') === 'true';
+    confirmField.addEventListener('input', function () {
+      submit.disabled = signedIn || confirmField.value.trim() !== confirmField.getAttribute('data-expected');
+    });
+  })();
+</script>

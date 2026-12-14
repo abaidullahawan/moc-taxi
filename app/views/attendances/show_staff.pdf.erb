@@ -1,0 +1,111 @@
+<style>
+  .t_bg { background-color: #cccccc; padding: 10px; color: black; }
+  .custom-table { border-collapse: collapse; width: 100%; }
+  .custom-table th, .custom-table td {
+    border: 0.5px solid #ccc; padding: 5px; text-align: center; font-size: 11px;
+  }
+  .custom-table th { background-color: #cccccc; }
+  .t_one { background-color: #dddddd; }
+  .text-left { text-align: left; }
+</style>
+
+<% @time = Time.zone.now %>
+<% salary_mode = @pdf_tab == "salary" %>
+
+<p style="border-bottom: double 4px; margin: 0;"></p>
+<h1 style="text-align: center; margin: 0;" class="t_bg">
+  <%= salary_mode ? "ATTENDANCE SALARY" : "ATTENDANCE SHEET" %>
+</h1>
+<p style="border-bottom: double 4px; margin: 0;"></p>
+
+<div style="width: 100%; margin-bottom: 8px;">
+  <table style="width: 100%;">
+    <tr>
+      <td>
+        Printing Date Time:
+        <span><%= @time.strftime("%d/%b/%y at %I:%M%p") %></span>
+      </td>
+      <td style="text-align: right;">
+        Report by: <span><%= current_user&.name %></span>
+      </td>
+    </tr>
+    <tr>
+      <td colspan="2">
+        Date:
+        <b>
+          <%= @pdf_from&.strftime("%-d %b %Y") %>
+          – <%= @pdf_to&.strftime("%-d %b %Y") %>
+        </b>
+      </td>
+    </tr>
+  </table>
+</div>
+
+<p style="border-bottom: dotted 3px; margin: 0 0 8px;"></p>
+
+<% if salary_mode %>
+  <table class="custom-table">
+    <thead>
+      <tr>
+        <th>SR#</th>
+        <th>Staff</th>
+        <th>Present days</th>
+        <th>Monthly salary</th>
+        <th>Earned salary</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% (@salary_rows || []).each_with_index do |row, index| %>
+        <tr>
+          <td><%= index + 1 %></td>
+          <td class="text-left"><%= row[:staff].name %></td>
+          <td><%= row[:days] %></td>
+          <td><%= number_with_delimiter(row[:monthly].round(2)) %></td>
+          <td><b><%= number_with_delimiter(row[:earned].round(2)) %></b></td>
+        </tr>
+      <% end %>
+      <tr class="t_one">
+        <td colspan="2"><b>TOTAL</b></td>
+        <td><b><%= @salary_totals[:days] %></b></td>
+        <td><b><%= number_with_delimiter(@salary_totals[:monthly].round(2)) %></b></td>
+        <td><b><%= number_with_delimiter(@salary_totals[:earned].round(2)) %></b></td>
+      </tr>
+    </tbody>
+  </table>
+<% else %>
+  <table class="custom-table">
+    <thead>
+      <tr>
+        <th>SR#</th>
+        <th>Staff</th>
+        <th>Check-in</th>
+        <th>Check-out</th>
+        <th>Total time</th>
+        <th>Reason</th>
+        <th>Date</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% (@attendances_pdf || []).each_with_index do |daily, index| %>
+        <% mark = daily.attendance_mark %>
+        <tr>
+          <td><%= index + 1 %></td>
+          <td class="text-left"><%= daily.staff&.name %></td>
+          <td>
+            <% if mark == :leave %>
+              Leave
+            <% elsif mark == :absent %>
+              Absent
+            <% else %>
+              <%= daily.check_in.strftime("%I:%M %p") %>
+            <% end %>
+          </td>
+          <td><%= daily.check_out&.strftime("%I:%M %p").presence || "—" %></td>
+          <td><%= daily.total_time.presence || "—" %></td>
+          <td class="text-left"><%= daily.comment.presence || "—" %></td>
+          <td><%= daily.attendance&.date&.strftime("%-d %b %Y") %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>

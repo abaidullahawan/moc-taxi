@@ -1,0 +1,270 @@
+<%#
+  Trial Balance, on the Tailwind shell.
+
+  What it replaces: a Bootstrap page (form-row / col-md-*, a bootstrap-table
+  with data-toggle="table", jQuery Chosen and a sorting-button script) whose
+  table headed five columns — Account Code, Account Name, Debit, Credit,
+  Balance — and sorted them on :id, :number, :code, :title and :balance
+  respectively, i.e. every sort link pointed at the wrong column and :balance
+  is not a column on KeeprAccount at all.
+
+  The figures behind it are new too; see the controller for the four accounting
+  faults in the previous version (unnegated credits, no opening balance, a date
+  range collapsed onto a single day, and a filter on the ACCOUNT's created_at
+  rather than the JOURNAL's date).
+
+  This page is a report, not a CRM listing, so it does not use the crm tab
+  panel: it is a filter card, a verdict banner, and one accounting-style table.
+  The drill-down loads over AJAX into a panel below the table (see
+  trial_balance_account.js.erb) so the report stays on screen behind it.
+%>
+<% tb = @trial_balance %>
+<% report_path = v2_route("trial_balance_keepr_v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path") %>
+<% print_path  = v2_route("trial_balance_print_v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path") %>
+<% drill_path  = v2_route("trial_balance_account_v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path") %>
+<% current_filters = { from_date: @start_date, to_date: @end_date, kind: @tb_kind,
+                       account_query: @tb_query, include_zero: (@tb_include_zero ? '1' : nil) }.compact %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-scale-balanced",
+        title: "Trial Balance",
+        crumb: "Trial Balance",
+        actions: capture {
+          if tb && tb.any?
+            if check_can_download_pdf(@module_permission)
+              concat(link_to(print_path.to_s + "?" + current_filters.to_query,
+                             class: "crm-btn crm-btn--ghost", target: "_blank", rel: "noopener") do
+                concat tag.i(nil, class: "fas fa-print", aria: { hidden: true })
+                concat "Print"
+              end)
+            end
+            if check_can_download_csv(@module_permission)
+              concat(link_to(report_path.to_s + "?" + current_filters.merge(format: :csv).to_query,
+                             class: "crm-btn crm-btn--ghost") do
+                concat tag.i(nil, class: "fas fa-file-csv", aria: { hidden: true })
+                concat "Export CSV"
+              end)
+            end
+          end
+        } %>
+
+  <%# --- Period + filters -------------------------------------------------- %>
+  <%# A plain GET form, not search_form_for: none of these filter the
+      KeeprAccount record, they select journal dates and narrow the rendered
+      rows, so Ransack has nothing to do here. %>
+  <form class="crm-filters crm-tb-filters" method="get" action="<%= report_path %>">
+    <div class="crm-filter-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="tb-from">From date</label>
+        <input type="date" id="tb-from" name="from_date" class="crm-input"
+               value="<%= @start_date&.strftime('%Y-%m-%d') %>">
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="tb-to">To date</label>
+        <input type="date" id="tb-to" name="to_date" class="crm-input"
+               value="<%= @end_date&.strftime('%Y-%m-%d') %>">
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="tb-kind">Account type</label>
+        <select name="kind" id="tb-kind" class="crm-input crm-input--select">
+          <option value="">All types</option>
+          <% @account_kinds.each do |value, label| %>
+            <option value="<%= value %>" <%= "selected" if @tb_kind == value %>><%= label %></option>
+          <% end %>
+        </select>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="tb-query">Account code or name</label>
+        <input type="search" id="tb-query" name="account_query" class="crm-input"
+               value="<%= @tb_query %>" placeholder="e.g. 1110 or Cash">
+      </div>
+    </div>
+
+    <div class="crm-tb-filter-actions">
+      <label class="crm-tb-check">
+        <input type="checkbox" name="include_zero" value="1" <%= "checked" if @tb_include_zero %>>
+        <span>Show accounts with no balance and no activity</span>
+      </label>
+
+      <div class="crm-tb-filter-buttons">
+        <button type="submit" class="crm-btn crm-btn--primary">
+          <i class="fas fa-scale-balanced" aria-hidden="true"></i>Generate Trial Balance
+        </button>
+        <%= link_to "Reset", report_path, class: "crm-btn crm-btn--ghost" %>
+      </div>
+    </div>
+  </form>
+
+  <%# --- Invalid range ------------------------------------------------------ %>
+  <% if @date_error.present? %>
+    <div class="crm-tb-proof crm-tb-proof--off" role="alert">
+      <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+      <span><strong>Cannot generate.</strong> <%= @date_error %></span>
+    </div>
+
+  <% elsif tb.nil? %>
+    <%= render "v2/zerobase/shared/crm_empty",
+          icon: "fa-scale-balanced", title: "Choose a period",
+          subtitle: "Pick a date range above, then generate the trial balance." %>
+
+  <% else %>
+    <%# --- Verdict ---------------------------------------------------------- %>
+    <%# The whole point of the report: whether debits equal credits. Stated
+        first, in words, with the three figures beside it. %>
+    <div class="crm-tb-verdict <%= tb.balanced? ? 'crm-tb-verdict--ok' : 'crm-tb-verdict--off' %>"
+         role="<%= tb.balanced? ? 'status' : 'alert' %>">
+      <div class="crm-tb-verdict-head">
+        <i class="fas <%= tb.balanced? ? 'fa-circle-check' : 'fa-triangle-exclamation' %>"
+           aria-hidden="true"></i>
+        <span class="crm-tb-verdict-label">
+          <%= tb.balanced? ? "Balanced" : "Not Balanced" %>
+        </span>
+      </div>
+      <dl class="crm-tb-verdict-figures">
+        <div>
+          <dt>Total Debit</dt>
+          <dd><%= crm_amount(tb.total_debit) %></dd>
+        </div>
+        <div>
+          <dt>Total Credit</dt>
+          <dd><%= crm_amount(tb.total_credit) %></dd>
+        </div>
+        <div>
+          <dt>Difference</dt>
+          <dd class="<%= 'crm-fig-neg' unless tb.balanced? %>"><%= crm_amount(tb.difference) %></dd>
+        </div>
+      </dl>
+    </div>
+
+    <%# Unbalanced source journals explain a non-zero difference, so they are
+        named rather than leaving the reader to hunt for the cause. %>
+    <% if tb.unbalanced_journals.any? %>
+      <div class="crm-callout crm-callout--warn">
+        <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+        <span>
+          <strong><%= pluralize(tb.unbalanced_journals.size, 'journal entry', plural: 'journal entries') %></strong>
+          in this period <%= tb.unbalanced_journals.size == 1 ? 'does' : 'do' %> not balance internally, which is
+          where the difference comes from:
+          <%= safe_join(tb.unbalanced_journals.first(5).map { |j| tag.strong(j.number.presence || "##{j.id}") }, ", ") %><%=
+            " and #{tb.unbalanced_journals.size - 5} more" if tb.unbalanced_journals.size > 5 %>.
+        </span>
+      </div>
+    <% end %>
+
+    <% tb.warnings.each do |warning| %>
+      <div class="crm-callout">
+        <i class="fas fa-circle-info" aria-hidden="true"></i>
+        <span><%= warning %></span>
+      </div>
+    <% end %>
+
+    <%# --- The report ------------------------------------------------------- %>
+    <div class="crm-panel">
+      <%# crm-panel-section supplies the padding: crm-panel itself has none and
+          clips with overflow:hidden, so a section head placed directly inside
+          it sits flush against the panel edge. %>
+      <div class="crm-panel-section">
+        <div class="crm-section-head">
+          <div>
+            <h2 class="crm-tb-title">Trial Balance</h2>
+            <p class="crm-note-line">
+              <%= @company_name %> ·
+              <%= format_report_date(tb.from_date) %> to <%= format_report_date(tb.to_date) %> ·
+              <%= pluralize(tb.account_count, 'account') %>
+            </p>
+          </div>
+          <div class="crm-toolbar-filter">
+            <label class="crm-filter">
+              <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+              <input type="search" data-crm-filter placeholder="Filter these rows"
+                     aria-label="Filter the rows shown below">
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <% if tb.rows.empty? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-scale-balanced", title: "No accounts to report",
+              subtitle: "No account has a balance or any activity in this period. Tick “Show accounts with no balance” above to list the full chart of accounts." %>
+      <% else %>
+        <div class="crm-table-wrap">
+          <table class="crm-table crm-table--wide crm-tb-table" data-crm-table>
+            <thead>
+              <tr>
+                <th scope="col">Account Code</th>
+                <th scope="col">Account Name</th>
+                <th scope="col">Account Type</th>
+                <th class="crm-col-num" scope="col">Debit</th>
+                <th class="crm-col-num" scope="col">Credit</th>
+                <th class="crm-col-action" scope="col"><span class="crm-sr">Ledger</span></th>
+              </tr>
+            </thead>
+
+            <tbody>
+              <% tb.rows.each do |row| %>
+                <tr>
+                  <td class="crm-tb-code"><%= row.code %></td>
+                  <td class="crm-cell-strong <%= urdu_class(row.name) %>"><%= row.name %></td>
+                  <td>
+                    <span class="crm-pill crm-pill--muted"><%= row.kind_label %></span>
+                  </td>
+                  <td class="crm-col-num<%= ' crm-fig-zero' if row.debit.zero? %>"><%= crm_amount(row.debit) %></td>
+                  <td class="crm-col-num<%= ' crm-fig-zero' if row.credit.zero? %>"><%= crm_amount(row.credit) %></td>
+                  <td class="crm-col-action">
+                    <%# Loads the account's postings into the panel below,
+                        carrying the report's own period so the drill-down
+                        covers exactly the rows behind this line. %>
+                    <%= link_to drill_path + "?" + current_filters.merge(account_id: row.id).to_query,
+                          remote: true, class: "crm-iconbtn",
+                          title: "View the ledger behind #{row.name}",
+                          data: { turbo: false } do %>
+                      <i class="fas fa-list-ul" aria-hidden="true"></i>
+                    <% end %>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+
+            <%# The totals are the report's conclusion, so they sit in the
+                table's own foot rather than only in the banner above. %>
+            <tfoot>
+              <tr class="crm-tb-total-row">
+                <td colspan="3">Total</td>
+                <td class="crm-col-num"><%= crm_amount(tb.total_debit) %></td>
+                <td class="crm-col-num"><%= crm_amount(tb.total_credit) %></td>
+                <td></td>
+              </tr>
+              <%# The difference belongs under the money columns, not spanning
+                  them: with colspan=2 the figure centred across Debit and
+                  Credit and read as if it belonged to Credit alone. It sits in
+                  the Debit column with the label carrying the span instead. %>
+              <tr>
+                <td colspan="3">Difference</td>
+                <td class="crm-col-num<%= ' crm-fig-neg' unless tb.balanced? %>">
+                  <%= crm_amount(tb.difference) %>
+                </td>
+                <td class="crm-col-num crm-fig-zero">—</td>
+                <td></td>
+              </tr>
+            </tfoot>
+          </table>
+
+          <div class="crm-nofilter" data-crm-empty hidden>
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+            No rows match that filter.
+          </div>
+        </div>
+      <% end %>
+    </div>
+
+    <%# The drill-down lands here. %>
+    <div id="trial-balance-ledger"></div>
+  <% end %>
+</div>

@@ -1,0 +1,143 @@
+<%#
+  New / edit for Warranties In and Warranties Out: one product's serials
+  on one voucher (a product_warranties row, the box the voucher form has per
+  product). Replaces product_warranties/new and /edit, a Bootstrap form on the
+  old shell that listed every voucher of the tenant in one select.
+
+  The voucher picker offers the newest vouchers of the row's kind (and the
+  row's own) -- a new row on In goes on a purchase, on Out on a sale;
+  the Serials box takes one serial per line, as the voucher form's does, and
+  is checked the same way on save (ProductWarranty#serials_allowed): each
+  serial once, not already on another row of the voucher, and one this side
+  may take (SerialStock). Each serial then becomes its own row on the list.
+%>
+<% sale       = @side == 'sale' %>
+<% list_title = sale ? 'Warranties Out' : 'Warranties In' %>
+<% list_path  = warranty_list_path(@side) %>
+<% new_record = @warranty.new_record? %>
+<%# A purchase or purchase return names a supplier, a sale or sale return a
+    customer -- whichever page it is on (In: purchase, sale return; Out:
+    sale, purchase return). %>
+<% party      = %w[sale_id sale_return_id].include?(@voucher_field) ? 'customer' : 'supplier' %>
+<% voucher_label = {
+     'purchase_id' => 'Purchase', 'purchase_return_id' => 'Purchase return',
+     'sale_id' => 'Sale', 'sale_return_id' => 'Sale return'
+   }.fetch(@voucher_field) %>
+<% saved_serials = WarrantySerials.serial_lines(@warranty.serial_was) %>
+
+<div class="crm-page crm-form-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: sale ? "fa-receipt" : "fa-truck-ramp-box",
+        title: new_record ? "Add serials" : "Edit serials",
+        sub: (new_record ? "Serials for one product on a #{voucher_label.downcase}" :
+                           "#{voucher_label} #{@warranty.try(@voucher_field.to_s.delete_suffix('_id'))&.code_or_number || "##{@warranty[@voucher_field]}"} · #{@warranty.product&.title}"),
+        crumbs: [{ label: list_title, path: list_path }, { label: new_record ? "New" : "Edit" }],
+        actions: [{ label: "Back to list", path: list_path, icon: "fa-arrow-left", style: "ghost" }] %>
+
+  <section class="crm-card crm-form-card">
+    <%= form_with model: @warranty, scope: :product_warranty,
+          url: new_record ? warranty_list_path(@side) : warranty_record_path(@side, @warranty),
+          method: new_record ? :post : :patch, local: true, class: "crm-form", id: "warranty-form" do |f| %>
+      <% if @warranty.errors.any? %>
+        <div id="error_explanation" class="crm-form-errors" role="alert">
+          <h2><%= pluralize(@warranty.errors.count, "problem") %> kept these serials from being saved:</h2>
+          <ul>
+            <% @warranty.errors.full_messages.each do |message| %>
+              <li><%= message %></li>
+            <% end %>
+          </ul>
+        </div>
+      <% end %>
+
+      <section class="crm-form-section">
+        <h2 class="crm-form-section-title">Voucher and product</h2>
+        <div class="crm-form-grid">
+          <div class="crm-field">
+            <label class="crm-label" for="product_warranty_<%= @voucher_field %>"><%= voucher_label %></label>
+            <%= f.select @voucher_field,
+                  options_for_select(@vouchers.map { |v|
+                    ["#{v.code_or_number} · #{v.sys_user&.name.presence || "No #{party}"} · #{crm_amount(v.total_bill)} · #{v.created_at&.strftime('%d %b %y')}", v.id]
+                  }, @warranty[@voucher_field]),
+                  { include_blank: "Select the #{voucher_label.downcase}" },
+                  { id: "product_warranty_#{@voucher_field}", class: "crm-input crm-input--select",
+                    data: { crm_single: true }, required: true } %>
+            <span class="crm-field-note">The newest <%= WarrantySerialsController::VOUCHER_CHOICES %>, by number, <%= party %>, total and date.</span>
+          </div>
+
+          <div class="crm-field">
+            <label class="crm-label" for="product_warranty_product_id">Product</label>
+            <%= f.select :product_id,
+                  options_for_select(@products.map { |p|
+                    [arrow_label(p.title, p.code), p.id, ({ 'data-hint' => 'Tracked by serial' } if p.with_serial)].compact
+                  }, @warranty.product_id),
+                  { include_blank: "Select the product" },
+                  { id: "product_warranty_product_id", class: "crm-input crm-input--select",
+                    data: { crm_single: true }, required: true } %>
+          </div>
+        </div>
+      </section>
+
+      <section class="crm-form-section">
+        <h2 class="crm-form-section-title">Serials</h2>
+        <div class="crm-form-grid">
+          <div class="crm-field crm-form-full">
+            <label class="crm-label" for="product_warranty_serial">Serials, one per line</label>
+            <%# Ids set by hand: this app's form_with generates none (pre-5.2
+                framework defaults), so the labels would point at nothing. %>
+            <%= f.text_area :serial, id: "product_warranty_serial", rows: 10, class: "crm-input crm-serials-input", required: true,
+                  placeholder: "Scan or type each serial, then Enter", autocomplete: "off", spellcheck: false,
+                  data: { serial_box: true } %>
+            <span class="crm-field-note" data-serial-count aria-live="polite"></span>
+            <span class="crm-field-note">The product must be on the voucher; one tracked by serial must end up with one serial per unit the voucher carries.</span>
+          </div>
+        </div>
+        <% if !new_record && saved_serials.any? %>
+          <p class="crm-field-note">
+            Saved now: <%= pluralize(saved_serials.size, "serial") %>.
+            <%= link_to "See them on #{list_title.downcase}",
+                  warranty_list_path(@side, tab: "records", from: "", to: "", q: { "#{@voucher_field}_eq" => @warranty[@voucher_field] }) %>
+          </p>
+        <% end %>
+      </section>
+
+      <div class="crm-form-foot">
+        <%= link_to "Cancel", list_path, class: "crm-btn crm-btn--ghost" %>
+        <%= f.submit new_record ? "Save serials" : "Save changes", class: "crm-btn crm-btn--primary" %>
+      </div>
+    <% end %>
+
+    <% if !new_record && can?(:delete, :all) %>
+      <div class="crm-form-foot">
+        <%= button_to warranty_record_path(@side, @warranty), method: :delete,
+              class: "crm-btn crm-btn--ghost crm-btn--danger-text",
+              form: { data: { turbo: false }, onsubmit: "return confirm('Remove these #{saved_serials.size} serials from the voucher? This cannot be undone.');" } do %>
+          <i class="fas fa-trash" aria-hidden="true"></i>Remove these serials
+        <% end %>
+      </div>
+    <% end %>
+  </section>
+</div>
+
+<script>
+  // Live count of the serials in the box, and of any entered twice: the same
+  // reading the voucher form gives under its Serials box. The save checks it
+  // again (ProductWarranty#serials_allowed).
+  (function () {
+    var box = document.querySelector('#warranty-form [data-serial-box]');
+    var out = document.querySelector('#warranty-form [data-serial-count]');
+    if (!box || !out) return;
+    function update() {
+      var seen = {}, twice = {};
+      var lines = box.value.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+      lines.forEach(function (s) { var k = s.toUpperCase(); if (seen[k]) twice[k] = true; seen[k] = true; });
+      var dupes = Object.keys(twice);
+      out.textContent = lines.length + (lines.length === 1 ? ' serial' : ' serials') +
+        (dupes.length ? ' — entered twice: ' + dupes.join(', ') : '');
+      out.classList.toggle('crm-field-note--warn', dupes.length > 0);
+    }
+    box.addEventListener('input', update);
+    update();
+  })();
+</script>

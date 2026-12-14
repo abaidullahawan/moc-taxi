@@ -1,0 +1,418 @@
+<%#
+  Detail page for this module, on the Tailwind shell with the rest of it.
+  Same conversion as staffs/show and sys_users/show — see staffs/show for the
+  class-by-class note.
+%>
+<% sys        = @pos_setting_sys_type_downcase %>
+<% i18n_scope = "system_type.#{sys}.#{@model_name.downcase}" %>
+<% index_path = send("v2_#{sys}_#{@table_name}_path") %>
+<% can_edit   = check_can_update(@module_permission) %>
+
+<div class="crm-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-building-columns",
+        title: @model_object.title,
+        badge: "##{@model_object.id}",
+        sub: @model_object.code,
+        crumbs: [
+          { label: t("#{i18n_scope}.breadcrumb"), path: index_path },
+          { label: @model_object.title }
+        ],
+        actions: [
+          ({ label: "Edit", path: send("edit_v2_#{sys}_#{@model_name.underscore}_path", @model_object), icon: "fa-edit" } if can_edit),
+          { label: "Payments", path: send("v2_#{sys}_payments_path", 'q[account_id_eq]': @model_object.id),
+            icon: "fa-money-bill-transfer", style: "ghost" },
+          { label: "Back to list", path: index_path, icon: "fa-arrow-left", style: "ghost" }
+        ].compact %>
+
+  <div class="crm-detail-split">
+    <!-- Detail Section -->
+    <div class="crm-detail-main">
+      <%= render "v2/zerobase/shared/crm_collapse_card",
+            title: t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.show.detail"),
+            open: false,
+            action: (if check_can_update(@module_permission)
+                       link_to send("edit_v2_#{@pos_setting_sys_type_downcase}_#{@model_name.underscore}_path", @model_object),
+                               title: "Edit" do
+                         tag.i(nil, class: "fas fa-pen")
+                       end
+                     end),
+            body: render(partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/show",
+                         locals: { model_object: @model_object, model_name: @model_name.downcase }) %>
+
+      <%# Drill-down trail (account > year > month > day), captured because it is
+          ~50 lines of conditional markup. See staffs/show for the same shape. %>
+      <% summary_trail = capture do %>
+          <ol class="custom-breadcrumb">
+            <!-- Current User -->
+            <li class="custom-breadcrumb-item">
+              <a href="<%= send("v2_#{@pos_setting_sys_type_downcase}_#{@model_name.underscore}_path", @model_object) %>">
+                <%= @model_object.title %>
+              </a>
+              <% if params[:year].present? || params[:month].present? || params[:day].present? %>
+                <svg width="17" height="16" viewBox="0 0 17 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M6.0765 12.667L10.2432 8.50033L6.0765 4.33366" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path>
+                </svg>
+              <% end %>
+            </li>
+  
+            <!-- Year -->
+            <% if params[:year].present? %>
+              <li class="custom-breadcrumb-item">
+                <a href="<%= send("v2_#{@pos_setting_sys_type_downcase}_#{@model_name.underscore}_path", @model_object, year: params[:year]) %>">
+                  <%= params[:year] %>
+                </a>
+                <% if params[:month].present? || params[:day].present? %>
+                  <svg width="17" height="16" viewBox="0 0 17 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M6.0765 12.667L10.2432 8.50033L6.0765 4.33366" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path>
+                  </svg>
+                <% end %>
+              </li>
+            <% end %>
+  
+            <!-- Month -->
+            <% if params[:month].present? %>
+              <li class="custom-breadcrumb-item">
+                <a href="<%= send("v2_#{@pos_setting_sys_type_downcase}_#{@model_name.underscore}_path", @model_object, year: params[:year], month: params[:month]) %>">
+                  <%= Date::MONTHNAMES[params[:month].to_i] %>
+                </a>
+                <% if params[:day].present? %>
+                  <svg width="17" height="16" viewBox="0 0 17 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M6.0765 12.667L10.2432 8.50033L6.0765 4.33366" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path>
+                  </svg>
+                <% end %>
+              </li>
+            <% end %>
+  
+            <!-- Day -->
+            <% if params[:day].present? %>
+              <li class="custom-breadcrumb-item active">
+                <a href="<%= send("v2_#{@pos_setting_sys_type_downcase}_#{@model_name.underscore}_path", @model_object, year: params[:year], month: params[:month], day: params[:day]) %>">
+                  <%= params[:day] %>
+                </a>
+              </li>
+            <% end %>
+          </ol>
+      <% end %>
+
+      <% summary_body = capture do %>
+          <div>
+            <%
+              period_label =
+                if params[:year].blank?
+                  "Year"
+                elsif params[:month].blank?
+                  "Month"
+                elsif params[:day].blank?
+                  "Day"
+                else
+                  "Transaction Date"
+                end
+            %>
+  
+            <table class="content-table table table-bordered table-hover">
+              <thead>
+                <tr>
+                  <th class="text-center"><%= period_label %></th>
+                  <% if params[:day].present? %>
+                    <th class="text-center">Action</th>
+                  <% end %>
+                  <th class="text-center">Debit</th>
+                  <th class="text-center">Credit</th>
+                  <th class="text-center">Balance</th>
+                </tr>
+              </thead>
+  
+              <tbody>
+                <% @user_summary.each do |key, values| %>
+                  <% next if values.blank? %>
+
+                  <tr class="text-center">
+                    <td>
+                      <% 
+                        # Determine next filter level for drill-down
+                        link_params = request.query_parameters.deep_dup
+  
+                        if link_params[:year].blank?
+                          link_params[:year] = key
+                          link_text = key
+                        elsif link_params[:month].blank?
+                          link_params[:month] = key
+                          link_text = values[:month_name] || Date::MONTHNAMES[key] || key
+                        elsif link_params[:day].blank?
+                          link_params[:day] = key
+                          link_text = key
+                        else
+                          link_text = key
+                        end
+  
+                        link_params.compact_blank! if link_params.respond_to?(:compact_blank?)
+                        link_params.reject! { |_, v| v.blank? }
+  
+                        base_path = send("v2_#{@pos_setting_sys_type_downcase}_#{@model_name.underscore}_path", @model_object)
+                      %>
+  
+                      <%= link_to link_text,
+                            (link_params.present? ? "#{base_path}?#{link_params.to_query}" : base_path),
+                            class: "text-blue-600 underline hover:text-blue-800" %>
+                    </td>
+  
+                    <% if params[:day].present? %>
+                      <td>
+                          <% payment_link = send("v2_#{@pos_setting_sys_type_downcase}_payments_path",
+                                q: {
+                                  account_id_in: values[:account_id], 
+                                  created_at_gteq: Date.new(@current_year, @current_month, @current_day).beginning_of_day.strftime("%Y-%m-%d"),
+                                  created_at_lteq: Date.new(@current_year, @current_month, @current_day).end_of_day.strftime("%Y-%m-%d")
+                                }
+                              ) %>
+                        <%= link_to "Transactions Detail", payment_link, class: "text-blue-600 underline hover:text-blue-800" %>
+                      </td>
+                    <% end %>
+
+                    <td><%= number_with_delimiter(values[:debit].to_f.round(2)) %></td>
+                    <td><%= number_with_delimiter(values[:credit].to_f.round(2)) %></td>
+
+                    <td><%= number_with_delimiter(values[:movement].to_f.round(2)) %></td>
+                  </tr>
+                <% end %>
+
+                <tr class="text-center font-weight-bold bg-light">
+                  <td>Total</td>
+                  <% if params[:day].present? %>
+                    <td></td>
+                  <% end %>
+                  <td><%= number_with_delimiter(@total_debit.round(2)) %></td>
+                  <td><%= number_with_delimiter(@total_credit.round(2)) %></td>
+                  <!-- total movement -->
+                  <td><%= number_with_delimiter(@total_movement.round(2)) %></td>
+                </tr>
+              </tbody>
+
+            </table>
+          </div>
+      <% end %>
+
+      <%= render "v2/zerobase/shared/crm_collapse_card",
+            title: "Summary", action: summary_trail, body: summary_body %>
+
+      <%# .sale-card and the .filter-btn / #days|#months|#years ids are the
+          contract with initSaleCards at the foot of this file. %>
+      <div class="crm-card sale-card crm-analytics-card">
+        <div class="crm-card-head">
+          <h2 class="crm-card-title">Analytics</h2>
+          <div class="crm-seg">
+            <button type="button" class="crm-seg-btn filter-btn active" data-target="days">Days</button>
+            <button type="button" class="crm-seg-btn filter-btn" data-target="months">Months</button>
+            <button type="button" class="crm-seg-btn filter-btn" data-target="years">Years</button>
+          </div>
+        </div>
+        <%= render partial: "v2/zerobase/accounts/account_analytics" %>
+      </div>
+    </div>
+
+    <!-- Activity Log Section -->
+    <div class="crm-detail-side">
+      <% payment_link = send("v2_#{@pos_setting_sys_type_downcase}_payments_path",
+           q: { account_id_in: params[:id] }) %>
+      <% recent_body = capture do %>
+          <% if @recent_transactions.present? %>
+            <% @recent_transactions.each_with_index do |t, index| %>
+              <div class="d-flex mb-4 position-relative">
+  
+                <!-- Timeline Line -->
+                <% unless index == @recent_transactions.length - 1 %>
+                  <div class="position-absolute"
+                      style="width:2px; height:calc(100% - 22px);
+                              left:16px; top:40px;
+                              background:#888ea84d;">
+                  </div>
+                <% end %>
+  
+                <!-- Icon -->
+                <div class="mr-3 z-1">
+                  <div class="rounded-circle d-flex align-items-center justify-content-center text-white"
+                      style="width:32px; height:32px;
+                              background-color:<%= t.debit.to_f > 0 ? '#dc3545' : '#00ab55' %>;">
+                    <% if t.debit.to_f > 0 %>
+                      <!-- minus icon -->
+                      <svg width="16" height="16" viewBox="0 0 24 24"
+                          stroke="currentColor" stroke-width="2" fill="none"
+                          stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                      </svg>
+                    <% else %>
+                      <!-- plus icon -->
+                      <svg width="16" height="16" viewBox="0 0 24 24"
+                          stroke="currentColor" stroke-width="2" fill="none"
+                          stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="12" y1="5" x2="12" y2="19"></line>
+                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                      </svg>
+                    <% end %>
+                  </div>
+                </div>
+  
+                <!-- Content -->
+                <div>
+                  <h6 class="mb-1 text-capitalize text-sm">
+                    <%= t.comment.presence || "Transaction ##{t.id}" %>
+                  </h6>
+  
+                  <ul class="mb-2 small text-muted p-0" style="list-style:none;">
+                    <li><strong>Debit:</strong> <%= number_to_currency(t.debit.to_f, unit: "") %></li>
+                    <li><strong>Credit:</strong> <%= number_to_currency(t.credit.to_f, unit: "") %></li>
+                    <li><strong>Balance:</strong> <%= number_to_currency(t.amount.to_f, unit: "") %></li>
+                  </ul>
+  
+                  <p class="small text-muted mb-0">
+                    <%= t.created_at.strftime("%d %b %Y at %I:%M %p") %>
+                  </p>
+                </div>
+              </div>
+            <% end %>
+          <% else %>
+            <p class="text-muted mb-0">No transactions found.</p>
+          <% end %>
+      <% end %>
+
+      <%= render "v2/zerobase/shared/crm_collapse_card",
+            title: "Recent transactions",
+            body_class: "crm-collapse-body--scroll",
+            action: link_to("View all", payment_link, class: "crm-collapse-link"),
+            body: recent_body %>
+
+      <% activity_link = send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path",
+           q: { item_id_eq: params[:id] }, tab: "logs") %>
+      <% activity_body = capture do %>
+          <% @versions.each_with_index do |log, index| %>
+            <div class="d-flex mb-4 position-relative">
+              <!-- Timeline Indicator -->
+              <% unless index == @versions.length - 1 %>
+                <div class="position-absolute" 
+                     style="width:2px; height:calc(100% - 22px); left: 16px; z-index:0; top: 40px; background: #888ea84d;"></div>
+              <% end %>
+  
+              <!-- Icon -->
+              <div class="mr-3 z-1">
+                <div class="rounded-circle d-flex align-items-center justify-content-center text-white"
+                     style="width: 32px; height: 32px; background-color:<%= log.event == 'create' ? '#00ab55' : '#e2a03f' %>;">
+                  <% if log.event == 'create' %>
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      fill="none"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <line x1="12" y1="5" x2="12" y2="19"></line>
+                      <line x1="5" y1="12" x2="19" y2="12"></line>
+                    </svg>
+                    <% else %>
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                    >
+                      <g id="SVGRepo_bgCarrier" stroke-width="0"></g>
+                      <g
+                        id="SVGRepo_tracerCarrier"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      ></g>
+                      <g id="SVGRepo_iconCarrier">
+                        <path
+                          d="M21.2799 6.40005L11.7399 15.94C10.7899 16.89 7.96987 17.33 7.33987 16.7C6.70987 16.07 7.13987 13.25 8.08987 12.3L17.6399 2.75002C17.8754 2.49308 18.1605 2.28654 18.4781 2.14284C18.7956 1.99914 19.139 1.92124 19.4875 1.9139C19.8359 1.90657 20.1823 1.96991 20.5056 2.10012C20.8289 2.23033 21.1225 2.42473 21.3686 2.67153C21.6147 2.91833 21.8083 3.21243 21.9376 3.53609C22.0669 3.85976 22.1294 4.20626 22.1211 4.55471C22.1128 4.90316 22.0339 5.24635 21.8894 5.5635C21.7448 5.88065 21.5375 6.16524 21.2799 6.40005V6.40005Z"
+                          stroke="#ffffff"
+                          stroke-width="1.5"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        ></path>
+                        <path
+                          d="M11 4H6C4.93913 4 3.92178 4.42142 3.17163 5.17157C2.42149 5.92172 2 6.93913 2 8V18C2 19.0609 2.42149 20.0783 3.17163 20.8284C3.92178 21.5786 4.93913 22 6 22H17C19.21 22 20 20.2 20 18V13"
+                          stroke="#ffffff"
+                          stroke-width="1.5"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        ></path>
+                      </g>
+                    </svg>
+                  <% end %>
+                </div>
+              </div>
+  
+              <!-- Log Content -->
+              <div>
+                <h6 class="mb-1 text-capitalize text-sm">
+                  <%= log&.event %> by <%= @user_list[log&.whodunnit.to_i] %>
+                </h6>
+  
+                <% changes = log.changeset.presence || (YAML.load(log.object_changes || "") rescue nil) %>
+                <% if changes.present? %>
+                  <ul class="mb-2 small text-muted p-0">
+                    <% changes.each do |key, (before, after)| %>
+                      <li style="list-style: none;">
+                        <span class="text-uppercase"><%= key %>:</span> <%= before %> → <%= after %>
+                      </li>
+                    <% end %>
+                  </ul>
+                <% else %>
+                  <p class="small text-muted">No changes</p>
+                <% end %>
+  
+                <p class="small text-muted mb-0">
+                  <%= log&.created_at.strftime("%d %b %y at %I:%M %p") %>
+                </p>
+              </div>
+            </div>
+          <% end %>
+      <% end %>
+
+      <%= render "v2/zerobase/shared/crm_collapse_card",
+            title: "Activity log",
+            body_class: "crm-collapse-body--scroll",
+            action: link_to("View all", activity_link, class: "crm-collapse-link"),
+            body: activity_body %>
+    </div>
+
+    <div class="crm-detail-full">
+      <%= render partial: "v2/zerobase/accounts/calender" %>
+    </div>
+  </div>
+</div>
+
+<script>
+  function initSaleCards() {
+    document.querySelectorAll(".sale-card").forEach(card => {
+      if (card.dataset.initialized === "true") return; // avoid duplicate listeners
+      card.dataset.initialized = "true";
+
+      const buttons = card.querySelectorAll(".filter-btn");
+      const sections = card.querySelectorAll(".sale-section");
+
+      buttons.forEach(button => {
+        button.addEventListener("click", function () {
+          const target = this.getAttribute("data-target");
+
+          sections.forEach(section => {
+            section.classList.add("d-none");
+          });
+
+          card.querySelector("#" + target).classList.remove("d-none");
+
+          buttons.forEach(b => b.classList.remove("active"));
+          this.classList.add("active");
+        });
+      });
+    });
+  }
+
+  // Run on full reload and on Turbo/Turbolinks navigations
+  document.addEventListener("DOMContentLoaded", initSaleCards);
+  document.addEventListener("turbolinks:load", initSaleCards);
+</script>

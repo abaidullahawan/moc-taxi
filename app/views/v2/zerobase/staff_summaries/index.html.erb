@@ -1,0 +1,215 @@
+<script>
+  window.StaffPageV2 = window.StaffPageV2 || {};
+  window.StaffPageV2.isV2 = function () {
+    return !!document.getElementById("v2staff-api-root");
+  };
+  window.StaffPageV2.onReady = function (fn) {
+    if (window.StaffPageV2.isV2()) {
+      var run = function () {
+        fn(window.staffDashboardPayload !== undefined ? window.staffDashboardPayload : null);
+      };
+      document.addEventListener("v2staff:dashboard", run);
+      if (window._v2staffDashboardReady) run();
+    } else {
+      var legacyRun = function () { fn(null); };
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", legacyRun);
+      } else {
+        legacyRun();
+      }
+      document.addEventListener("turbolinks:load", legacyRun);
+    }
+  };
+</script>
+
+<div id="v2staff-api-root" class="d-none" data-dashboard-url="<%= v2_namespaced_staff_dashboard_path(format: :json) %>" data-calendar-url="<%= v2_namespaced_staff_calendar_month_path(format: :json) %>"></div>
+
+<%# Converted to the shared ss-*/crm-* summary system (doc/design.md) so this
+    screen reads as the same product as Sales, Purchase, Products, Expense and
+    Accounts Summary.
+
+    The wrapper carries `sales-summary-page crm-summary-page` deliberately: the
+    whole ss-* layer in sales_summary.scss is nested under .sales-summary-page,
+    and the ss-* overrides in dashboard.tailwind.css are keyed on those two
+    class names. The doc warns against copying those long selector lists for a
+    new wrapper, so the third class is this page's own hook and was ADDED to
+    the ten existing lists rather than given rules of its own.
+
+    This screen reports on a CREDIT / DEBIT basis: credit is money the staff
+    ledger takes in, debit money paid out, balance the difference. Colour is
+    direction, never sentiment — credit green, debit red.
+
+    What is deliberately NOT rendered, per doc/design.md §5:
+
+      * The "Active / Pending / Deleted" donut the old page drew. staff_type is
+        `active` on 6 rows and NULL on 4, with 0 deleted (checked 2026-09-09),
+        so it was a single solid ring — a shape that states nothing while
+        looking like a finding. Headcount is now three plain figures instead.
+
+      * Departments as a pie. It is an ordered comparison ("who took the
+        most"), which ranked bars answer directly.
+
+    Note also that staff_ledger_books has ZERO rows in this tenant, so every
+    money figure here is 0 locally and the written empty states are all that
+    render. They are the designed output for that case, not a placeholder. %>
+<div class="sales-summary-page crm-summary-page v2-staff-summary-page mt-3 position-relative" id="v2-staff-summary-wrap">
+  <p id="v2staff-dashboard-error" class="ss-alert d-none" role="alert"></p>
+  <div id="v2staff-loader" class="ss-loading" role="status">Loading staff analytics&hellip;</div>
+
+  <%= render layout: "v2/zerobase/shared/summary_hero",
+             locals: { title: "Staff Summary",
+                       tab_groups: [{ label: "Summary view", tabs: [
+                 { id: "v2staff-tab-analytics", label: "Analytics", onclick: "showStaffSummaryAnalyticsPanel()", active: true },
+                 { id: "v2staff-tab-reports", label: "Reports", onclick: "showStaffSummaryReportsPanel()", active: false }
+             ] }] } do %>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+    <circle cx="9" cy="7" r="4"/>
+    <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+    <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+    </svg>
+  <% end %>
+  <%= render partial: "v2/zerobase/staff_summaries/exec_strip" %>
+
+  <div class="d-none" id="staff_summary_reports">
+    <%= render partial: "v2/zerobase/staff_summaries/staff_details" %>
+  </div>
+
+  <div class="position-relative" id="v2staff-analytics-wrap">
+    <%= render "v2/zerobase/shared/summary_skeleton", id: "v2staff-analytics-loader", label: "Loading charts and calendar…" %>
+
+    <%# Analytics composition, ordered by the questions a manager asks, widest
+        first:
+          what moved today (strip)
+          -> when in the day (hourly)
+          -> how the balance is trending (balance over time)
+          -> who owes whom (receivable vs payable)
+          -> which department (split) and how many people (headcount)
+          -> which exact days (calendar).
+
+        Everything paints from window.staffDashboardPayload via
+        v2_staff_analytics.js; each panel reveals a written empty state rather
+        than an empty axis when there is nothing recorded. %>
+    <div id="staff_summary_analytics">
+      <%= render "v2/zerobase/shared/summary_section_head", title: "Today" %>
+      <%= render partial: "v2/zerobase/staff_summaries/today_flow" %>
+      <%= render "v2/zerobase/shared/summary_section_head", title: "Balances" %>
+      <%= render partial: "v2/zerobase/staff_summaries/balance" %>
+      <%= render "v2/zerobase/shared/summary_section_head", title: "Departments & headcount" %>
+      <%= render partial: "v2/zerobase/staff_summaries/departments" %>
+
+      <%# Calendar keeps its own partial: it owns a separate fetch
+          (calendar_month) and its own month navigation. %>
+      <%= render partial: "v2/zerobase/staff_summaries/calender" %>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Selection state lives here so both entry points can only ever set it one
+  // way — a pair of functions that swapped the panes without moving the lit
+  // class leaves Analytics highlighted while Reports is on screen.
+  function setStaffViewTab(view) {
+    var tabs = {
+      analytics: document.getElementById("v2staff-tab-analytics"),
+      reports: document.getElementById("v2staff-tab-reports")
+    };
+    Object.keys(tabs).forEach(function (key) {
+      var tab = tabs[key];
+      if (!tab) return;
+      var on = key === view;
+      tab.classList.toggle("active", on);
+      tab.setAttribute("aria-selected", String(on));
+    });
+  }
+
+  function showStaffSummaryAnalyticsPanel() {
+    var r = document.getElementById("staff_summary_reports");
+    var a = document.getElementById("v2staff-analytics-wrap");
+    if (r) r.classList.add("d-none");
+    if (a) a.classList.remove("d-none");
+    setStaffViewTab("analytics");
+    // The calendar sizes its cells on layout, so it has to re-render once it
+    // is actually visible.
+    document.dispatchEvent(new CustomEvent("v2staff:calendar-refresh"));
+  }
+
+  function showStaffSummaryReportsPanel() {
+    var r = document.getElementById("staff_summary_reports");
+    var a = document.getElementById("v2staff-analytics-wrap");
+    if (a) a.classList.add("d-none");
+    if (r) r.classList.remove("d-none");
+    setStaffViewTab("reports");
+  }
+</script>
+
+<script>
+(function () {
+  // Bootstrap's .d-flex and .d-none both use !important and d-flex can win,
+  // keeping the overlay visible over a loaded page. Force-hide with an inline
+  // important display so the analytics overlay always goes away.
+  function v2EndStaffLoad() {
+    var top = document.getElementById("v2staff-loader");
+    if (top) {
+      top.classList.add("d-none");
+      top.style.setProperty("display", "none", "important");
+    }
+    var inner = document.getElementById("v2staff-analytics-loader");
+    if (inner) {
+      inner.classList.add("d-none");
+      inner.classList.remove("d-flex", "flex-column", "align-items-center", "justify-content-center", "text-center");
+      inner.style.setProperty("display", "none", "important");
+      inner.style.setProperty("pointer-events", "none", "important");
+      inner.setAttribute("aria-busy", "false");
+      inner.setAttribute("aria-hidden", "true");
+    }
+  }
+  window.v2EndStaffLoad = v2EndStaffLoad;
+
+  var root = document.getElementById("v2staff-api-root");
+  if (!root) return;
+  var url = root.dataset.dashboardUrl;
+  if (!url || url === "#") {
+    v2EndStaffLoad();
+    window.staffDashboardPayload = null;
+    window._v2staffDashboardReady = true;
+    document.dispatchEvent(new CustomEvent("v2staff:dashboard", { detail: null }));
+    return;
+  }
+  var errEl = document.getElementById("v2staff-dashboard-error");
+  var token = document.querySelector('meta[name="csrf-token"]');
+  var headers = { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" };
+  if (token) headers["X-CSRF-Token"] = token.getAttribute("content");
+  headers["Cache-Control"] = "no-cache";
+  headers["Pragma"] = "no-cache";
+  function parseJsonResponse(r) {
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.text().then(function (text) {
+      if (!text || !String(text).trim()) throw new Error("empty response body");
+      return JSON.parse(text);
+    });
+  }
+  fetch(url, { credentials: "same-origin", headers: headers, cache: "no-store" })
+    .then(parseJsonResponse)
+    .then(function (data) {
+      window.staffDashboardPayload = data;
+      if (errEl) errEl.classList.add("d-none");
+      window._v2staffDashboardReady = true;
+      document.dispatchEvent(new CustomEvent("v2staff:dashboard", { detail: data }));
+    })
+    .catch(function () {
+      if (errEl) {
+        errEl.textContent = "Could not load staff analytics. You can still browse; charts may be empty.";
+        errEl.classList.remove("d-none");
+      }
+      window.staffDashboardPayload = null;
+      window._v2staffDashboardReady = true;
+      document.dispatchEvent(new CustomEvent("v2staff:dashboard", { detail: null }));
+    })
+    // After success or handled error, always hide loaders (.catch above keeps
+    // the chain fulfilled).
+    .then(function () {
+      v2EndStaffLoad();
+    });
+})();
+</script>

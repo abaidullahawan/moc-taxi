@@ -1,0 +1,104 @@
+<%#
+  "SMS to users" pane. See index.html.erb for what changed and why.
+
+  The compose form and the table share ONE form so that Search, Send English and
+  Send Urdu all carry the same filters — exactly as before.
+%>
+<%= search_form_for @q, url: sms_index_path, class: "crm-filters", method: "get" do |f| %>
+  <%= hidden_field_tag 'from_tabe', 'pills-user-tab' %>
+
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label" for="q_id_eq">User</label>
+      <%= f.select :id_eq,
+            options_from_collection_for_select(@customers, 'id', 'name', f.object.id_eq),
+            { include_blank: "Any user" },
+            class: "crm-input crm-input--select", data: { crm_single: true } %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="q_user_group_eq">User group</label>
+      <%= f.select :user_group_eq,
+            options_for_select(SysUser.user_groups, f.object.user_group_eq),
+            { include_blank: "Any group" },
+            class: "crm-input crm-input--select", data: { crm_single: true } %>
+    </div>
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--ghost" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+    </div>
+  </div>
+
+  <div class="crm-panel-section sms-compose">
+    <%# The matched numbers, read-only. This used to be a <textarea
+        name="sms_msg"> outside the form — same name as the real message box,
+        so it looked like the message and was never submitted. %>
+    <div class="crm-field">
+      <label class="crm-label" for="sms_user_matched">
+        Matched numbers
+        <span class="crm-label-hint"><%= @phone.to_s.split(',').reject(&:blank?).size %> found</span>
+      </label>
+      <textarea id="sms_user_matched" class="crm-input sms-recipients" rows="2" readonly
+                data-sms-recipients><%= @phone %></textarea>
+      <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm sms-use-btn" data-sms-use>
+        <i class="fas fa-arrow-down" aria-hidden="true"></i>Use these numbers
+      </button>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="sms_user_to">Send to</label>
+      <textarea name="sms_to" id="sms_user_to" class="crm-input" rows="2"
+                placeholder="923xxxxxxxxx,923xxxxxxxxx — up to 100 numbers per request"></textarea>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label" for="sms_user_msg">Message</label>
+      <textarea name="sms_msg" id="sms_user_msg" class="crm-input" rows="3"
+                placeholder="SMS text — one message is 160 characters"></textarea>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="sms_submit" type="submit" value="SMS">
+        <i class="fas fa-comment-alt" aria-hidden="true"></i>Send English
+      </button>
+      <button class="crm-btn crm-btn--primary" name="sms_submit_urdu" type="submit" value="SMS">
+        <i class="fas fa-comment-alt" aria-hidden="true"></i>Send Urdu
+      </button>
+    </div>
+  </div>
+<% end %>
+
+<% if @sys_users.any? %>
+  <div class="crm-table-wrap">
+    <table class="crm-table" data-crm-table>
+      <thead>
+        <tr>
+          <th scope="col"><%= sort_link(@q, :name, 'Name') %></th>
+          <th scope="col"><%= sort_link(@q, :user_group, 'Group') %></th>
+          <th scope="col">Phone</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% @sys_users.each do |sys_user| %>
+          <tr>
+            <td class="crm-cell-strong urdu-font">
+              <%= link_to sys_user.name.presence || "##{sys_user.id}",
+                    edit_sys_user_path(sys_user), class: "crm-link" %>
+            </td>
+            <td><%= sys_user.user_group %></td>
+            <td class="crm-cell-muted"><%= sys_user.contact&.phone.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+
+  <%= render "v2/zerobase/shared/crm_pagination",
+        collection: @sys_users, entry_name: "user",
+        page_params: { from_tabe: 'pills-user-tab' } %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-user-slash",
+        title: "No users match",
+        subtitle: "Widen the filters to pick recipients." %>
+<% end %>

@@ -1,0 +1,394 @@
+<%# ---------------------------------------------------------------------------
+    Subscription invoices — Tailwind, no Bootstrap.
+
+    Served through the Bootstrap-free shell (ApplicationController::TAILWIND_PAGES),
+    so there is no jQuery, Alpine, select2, bootstrap-table or FontAwesome here.
+    Replacements versus the previous version:
+      * Alpine dropdowns   -> native <details class="dash-row-menu">
+      * link_to method:    -> button_to (real forms). Rails UJS ships in
+                              application.js, which this shell does not load,
+                              so those links degraded to GET.
+      * FontAwesome        -> dz_icon inline SVG
+      * page-local <style> -> Tailwind utilities
+    Every filter, sort and pagination parameter is unchanged, so
+    SystemOperator::InvoicesController needs no adjustment.
+    --------------------------------------------------------------------------- %>
+
+<%# Every link on this page is built from `base` so the active filters (including
+    the date range) survive tab switches, sorting, paging and clearing. %>
+<% date_params = { date_field: (@date_field if @date_field != 'issued'),
+                   from: @from&.to_s, to: @to&.to_s } %>
+<% date_active = @from.present? || @to.present? %>
+<% base = ->(overrides) {
+     system_operator_invoices_path({ status: @status, q: @q.presence, limit: @per,
+                                     sort: @sort, dir: @dir,
+                                     subscription_id: params[:subscription_id].presence }
+                                     .merge(date_params).merge(overrides))
+   } %>
+<% bulk_path = ->(overrides) {
+     bulk_system_operator_invoices_path({ status: @status, q: @q.presence, sort: @sort, dir: @dir,
+                                          subscription_id: params[:subscription_id].presence,
+                                          format: :pdf }.merge(date_params).merge(overrides))
+   } %>
+
+<%# Bulk PDF exports the whole filtered set, not just this page. The dropdown is
+    a native <details> (subscriptions.js only adds click-away and one-at-a-time);
+    Alpine is not loaded on this shell. %>
+<% header_actions = capture do %>
+  <details class="dash-row-menu relative inline-block text-left">
+    <summary class="<%= dz_btn(:primary) %> cursor-pointer list-none">
+      <%= dz_icon(:file_pdf, size: 15) %> Bulk PDF <%= dz_icon(:sort_down, size: 13) %>
+    </summary>
+    <div class="absolute right-0 z-30 mt-1 w-72 overflow-hidden rounded-[12px] border border-line bg-card py-1.5 text-left shadow-lift">
+      <%# Honours everything currently applied, date range included.
+          The row is laid out by an inner <span>, not by adding `flex` to the
+          anchor: dz_menu_item already sets `block`, and which of two display
+          utilities wins depends on Tailwind's output order, not the class list. %>
+      <%= link_to bulk_path.({}), target: "_blank", class: dz_menu_item do %>
+        <span class="flex items-center gap-2">
+          <span class="text-accent"><%= dz_icon(:filter, size: 14) %></span>
+          <span class="font-semibold">Current filter (<%= @invoices.total_count %>)</span>
+          <% if date_active %><span class="ml-auto text-[0.7rem] text-faint">within dates</span><% end %>
+        </span>
+      <% end %>
+
+      <div class="my-1.5 border-t border-line"></div>
+
+      <%# These ignore the date range — the counts shown are for all time. %>
+      <% [['paid',    :check_circle, 'All paid invoices',    @paid_count,    :success],
+          ['unpaid',  :alert,        'All unpaid invoices',  @unpaid_count,  :danger],
+          ['partial', :info,         'All partially paid',   @partial_count, :default],
+          ['overdue', :clock,        'All overdue invoices', @overdue_count, :default],
+          ['all',     :layers,       'Every invoice',        @all_count,     :default]].each do |status, icon, label, count, tone| %>
+        <%= link_to bulk_system_operator_invoices_path(status: status, subscription_id: params[:subscription_id].presence, format: :pdf),
+              target: "_blank", class: dz_menu_item(tone) do %>
+          <span class="flex items-center gap-2">
+            <%= dz_icon(icon, size: 14) %>
+            <%= label %>
+            <span class="dash-nums ml-auto text-[0.75rem] font-bold text-faint"><%= count %></span>
+          </span>
+        <% end %>
+      <% end %>
+
+      <div class="my-1.5 border-t border-line"></div>
+
+      <%= link_to bulk_path.(download: 1), class: dz_menu_item do %>
+        <span class="flex items-center gap-2">
+          <%= dz_icon(:download, size: 14) %> Download current filter
+        </span>
+      <% end %>
+    </div>
+  </details>
+
+  <% if @scoped_subscription %>
+    <%= link_to system_operator_invoices_path, class: dz_btn(:ghost) do %>
+      <%= dz_icon(:layers, size: 15) %> All companies
+    <% end %>
+  <% end %>
+
+  <%= link_to system_operator_subscriptions_path, class: dz_btn(:ghost) do %>
+    <%= dz_icon(:arrow_left, size: 15) %> Back
+  <% end %>
+<% end %>
+
+<%= render 'layouts/shared/page_header',
+      title: "Subscription Invoices#{" — #{@scoped_subscription.company_type}" if @scoped_subscription}",
+      icon: :receipt,
+      crumbs: [['Dashboard', root_path],
+               ['Subscriptions', system_operator_subscriptions_path],
+               (@scoped_subscription ? [@scoped_subscription.company_type, system_operator_subscription_path(@scoped_subscription)] : nil),
+               ['Invoices', nil]].compact,
+      actions: header_actions %>
+
+<%# ------------------------------------------------------------------ Summary %>
+<%
+  tiles = [
+    { label: 'Invoices', icon: :receipt, tone: 'accent',
+      value: @all_count,
+      hint: "#{@paid_count} paid · #{@unpaid_count} unpaid" },
+    { label: 'Collected', icon: :coins, tone: 'success',
+      value: money(@total_collected),
+      hint: "of #{money(@total_billed)} invoiced" },
+    { label: 'Outstanding', icon: :alert, tone: @total_due > 0 ? 'danger' : 'success',
+      value: money(@total_due),
+      value_cls: (@total_due > 0 ? 'text-danger' : 'text-ink'),
+      hint: "across #{pluralize(@unpaid_count, 'invoice')}" },
+    { label: 'Overdue', icon: :clock, tone: @overdue_count > 0 ? 'danger' : 'muted',
+      value: @overdue_count,
+      value_cls: (@overdue_count > 0 ? 'text-danger' : 'text-ink'),
+      hint: 'past due date' },
+  ]
+  tone_ring = { 'accent' => 'bg-accent-soft text-accent', 'success' => 'bg-success-soft text-success',
+                'danger' => 'bg-danger-soft text-danger', 'muted' => 'bg-canvas text-muted' }
+%>
+<div class="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+  <% tiles.each do |t| %>
+    <div class="flex items-center gap-3.5 rounded-[14px] border border-line bg-card px-4 py-4 shadow-card">
+      <span class="grid h-11 w-11 shrink-0 place-items-center rounded-[12px] <%= tone_ring[t[:tone]] %>">
+        <%= dz_icon(t[:icon], size: 19) %>
+      </span>
+      <div class="min-w-0">
+        <p class="text-[0.68rem] font-bold uppercase tracking-wider text-faint"><%= t[:label] %></p>
+        <p class="dash-nums mt-1 text-[1.25rem] font-bold leading-tight <%= t[:value_cls] || 'text-ink' %>"><%= t[:value] %></p>
+        <p class="mt-0.5 truncate text-[0.75rem] text-muted"><%= t[:hint] %></p>
+      </div>
+    </div>
+  <% end %>
+</div>
+
+<div class="overflow-hidden rounded-[16px] border border-line bg-card shadow-card">
+
+  <%# --------------------------------------------------------------- Tabs
+      Plain links, not Alpine: the controller already branches on
+      params[:status], so the active tab survives a reload and pagination. %>
+  <div class="flex items-center gap-1 overflow-x-auto border-b border-line px-3 pt-3 sm:px-4">
+    <% [['all', 'All Invoices', @all_count], ['paid', 'Paid', @paid_count],
+        ['unpaid', 'Unpaid', @unpaid_count], ['partial', 'Partial', @partial_count],
+        ['overdue', 'Overdue', @overdue_count]].each do |key, label, count| %>
+      <% on = (@status == key) %>
+      <%= link_to base.(status: key, page: nil),
+            class: "flex shrink-0 items-center gap-2 rounded-t-[10px] border-b-2 px-4 py-2.5 text-[0.85rem] font-semibold transition-colors
+                    #{on ? 'border-accent text-accent' : 'border-transparent text-muted hover:text-ink'}" do %>
+        <%= label %>
+        <span class="dash-nums rounded-full px-1.5 py-0.5 text-[0.7rem] font-bold <%= on ? 'bg-accent-soft text-accent' : 'bg-canvas text-muted' %>">
+          <%= count %>
+        </span>
+      <% end %>
+    <% end %>
+  </div>
+
+  <%# --------------------------------------------------------- Filter bar
+      One labelled row of fields, one submit — every control posts this same
+      GET form, so search + status + dates apply together. %>
+  <%= form_tag system_operator_invoices_path, method: :get, id: "invoices-search",
+        class: "border-b border-line px-4 py-3.5 sm:px-5" do %>
+    <%= hidden_field_tag :subscription_id, params[:subscription_id] if params[:subscription_id].present? %>
+
+    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      <div>
+        <%= label_tag :q, 'Search', class: dz_label %>
+        <div class="relative">
+          <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint">
+            <%= dz_icon(:search, size: 15) %>
+          </span>
+          <%= search_field_tag :q, @q, placeholder: "Invoice #, company, owner…",
+                class: "#{dz_input} pl-9" %>
+        </div>
+      </div>
+
+      <%# Mirrors the tabs above — changing either one moves both. %>
+      <div>
+        <%= label_tag :status, 'Status', class: dz_label %>
+        <%= select_tag :status,
+              options_for_select([["All statuses", 'all'], ["Paid", 'paid'], ["Unpaid", 'unpaid'],
+                                  ["Partially paid", 'partial'], ["Overdue", 'overdue']], @status),
+              class: "#{dz_input} cursor-pointer" %>
+      </div>
+
+      <%# An invoice carries three meaningful dates, so the operator chooses
+          which one the range applies to. %>
+      <div>
+        <%= label_tag :date_field, 'Date filter', class: dz_label %>
+        <%= select_tag :date_field,
+              options_for_select([['Invoice date', 'issued'], ['Due date', 'due'], ['Payment date', 'paid']], @date_field),
+              class: "#{dz_input} cursor-pointer" %>
+      </div>
+
+      <div>
+        <%= label_tag :from, 'From', class: dz_label %>
+        <%= date_field_tag :from, @from&.strftime('%Y-%m-%d'), class: dz_input %>
+      </div>
+
+      <div>
+        <%= label_tag :to, 'To', class: dz_label %>
+        <%= date_field_tag :to, @to&.strftime('%Y-%m-%d'), class: dz_input %>
+      </div>
+
+      <div>
+        <%= label_tag :limit, 'Show', class: dz_label %>
+        <%= select_tag :limit, options_for_select([10, 15, 25, 50, 100], @per),
+              class: "#{dz_input} cursor-pointer" %>
+      </div>
+    </div>
+
+    <%# Quick presets, the clear-all escape hatch and the submit on one line, so
+        none of them costs a row of its own. %>
+    <div class="mt-3 flex flex-wrap items-center gap-2">
+      <span class="mr-1 text-[0.72rem] font-bold uppercase tracking-wider text-faint">Quick range</span>
+      <% [['This month', Date.current.beginning_of_month, Date.current.end_of_month],
+          ['Last month', 1.month.ago.to_date.beginning_of_month, 1.month.ago.to_date.end_of_month],
+          ['Last 3 months', 2.months.ago.to_date.beginning_of_month, Date.current.end_of_month],
+          ['This year', Date.current.beginning_of_year, Date.current.end_of_year],
+          ['Last year', 1.year.ago.to_date.beginning_of_year, 1.year.ago.to_date.end_of_year]].each do |label, f, t| %>
+        <% on = (@from == f && @to == t) %>
+        <%= link_to label, base.(from: f.to_s, to: t.to_s, page: nil),
+              class: "rounded-full px-3 py-1 text-[0.78rem] font-semibold transition-colors
+                      #{on ? 'bg-accent text-white' : 'bg-canvas text-muted hover:bg-accent-soft hover:text-accent'}" %>
+      <% end %>
+
+      <% if date_active || @q.present? || @status != 'all' %>
+        <%= link_to base.(from: nil, to: nil, date_field: nil, q: nil, status: 'all', page: nil),
+              class: "inline-flex items-center gap-1 rounded-full border border-danger/25 px-3 py-1 text-[0.78rem] font-semibold text-danger transition-colors hover:bg-danger-soft" do %>
+          <%= dz_icon(:close, size: 12) %> Clear all
+        <% end %>
+      <% end %>
+
+      <button type="submit" class="<%= dz_btn(:primary) %> ml-auto">
+        <%= dz_icon(:search, size: 15) %> Apply filters
+      </button>
+    </div>
+  <% end %>
+
+  <% if @invoices.total_count > 0 %>
+    <%
+      # Sortable column header. Server-side sorting is unchanged — this only
+      # renders the link and the current direction indicator.
+      sort_head = ->(label, key) {
+        active = (@sort == key)
+        ndir   = (active && @dir == 'asc') ? 'desc' : 'asc'
+        link_to base.(sort: key, dir: ndir), class: "group inline-flex items-center gap-1.5 #{active ? 'text-ink' : 'hover:text-ink'}" do
+          concat label
+          concat content_tag(:span,
+            dz_icon((active ? (@dir == 'asc' ? :sort_up : :sort_down) : :sort), size: 12),
+            class: active ? 'text-accent' : 'text-faint opacity-0 transition-opacity group-hover:opacity-100')
+        end
+      }
+    %>
+    <div class="overflow-x-auto">
+      <table class="w-full min-w-[64rem] border-collapse text-left">
+        <thead>
+          <tr class="border-b border-line bg-canvas/60 text-[0.68rem] font-bold uppercase tracking-wider text-muted">
+            <th class="whitespace-nowrap px-4 py-3 sm:px-5"><%= sort_head.('Invoice #', 'invoice') %></th>
+            <th class="whitespace-nowrap px-3 py-3"><%= sort_head.('Company', 'company') %></th>
+            <th class="whitespace-nowrap px-3 py-3"><%= sort_head.('Month', 'month') %></th>
+            <th class="whitespace-nowrap px-3 py-3"><%= sort_head.('Due Date', 'due') %></th>
+            <th class="whitespace-nowrap px-3 py-3"><%= sort_head.('Amount', 'amount') %></th>
+            <th class="whitespace-nowrap px-3 py-3"><%= sort_head.('Paid', 'paid') %></th>
+            <th class="whitespace-nowrap px-3 py-3"><%= sort_head.('Balance', 'balance') %></th>
+            <th class="whitespace-nowrap px-3 py-3"><%= sort_head.('Status', 'status') %></th>
+            <th class="whitespace-nowrap px-3 py-3 text-center">Action</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-line">
+          <% @invoices.each do |inv| %>
+            <% sub = @subs_by_id[inv.subscription_id] %>
+            <tr class="transition-colors hover:bg-canvas/70">
+              <td class="px-4 py-3 sm:px-5">
+                <%= link_to inv.invoice_no, system_operator_invoice_path(inv),
+                      class: "dash-nums text-[0.86rem] font-bold text-ink transition-colors hover:text-accent" %>
+              </td>
+              <td class="px-3 py-3">
+                <p class="text-[0.85rem] font-semibold text-text"><%= sub&.company_type || '—' %></p>
+                <% if (owner = @owner_names[sub&.company_type]).present? %>
+                  <p class="mt-0.5 text-[0.75rem] text-muted"><%= owner %></p>
+                <% end %>
+              </td>
+              <td class="whitespace-nowrap px-3 py-3 text-[0.85rem] text-text"><%= inv.month_label %></td>
+              <td class="px-3 py-3">
+                <span class="dash-nums whitespace-nowrap text-[0.85rem] text-text">
+                  <%= inv.due_date&.strftime('%d %b %Y') || '—' %>
+                </span>
+                <% if inv.overdue? %>
+                  <p class="mt-0.5 text-[0.75rem] font-semibold text-danger"><%= pluralize(inv.days_overdue, 'day') %> late</p>
+                <% end %>
+              </td>
+              <td class="dash-nums px-3 py-3 text-[0.85rem] text-text"><%= money(inv.amount) %></td>
+              <td class="dash-nums px-3 py-3 text-[0.85rem] text-text"><%= money(inv.amount_paid) %></td>
+              <td class="dash-nums px-3 py-3 text-[0.85rem] <%= inv.balance.positive? ? 'font-bold text-danger' : 'text-text' %>">
+                <%= money(inv.balance) %>
+              </td>
+              <td class="px-3 py-3">
+                <% tone = { 'success' => :success, 'danger' => :danger, 'warning' => :warning,
+                            'info' => :accent, 'secondary' => :muted }[inv.status_class.to_s] || :muted %>
+                <%= render 'layouts/shared/badge', tone: tone, label: inv.status_label %>
+              </td>
+              <td class="px-3 py-3 text-center">
+                <%# Native <details> — replaces the Alpine dropdown. subscriptions.js
+                    closes any other open menu; the wrapper is not overflow-hidden,
+                    so an open menu escapes the table. %>
+                <details class="dash-row-menu relative inline-block text-left">
+                  <summary class="grid h-8 w-8 cursor-pointer place-items-center rounded-[8px] text-muted transition-colors hover:bg-accent-soft hover:text-accent">
+                    <%= dz_icon(:dots, size: 18) %>
+                  </summary>
+                  <div class="absolute right-0 z-30 mt-1 w-56 overflow-hidden rounded-[12px] border border-line bg-card py-1.5 text-left shadow-lift">
+                    <%= link_to "View invoice", system_operator_invoice_path(inv), class: dz_menu_item %>
+                    <%= link_to "Download PDF", system_operator_invoice_path(inv, format: :pdf), target: "_blank", class: dz_menu_item %>
+
+                    <%# button_to, NOT link_to with method: :patch — that form needs
+                        Rails UJS (jquery_ujs), which ships in application.js and is
+                        not loaded on this shell, so the link fell back to GET. The
+                        confirm is native for the same reason: data-confirm-modal is
+                        a jQuery plugin. %>
+                    <% if inv.balance.positive? %>
+                      <%= button_to "Mark as Paid", mark_paid_system_operator_invoice_path(inv),
+                            method: :patch, form_class: "block",
+                            form: { onsubmit: "return confirm('Mark invoice #{j inv.invoice_no} (#{j money(inv.balance)} due) as fully PAID?')" },
+                            class: "#{dz_menu_item(:success)} w-full text-left" %>
+                    <% else %>
+                      <%= button_to "Mark as Unpaid", mark_unpaid_system_operator_invoice_path(inv),
+                            method: :patch, form_class: "block",
+                            form: { onsubmit: "return confirm('Mark invoice #{j inv.invoice_no} as UNPAID? All recorded payments on it will be cleared.')" },
+                            class: "#{dz_menu_item(:danger)} w-full text-left" %>
+                    <% end %>
+
+                    <% if sub %>
+                      <%= link_to "Open ledger", system_operator_subscription_payments_path(sub), class: dz_menu_item %>
+                    <% end %>
+                  </div>
+                </details>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+
+    <%# ------------------------------------------------------------ Pagination %>
+    <div class="flex flex-col items-center justify-between gap-3 border-t border-line px-4 py-3.5 sm:px-5 lg:flex-row">
+      <p class="text-[0.8rem] text-muted"><%= page_entries_info @invoices, entry_name: 'invoice' %></p>
+      <div class="dz-pagination">
+        <%= paginate @invoices,
+              params: { status: @status, q: @q.presence, limit: @per, sort: @sort, dir: @dir,
+                        subscription_id: params[:subscription_id].presence }.merge(date_params),
+              outer_window: 0, window: 1 %>
+      </div>
+    </div>
+  <% else %>
+    <% status_word = { 'paid' => 'paid', 'unpaid' => 'unpaid', 'partial' => 'partially paid',
+                       'overdue' => 'overdue' }[@status] %>
+    <div class="flex flex-col items-center justify-center gap-2 px-6 py-16 text-center">
+      <span class="grid h-14 w-14 place-items-center rounded-full bg-canvas text-faint">
+        <%= dz_icon(:receipt, size: 24) %>
+      </span>
+      <p class="text-[0.95rem] font-semibold text-ink">
+        <% if date_active %>
+          No <%= status_word %> invoices in this date range
+        <% elsif @q.present? %>
+          No <%= status_word %> invoices match “<%= @q %>”
+        <% elsif @status == 'all' %>
+          No invoices yet
+        <% else %>
+          No <%= status_word %> invoices
+        <% end %>
+      </p>
+      <p class="max-w-md text-[0.85rem] text-muted">
+        <% if date_active %>
+          Nothing with
+          <%= @date_field == 'due' ? 'a due date' : (@date_field == 'paid' ? 'a payment date' : 'an invoice date') %>
+          <%= @from ? "from #{@from.strftime('%d %b %Y')}" : '' %><%= ' ' if @from && @to %><%= @to ? "up to #{@to.strftime('%d %b %Y')}" : '' %><%= @q.present? ? " matching “#{@q}”" : '' %>.
+        <% elsif @status == 'all' %>
+          Renewing a subscription or adding a billing month issues one.
+        <% else %>
+          Try a different tab.
+        <% end %>
+      </p>
+      <% if date_active %>
+        <%= link_to 'Clear dates', base.(from: nil, to: nil, date_field: nil, page: nil),
+              class: "mt-1 rounded-[10px] border border-line px-4 py-2 text-[0.85rem] font-semibold text-ink transition-colors hover:bg-canvas" %>
+      <% elsif @q.present? %>
+        <%= link_to 'Clear search', base.(q: nil, page: nil),
+              class: "mt-1 rounded-[10px] border border-line px-4 py-2 text-[0.85rem] font-semibold text-ink transition-colors hover:bg-canvas" %>
+      <% end %>
+    </div>
+  <% end %>
+</div>

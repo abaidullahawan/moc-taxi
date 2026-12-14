@@ -1,0 +1,147 @@
+<%# SECTION 01 — Executive financial overview.
+    Revenue vs expenses vs profit over the selected window, with the previous
+    identically-sized window as the comparison.
+
+    One large panel rather than three medium ones: these three series are read
+    against each other, and separating them makes that comparison impossible.
+
+    Period changes navigate (?period=) rather than filtering client-side. The
+    aggregates come from SQL over 13 months of rows — shipping all five windows
+    to the browser to switch between them would be slower and would put stale
+    figures one bookmark away from looking current. %>
+<%
+  fo   = @financial_overview
+  o    = fo[:overview]
+  t    = fo[:trend]
+  rev  = o[:revenue]
+  exp  = o[:expenses]
+  prof = o[:profit]
+
+  # Admins get revenue and expenses without the profit they make up — the
+  # figures, the chart series and the export all drop it (DashboardRole).
+  show_profit = dashboard_shows_profit?
+  series = [['Revenue', '#2563eb'], ['Expenses', '#dc2626']]
+  series << ['Profit', '#059669'] if show_profit
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Financial overview</h3>
+    <span class="dza-section-sub">
+      <%= fo[:range][:from].strftime('%-d %b') %> – <%= fo[:range][:to].strftime('%-d %b %Y') %>
+      · compared with the preceding <%= fo[:days] %> days
+    </span>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-panel">
+    <div class="dza-panel-head">
+      <h4 class="dza-panel-title"><%= show_profit ? 'Revenue, expenses & profit' : 'Revenue & expenses' %></h4>
+      <div class="dza-panel-tools">
+        <div class="dza-seg" role="group" aria-label="Reporting period">
+          <% fo[:periods].each do |key, meta| %>
+            <%= link_to meta[:label],
+                  # Carries the kiln dashboard's own window (?kiln_period=)
+                  # so switching this one does not reset that one. Sliced,
+                  # not merged wholesale, so nothing else from the query
+                  # string is echoed into the link.
+                  url_for(request.query_parameters.slice('kiln_period').symbolize_keys.merge(period: key)),
+                  class: "dza-seg-btn #{'is-active' if key == fo[:period]}",
+                  'aria-current': (key == fo[:period] ? 'true' : nil) %>
+          <% end %>
+        </div>
+        <button type="button" class="dza-btn-ghost" data-dza-export="financial-overview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12m0 0l4-4m-4 4l-4-4M4 19h16"/>
+          </svg>
+          Export
+        </button>
+      </div>
+    </div>
+
+    <div class="dza-panel-body">
+      <div class="dza-figure-row">
+        <div class="dza-figure">
+          <span class="dza-figure-label">Revenue</span>
+          <span class="dza-figure-value" title="<%= number_with_delimiter(rev[:value].round) %>">
+            <i>Rs</i><%= dza_money(rev[:value]) %>
+          </span>
+          <span class="dza-figure-meta">
+            <%= dza_delta(rev[:change]) %>
+            <span>vs <%= dza_money(rev[:previous]) %></span>
+          </span>
+        </div>
+
+        <div class="dza-figure">
+          <span class="dza-figure-label">Expenses</span>
+          <span class="dza-figure-value" title="<%= number_with_delimiter(exp[:value].round) %>">
+            <i>Rs</i><%= dza_money(exp[:value]) %>
+          </span>
+          <span class="dza-figure-meta">
+            <%# invert: an expense rise is not an improvement. %>
+            <%= dza_delta(exp[:change], invert: true) %>
+            <span>vs <%= dza_money(exp[:previous]) %></span>
+          </span>
+        </div>
+
+        <% if show_profit %>
+        <div class="dza-figure">
+          <span class="dza-figure-label">Net profit</span>
+          <span class="dza-figure-value" title="<%= number_with_delimiter(prof[:value].round) %>">
+            <i>Rs</i><%= dza_money(prof[:value]) %>
+          </span>
+          <span class="dza-figure-meta">
+            <%= dza_delta(prof[:change]) %>
+            <span>vs <%= dza_money(prof[:previous]) %></span>
+          </span>
+        </div>
+
+        <div class="dza-figure">
+          <span class="dza-figure-label">Gross margin</span>
+          <span class="dza-figure-value"><%= o[:gross_margin] %><i>%</i></span>
+          <span class="dza-figure-meta">
+            <span>Net <%= o[:net_margin] %>%</span>
+          </span>
+        </div>
+        <% end %>
+      </div>
+
+      <% if t[:labels].any? %>
+        <%# The skeleton is INSIDE the chart host: renderOverview() constructs
+            ApexCharts against this element, which empties it, so the
+            placeholder is cleared by the render itself and needs no teardown.
+
+            The bar heights are fixed in CSS and carry no relation to the series
+            above — a placeholder must not look like it is reporting figures. %>
+        <div class="dza-chart dza-chart--tall" id="dza-overview-chart"
+             data-dza-chart="overview"
+             data-labels="<%= t[:labels].to_json %>"
+             data-revenue="<%= t[:revenue].to_json %>"
+             data-expenses="<%= t[:expenses].to_json %>"
+             <% if show_profit %>data-profit="<%= t[:profit].to_json %>"<% end %>
+             data-granularity="<%= t[:granularity] %>">
+          <div class="dza-chart-sk" aria-hidden="true">
+            <% 12.times do %><span></span><% end %>
+          </div>
+        </div>
+
+        <%# Own legend rather than Apex's, so it matches the dashboard's other
+            controls and can toggle series on click. %>
+        <div class="dza-legend" data-dza-legend>
+          <% series.each do |name, colour| %>
+            <button type="button" class="dza-legend-item" data-series="<%= name %>">
+              <span class="dza-legend-swatch" style="background: <%= colour %>"></span>
+              <%= name %>
+            </button>
+          <% end %>
+          <span style="margin-left: auto; font-size: 0.7rem; color: var(--dz-faint);">
+            <%= t[:granularity] == 'month' ? 'Monthly' : 'Daily' %> · <%= t[:labels].size %> points
+          </span>
+        </div>
+      <% else %>
+        <p class="dza-empty">No transactions in this period.</p>
+      <% end %>
+    </div>
+  </div>
+</section>

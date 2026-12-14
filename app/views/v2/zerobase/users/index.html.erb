@@ -1,0 +1,110 @@
+<%#
+  Users index, rebuilt on the shared CRM scaffold so it matches the other v2
+  list pages.
+
+  What it replaced: an Alpine tab strip (x-data / x-show), a bootstrap-table
+  with its own second search box, Chosen selects and a per-row Alpine dropdown —
+  none of which load on the Bootstrap-free shell this page now runs on (see
+  ApplicationController::TAILWIND_CRM_ACTIONS). crm_scaffold.js drives the
+  replacements. Routes, Ransack scopes and export endpoints are unchanged; the
+  one behaviour fix is the missing `_cont` noted in partials/_index_filters.
+%>
+<% i18n_scope = "system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}" %>
+<% label_text = t("#{i18n_scope}.title", default: "Users") %>
+<% crumb      = t("#{i18n_scope}.breadcrumb", default: label_text) %>
+<% new_label  = t("#{i18n_scope}.new", default: "New #{t("#{i18n_scope}.search", default: label_text)}") %>
+<% active_tab = (params[:tab].presence || 'records') %>
+<% active_tab = 'records' unless %w[records archived].include?(active_tab) || (active_tab == 'companies' && @companies.any?) %>
+
+<div class="crm-page crm-index-page">
+<p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+<%= render "v2/zerobase/shared/crm_page_header",
+      icon: "fa-address-book",
+      title: label_text,
+      crumb: crumb,
+      new_path: (check_can_create(@module_permission) ?
+        v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") : nil),
+      new_label: new_label %>
+
+<div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+  <%# Companies is a client-side pane, not a filter: it lists every company and
+      opens each one onto its own users (partials/_companies). @companies is
+      empty for anyone but a developer, which drops the tab. %>
+  <%= render "v2/zerobase/shared/crm_tabs",
+        active: active_tab,
+        help: @help,
+        tabs: [
+          { key: 'records',  label: 'All records', count: @model_listing_total },
+          ( @companies.any? ? { key: 'companies', label: 'Companies', count: @companies.size } : nil ),
+          { key: 'archived', label: 'Archived',    count: @deleted_total },
+          { key: 'reports',  label: 'Reports' },
+          { key: 'analytics',label: 'Analytics' },
+          ( check_can_import_export(@module_permission) ? { key: 'import', label: 'Import / Export' } : nil ),
+          { key: 'logs',     label: 'Logs' },
+          { key: 'templates',label: 'Templates' },
+          { key: 'links',    label: 'Related links' }
+        ].compact %>
+
+  <section data-crm-pane="records" role="tabpanel">
+    <%= render "v2/zerobase/users/partials/index_filters",
+          search: @q, options: @options_for_select, label_text: label_text %>
+    <%= render "v2/zerobase/users/partials/users_table",
+          collection: @model_listing, search: @q, label_text: label_text %>
+  </section>
+
+  <% if @companies.any? %>
+    <section data-crm-pane="companies" role="tabpanel" hidden>
+      <%= render "v2/zerobase/users/partials/companies", companies: @companies %>
+    </section>
+  <% end %>
+
+  <section data-crm-pane="archived" role="tabpanel" hidden>
+    <%= render "v2/zerobase/users/partials/index_filters",
+          search: @deleted, as: :d, options: @options_for_archive_select,
+          label_text: label_text, archived: true %>
+    <%= render "v2/zerobase/users/partials/users_table",
+          collection: @deleted_data, search: @deleted,
+          label_text: label_text, archived: true %>
+  </section>
+
+  <section data-crm-pane="reports" role="tabpanel" hidden>
+    <%= render partial: "/v2/zerobase/users/partials/index_reports" %>
+  </section>
+
+  <section data-crm-pane="analytics" role="tabpanel" hidden>
+    <%= link_to 'Load analytics',
+          v2_route("v2_#{@pos_setting_sys_type_downcase}_analytics_path", model: @model_name),
+          remote: true, id: "analytics-content", class: "crm-lazy-link",
+          data: { turbo: false, crm_lazy: true } %>
+    <div id="show-analytics"></div>
+    <div class="loader mx-auto hidden"></div>
+  </section>
+
+  <% if check_can_import_export(@module_permission) %>
+    <section data-crm-pane="import" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/users/partials/index_import_export" %>
+    </section>
+  <% end %>
+
+  <section data-crm-pane="logs" role="tabpanel" hidden>
+    <%= link_to 'Load history',
+          v2_route("v2_#{@pos_setting_sys_type_downcase}_logs_path",
+               q: { item_type_in: ["", @model_name], item_id_eq: params.dig(:q, :item_id_eq) }.compact),
+          remote: true, id: "item-type-logs", class: "crm-lazy-link",
+          data: { turbo: false, crm_lazy: true } %>
+    <div id="show-logs"></div>
+    <div class="loader mx-auto hidden"></div>
+  </section>
+
+  <section data-crm-pane="templates" role="tabpanel" hidden>
+    <%= render partial: "/v2/zerobase/users/partials/index_templates" %>
+  </section>
+
+  <section data-crm-pane="links" role="tabpanel" hidden>
+    <%= render partial: "/v2/zerobase/users/partials/related_links" %>
+  </section>
+</div>
+
+<%= render partial: "/v2/zerobase/shared/download_files" %>
+</div>

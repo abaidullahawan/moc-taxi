@@ -1,0 +1,357 @@
+<%#
+  Salary Calculation — monthly worksheet under Staffs.
+  Two tabs: Table (read-only report view, default) and Entry (payable salary,
+  lunch/OT inputs). Monthly rate is from staff; salary by days defaults from attendance.
+%>
+<%
+  can_edit = check_can_update(@module_permission)
+  active_tab = %w[table entry].include?(params[:tab].to_s) ? params[:tab].to_s : 'table'
+%>
+
+<%# Sticky column headers while the page scrolls. Styles live here so they
+    apply without a Tailwind rebuild. .crm-panel { overflow:hidden } and
+    .crm-table-wrap { overflow-x:auto } both kill viewport sticky, so both
+    are opened up on this page. top:4rem clears the sticky navbar (h-16).
+    border-collapse:separate is required — collapse breaks sticky th in Chrome. %>
+<style>
+  [data-salary-calculation] .crm-panel[data-crm-tabs] {
+    overflow: visible;
+  }
+  [data-salary-calculation] .crm-table-wrap--sticky {
+    overflow: visible;
+    max-height: none;
+  }
+  [data-salary-calculation] .crm-table-wrap--sticky .crm-table {
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  [data-salary-calculation] .crm-table-wrap--sticky .crm-table thead th {
+    position: sticky;
+    top: 4rem;
+    z-index: 5;
+    background: var(--color-canvas);
+    box-shadow: 0 1px 0 var(--color-line);
+  }
+</style>
+
+<div class="crm-page crm-index-page" data-salary-calculation>
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-calculator",
+        title: "Salary Calculation",
+        crumb: "Staffs",
+        actions: nil %>
+
+  <section class="crm-panel">
+    <%= form_with url: salary_calculations_path, method: :get, local: true, class: "crm-filters" do %>
+      <input type="hidden" name="tab" value="<%= active_tab %>">
+      <div class="crm-filter-grid">
+        <div class="crm-field">
+          <label class="crm-label" for="salary_calc_month">Month</label>
+          <input type="month" id="salary_calc_month" name="month" value="<%= @month_param %>"
+                 class="crm-input" required>
+        </div>
+        <div class="crm-field">
+          <label class="crm-label" for="salary_calc_staff_id">Staff</label>
+          <%= select_tag :staff_id,
+                options_from_collection_for_select(@staffs, "id", "name", @staff_ids),
+                multiple: true,
+                id: "salary_calc_staff_id",
+                class: "crm-input crm-input--select",
+                data: { crm_multi: true, placeholder: "All staff" } %>
+        </div>
+        <div class="crm-field crm-field--action">
+          <button class="crm-btn crm-btn--primary" type="submit" name="search_submit" value="Search">
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Load
+          </button>
+          <% if check_can_download_pdf(@module_permission) %>
+            <button class="crm-btn crm-btn--ghost" type="submit" name="submit_pdf"
+                    value="Salary Calculation PDF" formtarget="_blank" title="Download PDF">
+              <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+            </button>
+          <% end %>
+          <% if @staff_ids.any? %>
+            <%= link_to "Clear", salary_calculations_path(month: @month_param, tab: active_tab),
+                  class: "crm-btn crm-btn--ghost" %>
+          <% end %>
+        </div>
+      </div>
+    <% end %>
+  </section>
+
+  <section class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          tabs: [
+            { key: 'table', label: 'Table' },
+            { key: 'entry', label: 'Entry' }
+          ] %>
+
+    <% if @rows.any? %>
+      <%# -------- Table: read-only report view -------- %>
+      <div data-crm-pane="table" role="tabpanel" <%= 'hidden' unless active_tab == 'table' %>>
+        <div class="crm-table-wrap crm-table-wrap--sticky">
+          <table class="crm-table crm-table--wide" data-crm-table>
+            <thead>
+              <tr>
+                <th class="crm-col-id" scope="col">ID</th>
+                <th scope="col">Staff</th>
+                <th class="crm-col-num" scope="col">Days</th>
+                <th class="crm-col-num" scope="col">Monthly Salary</th>
+                <th class="crm-col-num" scope="col">Salary (Days)</th>
+                <th class="crm-col-num" scope="col">Lunch Payment</th>
+                <th class="crm-col-num" scope="col">Over Time</th>
+                <th class="crm-col-num" scope="col">Total</th>
+                <th class="crm-col-num" scope="col">Advance</th>
+                <th class="crm-col-num" scope="col">Balance</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% @rows.each do |row| %>
+                <tr>
+                  <td class="crm-col-id"><%= row[:staff].id %></td>
+                  <td class="crm-cell-strong"><%= row[:staff].name %></td>
+                  <td class="crm-col-num"><%= row[:days] %></td>
+                  <td class="crm-col-num"><%= number_with_delimiter(row[:monthly].round(2)) %></td>
+                  <td class="crm-col-num"><%= number_with_delimiter(row[:payable].round(2)) %></td>
+                  <td class="crm-col-num"><%= number_with_delimiter(row[:lunch].round(2)) %></td>
+                  <td class="crm-col-num"><%= number_with_delimiter(row[:overtime].round(2)) %></td>
+                  <td class="crm-col-num crm-cell-strong"><%= number_with_delimiter(row[:gross].round(2)) %></td>
+                  <td class="crm-col-num"><%= number_with_delimiter(row[:advance].round(2)) %></td>
+                  <td class="crm-col-num crm-cell-strong"><%= number_with_delimiter(row[:balance].round(2)) %></td>
+                </tr>
+              <% end %>
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colspan="2" class="crm-cell-strong">TOTAL</td>
+                <td class="crm-col-num crm-cell-strong"><%= @totals[:days] %></td>
+                <td class="crm-col-num crm-cell-strong"><%= number_with_delimiter(@totals[:monthly].round(2)) %></td>
+                <td class="crm-col-num crm-cell-strong"><%= number_with_delimiter(@totals[:payable].round(2)) %></td>
+                <td class="crm-col-num crm-cell-strong"><%= number_with_delimiter(@totals[:lunch].round(2)) %></td>
+                <td class="crm-col-num crm-cell-strong"><%= number_with_delimiter(@totals[:overtime].round(2)) %></td>
+                <td class="crm-col-num crm-cell-strong"><%= number_with_delimiter(@totals[:gross].round(2)) %></td>
+                <td class="crm-col-num crm-cell-strong"><%= number_with_delimiter(@totals[:advance].round(2)) %></td>
+                <td class="crm-col-num crm-cell-strong"><%= number_with_delimiter(@totals[:balance].round(2)) %></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+
+      <%# -------- Entry: editable lunch / overtime -------- %>
+      <div data-crm-pane="entry" role="tabpanel" <%= 'hidden' unless active_tab == 'entry' %>>
+        <%= form_with url: bulk_update_salary_calculations_path, method: :patch, local: true, class: "crm-form" do %>
+          <input type="hidden" name="month" value="<%= @month_param %>">
+          <input type="hidden" name="tab" value="entry">
+          <% @staff_ids.each do |sid| %>
+            <input type="hidden" name="staff_id[]" value="<%= sid %>">
+          <% end %>
+
+          <div class="crm-table-wrap crm-table-wrap--sticky">
+            <table class="crm-table crm-table--wide" data-crm-table data-salary-calc-table>
+              <thead>
+                <tr>
+                  <th class="crm-col-id" scope="col">ID</th>
+                  <th scope="col">Staff</th>
+                  <th class="crm-col-num" scope="col">Days</th>
+                  <th class="crm-col-num" scope="col">Monthly Salary</th>
+                  <th class="crm-col-num" scope="col">Salary (Days)</th>
+                  <th class="crm-col-num" scope="col">Lunch Payment</th>
+                  <th class="crm-col-num" scope="col">Over Time</th>
+                  <th class="crm-col-num" scope="col" title="Salary (days) + lunch + overtime">Total</th>
+                  <th class="crm-col-num" scope="col">Advance</th>
+                  <th class="crm-col-num" scope="col">Balance</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% @rows.each do |row| %>
+                  <% staff = row[:staff] %>
+                  <tr data-salary-calc-row
+                      data-advance="<%= row[:advance] %>">
+                    <td class="crm-col-id"><%= staff.id %></td>
+                    <td class="crm-cell-strong"><%= staff.name %></td>
+                    <td class="crm-col-num"><%= row[:days] %></td>
+                    <td class="crm-col-num"><%= number_with_delimiter(row[:monthly].round(2)) %></td>
+                    <td class="crm-col-num">
+                      <% if can_edit %>
+                        <input type="number" step="any" min="0"
+                               name="rows[<%= staff.id %>][payable_salary]"
+                               value="<%= row[:payable].round(2) %>"
+                               class="crm-input crm-input--num"
+                               data-salary-calc-payable
+                               title="Default from present days: <%= number_with_delimiter(row[:earned].round(2)) %>"
+                               aria-label="Salary by days for <%= staff.name %>">
+                      <% else %>
+                        <%= number_with_delimiter(row[:payable].round(2)) %>
+                      <% end %>
+                    </td>
+                    <td class="crm-col-num">
+                      <% if can_edit %>
+                        <input type="number" step="any" min="0"
+                               name="rows[<%= staff.id %>][lunch_payment]"
+                               value="<%= row[:lunch] %>"
+                               class="crm-input crm-input--num"
+                               data-salary-calc-lunch
+                               aria-label="Lunch for <%= staff.name %>">
+                      <% else %>
+                        <%= number_with_delimiter(row[:lunch].round(2)) %>
+                      <% end %>
+                    </td>
+                    <td class="crm-col-num">
+                      <% if can_edit %>
+                        <input type="number" step="any" min="0"
+                               name="rows[<%= staff.id %>][overtime]"
+                               value="<%= row[:overtime] %>"
+                               class="crm-input crm-input--num"
+                               data-salary-calc-ot
+                               aria-label="Over time for <%= staff.name %>">
+                      <% else %>
+                        <%= number_with_delimiter(row[:overtime].round(2)) %>
+                      <% end %>
+                    </td>
+                    <td class="crm-col-num crm-cell-strong" data-salary-calc-gross>
+                      <%= number_with_delimiter(row[:gross].round(2)) %>
+                    </td>
+                    <td class="crm-col-num"><%= number_with_delimiter(row[:advance].round(2)) %></td>
+                    <td class="crm-col-num crm-cell-strong" data-salary-calc-balance>
+                      <%= number_with_delimiter(row[:balance].round(2)) %>
+                    </td>
+                  </tr>
+                <% end %>
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="2" class="crm-cell-strong">TOTAL</td>
+                  <td class="crm-col-num crm-cell-strong"><%= @totals[:days] %></td>
+                  <td class="crm-col-num crm-cell-strong" data-salary-calc-total-monthly>
+                    <%= number_with_delimiter(@totals[:monthly].round(2)) %>
+                  </td>
+                  <td class="crm-col-num crm-cell-strong" data-salary-calc-total-payable>
+                    <%= number_with_delimiter(@totals[:payable].round(2)) %>
+                  </td>
+                  <td class="crm-col-num crm-cell-strong" data-salary-calc-total-lunch>
+                    <%= number_with_delimiter(@totals[:lunch].round(2)) %>
+                  </td>
+                  <td class="crm-col-num crm-cell-strong" data-salary-calc-total-ot>
+                    <%= number_with_delimiter(@totals[:overtime].round(2)) %>
+                  </td>
+                  <td class="crm-col-num crm-cell-strong" data-salary-calc-total-gross>
+                    <%= number_with_delimiter(@totals[:gross].round(2)) %>
+                  </td>
+                  <td class="crm-col-num crm-cell-strong" data-salary-calc-total-advance>
+                    <%= number_with_delimiter(@totals[:advance].round(2)) %>
+                  </td>
+                  <td class="crm-col-num crm-cell-strong" data-salary-calc-total-balance>
+                    <%= number_with_delimiter(@totals[:balance].round(2)) %>
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <% if can_edit %>
+            <div class="crm-form-actions" style="margin-top: 1rem;">
+              <button type="submit" class="crm-btn crm-btn--primary">
+                <i class="fas fa-floppy-disk" aria-hidden="true"></i>
+                Save salary, lunch &amp; overtime
+              </button>
+            </div>
+          <% end %>
+        <% end %>
+      </div>
+    <% else %>
+      <%= render "v2/zerobase/shared/crm_empty",
+            icon: "fa-calculator",
+            title: (@staff_ids.any? ? "No matching staff" : "No staff"),
+            subtitle: (@staff_ids.any? ? "Try other names, or Clear to show all." : "Add staff first, then open this month again.") %>
+    <% end %>
+  </section>
+</div>
+
+<script>
+(function () {
+  var root = document.querySelector('[data-salary-calculation]');
+  if (!root) return;
+
+  // Filter form still has the tab from the last server render; clicking Table /
+  // Entry only toggles panes in JS. Sync before Load/PDF so search stays on the
+  // tab the user is viewing (same pattern as attendance show_staff).
+  var filterForm = root.querySelector('.crm-filters');
+  var tabInput = filterForm && filterForm.querySelector('input[name="tab"]');
+  var tabBox = root.querySelector('[data-crm-tabs]');
+
+  function syncFilterTab() {
+    if (!tabInput || !tabBox || !tabBox.dataset.activeTab) return;
+    tabInput.value = tabBox.dataset.activeTab;
+  }
+
+  if (tabInput && tabBox) {
+    root.addEventListener('click', function (event) {
+      var btn = event.target.closest('button[data-crm-tab]');
+      if (!btn || !tabBox.contains(btn)) return;
+      tabInput.value = btn.getAttribute('data-crm-tab') || 'table';
+    });
+    if (filterForm) filterForm.addEventListener('submit', syncFilterTab);
+  }
+
+  function num(el) {
+    if (!el) return 0;
+    var v = parseFloat(el.value);
+    return isNaN(v) ? 0 : v;
+  }
+
+  function fmt(n) {
+    return (Math.round(n * 100) / 100).toLocaleString(undefined, {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2
+    });
+  }
+
+  function refreshRow(row) {
+    var payable = num(row.querySelector('[data-salary-calc-payable]'));
+    var advance = parseFloat(row.getAttribute('data-advance')) || 0;
+    var lunch = num(row.querySelector('[data-salary-calc-lunch]'));
+    var ot = num(row.querySelector('[data-salary-calc-ot]'));
+    var gross = payable + lunch + ot;
+    var bal = gross - advance;
+    var grossCell = row.querySelector('[data-salary-calc-gross]');
+    if (grossCell) grossCell.textContent = fmt(gross);
+    var cell = row.querySelector('[data-salary-calc-balance]');
+    if (cell) cell.textContent = fmt(bal);
+    return { payable: payable, lunch: lunch, ot: ot, gross: gross, balance: bal, advance: advance };
+  }
+
+  function refreshTotals() {
+    var rows = root.querySelectorAll('[data-salary-calc-row]');
+    var t = { payable: 0, lunch: 0, ot: 0, gross: 0, advance: 0, balance: 0 };
+    rows.forEach(function (row) {
+      var r = refreshRow(row);
+      t.payable += r.payable;
+      t.lunch += r.lunch;
+      t.ot += r.ot;
+      t.gross += r.gross;
+      t.advance += r.advance;
+      t.balance += r.balance;
+    });
+    var map = {
+      'data-salary-calc-total-payable': t.payable,
+      'data-salary-calc-total-lunch': t.lunch,
+      'data-salary-calc-total-ot': t.ot,
+      'data-salary-calc-total-gross': t.gross,
+      'data-salary-calc-total-advance': t.advance,
+      'data-salary-calc-total-balance': t.balance
+    };
+    Object.keys(map).forEach(function (attr) {
+      var el = root.querySelector('[data-crm-pane="entry"] [' + attr + ']');
+      if (el) el.textContent = fmt(map[attr]);
+    });
+  }
+
+  root.addEventListener('input', function (e) {
+    if (!e.target.matches('[data-salary-calc-payable], [data-salary-calc-lunch], [data-salary-calc-ot]')) return;
+    refreshTotals();
+  });
+})();
+</script>

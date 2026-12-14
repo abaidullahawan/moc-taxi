@@ -1,0 +1,153 @@
+<%#
+  Records table for expenses, on the Tailwind shell.
+
+  One table for both listing tabs — they rendered separate copies before, and
+  the archived one had no totals row.
+
+  Two dead queries went with the old row partial: it opened by grouping the
+  entries by type twice (`type_amounts` and `type_credits`) into locals nothing
+  ever read, so every row cost two extra round-trips before it drew anything.
+  The @expense_payment block under "Paid by" went too — that ivar is never
+  assigned by any action, so the branch could not run.
+
+  locals:
+    collection: paginated records
+    search:     Ransack object, for the sort links
+    tab:        'records' | 'archived'
+    totals:     { credit:, debit: } for the rows on this page
+%>
+<% archived = (tab == 'archived') %>
+<% sort_tab = archived ? 'archived' : 'search' %>
+
+<% if collection.any? %>
+  <div data-crm-bulk>
+    <%= render "v2/zerobase/shared/crm_toolbar", archived: archived, reports: @reports %>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--wide" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th class="crm-col-id" scope="col">ID <%= crm_sort_link(search, :id, tab: sort_tab) %></th>
+            <th scope="col">Code <%= crm_sort_link(search, :code, tab: sort_tab) %></th>
+            <%# A per-type breakdown, not a single value — there is no column to
+                sort it on, so it carries no sort link. It used to hang one off
+                :expense, which is the debit column shown two cells to the right. %>
+            <th scope="col">Type wise</th>
+            <th class="crm-col-num" scope="col">Credit <%= crm_sort_link(search, :credit, tab: sort_tab) %></th>
+            <th class="crm-col-num" scope="col">Debit <%= crm_sort_link(search, :expense, tab: sort_tab) %></th>
+            <th scope="col">Paid by</th>
+            <th scope="col">Summary <%= crm_sort_link(search, :comment, tab: sort_tab) %></th>
+            <th scope="col">Created <%= crm_sort_link(search, :created_at, tab: sort_tab) %></th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+
+        <tbody>
+          <% collection.each do |record| %>
+            <%
+              by_type = record.expense_entries
+                              .joins(:expense_type)
+                              .group('expense_types.id', 'expense_types.title')
+                              .select('expense_types.id',
+                                      'expense_types.title',
+                                      'COALESCE(SUM(expense_entries.credit), 0) AS total_credit',
+                                      'COALESCE(SUM(COALESCE(expense_entries.debit, expense_entries.amount, 0)), 0) AS total_debit')
+              paid_by = Account.where(id: record.expense_entries.distinct.pluck(:account_id)).pluck(:title)
+              entry_notes = record.expense_entries.distinct.pluck(:comment).compact_blank
+            %>
+            <tr id="row_<%= record.id %>">
+              <td class="crm-col-check">
+                <%= render "v2/zerobase/shared/crm_checkbox", record: record %>
+              </td>
+              <td class="crm-col-id">
+                <%= link_to record.id, v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record),
+                      class: "crm-id-link" %>
+              </td>
+              <td>
+                <% if record.code.present? %>
+                  <span class="crm-code"><%= record.code %></span>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <td>
+                <% rows = by_type.select { |t| t.total_credit.to_f.positive? || t.total_debit.to_f.positive? } %>
+                <% if rows.any? %>
+                  <ul class="crm-typelist">
+                    <% rows.each do |t| %>
+                      <li>
+                        <span class="crm-t-strong"><%= t.title %></span>
+                        <% if t.total_credit.to_f.positive? %>
+                          <span class="crm-pill crm-pill--ok">Cr <%= number_with_delimiter(t.total_credit.to_f.round(2)) %></span>
+                        <% end %>
+                        <% if t.total_debit.to_f.positive? %>
+                          <span class="crm-pill crm-pill--danger">Dr <%= number_with_delimiter(t.total_debit.to_f.round(2)) %></span>
+                        <% end %>
+                      </li>
+                    <% end %>
+                  </ul>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <td class="crm-col-num"><%= number_with_delimiter(record.credit.to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(record.expense.to_f.round(2)) %></td>
+              <td>
+                <%= paid_by.presence&.join(', ') || content_tag(:span, "—", class: "crm-muted") %>
+              </td>
+              <td class="crm-cell-comment urdu-font">
+                <%= record.comment.presence || content_tag(:span, "—", class: "crm-muted") %>
+                <% if entry_notes.any? %>
+                  <span class="crm-note-line"><%= entry_notes.join(', ') %></span>
+                <% end %>
+              </td>
+              <td class="crm-cell-muted">
+                <%= record.created_at&.strftime("%d %b %y, %H:%M") %>
+                <% if record.updated_at.present? && record.updated_at != record.created_at %>
+                  <span class="crm-note-line">Updated <%= record.updated_at.strftime("%d %b %y, %H:%M") %></span>
+                <% end %>
+              </td>
+              <td class="crm-col-action">
+                <%= render "v2/zerobase/shared/crm_row_menu", record: record, archived: archived %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+
+        <% if local_assigns[:totals].present? %>
+          <%# Labelled "this page": the controller sums the rows actually listed. %>
+          <tfoot>
+            <tr>
+              <td colspan="4">Total (this page)</td>
+              <td class="crm-col-num"><%= number_with_delimiter(totals[:credit].to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(totals[:debit].to_f.round(2)) %></td>
+              <td colspan="4"></td>
+            </tr>
+          </tfoot>
+        <% end %>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination",
+          collection: collection, entry_name: "expense",
+          page_params: (archived ? { tab: 'archived' } : nil) %>
+  </div>
+<% elsif archived %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-archive", title: "Nothing archived",
+        subtitle: "Deleted expenses appear here and can be restored." %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-file-invoice-dollar", title: "No expenses in this range",
+        subtitle: "The list defaults to this month — widen the date range, or record one.",
+        new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") : nil),
+        new_label: "Record an expense" %>
+<% end %>

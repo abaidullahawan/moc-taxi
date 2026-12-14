@@ -1,0 +1,364 @@
+<%#
+  Confirmation queue for unconfirmed payments (confirmable: nil).
+
+  Bootstrap + Chosen + bootstrap-table chrome, replaced with the Tailwind CRM
+  shell the rest of the money screens use. Filters, PDF buttons and the
+  confirm / edit / delete destinations are unchanged — only the drawing moved.
+%>
+<%
+  totals = @t_dabit&.first
+  sum_debit  = totals&.sum_debit.to_f
+  sum_credit = totals&.sum_credit.to_f
+  mean_sum   = totals&.mean_sum.to_f
+  last_bal   = @payments.last&.amount
+  filtered   = params[:q].present?
+  from_date  = crm_date_value(@start_date)
+  to_date    = crm_date_value(@end_date)
+
+  # Edit / delete destinations match the previous page's paymentable branches.
+  edit_path_for = lambda do |payment|
+    src = payment.paymentable
+    return edit_payment_path(payment, edit: true) if src.blank?
+
+    if src.is_a?(VoucherHeader)
+      edit_voucher_record_path(src)
+    elsif src.is_a?(OrderHeader)
+      edit_order_record_path(src, product: true)
+    elsif payment.paymentable_type == "ExpenseEntry" && src.expense.present?
+      edit_expense_path(src.expense.id)
+    elsif payment.paymentable_type == "ExpenseEntry" && src.expenseable.present?
+      edit_expense_entry_path(src.expenseable)
+    elsif payment.paymentable_type == "Salary" && src.paid_salary.present?
+      edit_salary_path(src)
+    elsif payment.paymentable_type == "Salary" && src.advance.present?
+      edit_advance_salary_path(src)
+    elsif payment.paymentable_type == "Investment"
+      edit_investment_path(src)
+    elsif payment.paymentable_type == "LedgerBook"
+      edit_ledger_book_path(src)
+    elsif payment.paymentable_type == "SalaryDetail"
+      edit_salary_detail_path(src)
+    else
+      edit_payment_path(payment, edit: true)
+    end
+  end
+
+  delete_path_for = lambda do |payment|
+    src = payment.paymentable
+    if src.is_a?(VoucherHeader)
+      voucher_record_path(src)
+    elsif src.is_a?(OrderHeader)
+      order_record_path(src)
+    elsif payment.paymentable_type == "ExpenseEntry" && src.expenseable.present?
+      expense_entry_path(src)
+    elsif payment.paymentable_type == "Salary"
+      salary_path(src)
+    elsif payment.paymentable_type == "LedgerBook"
+      ledger_book_path(src)
+    else
+      payment_path(payment)
+    end
+  end
+
+  source_for = lambda do |payment|
+    src = payment.paymentable
+    return nil if src.blank?
+
+    if src.is_a?(VoucherHeader) && src.transaction_type == "Sale"
+      ["Sale", edit_voucher_record_path(src)]
+    elsif src.is_a?(VoucherHeader) && src.transaction_type == "Purchase"
+      ["Purchase", edit_voucher_record_path(src)]
+    elsif src.is_a?(OrderHeader) && src.transaction_type == "Sale"
+      ["Sale order", edit_order_record_path(src, product: true)]
+    elsif src.is_a?(OrderHeader) && src.transaction_type == "Purchase"
+      ["Purchase order", edit_order_record_path(src, product: true)]
+    elsif payment.paymentable_type == "ExpenseEntry" && src.expense.present?
+      ["Expense", edit_expense_path(src.expense.id)]
+    elsif payment.paymentable_type == "ExpenseEntry" && src.expenseable.present?
+      ["P-Expense", edit_voucher_record_path(src.expenseable)]
+    elsif payment.paymentable_type == "Salary" && src.paid_salary.present?
+      ["Salary", edit_salary_path(src)]
+    elsif payment.paymentable_type == "Salary" && src.advance.present?
+      ["Wage salary", edit_advance_salary_path(src)]
+    elsif payment.paymentable_type == "Investment"
+      ["Investment", edit_investment_path(src)]
+    elsif payment.paymentable_type == "LedgerBook"
+      ["Ledger book", edit_ledger_book_path(src)]
+    elsif payment.paymentable_type == "SalaryDetail"
+      ["Staff credit", edit_salary_detail_path(src)]
+    end
+  end
+%>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-circle-check",
+        title: "Confirm transactions",
+        crumb: "Confirmation",
+        actions: (capture {
+          if can?(:delete, :all)
+            concat(link_to(confirmable_change_bulk_path(created_at_gteq: @start_date, created_at_lteq: @end_date),
+                  method: :post,
+                  class: "crm-btn crm-btn--primary",
+                  data: { confirm: "Confirm every unconfirmed payment in this date range?" }) do
+              concat tag.i(nil, class: "fas fa-check-double", aria: { hidden: true })
+              concat "Confirm all"
+            end)
+          end
+        }) %>
+
+  <div class="crm-stats">
+    <div class="crm-stat crm-stat--static crm-stat--rose">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-arrow-up"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Debit / Benam</span>
+        <span class="crm-stat-hint">Matching these filters</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(sum_debit) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-arrow-down"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Credit / Jama</span>
+        <span class="crm-stat-hint">Matching these filters</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(sum_credit) %></span>
+    </div>
+    <div class="crm-stat crm-stat--static <%= mean_sum.negative? ? 'crm-stat--rose' : 'crm-stat--accent' %>">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-scale-balanced"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Net</span>
+        <span class="crm-stat-hint">Credit less debit</span>
+      </div>
+      <span class="crm-stat-count"><%= crm_amount(mean_sum) %></span>
+    </div>
+  </div>
+
+  <section class="crm-panel">
+    <%= search_form_for @q, url: confirm_index_path, class: "crm-filters", method: :get do |f| %>
+      <div class="crm-filter-grid">
+        <div class="crm-field">
+          <label class="crm-label" for="q_account_id_eq">Account</label>
+          <%= f.select :account_id_eq,
+                options_from_collection_for_select(@accounts, "id",
+                  ->(a) { arrow_label(a.title, a.bank_name) }, f.object.account_id_eq),
+                { include_blank: "Any account" },
+                class: "crm-input crm-input--select", id: "q_account_id_eq",
+                data: { crm_single: true, placeholder: "Any account" } %>
+        </div>
+
+        <%= f.hidden_field :created_at_gteq, id: "q_created_at_gteq", value: from_date %>
+        <%= f.hidden_field :created_at_lteq, id: "q_created_at_lteq", value: to_date %>
+        <%= render "v2/zerobase/shared/crm_date_range",
+              label: "Posted date",
+              gteq_id: "q_created_at_gteq", lteq_id: "q_created_at_lteq",
+              from_value: from_date, to_value: to_date,
+              id_prefix: "confirm-created-range" %>
+
+        <div class="crm-field crm-field--action">
+          <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+          </button>
+          <% if filtered %>
+            <%= link_to "Clear", confirm_index_path, class: "crm-btn crm-btn--ghost" %>
+          <% end %>
+        </div>
+
+        <div class="crm-field crm-field--action crm-field--full">
+          <button class="crm-btn crm-btn--ghost" name="submit_pdf" type="submit"
+                  value="Payment History PDF A4" formtarget="_blank" title="PDF Desc">
+            <i class="fas fa-file-pdf" aria-hidden="true"></i>Desc
+          </button>
+          <button class="crm-btn crm-btn--ghost" name="submit_pdf_asc" type="submit"
+                  value="Payment History PDF A4" formtarget="_blank" title="PDF Asc">
+            <i class="fas fa-file-pdf" aria-hidden="true"></i>Asc
+          </button>
+        </div>
+      </div>
+    <% end %>
+
+    <% if @payments.any? %>
+      <div class="crm-table-wrap">
+        <table class="crm-table crm-table--wide crm-table--payments" data-crm-table>
+          <thead>
+            <tr>
+              <th class="crm-col-id" scope="col">ID <%= sort_link(@q, :id, "") %></th>
+              <th scope="col">Account <%= sort_link(@q, :account, "") %></th>
+              <th class="crm-col-num" scope="col">Debit / Benam <%= sort_link(@q, :debit, "") %></th>
+              <th class="crm-col-num" scope="col">Credit / Jama <%= sort_link(@q, :credit, "") %></th>
+              <th class="crm-col-num" scope="col">Balance <%= sort_link(@q, :amount, "") %></th>
+              <th scope="col">Source <%= sort_link(@q, :paymentable, "") %></th>
+              <th scope="col">Comment <%= sort_link(@q, :comment, "") %></th>
+              <th scope="col">Date <%= sort_link(@q, :created_at, "") %></th>
+              <th class="crm-t-nowrap" scope="col"><span class="crm-sr">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @payments.each do |payment| %>
+              <% amount = payment.amount.to_f %>
+              <tr id="row_<%= payment.id %>">
+                <td class="crm-col-id">
+                  <%= link_to payment.id, payment_path(payment), class: "crm-id-link" %>
+                </td>
+                <td class="crm-cell-strong <%= urdu_class(payment.account&.title) %>">
+                  <%= payment.account&.title.presence || content_tag(:span, "—", class: "crm-muted") %>
+                </td>
+                <% [[payment.debit, "debit"], [payment.credit, "credit"]].each do |figure, side| %>
+                  <% value = figure.to_f %>
+                  <td class="crm-col-num">
+                    <% if value.zero? %>
+                      <span class="crm-muted">—</span>
+                    <% else %>
+                      <span class="crm-money crm-money--<%= value.negative? ? 'neg' : 'pos' %>"
+                            data-side="<%= side %>">
+                        <%= number_with_delimiter(value.round(2)) %>
+                      </span>
+                    <% end %>
+                  </td>
+                <% end %>
+                <td class="crm-col-num">
+                  <span class="crm-balance">
+                    <% if amount.negative? %>
+                      <span class="crm-pill crm-pill--info" title="Jama / Payable">Jama</span>
+                    <% elsif amount.positive? %>
+                      <span class="crm-pill crm-pill--danger" title="Benam / Receivable">Benam</span>
+                    <% else %>
+                      <span class="crm-pill crm-pill--muted">Nil</span>
+                    <% end %>
+                    <span class="crm-balance-figure"><%= number_with_delimiter(amount.round(2)) %></span>
+                  </span>
+                </td>
+                <td>
+                  <% link = source_for.call(payment) %>
+                  <% if link %>
+                    <%= link_to link.first, link.last, class: "crm-pill crm-pill--info" %>
+                  <% else %>
+                    <span class="crm-muted">—</span>
+                  <% end %>
+                </td>
+                <td class="crm-cell-comment <%= urdu_class(payment.comment) %>">
+                  <div><%= payment.comment.presence || content_tag(:span, "—", class: "crm-muted") %></div>
+                  <% src = payment.paymentable %>
+                  <% if src.is_a?(OrderHeader) %>
+                    <%= src.comment %>
+                    <% lines = src.order_items_names_and_quantity %>
+                    <% if lines != 0 %>
+                      <ul class="crm-typelist">
+                        <% lines.each do |name, qty, rate, total| %>
+                          <li>
+                            <span class="crm-t-strong"><%= name %></span>
+                            <span class="crm-muted">Qty <%= qty %> · Rate <%= rate %> · Total <%= total %></span>
+                          </li>
+                        <% end %>
+                      </ul>
+                      <span class="crm-note-line">Total <%= src.total_bill %></span>
+                    <% end %>
+                  <% elsif src.is_a?(VoucherHeader) %>
+                    <%= src.comment %>
+                    <% lines = src.purchase_sale_items_names_and_quantity %>
+                    <% if lines != 0 %>
+                      <ul class="crm-typelist">
+                        <% lines.each do |name, qty| %>
+                          <li>
+                            <span class="crm-t-strong"><%= name %></span>
+                            <span class="crm-muted">Qty <%= qty %></span>
+                          </li>
+                        <% end %>
+                      </ul>
+                    <% end %>
+                  <% elsif payment.paymentable_type == "ExpenseEntry" && src.present? %>
+                    <%= src.comment %>
+                    <%= src.expense.comment if src.expense.present? %>
+                    <% if src.expense_type.present? %>
+                      <span class="crm-note-line"><%= src.expense_type.title %></span>
+                    <% end %>
+                  <% elsif payment.paymentable_type == "Salary" && src.present? %>
+                    <%= src.comment %>
+                    <% if src.staff.present? %>
+                      <span class="crm-note-line"><%= src.staff.full_name %></span>
+                    <% end %>
+                  <% elsif payment.paymentable_type == "LedgerBook" && src.present? %>
+                    <%= src.comment %>
+                    <% if src.sys_user.present? %>
+                      <span class="crm-note-line"><%= src.sys_user.name %></span>
+                    <% end %>
+                  <% end %>
+                </td>
+                <td class="crm-cell-muted">
+                  <%= payment.created_at&.strftime("%d %b %y, %H:%M") %>
+                  <% if payment.updated_at && payment.created_at &&
+                        payment.updated_at.to_date != payment.created_at.to_date %>
+                    <span class="crm-note-line">
+                      edited <%= payment.updated_at.strftime("%d %b %y, %H:%M") %>
+                    </span>
+                  <% end %>
+                </td>
+                <td class="crm-t-nowrap">
+                  <div class="crm-quick" style="margin-left:0">
+                    <% if can?(:delete, :all) %>
+                      <%= link_to confirmable_change_path(id: payment, created_at_gteq: @start_date, created_at_lteq: @end_date),
+                            method: :post,
+                            class: "crm-btn crm-btn--sm crm-btn--primary",
+                            data: { confirm: "Confirm payment ##{payment.id}?" },
+                            title: "Confirm" do %>
+                        <i class="fas fa-check" aria-hidden="true"></i>Confirm
+                      <% end %>
+                    <% end %>
+                    <details class="crm-row-menu dash-row-menu">
+                      <summary class="crm-row-menu-btn" aria-label="More actions for payment <%= payment.id %>">
+                        <i class="fas fa-ellipsis-vertical" aria-hidden="true"></i>
+                      </summary>
+                      <div class="crm-menu crm-menu--right">
+                        <% if can?(:update, :all) %>
+                          <%= link_to edit_path_for.call(payment), class: "crm-menu-item" do %>
+                            <i class="fas fa-pen" aria-hidden="true"></i>Edit
+                          <% end %>
+                        <% end %>
+                        <% if can?(:delete, :all) %>
+                          <%= link_to delete_path_for.call(payment), method: :delete, remote: true,
+                                data: { confirm: "Delete this payment's source? This cannot be undone.",
+                                        turbo: false },
+                                class: "crm-menu-item crm-menu-item--danger delete" do %>
+                            <i class="fas fa-trash" aria-hidden="true"></i>Delete
+                          <% end %>
+                        <% end %>
+                      </div>
+                    </details>
+                  </div>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr class="crm-tb-total-row">
+              <td colspan="2">Total</td>
+              <td class="crm-col-num"><%= crm_amount(sum_debit) %></td>
+              <td class="crm-col-num"><%= crm_amount(sum_credit) %></td>
+              <td class="crm-col-num"><%= last_bal.present? ? crm_amount(last_bal.to_f) : "—" %></td>
+              <td colspan="4">
+                <span class="crm-note-line">
+                  <%= crm_amount(sum_debit) %> − <%= crm_amount(sum_credit) %> = <%= crm_amount(mean_sum) %>
+                </span>
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <%= render "v2/zerobase/shared/crm_pagination",
+            collection: @payments, entry_name: "payment" %>
+    <% elsif filtered %>
+      <%= render "v2/zerobase/shared/crm_empty",
+            icon: "fa-magnifying-glass",
+            title: "No payments match",
+            subtitle: "Nothing unconfirmed matched those filters. Clear them, or widen the dates." %>
+    <% else %>
+      <%= render "v2/zerobase/shared/crm_empty",
+            icon: "fa-circle-check",
+            title: "Nothing to confirm",
+            subtitle: "Unconfirmed payments for the selected dates will appear here." %>
+    <% end %>
+  </section>
+</div>

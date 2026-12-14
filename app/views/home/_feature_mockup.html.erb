@@ -1,0 +1,266 @@
+<%# ---------------------------------------------------------------------------
+    Product screenshots for the feature bento.
+
+    Built as markup rather than as image files, deliberately:
+
+      - a raster screenshot of a UI this dense goes soft the moment a tile
+        widens, and needs a 2x asset to not,
+      - it costs a request and a decode on a page whose Lighthouse budget is
+        the point,
+      - and it can never cause layout shift, because it has no intrinsic size
+        to guess wrong. The card sets the box; this fills it.
+
+    The content is real POS UI — a bill being rung up with real item names and
+    rupee amounts, stock with actual branch figures, a party ledger with a
+    running balance — because a mockup of abstract gradients tells a shopkeeper
+    evaluating billing software nothing about whether they want this one.
+
+    Purely decorative: the card's own heading and description carry the meaning
+    for assistive tech, so the whole thing is aria-hidden. That also spares a
+    screen reader having to walk a table of sample bill lines.
+
+    Responsive variants here are CONTAINER queries (@sm:, @md:), not viewport
+    ones: the caller wraps this in an @container, and a mockup in a half-width
+    tile on a wide screen must drop its side panel just as it does on a phone.
+
+    Params: key — one of billing | stock | ledger | daybook
+    --------------------------------------------------------------------------- %>
+<%
+  key = local_assigns.fetch(:key)
+
+  # Shared atoms. Kept here rather than repeated per mockup so the four read as
+  # one product rather than as four sketches.
+  chip  = "inline-flex items-center rounded-full px-2 py-0.5 text-[0.6rem] font-semibold"
+  panel = "rounded-[0.5rem] border border-line bg-white p-2.5 shadow-[0_1px_2px_rgba(15,33,64,0.04)]"
+  rs    = ->(n) { "Rs #{number_with_delimiter(n)}" }
+%>
+
+<div class="pointer-events-none h-full w-full select-none bg-sky-50 p-3 @md:p-4" aria-hidden="true">
+
+  <% case key when 'billing' %>
+    <%# The till: bill lines on the left, the total and payment on the right.
+        This is the screen the counter stares at all day. %>
+    <div class="flex h-full gap-3">
+      <div class="flex min-w-0 flex-1 flex-col">
+        <div class="mb-2 flex items-center justify-between">
+          <span class="text-[0.72rem] font-bold text-ink-900">Bill #10428</span>
+          <span class="<%= chip %> bg-sky-100 text-brand-700">Counter 2</span>
+        </div>
+
+        <%# Column header, so the numbers below read as a bill and not a list. %>
+        <div class="flex gap-2 px-2.5 pb-1 text-[0.5rem] font-bold uppercase tracking-wider text-slate-muted">
+          <span class="flex-1">Item</span>
+          <span class="w-6 text-right">Qty</span>
+          <span class="w-14 text-right">Amount</span>
+        </div>
+
+        <div class="space-y-1.5">
+          <%
+            lines = [
+              ["Tapal Danedar 900g",     2, 2_260],
+              ["Sufi Cooking Oil 5L",    1, 4_150],
+              ["Lifebuoy Soap 4-pack",   3, 1_020],
+              ["Nestle Milkpak 1L",      6, 1_380]
+            ]
+          %>
+          <% lines.each do |name, qty, amount| %>
+            <div class="<%= panel %> flex items-center gap-2">
+              <span class="min-w-0 flex-1 truncate text-[0.6rem] font-semibold text-ink-900"><%= name %></span>
+              <span class="nums w-6 text-right text-[0.6rem] text-slate-body"><%= qty %></span>
+              <span class="nums w-14 text-right text-[0.62rem] font-bold text-ink-900"><%= rs.(amount) %></span>
+            </div>
+          <% end %>
+        </div>
+
+        <%# Scanner hint: the interaction that makes this screen fast. %>
+        <div class="mt-2 flex items-center gap-2 rounded-[0.5rem] border border-dashed border-brand-300 bg-white px-2.5 py-2">
+          <span class="h-1.5 w-1.5 shrink-0 animate-pulse-dot rounded-full bg-brand-500"></span>
+          <span class="truncate text-[0.58rem] font-medium text-slate-muted">Scan barcode or type item name…</span>
+        </div>
+      </div>
+
+      <div class="hidden w-[32%] shrink-0 flex-col gap-2 @md:flex">
+        <div class="<%= panel %>">
+          <% [["Subtotal", 8_810], ["Discount", -310], ["Sales tax", 1_275]].each do |label, value| %>
+            <div class="flex justify-between gap-2 py-0.5">
+              <span class="text-[0.55rem] text-slate-muted"><%= label %></span>
+              <span class="nums text-[0.58rem] font-semibold text-ink-900"><%= rs.(value) %></span>
+            </div>
+          <% end %>
+          <div class="mt-1.5 flex items-baseline justify-between gap-2 border-t border-line pt-1.5">
+            <span class="text-[0.6rem] font-bold text-ink-900">Total</span>
+            <span class="nums text-[0.85rem] font-extrabold text-brand-600"><%= rs.(9_775) %></span>
+          </div>
+        </div>
+
+        <div class="<%= panel %>">
+          <p class="text-[0.5rem] font-bold uppercase tracking-wider text-slate-muted">Payment</p>
+          <div class="mt-1.5 space-y-1">
+            <% [["Cash", 6_000, true], ["Card", 3_775, false]].each do |method, amount, primary| %>
+              <div class="flex items-center justify-between gap-2 rounded-[0.35rem] px-1.5 py-1 <%= primary ? "bg-brand-500 text-white" : "bg-sky-100 text-ink-900" %>">
+                <span class="text-[0.55rem] font-semibold"><%= method %></span>
+                <span class="nums text-[0.58rem] font-bold"><%= rs.(amount) %></span>
+              </div>
+            <% end %>
+          </div>
+          <p class="nums mt-2 border-t border-line pt-1.5 text-center text-[0.55rem] text-slate-muted">
+            Change due <span class="font-bold text-ink-900">Rs 0</span>
+          </p>
+        </div>
+      </div>
+    </div>
+
+  <% when 'stock' %>
+    <%# Stock across branches, with one item under its reorder level flagged —
+        the state that actually costs a shop a sale. %>
+    <div class="flex h-full flex-col">
+      <div class="mb-2.5 flex items-center justify-between">
+        <span class="text-[0.72rem] font-bold text-ink-900">Stock on hand</span>
+        <span class="<%= chip %> bg-amber-50 text-amber-700">3 to reorder</span>
+      </div>
+
+      <div class="flex gap-2 px-2.5 pb-1 text-[0.5rem] font-bold uppercase tracking-wider text-slate-muted">
+        <span class="flex-1">Item</span>
+        <span class="w-12 text-right">Main</span>
+        <span class="w-12 text-right">Branch 2</span>
+        <span class="w-12 text-right">Value</span>
+      </div>
+
+      <div class="space-y-1.5">
+        <%
+          rows = [
+            ["Tapal Danedar 900g",   48,  22, 79_100, false],
+            ["Sufi Cooking Oil 5L",   6,   2, 33_200, true],
+            ["Lifebuoy Soap 4-pack", 96,  54, 51_000, false],
+            ["Nestle Milkpak 1L",    12,   4, 16_560, true]
+          ]
+        %>
+        <% rows.each do |name, main, branch, value, low| %>
+          <div class="<%= panel %> flex items-center gap-2 <%= "border-l-2 border-l-amber-400" if low %>">
+            <span class="min-w-0 flex-1 truncate text-[0.6rem] font-semibold text-ink-900"><%= name %></span>
+            <span class="nums w-12 text-right text-[0.6rem] <%= low ? "font-bold text-amber-600" : "text-slate-body" %>"><%= main %></span>
+            <span class="nums w-12 text-right text-[0.6rem] text-slate-body"><%= branch %></span>
+            <span class="nums w-12 text-right text-[0.6rem] font-bold text-ink-900"><%= number_with_delimiter(value) %></span>
+          </div>
+        <% end %>
+      </div>
+
+      <div class="mt-auto grid grid-cols-3 gap-2 border-t border-line pt-2.5">
+        <% [["Stock value", "Rs 4.2M"], ["Items", "2,840"], ["Dead stock", "Rs 61k"]].each do |label, value| %>
+          <div>
+            <p class="text-[0.5rem] font-bold uppercase tracking-wider text-slate-muted"><%= label %></p>
+            <p class="nums text-[0.68rem] font-bold text-ink-900"><%= value %></p>
+          </div>
+        <% end %>
+      </div>
+    </div>
+
+  <% when 'ledger' %>
+    <%# A party account: who they are, what they owe, and the entries that got
+        them there — with a running balance, which is the column a shopkeeper
+        actually reads. %>
+    <div class="flex h-full gap-3">
+      <div class="hidden w-[34%] shrink-0 flex-col gap-2 @md:flex">
+        <div class="<%= panel %>">
+          <div class="flex items-center gap-2">
+            <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand-500 text-[0.6rem] font-bold text-white">AT</span>
+            <div class="min-w-0">
+              <p class="truncate text-[0.62rem] font-bold text-ink-900">Ahmed Traders</p>
+              <p class="truncate text-[0.55rem] text-slate-muted">Customer · Lahore</p>
+            </div>
+          </div>
+          <div class="mt-2 space-y-1 border-t border-line pt-2">
+            <% [["Credit limit", "Rs 500,000"], ["Overdue", "Rs 84,300"], ["Terms", "30 days"]].each do |label, value| %>
+              <div class="flex justify-between gap-2">
+                <span class="text-[0.55rem] text-slate-muted"><%= label %></span>
+                <span class="nums truncate text-[0.55rem] font-semibold text-ink-900"><%= value %></span>
+              </div>
+            <% end %>
+          </div>
+        </div>
+        <div class="<%= panel %>">
+          <p class="text-[0.5rem] font-bold uppercase tracking-wider text-slate-muted">Balance due</p>
+          <p class="nums mt-0.5 text-[0.95rem] font-extrabold text-brand-600">Rs 312,450</p>
+          <div class="mt-2 flex items-center gap-1.5 rounded-[0.35rem] bg-emerald-50 px-2 py-1">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" class="shrink-0 text-emerald-600"><path d="M17.5 14.4c-.3-.2-1.7-.8-2-.9-.3-.1-.5-.2-.7.2s-.8.9-.9 1.1c-.2.2-.3.2-.6.1a8 8 0 01-2.4-1.5 9 9 0 01-1.6-2c-.2-.3 0-.5.1-.7l.5-.6.3-.5v-.5l-.9-2.2c-.3-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.2.2 2.1 3.2 5.1 4.5.7.3 1.3.5 1.7.6.7.2 1.4.2 1.9.1.6-.1 1.7-.7 2-1.4.2-.7.2-1.3.2-1.4-.1-.2-.3-.2-.6-.4zM12 2a10 10 0 00-8.6 15L2 22l5.2-1.4A10 10 0 1012 2z"/></svg>
+            <span class="text-[0.5rem] font-semibold text-emerald-700">Statement sent Friday</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex min-w-0 flex-1 flex-col">
+        <div class="mb-2 flex items-center justify-between">
+          <span class="text-[0.62rem] font-bold text-ink-900">Ledger</span>
+          <span class="<%= chip %> bg-sky-100 text-brand-700">This month</span>
+        </div>
+
+        <div class="flex gap-2 px-2.5 pb-1 text-[0.5rem] font-bold uppercase tracking-wider text-slate-muted">
+          <span class="flex-1">Entry</span>
+          <span class="w-14 text-right">Amount</span>
+          <span class="w-16 text-right">Balance</span>
+        </div>
+
+        <div class="space-y-1.5">
+          <%
+            entries = [
+              ["Sale · Bill #10390", "+118,400", "396,750", false],
+              ["Payment received",   "-150,000", "246,750", true],
+              ["Sale · Bill #10412",  "+92,300", "339,050", false],
+              ["Return · Cr note 88",  "-26,600", "312,450", true]
+            ]
+          %>
+          <% entries.each do |label, amount, balance, credit| %>
+            <div class="<%= panel %> flex items-center gap-2">
+              <span class="min-w-0 flex-1 truncate text-[0.58rem] font-semibold text-ink-900"><%= label %></span>
+              <span class="nums w-14 text-right text-[0.58rem] font-semibold <%= credit ? "text-emerald-600" : "text-slate-body" %>"><%= amount %></span>
+              <span class="nums w-16 text-right text-[0.58rem] font-bold text-ink-900"><%= balance %></span>
+            </div>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+  <% when 'daybook' %>
+    <%# Day close: the four numbers, the week's sales, and the cash
+        reconciliation that decides whether you can lock up. %>
+    <div class="flex h-full flex-col">
+      <div class="mb-2.5 flex items-center justify-between">
+        <span class="text-[0.72rem] font-bold text-ink-900">Day book · 31 Aug</span>
+        <span class="<%= chip %> bg-emerald-50 text-emerald-700">Cash tallied</span>
+      </div>
+
+      <div class="mb-2.5 grid grid-cols-4 gap-1.5">
+        <% [["Sales", "Rs 486k"], ["Cash", "Rs 291k"], ["Expenses", "Rs 34k"], ["Profit", "Rs 71k"]].each do |label, value| %>
+          <div class="<%= panel %> !p-2">
+            <p class="truncate text-[0.48rem] font-bold uppercase tracking-wider text-slate-muted"><%= label %></p>
+            <p class="nums mt-0.5 text-[0.66rem] font-bold text-ink-900"><%= value %></p>
+          </div>
+        <% end %>
+      </div>
+
+      <div class="<%= panel %> flex min-h-0 flex-1 flex-col">
+        <div class="flex min-h-0 flex-1 items-end gap-1.5">
+          <%# Heights are the data: this week's daily sales. Today is drawn in
+              brand, the days before it in the pale tint. %>
+          <% [[42, false], [58, false], [51, false], [67, false], [61, false], [83, false], [74, true]].each do |h, today| %>
+            <div class="flex-1 rounded-t-[3px] <%= today ? "bg-brand-500" : "bg-sky-300" %>" style="height: <%= h %>%"></div>
+          <% end %>
+        </div>
+        <div class="mt-1.5 flex justify-between border-t border-line pt-1.5">
+          <% %w[Mon Tue Wed Thu Fri Sat Sun].each do |d| %>
+            <span class="text-[0.45rem] font-semibold text-slate-muted"><%= d %></span>
+          <% end %>
+        </div>
+      </div>
+
+      <div class="mt-2 hidden gap-2 @sm:flex">
+        <% [["Counted", "Rs 291,400"], ["Billed", "Rs 291,400"], ["Difference", "Rs 0"]].each_with_index do |(label, value), i| %>
+          <div class="<%= panel %> min-w-0 flex-1 !p-2">
+            <p class="truncate text-[0.48rem] font-bold uppercase tracking-wider text-slate-muted"><%= label %></p>
+            <p class="nums mt-0.5 text-[0.6rem] font-bold <%= i == 2 ? "text-emerald-600" : "text-ink-900" %>"><%= value %></p>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  <% end %>
+</div>

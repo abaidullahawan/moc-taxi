@@ -1,0 +1,156 @@
+<%# Official numbers (WhatsApp Cloud API), for companies in the pilot
+    (WhatsappSetting#cloud_api_enabled).
+
+    "Connect WhatsApp" is Meta's Embedded Signup (WhatsappSignup): Facebook's
+    popup does the business, account and SMS steps, then the page posts the
+    popup's one-time code and ids to WhatsappNumbersController#signup. The
+    manual form (phone number ID, account ID, token; #create_cloud) stays for
+    developers, and for everyone while the signup is not configured.
+
+    Also per official number: "New token" (#cloud_token) and, when Meta has
+    not registered it yet, "Finish setup" (#register). %>
+<% cloud_numbers = @numbers.select(&:cloud?) %>
+<% signup = WhatsappSignup.available? %>
+<% manual = current_user.developer? || !signup %>
+<section class="crm-card" id="wa-cloud">
+  <header class="crm-card-head wa-num-head">
+    <span class="wa-num-icon is-linked" aria-hidden="true"><i class="fas fa-certificate"></i></span>
+    <span class="wa-num-title">
+      <h2 class="crm-card-title">Official WhatsApp number</h2>
+      <span class="wa-num-phone">WhatsApp Cloud API by Meta: no QR code, no ban risk</span>
+    </span>
+  </header>
+  <div class="crm-card-body">
+    <p class="wa-num-muted" style="margin:0 0 .75rem">
+      Connect with your Facebook account: Meta’s window asks for your business, then your number, and sends it a
+      code by SMS or call. The number then works here and can no longer be used in the WhatsApp app on a phone.
+      Customers who messaged it in the last 24 hours can be answered freely; anyone else first needs an approved template.
+    </p>
+    <% if @numbers.size < WhatsappNumber::MAX_PER_COMPANY %>
+      <% if signup %>
+        <div class="wa-cloud-connect" data-wa-signup
+             data-url="<%= signup_whatsapp_numbers_path %>"
+             data-app-id="<%= MetaGraph.app_id %>"
+             data-config-id="<%= WhatsappSignup.config_id %>"
+             data-version="<%= MetaGraph.version %>">
+          <button type="button" class="crm-btn crm-btn--primary" data-wa-signup-start disabled>
+            <i class="fab fa-whatsapp" aria-hidden="true"></i> <span data-wa-signup-label>Connect WhatsApp</span>
+          </button>
+          <label class="wa-cloud-default">
+            <input type="checkbox" class="crm-check" data-wa-signup-default <%= 'checked' if cloud_numbers.empty? %>>
+            Make it the default number
+          </label>
+          <% if manual %>
+            <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-wa-dialog-open="wa-cloud-new">
+              Enter IDs manually
+            </button>
+          <% end %>
+        </div>
+        <p class="wa-num-error" data-wa-signup-error role="alert" hidden></p>
+      <% else %>
+        <% if current_user.developer? %>
+          <p class="wa-num-muted" style="margin:0 0 .75rem">
+            “Connect WhatsApp” appears once <code>META_WHATSAPP_SIGNUP_CONFIG_ID</code> (and <code>META_APP_ID</code>,
+            <code>META_APP_SECRET</code>) are set on the server.
+          </p>
+        <% end %>
+        <button type="button" class="crm-btn crm-btn--primary" data-wa-dialog-open="wa-cloud-new">
+          <i class="fas fa-plus" aria-hidden="true"></i> Add official number
+        </button>
+      <% end %>
+    <% end %>
+  </div>
+</section>
+
+<dialog class="crm-dialog wa-num-dialog" id="wa-cloud-new" aria-labelledby="wa-cloud-new-title">
+  <%= form_with scope: :whatsapp_number, url: cloud_whatsapp_numbers_path, method: :post, local: true do |f| %>
+    <div class="crm-dialog-head">
+      <h2 class="crm-dialog-title" id="wa-cloud-new-title">Add an official WhatsApp number</h2>
+      <button type="button" class="crm-dialog-x" data-wa-dialog-close aria-label="Close">&times;</button>
+    </div>
+    <div class="crm-dialog-body">
+      <div class="crm-field">
+        <%= f.label :label, 'Name', class: 'crm-label', for: 'wa-cloud-label' %>
+        <%= f.text_field :label, class: 'crm-input', id: 'wa-cloud-label', required: true, maxlength: 60,
+                                 placeholder: 'e.g. Official WhatsApp' %>
+      </div>
+      <div class="crm-field">
+        <%= f.label :phone_number_id, 'Phone number ID', class: 'crm-label', for: 'wa-cloud-pnid' %>
+        <%= f.text_field :phone_number_id, class: 'crm-input', id: 'wa-cloud-pnid', required: true,
+                                           inputmode: 'numeric', pattern: '\d{5,32}', autocomplete: 'off' %>
+      </div>
+      <div class="crm-field">
+        <%= f.label :waba_id, 'WhatsApp Business Account ID', class: 'crm-label', for: 'wa-cloud-waba' %>
+        <%= f.text_field :waba_id, class: 'crm-input', id: 'wa-cloud-waba', required: true,
+                                   inputmode: 'numeric', pattern: '\d{5,32}', autocomplete: 'off' %>
+      </div>
+      <div class="crm-field">
+        <%= f.label :access_token, 'Access token', class: 'crm-label', for: 'wa-cloud-token' %>
+        <%= f.password_field :access_token, class: 'crm-input', id: 'wa-cloud-token', required: true, autocomplete: 'off' %>
+      </div>
+      <label class="wa-lead-mode">
+        <%= f.check_box :make_default, { class: 'crm-check', checked: cloud_numbers.empty? }, '1', '0' %>
+        <span><strong>Make it the default number</strong><small>Everyone not assigned to another number sends and chats from it.</small></span>
+      </label>
+      <p class="crm-dialog-hint">
+        Both IDs are on Meta for Developers → your app → WhatsApp → API Setup. Use a permanent token
+        (Business settings → System users → Generate token, never expiring, with
+        <code>whatsapp_business_messaging</code> and <code>whatsapp_business_management</code>).
+        It is checked with Meta before saving and stored encrypted.
+      </p>
+    </div>
+    <div class="crm-dialog-foot">
+      <button type="button" class="crm-btn crm-btn--ghost" data-wa-dialog-close>Cancel</button>
+      <button type="submit" class="crm-btn crm-btn--primary">Check and add</button>
+    </div>
+  <% end %>
+</dialog>
+
+<% cloud_numbers.select(&:registration_pending?).each do |number| %>
+  <dialog class="crm-dialog wa-num-dialog" id="wa-cloud-register-<%= number.id %>" aria-labelledby="wa-cloud-register-<%= number.id %>-title">
+    <%= form_with url: register_whatsapp_number_path(number), method: :post, local: true do |f| %>
+      <div class="crm-dialog-head">
+        <h2 class="crm-dialog-title" id="wa-cloud-register-<%= number.id %>-title">Finish setting up <%= number.label %></h2>
+        <button type="button" class="crm-dialog-x" data-wa-dialog-close aria-label="Close">&times;</button>
+      </div>
+      <div class="crm-dialog-body">
+        <p class="crm-dialog-hint" style="margin-top:0"><%= number.registration_error %></p>
+        <div class="crm-field">
+          <%= f.label :pin, 'Two-step verification PIN', class: 'crm-label', for: "wa-cloud-pin-#{number.id}" %>
+          <%= f.password_field :pin, class: 'crm-input', id: "wa-cloud-pin-#{number.id}", inputmode: 'numeric',
+                                     pattern: '\d{6}', maxlength: 6, autocomplete: 'off', placeholder: '6 digits' %>
+        </div>
+        <p class="crm-dialog-hint">
+          Only needed when the number already had a PIN on WhatsApp. Leave it empty to try again with the one
+          saved here. Forgot it? Turn two-step verification off in WhatsApp Manager → Phone numbers, then try again.
+        </p>
+      </div>
+      <div class="crm-dialog-foot">
+        <button type="button" class="crm-btn crm-btn--ghost" data-wa-dialog-close>Cancel</button>
+        <button type="submit" class="crm-btn crm-btn--primary">Register</button>
+      </div>
+    <% end %>
+  </dialog>
+<% end %>
+
+<% cloud_numbers.each do |number| %>
+  <dialog class="crm-dialog wa-num-dialog" id="wa-cloud-token-<%= number.id %>" aria-labelledby="wa-cloud-token-<%= number.id %>-title">
+    <%= form_with scope: :whatsapp_number, url: cloud_token_whatsapp_number_path(number), method: :patch, local: true do |f| %>
+      <div class="crm-dialog-head">
+        <h2 class="crm-dialog-title" id="wa-cloud-token-<%= number.id %>-title">New access token for <%= number.label %></h2>
+        <button type="button" class="crm-dialog-x" data-wa-dialog-close aria-label="Close">&times;</button>
+      </div>
+      <div class="crm-dialog-body">
+        <div class="crm-field">
+          <%= f.label :access_token, 'Access token', class: 'crm-label', for: "wa-cloud-token-#{number.id}-input" %>
+          <%= f.password_field :access_token, class: 'crm-input', id: "wa-cloud-token-#{number.id}-input", required: true, autocomplete: 'off' %>
+        </div>
+        <p class="crm-dialog-hint">The old token stops being used as soon as this one is checked and saved. Revoke it on Meta afterwards.</p>
+      </div>
+      <div class="crm-dialog-foot">
+        <button type="button" class="crm-btn crm-btn--ghost" data-wa-dialog-close>Cancel</button>
+        <button type="submit" class="crm-btn crm-btn--primary">Check and save</button>
+      </div>
+    <% end %>
+  </dialog>
+<% end %>

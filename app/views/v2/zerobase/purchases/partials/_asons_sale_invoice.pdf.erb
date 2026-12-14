@@ -1,0 +1,141 @@
+<%#
+  The asons company's (AL - Inayat & Sons) Bill To invoice, in place of
+  partials/_invoice_document (VoucherPersistence#asons_invoice?). Port of the
+  legacy POS dynamic_pdf for Sale and Purchase. Top to bottom: the company
+  name; Bill To (party, address, mobile, CNIC) beside Invoice (date, number);
+  the lines on black heads; a signature box beside the totals. layouts/pdf
+  skips its own header (@skip_pdf_header), as the name is drawn here.
+
+  Tables and literal colours only: wkhtmltopdf's WebKit has no flexbox or CSS
+  variables, and pdf.css borders every td, so each rule is scoped under .ai.
+
+  locals:
+    doc: the Sale or Purchase
+%>
+<%
+  purchase_side = doc.is_a?(Purchase)
+  party   = doc.sys_user
+  contact = party&.contact
+  lines   = doc.purchase_sale_items.to_a
+  # 7.0, 5,625.0, 39,375.0 -- one decimal at least, two when there are cents.
+  fig = lambda do |v|
+    s = number_with_precision(v.to_f, precision: 2, delimiter: ',', strip_insignificant_zeros: true)
+    s.include?('.') ? s : "#{s}.0"
+  end
+  unit_price = ->(item) { purchase_side ? item.cost_price : item.sale_price }
+  line_amount = lambda do |item|
+    if purchase_side
+      item.total_cost_price.nil? ? item.quantity.to_f * item.cost_price.to_f : item.total_cost_price.to_f
+    else
+      item.total_sale_price.nil? ? item.quantity.to_f * item.sale_price.to_f : item.total_sale_price.to_f
+    end
+  end
+  returned    = ->(item) { item.purchase_sale_type == 'Return_type' }
+  total_qty    = lines.sum { |item| returned.(item) ? -item.quantity.to_f : item.quantity.to_f }
+  total_amount = lines.sum { |item| returned.(item) ? -line_amount.(item) : line_amount.(item) }
+  discount = doc.discount_price.to_f
+  paid     = doc.amount.to_f
+  invoice_title = purchase_side ? 'Purchase Invoice' : 'Sale Invoice'
+  party_label   = purchase_side ? 'Supplier:' : 'Customer:'
+  invoice_no    = doc.try(:code).presence || "#{purchase_side ? 'PI' : 'SI'}-#{doc.id.to_s.rjust(9, '0')}"
+%>
+<style type="text/css">
+  .ai { font-family: "DejaVu Sans", "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 13px; color: #000;
+        padding: 10px 26px 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .ai table { width: 100%; border-collapse: collapse; margin: 0; }
+  .ai td, .ai th { border: 0; padding: 0; vertical-align: top; text-align: left; font-weight: normal; }
+  .ai tr { page-break-inside: avoid; }
+  .ai .ai-company { text-align: center; font-size: 26px; font-weight: 700; letter-spacing: 0.5px; margin: 0 0 22px; }
+  .ai .ai-bar { background: #000; color: #fff; font-weight: 700; padding: 6px 8px; }
+  .ai .ai-head td.ai-bill { width: 47%; }
+  .ai .ai-head td.ai-gap { width: 13%; }
+  .ai .ai-head td.ai-meta { width: 40%; }
+  .ai .ai-kv td { padding: 7px 8px; }
+  .ai .ai-kv td.k { font-weight: 700; width: 42%; }
+  .ai .ai-meta .ai-title { text-align: center; font-weight: 700; padding: 6px 8px; }
+  .ai .ai-meta .ai-kv td.k { text-align: center; width: 50%; }
+  .ai .ai-meta .ai-kv td.v { text-align: right; }
+  .ai .ai-items { margin-top: 4px; }
+  .ai .ai-items th { background: #000; color: #fff; font-weight: 700; padding: 7px 8px; }
+  .ai .ai-items td { border: 1px solid #000; padding: 7px 8px; }
+  .ai .ai-items tr.ai-end td { background: #000; border: 1px solid #000; padding: 0; height: 16px; }
+  .ai .ai-foot { margin-top: 40px; }
+  .ai .ai-foot td.ai-sign { width: 47%; }
+  .ai .ai-foot td.ai-gap { width: 13%; }
+  .ai .ai-foot td.ai-total { width: 40%; }
+  .ai .ai-box { border: 1px solid #000; }
+  .ai .ai-box .ai-bar { text-align: center; }
+  .ai .ai-sign .ai-box-body { height: 95px; }
+  .ai .ai-total .ai-kv td { padding: 12px 16px; }
+  .ai .ai-total .ai-kv td.v { text-align: right; }
+</style>
+<div class="ai">
+  <div class="ai-company"><%= @pos_setting&.brand_name.presence || admin_name_on_nav %></div>
+
+  <table class="ai-head">
+    <tr>
+      <td class="ai-bill">
+        <div class="ai-bar">Bill To</div>
+        <table class="ai-kv">
+          <tr><td class="k"><%= party_label %></td><td class="v"><%= party&.name %></td></tr>
+          <tr><td class="k">Address:</td><td class="v"><%= contact&.address %></td></tr>
+          <tr><td class="k">Mobile#</td><td class="v"><%= contact&.mobile %></td></tr>
+          <tr><td class="k">CNIC</td><td class="v"><%= party&.cnic %></td></tr>
+        </table>
+      </td>
+      <td class="ai-gap"></td>
+      <td class="ai-meta">
+        <div class="ai-title"><%= invoice_title %></div>
+        <table class="ai-kv">
+          <tr><td class="k">Date:</td><td class="v"><%= doc.created_at&.strftime('%d/%m/%Y') %></td></tr>
+          <tr><td class="k">Invoice No:</td><td class="v"><%= invoice_no %></td></tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+
+  <table class="ai-items">
+    <tr>
+      <th style="width: 40%;">Product</th>
+      <th style="width: 20%;">Quantity</th>
+      <th style="width: 18%;">Rate</th>
+      <th style="width: 22%;">Amount</th>
+    </tr>
+    <% lines.each do |item| %>
+      <% minus = returned.(item) ? '-' : '' %>
+      <tr>
+        <td><%= item.product&.title || item.item&.title %><%= ' (Return)' if returned.(item) %></td>
+        <td><%= minus %><%= fig.(item.quantity) %></td>
+        <td><%= fig.(unit_price.(item)) %></td>
+        <td><%= minus %><%= fig.(line_amount.(item)) %></td>
+      </tr>
+    <% end %>
+    <tr class="ai-end"><td colspan="4"></td></tr>
+  </table>
+
+  <table class="ai-foot">
+    <tr>
+      <td class="ai-sign">
+        <div class="ai-box">
+          <div class="ai-bar">SIGNATURE</div>
+          <div class="ai-box-body"></div>
+        </div>
+      </td>
+      <td class="ai-gap"></td>
+      <td class="ai-total">
+        <div class="ai-box">
+          <div class="ai-bar">TOTAL</div>
+          <table class="ai-kv">
+            <tr><td class="k">QUANTITY:</td><td class="v"><%= fig.(total_qty) %></td></tr>
+            <tr><td class="k">AMOUNT:</td><td class="v"><%= fig.(total_amount) %></td></tr>
+            <% if discount.nonzero? %>
+              <tr><td class="k">DISCOUNT:</td><td class="v"><%= fig.(discount) %></td></tr>
+              <tr><td class="k">NET AMOUNT:</td><td class="v"><%= fig.(total_amount - discount) %></td></tr>
+            <% end %>
+            <tr><td class="k">PAID AMOUNT:</td><td class="v"><%= fig.(paid) %></td></tr>
+          </table>
+        </div>
+      </td>
+    </tr>
+  </table>
+</div>

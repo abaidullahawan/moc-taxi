@@ -1,0 +1,64 @@
+<%#
+  Was Chart.js inside a $(document).ready — neither jQuery nor Chart.js is
+  loaded on this shell (Chart.js is pulled in for two named controllers only;
+  see layouts/application.html.erb). This shell draws with ApexCharts, which is
+  loaded on every page of it, so the chart is built with that instead of adding
+  a second charting library for one pane.
+
+  The response is eval'd by crm_scaffold.js's loadLazy / initDataRemoteLinks,
+  which run it after the fetch — there is no document-ready to wait for, and
+  wrapping it in one would mean it never fired, since the document is long since
+  ready by the time this arrives.
+%>
+(function () {
+  var host = document.getElementById('show-analytics');
+  if (!host) return;
+
+  host.innerHTML = "<%= j(render partial: 'analytics') %>";
+
+  var titles = (document.getElementById('pb_type_title') || {}).value || '';
+  var qtys   = (document.getElementById('pb_type_quantity') || {}).value || '';
+
+  // The controller writes both as space-joined lists, with spaces inside a
+  // title replaced by hyphens so the split cannot tear one title into two.
+  var labels = titles.split(' ').filter(Boolean).map(function (t) { return t.replace(/-/g, ' '); });
+  var values = qtys.split(' ').filter(Boolean).map(function (v) { return parseFloat(v) || 0; });
+
+  var el = document.getElementById('pbTypeChart');
+  if (!el || !labels.length || typeof ApexCharts === 'undefined') return;
+
+  // ApexCharts APPENDS its canvas to the host rather than replacing what is
+  // there, so a re-render (picking another period) would stack a second chart
+  // under the first. Clearing the host is what keeps one chart on screen.
+  el.innerHTML = '';
+
+  new ApexCharts(el, {
+    chart: {
+      type: 'bar',
+      height: 340,
+      fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      toolbar: { show: false },
+      animations: { enabled: !window.matchMedia('(prefers-reduced-motion: reduce)').matches }
+    },
+    series: [{ name: 'Total quantity', data: values }],
+    // One measure, so one colour: the old chart cycled blue/orange/green across
+    // the bars, which reads as three categories that mean something when it is
+    // really the same quantity three times.
+    colors: ['#2563eb'],
+    // Explicitly solid. ApexCharts' default fill for a bar series is a gradient
+    // that fades towards white, which on a light card rendered the bars as
+    // near-white boxes with only their stroke visible.
+    fill: { type: 'solid', opacity: 1 },
+    plotOptions: { bar: { borderRadius: 4, columnWidth: labels.length > 12 ? '70%' : '45%' } },
+    dataLabels: { enabled: false },
+    grid: { borderColor: 'rgba(148,163,184,.25)', xaxis: { lines: { show: false } } },
+    xaxis: {
+      categories: labels,
+      labels: { rotate: -35, trim: true, hideOverlappingLabels: true,
+                style: { colors: '#64748b', fontSize: '12px' } },
+      axisBorder: { show: false }, axisTicks: { show: false }
+    },
+    yaxis: { labels: { style: { colors: '#64748b', fontSize: '12px' } } },
+    tooltip: { y: { formatter: function (v) { return new Intl.NumberFormat().format(v); } } }
+  }).render();
+})();

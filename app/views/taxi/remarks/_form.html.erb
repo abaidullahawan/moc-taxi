@@ -1,0 +1,135 @@
+<%@remark_multi_data = @remark.message.present? ? eval(@remark.message) : {}%>
+<%=@index_data = 0 %>
+<%= bootstrap_form_for(remark, url: remark.new_record? ? send("taxi_remarks_path") : send("taxi_remark_path", remark)) do |f| %>  
+  <% if remark.errors.any? %>
+    <div id="error_explanation">
+     <h2><%= pluralize(remark.errors.count, "error") %> prohibited this remark from being saved:</h2>
+     <ul>
+      <% remark.errors.full_messages.each do |message| %>
+        <li><%= message %></li>
+      <% end %>
+     </ul>
+    </div>
+  <% end %>
+  <%@remarks_colums = @pos_setting.extra_settings['remarks']%>
+  <%@remark_multi_entry = @pos_setting.extra_settings['remark_multi_entry']%>    
+
+  <div class="card p-4 shadow m-4">
+    <div class="card p-4 m-4">
+
+      <div class="row">
+        <div class="col-lg-6">
+
+          <%= f.text_field :body, label: 'Driver Name' %>          
+        </div>
+        <div class="col-lg-6">
+          <%= f.text_field :from_phone, label: 'Driver Phone' %>
+        </div>
+        <div class="col-lg-6">
+          <%= f.text_field :from_cnic, label: 'Driver ID' %>
+        </div>
+        <div class="col-lg-6">
+          <%= f.text_field :remark_type, label: 'Group Leader' %>
+        </div>
+        <%((@remarks_colums.count/2)+1).times do |i| %>
+          <% 2.times do |j| %>
+            <%if @remarks_colums.count>i*2+j%>
+            <% @remarks_data = @remarks_colums[(i * 2 + j)].downcase%>
+              <div class="col-lg-6">
+                <label class="form-label" for="remark_<%=@remarks_data%>_<%=@index_data%>"><%=@remarks_data%></label>
+                <input class="form-control" type="text" name="remark[<%=@remarks_data%>]" id="remark_<%=@remarks_data%>_<%=@index_data%>" value="<%= f.object.extra_data&.dig(@remarks_data) || ""%>">
+              </div>
+            <% end %>
+          <% end %>
+        <% end %>
+        <div class="col-lg-6">
+          <%= f.datetime_field :created_at, class: 'form-input', placeholder: 'Selected Date', required: true %>
+        </div>
+  
+      </div>
+    </div>
+    <button type="button" id="add-entry" class="btn btn-primary btn-sm mt-2">+ Add Guest Data</button>
+    <div id="entries-wrapper">
+      <%@remark_multi_data&.count&.times do |k|%>
+        <div class="entry-field">        
+          <div class="row">
+            <%((@remark_multi_entry.count/2)+1).times do |i| %>
+              <% 2.times do |j| %>
+                <%if @remark_multi_entry.count>i*2+j%>
+                  <% @remarks_data = @remark_multi_entry[(i * 2 + j)].downcase%>
+                  <div class="col-lg-6">
+                    <label class="form-label" for="remarks_<%=@remarks_data%>_<%=@index_data%>"><%=@remarks_data%></label>
+                    <input class="form-control" type="text" name="remarks[<%=@index_data%>][<%=@remarks_data%>]" id="remarks_<%=@remarks_data%>_<%=@index_data%>" value= "<%= @remark_multi_data["#{k}"]["#{@remarks_data}"] %>">
+                  </div>
+                <% end %>
+              <% end %>
+            <% end %>
+            <div class="col-lg-6">
+            </div>  
+            <%@index_data = @index_data+1%>
+          </div>
+        </div>
+      <% end %>          
+    </div>
+    <div style="display: none;">
+      <input type="number" name="index" id="index"  value="<%=@index_data%>">
+    </div>
+
+    <div class="clearfix">
+    <div class="modal-footer">
+      <a href="<%= taxi_remarks_path %>" class="btn btn-outline-secondary">Cancel</a>
+      <%=f.object.id.nil? ? (f.submit "Save" ,class: "btn btn-primary submit-btn", style: "")  :  (f.submit "Update",class: "btn btn-warning submit-btn", style: "float: right")%>
+      <% f.text_area :body %>
+      <% f.text_area :message %>
+      <% f.text_area :comment %>
+    </div>
+  </div>
+<% end %>
+
+
+
+
+
+
+
+<script>
+document.addEventListener("turbolinks:load", function() {
+    const wrapper = document.getElementById("entries-wrapper");
+    const addButton = document.getElementById("add-entry");
+
+    addButton.addEventListener("click", function () {
+      const newField = document.createElement("div");
+      const input = document.getElementById("index");
+      let currentValue = parseInt(input.value) || 0;
+
+      newField.classList.add("entry-field");
+      newField.innerHTML = `
+              <div class="row">
+                <%((@remark_multi_entry.count/2)+1).times do |i| %>            
+                    <% 2.times do |j| %>
+                      <%if @remark_multi_entry.count>i*2+j%>
+                      <% @remarks_data = @remark_multi_entry[(i * 2 + j)].downcase%>
+                        <div class="col-lg-6">
+                          <label class="form-label" for="remarks_<%=@remarks_data%>_${index.value}"><%=@remarks_data%></label>
+                          <input class="form-control" type="text" name="remarks[${index.value}][<%=@remarks_data%>]" id="remarks_<%=@remarks_data%>_${index.value}">
+                        </div>
+                      <% end %>
+                    <% end %>                    
+                <% end %>
+                <div class="col-lg-6">
+                  <button type="button" class="remove-entry btn btn-danger btn-sm">Remove</button>
+                </div>    
+              </div>
+      `;
+      wrapper.appendChild(newField);
+      input.value = currentValue + 1;
+
+    });
+
+    wrapper.addEventListener("click", function (e) {
+      if (e.target && e.target.classList.contains("remove-entry")) {
+        e.target.closest(".entry-field").remove();
+      }
+    });
+  });
+</script>

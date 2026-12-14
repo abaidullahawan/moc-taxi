@@ -1,0 +1,93 @@
+<%#
+  Tab strip for the CRM index pages.
+
+  Alpine (x-data/x-show) is not loaded on the Tailwind shell, so the tabs are
+  driven by app/assets/dashboard/crm_scaffold.js via data-crm-tabs /
+  data-crm-tab. Panes are plain elements with [data-crm-pane] and the `hidden`
+  attribute, so with JS unavailable the first pane still renders.
+
+  locals:
+    tabs:    array of { key:, label:, count: (optional), url: (optional),
+                        remote: (optional), active_when: (optional) }
+    active:  key of the initially open tab
+    variant: "form" for tabs sitting inside a .crm-card-body rather than on a
+             .crm-panel header — an underline strip instead of the pills, which
+             need the panel's canvas bar behind them to read correctly
+    help_path: a single "About this page" link, for modules whose legacy header
+               carried one (cities, countries). Distinct from `help`, which
+               renders a menu built from an object's help_links.
+
+  Several server-side tabs can share ONE pane (follow-ups and team members
+  render every listing scope into the same `listing` pane and just re-query).
+  Highlighting on :key alone would then leave the first of them lit whichever
+  scope you picked, so those tabs pass `active_when` — the value of params[:tab]
+  they represent — and `active_scope` is that param.
+%>
+<% active_scope = local_assigns[:active_scope] %>
+<% variant      = local_assigns[:variant] %>
+<%# A url-tab (a server-side scope, e.g. "All records" or a company) highlights
+    on `active_when`, which tracks the COMPANY filter and knows nothing about
+    which pane is open. So on ?tab=archived the archived button lit AND
+    "All records" stayed lit -- two active tabs at once.
+    Those scope tabs all render the `records` pane, so when the open pane is a
+    different one none of them is current. crm_scaffold.js already does this
+    after a click; this is the same rule for a server-rendered load. %>
+<% scope_tabs_current = tabs.any? { |t| t[:url].present? && t[:key].to_s == active.to_s } %>
+<div class="crm-tabbar<%= " crm-tabbar--#{variant}" if variant.present? %>">
+  <nav class="crm-tabs" role="tablist">
+    <% tabs.each do |tab| %>
+      <% is_on = if tab.key?(:active_when)
+                   # ...and only while the pane these scope tabs feed is the open
+                   # one, or every reload of another pane leaves one of them lit
+                   # alongside it.
+                   scope_tabs_current && active_scope.to_s == tab[:active_when].to_s
+                 else
+                   tab[:key] == active
+                 end %>
+      <%# Tabs with a :url are server-side filters (they reload the page with a
+          different scope); the rest switch panes client-side. %>
+      <%# `remote` is for a strip whose .js.erb re-renders it in place rather
+          than reloading the page (the product stats periods). %>
+      <% if tab[:url].present? %>
+        <%= link_to tab[:url], class: "crm-tab#{' is-active' if is_on}",
+              **(tab[:remote] ? { remote: true, data: { turbo: false } } : {}) do %>
+          <%= tab[:label] %>
+          <% if tab[:count].present? %>
+            <span class="crm-tab-count"><%= tab[:count] %></span>
+          <% end %>
+        <% end %>
+      <% else %>
+        <button type="button"
+                role="tab"
+                class="crm-tab<%= ' is-active' if is_on %>"
+                aria-selected="<%= is_on %>"
+                data-crm-tab="<%= tab[:key] %>">
+          <%= tab[:label] %>
+          <% if tab[:count].present? %>
+            <span class="crm-tab-count"><%= tab[:count] %></span>
+          <% end %>
+        </button>
+      <% end %>
+    <% end %>
+  </nav>
+
+  <% if local_assigns[:help_path].present? %>
+    <%= link_to help_path, class: "crm-btn crm-btn--ghost crm-btn--sm",
+          target: "_blank", rel: "noopener", title: "About this page" do %>
+      <i class="fas fa-question-circle" aria-hidden="true"></i>Help
+    <% end %>
+  <% end %>
+
+  <% if local_assigns[:help].present? && help.respond_to?(:help_links) && help.help_links.present? %>
+    <details class="crm-help dash-row-menu">
+      <summary class="crm-btn crm-btn--ghost crm-btn--sm" title="About this page">
+        <i class="fas fa-question-circle" aria-hidden="true"></i>Help
+      </summary>
+      <div class="crm-menu crm-menu--right">
+        <% help.help_links.each do |label, url| %>
+          <a class="crm-menu-item" target="_blank" rel="noopener" href="<%= url %>">Help in <%= label %></a>
+        <% end %>
+      </div>
+    </details>
+  <% end %>
+</div>

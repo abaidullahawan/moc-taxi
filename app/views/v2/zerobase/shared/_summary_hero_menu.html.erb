@@ -1,0 +1,128 @@
+<%#
+  A filter dropdown for the summary hero: a translucent pill showing the
+  current choice, opening a menu of links. Each option is a link because these
+  are server-side filters — picking one reloads the page with its params.
+
+  The panel is a native popover (top layer), not an absolutely positioned
+  child: .dz-page-head has overflow: hidden for its glows, which would clip
+  anything hanging below the band. The popover also brings outside-click and
+  Esc dismissal, and opens from the button without any script; the script
+  below only places it under the button and adds arrow-key movement.
+
+  locals:
+    label:   what the menu chooses ("Period") — the panel heading and the
+             accessible name
+    icon:    optional dz_icon name drawn in the pill
+    options: [{ label:, href:, active: }]
+    custom:  optional { action:, from:, to:, max:, active:, params: {} } — a
+             From/To form under the options, submitting GET to action with
+             range=custom (params: extra hidden fields to carry along)
+    current_label: optional pill text; defaults to the active option's label
+%>
+<% menu_id = "ss-menu-#{label.parameterize}" %>
+<% custom = local_assigns[:custom] %>
+<% current_label = local_assigns[:current_label].presence ||
+                   (options.find { |o| o[:active] } || options.first)[:label] %>
+<div class="ss-menu" data-ss-menu>
+  <button type="button" class="ss-menu-btn" popovertarget="<%= menu_id %>"
+          aria-haspopup="menu" aria-expanded="false" aria-controls="<%= menu_id %>"
+          aria-label="<%= label %>: <%= current_label %>">
+    <%= dz_icon(icon, size: 15) if local_assigns[:icon] %>
+    <span><%= current_label %></span>
+    <%= dz_icon(:sort_down, size: 14, class: "ss-menu-caret") %>
+  </button>
+
+  <div class="ss-menu-panel" id="<%= menu_id %>" popover role="menu" aria-label="<%= label %>">
+    <p class="ss-menu-head"><%= label %></p>
+    <% options.each do |o| %>
+      <%= link_to o[:href], class: "ss-menu-item#{' is-active' if o[:active]}",
+                  role: "menuitemradio", 'aria-checked': (o[:active] ? 'true' : 'false') do %>
+        <span><%= o[:label] %></span>
+        <%= dz_icon(:check, size: 15, class: "ss-menu-check") %>
+      <% end %>
+    <% end %>
+
+    <% if custom %>
+      <%# Plain date inputs (data-crm-plain): on a .crm-page the scaffold would
+          otherwise swap them for its own picker, which opens outside this
+          popover and closes it. %>
+      <form class="ss-menu-custom<%= ' is-active' if custom[:active] %>" action="<%= custom[:action] %>" method="get">
+        <p class="ss-menu-head">Custom range</p>
+        <input type="hidden" name="range" value="custom">
+        <% Hash(custom[:params]).each do |name, value| %>
+          <input type="hidden" name="<%= name %>" value="<%= value %>">
+        <% end %>
+        <div class="ss-menu-dates">
+          <label class="ss-menu-date">
+            <span>From</span>
+            <input type="date" name="from" value="<%= custom[:from] %>" max="<%= custom[:max] %>" required data-crm-plain>
+          </label>
+          <label class="ss-menu-date">
+            <span>To</span>
+            <input type="date" name="to" value="<%= custom[:to] %>" max="<%= custom[:max] %>" required data-crm-plain>
+          </label>
+        </div>
+        <button type="submit" class="ss-menu-apply">Apply range</button>
+      </form>
+    <% end %>
+  </div>
+</div>
+
+<script>
+  (function () {
+    if (window.__ssMenuInit) return;
+    window.__ssMenuInit = true;
+
+    function itemsOf(panel) {
+      return Array.prototype.slice.call(panel.querySelectorAll('.ss-menu-item'));
+    }
+
+    // Right-aligned under its button, flipped above when it would run off the
+    // bottom of the viewport.
+    function place(panel) {
+      var btn = document.querySelector('[popovertarget="' + panel.id + '"]');
+      if (!btn) return;
+      var r = btn.getBoundingClientRect();
+      var w = panel.offsetWidth, h = panel.offsetHeight, gap = 8;
+      var left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
+      var top = r.bottom + gap;
+      if (top + h > window.innerHeight - 8 && r.top - gap - h > 8) top = r.top - gap - h;
+      panel.style.left = left + 'px';
+      panel.style.top = top + 'px';
+    }
+
+    document.addEventListener('toggle', function (e) {
+      var panel = e.target;
+      if (!panel.classList || !panel.classList.contains('ss-menu-panel')) return;
+      var open = e.newState === 'open';
+      var btn = document.querySelector('[popovertarget="' + panel.id + '"]');
+      if (btn) btn.setAttribute('aria-expanded', String(open));
+      if (!open) return;
+      place(panel);
+      var items = itemsOf(panel);
+      var start = panel.querySelector('.ss-menu-item.is-active') || items[0];
+      if (start) start.focus();
+    }, true);
+
+    document.addEventListener('keydown', function (e) {
+      var panel = e.target.closest && e.target.closest('.ss-menu-panel');
+      if (!panel) return;
+      var items = itemsOf(panel);
+      var i = items.indexOf(document.activeElement);
+      var next = null;
+      if (e.key === 'ArrowDown') next = items[(i + 1) % items.length];
+      else if (e.key === 'ArrowUp') next = items[(i - 1 + items.length) % items.length];
+      else if (e.key === 'Home') next = items[0];
+      else if (e.key === 'End') next = items[items.length - 1];
+      if (next) { e.preventDefault(); next.focus(); }
+    });
+
+    function placeOpen() {
+      document.querySelectorAll('.ss-menu-panel').forEach(function (p) {
+        try { if (p.matches(':popover-open')) place(p); } catch (_) {}
+      });
+    }
+    window.addEventListener('resize', placeOpen);
+    window.addEventListener('scroll', placeOpen, true);
+  })();
+</script>

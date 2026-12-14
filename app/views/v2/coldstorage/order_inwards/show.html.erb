@@ -1,0 +1,18 @@
+<%# Inward without Racking — detail. See shared/_crm_show. %>
+<% sys = @pos_setting_sys_type_downcase %>
+<% booked = @model_object.order_inward_items.sum(:quantity).to_f %>
+<% receipts = @model_object.cold_storage_inwards.to_a %>
+<% racked = ColdStorageInwardItem.where(cold_storage_inward_id: receipts.map(&:id)).sum(:stock_qty).to_f %>
+<%= render "v2/coldstorage/shared/crm_show",
+      title: "Gate entry", list_label: "Gate entries", icon: "fa-truck-ramp-box",
+      items: "v2/coldstorage/order_inwards/partials/crm_items",
+      tiles: [
+        { label: "Booked in", value: cs_qty(booked), hint: "At the gate", icon: "fa-truck-ramp-box" },
+        { label: "Racked", value: cs_qty(racked), hint: pluralize(receipts.size, 'receipt'), icon: "fa-warehouse", tone: "teal" },
+        { label: "Awaiting a room", value: cs_qty([booked - racked, 0].max), hint: ((booked - racked).abs < 0.005 ? "Fully racked" : "Not racked yet"), icon: "fa-hourglass-half", tone: "amber" },
+        { label: "Lots", value: @model_object.order_inward_items.size, hint: "Marka / challan", icon: "fa-boxes-stacked", tone: "rose" }
+      ],
+      actions: ((booked - racked).abs < 0.005 ? [] : [
+        { label: "Rack these goods", icon: "fa-warehouse", path: v2_route("new_v2_#{sys}_cold_storage_inward_path", order_inward_id: @model_object.id) }
+      ]),
+      links: (receipts.any? ? [{ label: "Racked in", value: safe_join(receipts.map { |r| link_to("Receipt ##{r.id}", v2_route("v2_#{sys}_cold_storage_inward_path", r)) }, ", ") }] : []) %>

@@ -1,0 +1,133 @@
+<%#
+  Server-side (Ransack) filter bar for sale deals.
+
+  The old bar was nine inputs all carrying class "chosen-select" — including
+  four plain search_fields, which Chosen never touches — plus a display-only
+  #reportrange text input driven by a moment.js daterangepicker that copied its
+  value into two hidden Ransack fields. Neither Chosen nor moment/daterangepicker
+  is loaded on this shell, so every one of those controls was inert markup here.
+
+  What replaces each:
+
+    chosen-select on the three real selects -> data-crm-multi
+    chosen-select on the four text inputs   -> crm-input (they were never selects)
+    #reportrange + daterangepicker          -> shared/crm_date_range, writing the
+                                               SAME two hidden fields
+    the bare submit button                  -> labelled Search + Reset
+
+  Every Ransack param is unchanged, so the query side behaves exactly as before.
+
+  Two of the filters are conditional on which list you are on, as they were:
+  Stamp only applies to Re-Sale (type 8) and Allotment Letter only to Fresh Sale
+  (type 9).
+
+  locals:
+    f:        the shared search_form_for builder (see index.html.erb)
+    deal_type: '8' (Re-Sale) or '9' (Fresh Sale)
+%>
+<%
+  raw_q = params[:q]
+  date_part = lambda do |key, fallback|
+    raw = raw_q&.dig(key.to_s).presence || fallback
+    next '' if raw.blank?
+    begin
+      (raw.respond_to?(:strftime) ? raw : Time.zone.parse(raw.to_s)).strftime('%Y-%m-%d')
+    rescue StandardError
+      ''
+    end
+  end
+%>
+
+<div class="crm-filter-grid">
+  <div class="crm-field">
+    <label class="crm-label">Customer</label>
+    <%= f.select :sys_user_id_eq,
+          options_for_select(@sys_users.map { |p| [p.name, p.id] }, f.object.sys_user_id_eq),
+          { include_blank: true },
+          { class: "crm-select", data: { crm_multi: true, placeholder: "All customers" } } %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label">Agent</label>
+    <%= f.select :staff_id_eq,
+          options_for_select(@staffs.map { |s| [s.name, s.id] }, f.object.staff_id_eq),
+          { include_blank: true },
+          { class: "crm-select", data: { crm_multi: true, placeholder: "All agents" } } %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label">Project</label>
+    <%= f.select :l_c_cont,
+          options_for_select(@project_name, f.object.l_c_cont),
+          { include_blank: true },
+          { class: "crm-select", data: { crm_multi: true, placeholder: "All projects" } } %>
+  </div>
+
+  <% if deal_type == '8' %>
+    <div class="crm-field">
+      <label class="crm-label">Stamp</label>
+      <%= f.select :payment_method_in,
+            options_for_select(@stamps.map { |key, value| [value, key] }, f.object.payment_method_in),
+            { include_blank: true },
+            { class: "crm-select", data: { crm_multi: true, placeholder: "Any stamp" } } %>
+    </div>
+  <% end %>
+
+  <div class="crm-field">
+    <label class="crm-label">Plot size</label>
+    <%= f.search_field :bill_no_eq, class: "crm-input", placeholder: "e.g. 5 Marla" %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label">Res / Com</label>
+    <%= f.search_field :g_d_type_eq, class: "crm-input", placeholder: "Residential / Commercial" %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label">Category</label>
+    <%= f.search_field :g_d_cont, class: "crm-input", placeholder: "File / Plot / Villa" %>
+  </div>
+
+  <div class="crm-field">
+    <label class="crm-label">MS #</label>
+    <%= f.search_field :job_no_eq, class: "crm-input", placeholder: "Search MS #" %>
+  </div>
+
+  <% if deal_type == '9' %>
+    <div class="crm-field">
+      <label class="crm-label">Allotment letter</label>
+      <%= f.search_field :reference_no_eq, class: "crm-input", placeholder: "Search allotment letter" %>
+    </div>
+  <% end %>
+
+  <%# Seeded from @date_gteq / @date_lteq, which the controller defaults to the
+      current month when no q is given — so the widget shows the range the list
+      is actually filtered by rather than coming up blank over a filtered set. %>
+  <%= render "v2/zerobase/shared/crm_date_range",
+        label: "Deal date", id_prefix: "sale_deal_range",
+        gteq_id: "q_created_at_gteq", lteq_id: "q_created_at_lteq",
+        from_value: date_part.call(:created_at_gteq, @date_gteq),
+        to_value: date_part.call(:created_at_lteq, @date_lteq) %>
+
+  <%# The fields Ransack actually reads; the range widget above writes them.
+      Same two ids the daterangepicker's handler used to write into. %>
+  <div class="crm-hidden">
+    <%= f.search_field :created_at_gteq, id: "q_created_at_gteq" %>
+    <%= f.search_field :created_at_lteq, id: "q_created_at_lteq" %>
+  </div>
+
+  <%# Which list this is. The controller reads it to pick Re-Sale vs Fresh Sale,
+      so it has to survive a search — it rode along as a hidden field before and
+      still does. %>
+  <% if deal_type.present? %>
+    <%= f.hidden_field :transaction_type_eq, value: deal_type.to_i %>
+  <% end %>
+
+  <div class="crm-field crm-field--action">
+    <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+      <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+    </button>
+    <%= link_to "Reset", sale_deals_path(q: { transaction_type_eq: deal_type }),
+          class: "crm-btn crm-btn--ghost" %>
+  </div>
+</div>

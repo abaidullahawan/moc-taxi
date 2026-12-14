@@ -1,0 +1,154 @@
+<%# New Voucher / Delivery (pos/purchase_sale_details#new) — rebuilt on the
+    shared .crm-* chrome so it matches the index it is reached from.
+
+    SHELL: registered in TAILWIND_PAGES ('pos/purchase_sale_details' =>
+    %w[index new]), so this renders on dashboard_tailwind.css.
+
+    For a while it was NOT registered while this comment claimed it was, and
+    the result was a hybrid: the .crm-page markup below had no stylesheet
+    behind it, so the page served application.css — a white body under dark
+    legacy panels, labels at whatever contrast they inherited, a sidebar
+    overlapping the form and the voucher date as five raw dropdowns. If that
+    look ever comes back, check the registry entry before touching any CSS.
+
+    WHY THE FORM BODY IS STILL BOOTSTRAP MARKUP
+
+    Everything below .crm-legacy-form — _form and _form_with_gst and the
+    *_items_fields_* partials they render — keeps its .row / .col-lg-* /
+    .form-group structure verbatim. That is deliberate and it is not
+    cosmetic debt to be tidied later in this file.
+
+    The billing code that totals these invoices (common.js: costUpdateReturn /
+    costAtomUpdateReturn, via purchase_sale_details.js) does not select fields
+    by class from the row. It walks a FIXED number of levels up and a FIXED
+    sibling order across:
+
+      $("#"+$(".quantity-price")[i].id).parent().parent().parent().parent().css("display")
+      $("#"+$(".stock")[i].id).parent().parent().nextAll('span:first').text()
+
+    Re-nesting a line-item row into .crm-field changes what those chains land
+    on. The display guard then reads the wrong node, the row fails the check,
+    and the loop skips it — writing a WRONG INVOICE TOTAL with no error
+    anywhere. So the structure stays and the grid is supplied instead, by
+    app/assets/tailwind/shared/legacy_form_grid.css, which is scoped to the
+    .crm-legacy-form wrapper below.
+
+    The live-total cards in the header are the same story: .newBalance1,
+    .purchase_sale_detail_total_bill, .purchase_sale_discount_amount and
+    .purchase_sale_detail_amount are written by remaingUpdateAmount() with
+    .text(), so the CLASS NAMES are the binding. They are restyled onto
+    .crm-stat here but never renamed. %>
+
+<input class="hidden" value=<%=pos_setting_sys_type%> id="pos_setting_sys_type">
+<input class="hidden" value=<%=@purchase_sale_detail.id%> id="purchase_sale_detail_id">
+
+<% sale_view  = params[:transaction_type].present? %>
+<% next_no    = (PurchaseSaleDetail.maximum(:id).present? ? PurchaseSaleDetail.maximum(:id).next : 1) %>
+<% title      = sale_view ? "New Sale ##{next_no}" : "New Purchase ##{next_no}" %>
+<% list_path  = pos_purchase_sale_details_path(sale_view ? { sale: true } : {}) %>
+
+<div class="crm-page crm-form-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: sale_view ? "fa-cash-register" : "fa-shopping-basket",
+        title: title,
+        crumbs: [
+          { label: sale_view ? "Sale of the Day" : "Purchases", path: list_path },
+          { label: "New" }
+        ],
+        actions: [
+          # The GST variant is a different form partial, reached by re-entering
+          # #new with with_gst. It was a .btn-dark floating above the title in
+          # the old markup; it is a header action here.
+          ({ label: "Switch to GST invoice", icon: "fa-percent", style: "ghost",
+             path: new_pos_purchase_sale_detail_path(transaction_type: :sale, with_gst: true, product: true) } if params[:with_gst].blank?),
+          { label: "Back to list", icon: "fa-arrow-left", style: "ghost", path: list_path }
+        ].compact %>
+
+  <%= render "v2/zerobase/shared/crm_gst_mode", gst: params[:with_gst].present? %>
+
+  <%# Running totals. The four class names ARE the JS binding (see the header
+      note) — only the container around them changed. The old markup rendered
+      these as dark "neumorphic" cards floated right inside a sticky bar, where
+      "New Balance" and "Total" sat side by side with nothing saying which was
+      which. Labelled properly here. %>
+  <div class="crm-stats crm-live-totals">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-wallet"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">New balance</span>
+        <span class="crm-stat-hint">Customer after this voucher</span>
+      </div>
+      <span class="crm-stat-count crm-t-num newBalance1" data-format="money">0.00</span>
+    </div>
+    <div class="crm-stat crm-stat--static d-none">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-file-invoice-dollar"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Total bill</span>
+        <span class="crm-stat-hint">Sum of line items</span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_detail_total_bill totalBill" data-format="money">0.00</span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-tag"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Total</span>
+        <span class="crm-stat-hint">Payable after discount</span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_discount_amount" data-format="money">0.00</span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-scale-balanced"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Remaining</span>
+        <span class="crm-stat-hint">Balance after paid</span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_detail_amount" data-format="money">0.00</span>
+    </div>
+  </div>
+
+  <%# The form builder, url and locals are untouched. .crm-legacy-form is what
+      switches on the Bootstrap grid for the partials inside it. %>
+  <div class="crm-legacy-form">
+    <% if params[:with_gst].present? %>
+      <%= bootstrap_form_for(@purchase_sale_detail, url: pos_purchase_sale_details_path) do |f| %>
+        <%= render 'form_with_gst', purchase_sale_detail: @purchase_sale_detail, f: f %>
+      <% end %>
+    <% else %>
+      <%= bootstrap_form_for(@purchase_sale_detail, url: pos_purchase_sale_details_path) do |f| %>
+        <%= render 'form', purchase_sale_detail: @purchase_sale_detail, f: f %>
+      <% end %>
+    <% end %>
+  </div>
+</div>
+
+<%if current_user.superAdmin.company_type=="batamega" or current_user.superAdmin.company_type=="upsi" or current_user.superAdmin.company_type=="atom"%>
+  <script>
+    document.addEventListener("turbolinks:load", function() {
+      costAtomUpdateReturn();
+      $('#return_links').on("cocoon:after-remove", function() {
+        costAtomUpdateReturn();
+      });
+      $('#new_links').on("cocoon:after-remove", function() {
+        costAtomUpdateReturn();
+      });
+      $('#data_list').on("cocoon:after-remove", function() {
+        costAtomUpdateReturn();
+      });
+    });
+  </script>
+<%else%>
+  <script>
+    document.addEventListener("turbolinks:load", function() {
+      costUpdateReturn();
+      $('#return_links').on("cocoon:after-remove", function() {
+        costUpdateReturn();
+      });
+      $('#new_links').on("cocoon:after-remove", function() {
+        costUpdateReturn();
+      });
+      $('#data_list').on("cocoon:after-remove", function() {
+        costUpdateReturn();
+      });
+    });
+  </script>
+<%end%>

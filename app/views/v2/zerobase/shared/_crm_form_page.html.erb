@@ -1,0 +1,89 @@
+<%#
+  New / edit page for the CRM modules.
+
+  The six settings modules and leads all shipped the same 24-line Bootstrap
+  wrapper — a .logo-back heading, a hand-rolled breadcrumb and `.card.p-4`
+  around the module's form partial. They now render this one, which puts the
+  form inside the same header + card the record and index screens use.
+
+  The form partial itself is unchanged bootstrap_form_for output; the record
+  screens stay on the Bootstrap shell for exactly that reason, and the
+  .crm-page rules in crm_components.css re-skin the fields it emits.
+
+  locals:
+    icon:         font-awesome class for the header badge
+    i18n_segment: overrides the i18n key segment. Defaults to
+                  @model_name.downcase, which is what every module here
+                  resolves to — except contracts, whose locale entries live
+                  under `dmscontract`. Same escape hatch crm_settings_form has.
+%>
+<% i18n_segment = local_assigns[:i18n_segment] || @i18n_model_segment.presence || @model_name.downcase %>
+<% i18n_scope = "system_type.#{@pos_setting_sys_type_downcase}.#{i18n_segment}" %>
+<% label_text = t("#{i18n_scope}.title", default: @model_name.underscore.humanize.pluralize) %>
+<% crumb      = t("#{i18n_scope}.breadcrumb", default: label_text) %>
+<%# The locale files give a singular under `.search` ("Lead Status"), but not
+    every module has one — follow_ups falls back to the plural title, which
+    would read "Edit Follow ups". %>
+<% singular   = t("#{i18n_scope}.search", default: label_text) %>
+<% singular   = singular.singularize if singular == label_text %>
+<%# index_path: contracts can be reached scoped to a sys user or staff member,
+    where "back to list" must return to that record's list rather than the
+    global one — so it passes its own helper. %>
+<% index_path = local_assigns[:index_path].presence ||
+                v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path") %>
+<% new_record = @model_object.new_record? %>
+<%# Settings modules name the record `title`, leads and contract_types use
+    `name`, call_logs uses `caller_name`, and the expense documents have none of
+    those — they are identified by their code. %>
+<% record_name = @model_object.try(:title).presence ||
+                 @model_object.try(:name).presence ||
+                 @model_object.try(:caller_name).presence ||
+                 @model_object.try(:code).presence %>
+<% page_title  = new_record ? t("#{i18n_scope}.new", default: "New #{singular}") : "Edit #{singular}" %>
+<%# title: a module whose wording must not depend on per-sys_type locale
+    entries (pools: only the POS locale defines them). %>
+<% page_title = local_assigns[:title] if local_assigns[:title].present? %>
+
+<%# Editing your OWN user record is the sidebar's "Profile" entry, not a trip
+    through the System Operators list. Presented as such: a non-privileged role
+    cannot open that index at all (see require_user_manager), so the generic
+    "Edit System Operator" title, its breadcrumb and its "Back to list" button
+    all pointed somewhere the person is not allowed to go. %>
+<% self_profile = @model_name == "User" && !new_record &&
+                  @model_object.id.present? && @model_object.id == current_user&.id %>
+<% if self_profile %>
+  <% page_title = "My Profile" %>
+  <% crumb      = "Profile" %>
+  <% index_path = nil %>
+<% end %>
+
+<div class="crm-page">
+  <%# Target for the messages crm_scaffold.js raises on this page (the template
+      modules' "Load default" button). Without one, flash() falls back to
+      window.alert. %>
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: local_assigns[:icon] || "fa-folder-open",
+        title: page_title,
+        sub: (self_profile ?
+                "Your account details" :
+                ("Editing #{record_name}" if !new_record && record_name.present?)),
+        crumbs: (self_profile ?
+                  [{ label: crumb }] :
+                  [{ label: crumb, path: index_path },
+                   { label: new_record ? "New" : "Edit" }]),
+        actions: (self_profile ?
+                   [] :
+                   [{ label: "Back to list", path: index_path, icon: "fa-arrow-left", style: "ghost" }]) %>
+
+  <section class="crm-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title"><%= self_profile ? "Your details" : (new_record ? "Details" : "Edit details") %></h2>
+    </div>
+    <div class="crm-card-body">
+      <%= render "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/form",
+            model_object: @model_object %>
+    </div>
+  </section>
+</div>

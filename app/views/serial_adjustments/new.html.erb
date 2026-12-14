@@ -1,0 +1,209 @@
+<%#
+  Count one product's shelf (SerialStockTake): its figures, the serials the
+  system has in stock, and a box for the scan. Check shows what saving would
+  do (@plan) -- which serials stay, which go on the product's sales that were
+  saved without their serials, which are written off, which are added, and
+  which are refused -- and Save does it.
+%>
+<% product = @product %>
+<% qty = ->(value) { (value.to_f % 1).zero? ? number_with_delimiter(value.to_i) : value.to_f.to_s } %>
+<% in_stock = SerialNumber.in_stock_counts([product.id]).fetch(product.id, 0) %>
+<% missing = @short_sales.sum { |row| row[:missing] } %>
+<% serial_list = ->(titles) { safe_join(titles.map { |t| content_tag(:code, t) }, ", ") } %>
+<%# The sales named below by their voucher code, else "#id". %>
+<% sale_ids = @short_sales.map { |row| row[:sale_id] } + Array(@plan&.fills).map(&:sale_id) %>
+<% sale_codes = Sale.unscoped.where(id: sale_ids.compact.uniq).where.not(code: [nil, ""]).pluck(:id, :code).to_h %>
+
+<div class="crm-page crm-form-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-barcode",
+        title: "Count shelf",
+        sub: "#{product.title} · ##{product.id}#{" · #{product.code}" if product.code.present?}",
+        crumbs: [{ label: "Serial stock-take", path: serial_adjustments_path }, { label: product.title }],
+        actions: [{ label: "Back to list", path: serial_adjustments_path, icon: "fa-arrow-left", style: "ghost" }] %>
+
+  <div class="crm-stats">
+    <% [["Stock", qty.call(product.stock), "fa-cubes", "What the stock figure says"],
+        ["Serials in stock", number_with_delimiter(in_stock), "fa-barcode", "Remaining on the warranty pages"],
+        ["Missing on sales", number_with_delimiter(missing), "fa-receipt", "#{pluralize(@short_sales.size, 'sale')} saved without all serials"]].each do |label, value, icon, hint| %>
+      <div class="crm-stat crm-stat--static">
+        <span class="crm-stat-icon" aria-hidden="true"><i class="fas <%= icon %>"></i></span>
+        <span class="crm-stat-body">
+          <span class="crm-stat-label"><%= label %></span>
+          <span class="crm-stat-hint"><%= hint %></span>
+        </span>
+        <span class="crm-stat-count"><%= value %></span>
+      </div>
+    <% end %>
+  </div>
+
+  <section class="crm-card crm-form-card">
+    <%= form_with url: serial_adjustments_path, method: :post, local: true, class: "crm-form", id: "stock-take-form" do %>
+      <%= hidden_field_tag :product_id, product.id %>
+
+      <section class="crm-form-section">
+        <h2 class="crm-form-section-title">What is on the shelf</h2>
+        <div class="crm-form-grid">
+          <div class="crm-field crm-form-full">
+            <label class="crm-label" for="scanned">Serials on the shelf, one per line</label>
+            <%= text_area_tag :scanned, @scanned, id: "scanned", rows: 8, class: "crm-input crm-serials-input",
+                  placeholder: "Scan every unit of #{product.title} on the shelf. Leave empty if there is none.",
+                  autocomplete: "off", spellcheck: false, data: { serial_box: true } %>
+            <span class="crm-field-note" data-serial-count aria-live="polite"></span>
+          </div>
+          <div class="crm-field crm-form-full">
+            <div class="crm-checkrow">
+              <label class="crm-toggle crm-toggle--chip" for="fill_sales">
+                <%= hidden_field_tag :fill_sales, "0", id: nil %>
+                <%= check_box_tag :fill_sales, "1", @fill_sales, id: "fill_sales" %>
+                <span>First put the serials that are not on the shelf on this product's sales saved without their serials</span>
+              </label>
+            </div>
+            <span class="crm-field-note">Oldest sale first, and only a serial bought on or before the sale's date. The rest are written off.</span>
+          </div>
+          <div class="crm-field crm-form-full">
+            <label class="crm-label" for="note">Note</label>
+            <%= text_field_tag :note, @note, id: "note", class: "crm-input", placeholder: "e.g. Shelf count 2 Nov 2026" %>
+          </div>
+        </div>
+      </section>
+
+      <% if @plan %>
+        <% plan = @plan %>
+        <section class="crm-form-section" aria-live="polite">
+          <h2 class="crm-form-section-title">What saving will do</h2>
+          <% if plan.refused.any? %>
+            <div class="crm-form-errors" role="alert">
+              <h2>These scanned serials cannot stay — fix their invoice first:</h2>
+              <ul><% plan.refused.each do |message| %><li><%= message %></li><% end %></ul>
+            </div>
+          <% end %>
+          <div class="crm-table-wrap">
+            <table class="crm-table">
+              <tbody>
+                <tr>
+                  <th scope="row">Stay in stock (on the shelf)</th>
+                  <td class="crm-col-num crm-cell-strong"><%= plan.kept.size %></td>
+                  <td><div class="crm-recon-list"><%= serial_list.call(plan.kept) %></div></td>
+                </tr>
+                <tr>
+                  <th scope="row">Put on sales saved without them</th>
+                  <td class="crm-col-num crm-cell-strong"><%= plan.filled_count %></td>
+                  <td>
+                    <div class="crm-recon-list">
+                      <% plan.fills.each do |fill| %>
+                        <div>Sale <%= sale_codes[fill.sale_id] || "##{fill.sale_id}" %> (<%= fill.sale_date&.strftime("%d %b %Y") %>, short <%= fill.missing %>): <%= serial_list.call(fill.serials) %></div>
+                      <% end %>
+                    </div>
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Written off</th>
+                  <td class="crm-col-num crm-cell-strong"><%= plan.write_off.size %></td>
+                  <td><div class="crm-recon-list"><%= serial_list.call(plan.write_off) %></div></td>
+                </tr>
+                <tr>
+                  <th scope="row">Added (never in the system)</th>
+                  <td class="crm-col-num crm-cell-strong"><%= plan.added.size %></td>
+                  <td><div class="crm-recon-list"><%= serial_list.call(plan.added) %></div></td>
+                </tr>
+              </tbody>
+              <tfoot>
+                <tr class="crm-row-total">
+                  <td>Serials in stock after saving</td>
+                  <td class="crm-col-num"><%= plan.after %></td>
+                  <td>Stock is <%= qty.call(plan.stock) %><%= plan.gap? ? " — they will not match" : " — they match" %></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <% if plan.gap? %>
+            <div class="crm-checkrow">
+              <label class="crm-toggle crm-toggle--chip" for="accept_gap">
+                <%= check_box_tag :accept_gap, "1", false, id: "accept_gap" %>
+                <span>Save anyway: the stock figure is what is wrong (correct it afterwards)</span>
+              </label>
+            </div>
+          <% end %>
+        </section>
+      <% end %>
+
+      <div class="crm-form-foot">
+        <%= link_to "Cancel", serial_adjustments_path, class: "crm-btn crm-btn--ghost" %>
+        <%= button_tag "Check", type: "submit", name: "check", value: "1", class: "crm-btn crm-btn--ghost" %>
+        <% if @plan && @plan.refused.empty? && @plan.changes? %>
+          <%= button_tag type: "submit", class: "crm-btn crm-btn--primary" do %>
+            <i class="fas fa-check" aria-hidden="true"></i>Save stock-take
+          <% end %>
+        <% end %>
+      </div>
+      <% unless @plan %>
+        <p class="crm-field-note">Check first: it shows what saving will do, and Save appears under it.</p>
+      <% end %>
+    <% end %>
+  </section>
+
+  <section class="crm-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Serials the system has in stock <span class="crm-card-note">(<%= in_stock %>)</span></h2>
+    </div>
+    <div class="crm-card-body">
+      <% titles = SerialNumber.where(product_id: product.id)
+                              .where(Arel.sql("(#{SerialNumber.status_sql('purchase')}) = 'in_stock'"))
+                              .order(:voucher_date, :id).pluck(:title, :voucher_date) %>
+      <% if titles.empty? %>
+        <p class="crm-muted">None.</p>
+      <% else %>
+        <div class="crm-recon-list">
+          <%= safe_join(titles.map { |t, at| content_tag(:span, safe_join([content_tag(:code, t), " (#{at&.strftime('%d %b %Y')})"])) }, ", ") %>
+        </div>
+      <% end %>
+    </div>
+  </section>
+
+  <% if @short_sales.any? %>
+    <section class="crm-card">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">Sales saved without all their serials <span class="crm-card-note">(<%= @short_sales.size %>)</span></h2>
+      </div>
+      <div class="crm-card-body crm-card-body--flush">
+        <div class="crm-table-wrap">
+          <table class="crm-table">
+            <thead><tr><th scope="col">Sale</th><th scope="col">Date</th><th class="crm-col-num" scope="col">Serials missing</th></tr></thead>
+            <tbody>
+              <% @short_sales.each do |row| %>
+                <tr>
+                  <td>Sale <%= sale_codes[row[:sale_id]] || "##{row[:sale_id]}" %></td>
+                  <td><%= row[:sale_date]&.strftime("%d %b %Y") %></td>
+                  <td class="crm-col-num"><%= row[:missing] %></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  <% end %>
+</div>
+
+<script>
+  // Live count of the scanned serials, and any scanned twice.
+  (function () {
+    var box = document.querySelector('#stock-take-form [data-serial-box]');
+    var out = document.querySelector('#stock-take-form [data-serial-count]');
+    if (!box || !out) return;
+    function update() {
+      var seen = {}, twice = {};
+      var lines = box.value.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+      lines.forEach(function (s) { var k = s.toUpperCase(); if (seen[k]) twice[k] = true; seen[k] = true; });
+      var dupes = Object.keys(twice);
+      out.textContent = lines.length + (lines.length === 1 ? ' serial scanned' : ' serials scanned') +
+        (dupes.length ? ' — scanned twice: ' + dupes.join(', ') : '');
+      out.classList.toggle('crm-field-note--warn', dupes.length > 0);
+    }
+    box.addEventListener('input', update);
+    update();
+  })();
+</script>

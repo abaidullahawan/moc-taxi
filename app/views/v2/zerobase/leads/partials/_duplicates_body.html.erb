@@ -1,0 +1,49 @@
+<%#
+  The "came in N times" summary and arrival list for one lead
+  (LeadDuplicates::Group). Shared by the list's popup (_duplicates_list, in a
+  <template>) and the banner on the lead's own page (show.html.erb).
+  locals: lead, dup, banner (optional: the banner's head already carries the
+  headline, so the note there only appears when it adds something, i.e. to
+  explain merged repeat submissions)
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+<% if !local_assigns[:banner] || dup.repeats.positive? %>
+<div class="crm-dup-summary" role="note">
+  <i class="fas fa-circle-info" aria-hidden="true"></i>
+  <p>
+    <% unless local_assigns[:banner] %><strong><%= dup.headline(lead.name.presence || "This lead") %>.</strong><% end %>
+    <%= dup.explanation %>
+  </p>
+</div>
+<% end %>
+
+<ol class="crm-dup-list">
+  <% dup.entries.each do |e| %>
+    <li class="crm-dup-item<%= ' is-current' if e.current %>">
+      <span class="crm-dup-icon crm-dup-icon--<%= e.kind %>" aria-hidden="true">
+        <i class="fas <%= e.kind == :repeat ? 'fa-rotate-right' : 'fa-user' %>"></i>
+      </span>
+      <span class="crm-dup-main">
+        <span class="crm-dup-when"><%= e.at ? e.at.strftime("%d %b %Y, %I:%M %p") : "Date unknown" %></span>
+        <span class="crm-dup-what">
+          <% if e.kind == :repeat %>
+            Sent again<%= e.current ? "" : " to #{e.name}" %>
+          <% elsif e.current %>
+            This lead
+          <% else %>
+            Separate lead: <%= e.name.presence || "—" %>
+          <% end %>
+          <% if e.source.present? %><span class="crm-dup-dot">·</span><%= e.source.to_s.titleize %><% end %>
+          <% if e.kind == :lead %>
+            <span class="crm-dup-dot">·</span><%= e.agent.present? ? e.agent.to_s.titleize : "Unassigned" %>
+          <% end %>
+        </span>
+      </span>
+      <% if e.kind == :lead && !e.current && e.visible %>
+        <%= link_to "Open", v2_route("v2_#{sys}_lead_path", e.lead_id), class: "crm-dup-open", target: "_blank", rel: "noopener" %>
+      <% elsif e.current && e.kind == :lead %>
+        <span class="crm-dup-tag">Current</span>
+      <% end %>
+    </li>
+  <% end %>
+</ol>

@@ -1,0 +1,104 @@
+<%# SECTION 04 — Recent activity, open work, and source yield.
+
+    The activity tiles are the only figures on this dashboard that change when
+    the team does nothing. Every other panel is a standing total that looks
+    identical on a busy week and a dead one, so without this row the page
+    cannot answer "is anyone actually working this pipeline?".
+
+    Source yield sits here rather than beside the source volume chart in
+    "Lead origin" on purpose: the two rank the same channels by opposite
+    measures, and side by side the volume bars would be read as the answer.
+    Conversion belongs next to activity, where the question is effectiveness
+    rather than intake. %>
+<%
+  act      = crm[:activity]
+  yield_d  = crm[:source_yield]
+
+  tiles = [
+    ['New leads',        act[:leads_created],     'New leads created'],
+    ['Stage changes',    act[:stage_changes],     'Leads moved between stages'],
+    ['Reassignments',    act[:reassignments],     'Leads handed to another agent'],
+    ['Follow-ups added', act[:follow_ups_logged], 'New follow-ups scheduled']
+  ]
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Activity &amp; effectiveness</h3>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <%# --- activity tiles ------------------------------------------------------ %>
+  <div class="dza-panel" style="margin-bottom:0.85rem;">
+    <div class="dza-panel-head">
+      <h4 class="dza-panel-title">Pipeline movement</h4>
+      <span class="dza-panel-sub"><%= crm[:range] ? @range.label : "Last #{act[:days]} days" %></span>
+    </div>
+    <div class="dza-panel-body">
+      <div class="dza-grid">
+        <% tiles.each do |label, value, hint| %>
+          <div class="dza-col-3">
+            <div title="<%= hint %>">
+              <div class="dza-bar-name" style="margin-bottom:0.15rem;"><%= label %></div>
+              <div class="dz-kpi-value" style="font-size:1.45rem;">
+                <%= number_with_delimiter(value.to_i) %>
+              </div>
+            </div>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </div>
+
+  <div class="dza-grid">
+    <%# --- open work by type / priority ------------------------------------- %>
+    <div class="dza-col-6">
+      <%= render 'dashboard/crm/workload_panel', crm: crm %>
+    </div>
+
+    <%# --- source yield ------------------------------------------------------ %>
+    <div class="dza-col-6">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Source conversion</h4>
+          <span class="dza-panel-sub">≥ <%= yield_d[:min_leads] %> leads</span>
+        </div>
+        <div class="dza-panel-body dza-panel-body--flush">
+          <% if yield_d[:rows].any? %>
+            <div class="dza-table-wrap">
+              <table class="dza-table">
+                <thead>
+                  <tr>
+                    <th>Source</th>
+                    <th class="dza-num">Leads</th>
+                    <th class="dza-num">Closed</th>
+                    <th class="dza-num">Rate</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% yield_d[:rows].each do |r| %>
+                    <tr>
+                      <td><%= r[:title] %></td>
+                      <td class="dza-num"><%= number_with_delimiter(r[:total]) %></td>
+                      <td class="dza-num"><%= number_with_delimiter(r[:closed]) %></td>
+                      <td class="dza-num"><%= r[:rate] %>%</td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+            <%# Small sources are excluded rather than ranked: with 22 closed
+                leads tenant-wide, one close out of three leads would otherwise
+                top this table at 33%. %>
+            <p class="dza-empty" style="padding:0.6rem 1rem; text-align:left;">
+              Sources with fewer than <%= yield_d[:min_leads] %> leads are excluded —
+              one close on a handful of leads is noise, not a rate.
+            </p>
+          <% else %>
+            <p class="dza-empty" style="padding:1rem;">Not enough leads per source to compare.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

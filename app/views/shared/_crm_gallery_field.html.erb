@@ -1,0 +1,63 @@
+<%#
+  Multi-file upload plus a gallery of what is already attached.
+
+  The v1-local copy of v2/zerobase/shared/_crm_gallery_field. It lives here so
+  that v1 pages — sale_deals#new / #edit — do not reach into the v2 view tree
+  for their chrome: those controllers are top-level, have no v2 equivalent, and
+  their routes are plain `resources :sale_deals`, so a render path into
+  v2/zerobase made the v1 page depend on a namespace it is otherwise unrelated
+  to. app/views/shared is where the other v1 pages keep this kind of partial
+  (see shared/_crm_money_ledger_index, used by loans and investments).
+
+  The markup is the same, and deliberately so: both copies drive
+  crm_scaffold.js#initFileField through the [data-crm-file] contract, and the
+  .crm-upload* rules in crm_components.css style them identically. If that
+  contract changes, both copies change.
+
+  locals:
+    f:           the form builder
+    attr:        attribute name (:purchase_sale_images)
+    attachments: the ActiveStorage attachments, for the gallery
+    accept:      accept attribute (optional)
+    hint:        short note under the input (optional)
+    remove_url:  optional lambda(attachment) -> DELETE path for one file
+%>
+<% attached = local_assigns[:attachments].present? && attachments.attached? %>
+
+<div class="crm-upload" data-crm-file>
+  <%# hide_label, not `label: false`: bootstrap_form ignores the latter on
+      file_field and renders the humanised attribute name anyway — so the field
+      would print a second caption under the label already above it. %>
+  <%= f.file_field attr,
+        class: "crm-input",
+        hide_label: true,
+        multiple: true,
+        accept: local_assigns[:accept] %>
+
+  <div class="crm-upload-row">
+    <span class="crm-upload-name" data-crm-file-name hidden></span>
+    <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-crm-file-clear hidden>
+      <i class="fas fa-xmark" aria-hidden="true"></i>Clear selection
+    </button>
+    <% if local_assigns[:hint].present? %>
+      <span><%= hint %></span>
+    <% end %>
+  </div>
+
+  <% if attached %>
+    <div class="crm-upload-row">
+      <% attachments.each do |file| %>
+        <span class="crm-upload-thumb">
+          <%= image_tag file.variant(resize_to_limit: [150, 150]), class: "crm-file-preview", alt: "" %>
+          <% if local_assigns[:remove_url].present? %>
+            <%= link_to remove_url.call(file), class: "crm-upload-thumb-x",
+                  title: "Remove this image", "aria-label": "Remove this image",
+                  data: { method: :delete, confirm: "Remove this image?", turbo: false } do %>
+              <i class="fas fa-xmark" aria-hidden="true"></i>
+            <% end %>
+          <% end %>
+        </span>
+      <% end %>
+    </div>
+  <% end %>
+</div>

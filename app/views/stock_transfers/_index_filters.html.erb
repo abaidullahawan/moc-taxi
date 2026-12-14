@@ -1,0 +1,118 @@
+<%#
+  The transfers list's filter bar (Ransack), as the voucher lists' one
+  (v2/zerobase/purchase_returns/partials/_index_filters): one bar for both
+  listing tabs, q[...] on All records and d[...] on Archived. crm_scaffold.js
+  folds it under a "Filters" toggle and moves Per page out of the grid
+  (initFilterPanel).
+
+  Branch is either side of a transfer; From and To read the main branch's
+  NULL as its id (StockTransfer from_branch_key / to_branch_key). Product,
+  item and serial find a transfer by its lines, an archived one by the lines
+  archived with it (StockTransfer.line_exists). Search is the toolbar box's
+  field too, so Enter there searches every record.
+
+  locals:
+    tab:    'records' or 'archived'
+    search: that tab's Ransack search
+    as:     nil, or :d on Archived
+%>
+<% as       = local_assigns[:as] %>
+<% archived = (tab == 'archived') %>
+<% key      = as ? :d : :q %>
+<% single   = ->(placeholder) { { class: "crm-select", data: { crm_single: true, placeholder: placeholder } } } %>
+
+<%= search_form_for search,
+      **(as ? { as: as } : {}),
+      url: stock_transfers_path,
+      class: "crm-filters",
+      id: "search-form-#{tab}",
+      method: "get" do |f| %>
+
+  <% if archived %><%= hidden_field_tag :tab, 'archived' %><% end %>
+
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label">Branch</label>
+      <%= f.select :touches_branch, options_for_select(@branch_options, f.object.touches_branch),
+            { include_blank: "All branches" }, single.call("All branches") %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">From</label>
+      <%= f.select :from_branch_key_eq, options_for_select(@branch_options, f.object.from_branch_key_eq),
+            { include_blank: "Any branch" }, single.call("Any branch") %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">To</label>
+      <%= f.select :to_branch_key_eq, options_for_select(@branch_options, f.object.to_branch_key_eq),
+            { include_blank: "Any branch" }, single.call("Any branch") %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Product</label>
+      <%= f.select :with_product, options_for_select(@product_options, f.object.with_product),
+            { include_blank: "All products" }, single.call("All products") %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Item</label>
+      <%= f.select :with_item, options_for_select(@item_options, f.object.with_item),
+            { include_blank: "All items" }, single.call("All items") %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Created by</label>
+      <%= f.select :created_by_id_eq, options_for_select(@user_options, f.object.created_by_id_eq),
+            { include_blank: "Anyone" }, single.call("Anyone") %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Transfer number</label>
+      <%= f.search_field :id_eq, class: "crm-input", placeholder: "e.g. 42" %>
+    </div>
+
+    <% if StockTransfer.codes_in_use? %>
+      <div class="crm-field">
+        <label class="crm-label">Code</label>
+        <%= f.search_field :code_cont, class: "crm-input", placeholder: "e.g. ST-0001" %>
+      </div>
+    <% end %>
+
+    <div class="crm-field">
+      <label class="crm-label">Serial / IMEI</label>
+      <%= f.search_field :with_serial, class: "crm-input", placeholder: "A serial on the transfer" %>
+    </div>
+
+    <%# The hidden pair the range control writes; Ransack reads these. %>
+    <%= f.hidden_field :created_at_gteq, id: "#{key}_created_at_gteq", value: params.dig(key, :created_at_gteq) %>
+    <%= f.hidden_field :created_at_lteq, id: "#{key}_created_at_lteq", value: params.dig(key, :created_at_lteq) %>
+    <%= render "v2/zerobase/shared/crm_date_range",
+          label: "Transferred between",
+          gteq_id: "#{key}_created_at_gteq",
+          lteq_id: "#{key}_created_at_lteq",
+          from_value: params.dig(key, :created_at_gteq).to_s[0, 10],
+          to_value: params.dig(key, :created_at_lteq).to_s[0, 10],
+          id_prefix: "#{tab}_transferred" %>
+
+    <div class="crm-field">
+      <label class="crm-label">Search</label>
+      <%= f.search_field :code_or_comment_or_lines_cont, class: "crm-input",
+            placeholder: "Number, code, branch, product, serial or comment" %>
+    </div>
+
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit-<%= tab %>">Per page</label>
+      <%= select_tag :limit,
+            options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+            class: "crm-input crm-input--select", id: "pagination-limit-#{tab}" %>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+      <%= link_to "Reset", stock_transfers_path(**(archived ? { tab: 'archived' } : {})), class: "crm-btn crm-btn--ghost" %>
+    </div>
+  </div>
+<% end %>

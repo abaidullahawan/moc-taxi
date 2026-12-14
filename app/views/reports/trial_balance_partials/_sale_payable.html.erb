@@ -1,0 +1,95 @@
+<%#
+  Sale payable: each sale item against the ledger, with discount, commission
+  and OWN, and the resulting difference flagged.
+
+  Converted from two bootstrap-tables inside .row floats. The "Dealer" column
+  was an empty <td> on every row with no value behind it, so it is dropped
+  rather than carried across as a blank column. `.follow_up_color` (Bootstrap
+  bundle, not loaded here) is crm-row--warn, so a non-reconciling row is
+  visible again.
+%>
+<% if @sale_item_list.blank? %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-cart-shopping", title: "No sales recorded",
+        subtitle: "No sale has been posted." %>
+<% else %>
+  <h2 class="crm-tb-title">By item</h2>
+  <% ledger_total = 0.0 %>
+  <% discount_total = 0.0 %>
+  <% commission_total = 0.0 %>
+  <% own_total = 0.0 %>
+  <% order_bill_total = 0.0 %>
+  <div class="crm-table-wrap">
+    <table class="crm-table crm-table--xwide crm-tb-table" data-crm-table>
+      <thead>
+        <tr>
+          <th scope="col">Title</th>
+          <th class="crm-col-num" scope="col">Order bill</th>
+          <th class="crm-col-num" scope="col">Ledger book</th>
+          <th class="crm-col-num" scope="col">Sale</th>
+          <th class="crm-col-num" scope="col">Discount</th>
+          <th class="crm-col-num" scope="col">Commission</th>
+          <th class="crm-col-num" scope="col">OWN</th>
+          <th class="crm-col-num" scope="col">Com + OWN</th>
+          <th class="crm-col-num" scope="col">Check</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% @sale_item_list.each do |exp| %>
+          <% detail     = @sale_items_get.try(:[], exp.first)&.last&.purchase_sale_detail %>
+          <% ledger     = detail&.ledger_book&.debit.to_f %>
+          <% order_bill = detail&.order&.total_bill.to_f %>
+          <% discount   = detail&.discount_price.to_f %>
+          <% commission = detail&.carriage.to_f %>
+          <% own        = detail&.loading.to_f %>
+          <% sale       = exp.last.to_f.round(2) %>
+          <% ledger_total     += ledger %>
+          <% discount_total   += discount %>
+          <% commission_total += commission %>
+          <% own_total        += own %>
+          <% order_bill_total += order_bill %>
+          <% difference = ((ledger + discount) - (sale + discount + own + commission)).round(2) %>
+          <tr class="<%= 'crm-row--warn' unless difference.zero? %>">
+            <td><%= exp.first %></td>
+            <td class="crm-col-num"><%= crm_amount(order_bill) %></td>
+            <td class="crm-col-num"><%= crm_amount(ledger) %></td>
+            <td class="crm-col-num"><%= crm_amount(sale) %></td>
+            <td class="crm-col-num"><%= crm_amount(discount) %></td>
+            <td class="crm-col-num"><%= crm_amount(commission) %></td>
+            <td class="crm-col-num"><%= crm_amount(own) %></td>
+            <td class="crm-col-num"><%= crm_amount(commission + own) %></td>
+            <td class="crm-col-num">
+              <% if difference.zero? %>
+                <i class="fas fa-check crm-fig-ok" aria-hidden="true"></i>
+                <span class="crm-sr">Reconciled</span>
+              <% else %>
+                <span class="crm-fig-neg">
+                  <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                  <%= crm_amount(difference) %>
+                </span>
+              <% end %>
+            </td>
+          </tr>
+        <% end %>
+      </tbody>
+      <tfoot>
+        <tr class="crm-tb-total-row">
+          <td>Total</td>
+          <td class="crm-col-num"><%= crm_amount(order_bill_total) %></td>
+          <td class="crm-col-num"><%= crm_amount(ledger_total) %></td>
+          <td class="crm-col-num"><%= crm_amount(@sale_item_total.to_f) %></td>
+          <td class="crm-col-num"><%= crm_amount(discount_total) %></td>
+          <td class="crm-col-num"><%= crm_amount(commission_total) %></td>
+          <td class="crm-col-num"><%= crm_amount(own_total) %></td>
+          <td class="crm-col-num"><%= crm_amount(commission_total + own_total) %></td>
+          <td></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+
+  <h2 class="crm-tb-title" style="margin-top:1.5rem">By product</h2>
+  <%= render "reports/crm_amount_list",
+        rows: @sale_product_list, label: "Product",
+        total: @sale_product_total, empty_text: "No sales recorded" %>
+<% end %>

@@ -1,0 +1,88 @@
+<%# The ten headline KPIs, five a row, overlapping the hero like the CRM
+    dashboard's cards.
+
+    Each card: the figure, what it is measured against (its target when one is
+    set, otherwise what it counts), and the change on the previous period of
+    the same length. Dead leads are the one figure where "up" is bad, so their
+    delta is inverted. %>
+<%
+  cur  = t[:totals]
+  prev = t[:previous]
+  tgt  = t[:targets]
+
+  icon = {
+    clock:  '<path d="M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/>',
+    users:  '<path d="M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm13 9v-1a4 4 0 0 0-3-3.87M16 4.13a3 3 0 0 1 0 5.74"/>',
+    x:      '<path d="M18 6 6 18M6 6l12 12"/>',
+    filter: '<path d="M3 5h18l-7 8v5l-4 2v-7L3 5Z"/>',
+    phone:  '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/>',
+    ok:     '<path d="m5 12 4 4L19 6"/>',
+    cal:    '<path d="M8 2v4M16 2v4M3 10h18M5 6h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/>',
+    pin:    '<path d="M12 21s-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11Z"/><circle cx="12" cy="10" r="2.5"/>',
+    sale:   '<path d="M3 17l6-6 4 4 8-8m0 0h-5m5 0v5"/>'
+  }
+
+  # Labels and meta lines come from ctp_kpi_meta, in this company's own stage
+  # words (CrmStageMap); KPIs it does not use are left out (ctp_used).
+  cards = [
+    { key: :crm_minutes,     icon: :clock,  tone: '',        meta: 'Average active time a day per member', minutes: true },
+    { key: :raw_leads,       icon: :users,  tone: '' },
+    { key: :dead_leads,      icon: :x,      tone: 'danger',  invert: true },
+    { key: :furnished_leads, icon: :filter, tone: 'ink' },
+    { key: :connected,       icon: :phone,  tone: 'success' },
+    { key: :dialled,         icon: :phone,  tone: '' },
+    { key: :qualified_calls, icon: :ok,     tone: 'success' },
+    { key: :visit_set,       icon: :cal,    tone: 'ink' },
+    { key: :visit_done,      icon: :pin,    tone: '' },
+    { key: :token,           icon: :ok,     tone: 'success', optional: true },
+    { key: :sale,            icon: :sale,   tone: 'success' }
+  ]
+  cards = ctp_used(cards).map do |c|
+    meta = ctp_kpi_meta(c[:key])
+    c.merge(label: meta[:label], meta: c[:meta] || meta[:hint].to_s.upcase_first)
+  end
+  # Token joins the row only when it replaces one the company dropped, so the
+  # grid stays at ten cards (two rows of five).
+  cards.reject! { |c| c[:optional] } if cards.size > 10
+%>
+
+<div class="dz-kpi-grid ctp-kpi-grid">
+  <% cards.each do |c| %>
+    <%
+      value  = cur[c[:key]]
+      target = tgt[c[:key]]
+      unavailable = c[:minutes] && !t[:time_tracking]
+    %>
+    <%# Each card opens the rows it counts (crm_summary#team_records). A KPI
+        this company cannot measure yet has nothing to open, so crm_link_to
+        renders it as a plain div. %>
+    <%= crm_link_to(unavailable ? nil : ctp_kpi_path(c[:key]),
+                    class: "dz-kpi-card ctp-kpi-card #{"dz-kpi-card--#{c[:tone]}" if c[:tone].present?}",
+                    title: (unavailable ? nil : "Show the #{c[:label].downcase} behind this figure")) do %>
+      <div class="dz-kpi-top">
+        <span class="dz-kpi-label"><%= c[:label] %></span>
+        <span class="dz-kpi-icon <%= "dz-kpi-icon--#{c[:tone]}" if c[:tone].present? %>">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><%= raw icon[c[:icon]] %></svg>
+        </span>
+      </div>
+      <div class="dz-kpi-value">
+        <%= unavailable ? '—' : (c[:minutes] ? ctp_minutes(value) : ctp_number(value)) %>
+      </div>
+      <div class="dz-kpi-meta ctp-kpi-meta">
+        <span class="ctp-kpi-meta-text">
+          <% if unavailable %>
+            Not tracked on this company yet
+          <% elsif target.to_f.positive? %>
+            Target <%= c[:minutes] ? ctp_minutes(target) : ctp_number(target) %><%= ' a day' if c[:minutes] %>
+            · <strong><%= ctp_pct_label(ctp_ratio(value, target)&.round) %></strong>
+          <% else %>
+            <%= c[:meta] %>
+          <% end %>
+        </span>
+        <% unless unavailable %>
+          <%= ctp_delta(value, prev[c[:key]], invert: c[:invert]) %>
+        <% end %>
+      </div>
+    <% end %>
+  <% end %>
+</div>

@@ -1,0 +1,272 @@
+<% form_url = if model_object.persisted?
+                v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name.singularize}_path", model_object)
+              elsif @contractable.is_a?(SysUser)
+                v2_dms_sys_user_contracts_path(@contractable)
+              elsif @contractable.is_a?(Staff)
+                v2_dms_staff_contracts_path(@contractable)
+              else
+                v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", via: :post)
+              end %>
+<% cancel_path = if @contractable.is_a?(SysUser)
+                   v2_dms_sys_user_path(@contractable)
+                 elsif @contractable.is_a?(Staff)
+                   v2_dms_staff_path(@contractable)
+                 elsif model_object.persisted? && model_object.contractable.present?
+                   case model_object.contractable
+                   when SysUser then v2_dms_sys_user_path(model_object.contractable)
+                   when Staff then v2_dms_staff_path(model_object.contractable)
+                   else contracts_search_url
+                   end
+                 else
+                   contracts_search_url
+                 end %>
+<%= bootstrap_form_for(
+      model_object,
+      url: form_url,
+      method: model_object.new_record? ? :post : :patch,
+      html: { multipart: true, class: 'dms-contract-form' }
+    ) do |f| %>
+
+  <%# #error_explanation is already styled by id in crm_components.css, so this
+      keeps the same structure the other converted forms use. %>
+  <% if model_object.errors.any? %>
+    <div id="error_explanation" role="alert">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prevented this
+        <%= t("system_type.#{@pos_setting_sys_type_downcase}.#{@i18n_model_segment}.search", default: "contract").downcase %>
+        from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <% if @contractable_party_options.present? %>
+    <template id="dms-contract-party-options-json"><%== @contractable_party_options.to_json %></template>
+
+    <%# Parties. Was two Bootstrap .form-row/.col-md-6 pairs; the crm form grid
+        gives the same two-up layout without needing Bootstrap's grid loaded. %>
+    <section class="crm-form-section">
+      <div class="crm-form-section-head">
+        <h3 class="crm-form-section-title">Parties</h3>
+        <span class="crm-form-section-note">Who the agreement is between</span>
+      </div>
+
+      <% if @contractable.present? && model_object.new_record? %>
+        <div class="crm-callout">
+          <i class="fas fa-circle-info" aria-hidden="true"></i>
+          <span>
+            Party A is <strong><%= @contractable.respond_to?(:name) ? @contractable.name : @contractable %></strong>
+            (<%= @contractable.class.name %> #<%= @contractable.id %>). Choose Party B below.
+          </span>
+        </div>
+
+        <div class="crm-form-grid crm-form-grid--pairs">
+      <% else %>
+        <div class="crm-form-grid crm-form-grid--pairs">
+          <%= f.select :contractable_type,
+                Contract::CONTRACTABLE_TYPES.map { |t| [t, t] },
+                { include_blank: 'Party A type', label: 'Party A type' },
+                {
+                  id: 'dms_party_a_type',
+                  class: 'form-control chosen-select',
+                  data: { placeholder: 'Party A type' }
+                } %>
+          <%= f.select :contractable_id,
+                [],
+                { prompt: 'Choose party A type first', label: 'Party A' },
+                {
+                  id: 'dms_party_a_id',
+                  class: 'form-control chosen-select',
+                  data: { placeholder: 'Party A' }
+                } %>
+      <% end %>
+
+          <%= f.select :party_b_type,
+                Contract::CONTRACTABLE_TYPES.map { |t| [t, t] },
+                { include_blank: 'Party B type', label: 'Party B type' },
+                {
+                  id: 'dms_party_b_type',
+                  class: 'form-control chosen-select',
+                  data: { placeholder: 'Party B type' }
+                } %>
+          <%= f.select :party_b_id,
+                [],
+                { prompt: 'Choose party B type first', label: 'Party B' },
+                {
+                  id: 'dms_party_b_id',
+                  class: 'form-control chosen-select',
+                  data: { placeholder: 'Party B' }
+                } %>
+        </div>
+    </section>
+
+    <script>
+      (function () {
+        var template = document.getElementById('dms-contract-party-options-json');
+        if (!template) return;
+        var optionsByType = JSON.parse(template.innerHTML);
+
+        function chosenUpdated(el) {
+          if (window.jQuery && window.jQuery.fn.chosen && el) {
+            window.jQuery(el).trigger('chosen:updated');
+          }
+        }
+
+        function bindPartyPair(typeEl, partyEl, initialId) {
+          var $ = window.jQuery;
+          var selectedId = initialId;
+          function typeValue() {
+            return $ ? String($(typeEl).val() || '') : String(typeEl.value || '');
+          }
+          function rebuild() {
+            var t = typeValue();
+            var rows = optionsByType[t] || [];
+            partyEl.innerHTML = '';
+            var blank = document.createElement('option');
+            blank.value = '';
+            blank.textContent = t ? 'Select party…' : 'Choose type first';
+            partyEl.appendChild(blank);
+            rows.forEach(function (row) {
+              var opt = document.createElement('option');
+              opt.value = row.id;
+              opt.textContent = row.label;
+              partyEl.appendChild(opt);
+            });
+            if (selectedId != null && selectedId !== '' && rows.some(function (r) { return String(r.id) === String(selectedId); })) {
+              partyEl.value = String(selectedId);
+              if ($) {
+                $(partyEl).val(String(selectedId));
+              }
+            }
+            chosenUpdated(partyEl);
+          }
+          function onTypeChange() {
+            selectedId = null;
+            rebuild();
+            chosenUpdated(typeEl);
+          }
+          function onPartyChange() {
+            var v = $ ? $(partyEl).val() : partyEl.value;
+            selectedId = v === '' || v == null ? null : v;
+          }
+          // Chosen drives changes through jQuery; addEventListener often never runs.
+          if ($) {
+            $(typeEl).off('change.dmsContractParty').on('change.dmsContractParty', onTypeChange);
+            $(partyEl).off('change.dmsContractParty').on('change.dmsContractParty', onPartyChange);
+          } else {
+            typeEl.addEventListener('change', onTypeChange);
+            partyEl.addEventListener('change', onPartyChange);
+          }
+          rebuild();
+        }
+
+        var typeA = document.getElementById('dms_party_a_type');
+        var partyA = document.getElementById('dms_party_a_id');
+        if (typeA && partyA) {
+          bindPartyPair(typeA, partyA, <%= model_object.contractable_id.to_json %>);
+        }
+
+        var typeB = document.getElementById('dms_party_b_type');
+        var partyB = document.getElementById('dms_party_b_id');
+        if (typeB && partyB) {
+          bindPartyPair(typeB, partyB, <%= model_object.party_b_id.to_json %>);
+        }
+
+        function initContractChosen() {
+          if (!window.jQuery || !window.jQuery.fn.chosen) return;
+          window.jQuery('.dms-contract-form select.chosen-select').each(function () {
+            var $el = window.jQuery(this);
+            if ($el.next('.chosen-container').length) {
+              $el.trigger('chosen:updated');
+            } else {
+              $el.chosen({ allow_single_deselect: true, width: '100%' });
+            }
+          });
+        }
+
+        if (window.jQuery) {
+          window.jQuery(document).ready(initContractChosen);
+          document.addEventListener('turbolinks:load', initContractChosen);
+          // Sync Chosen UI back onto the native <select> values before submit (avoids blank party params).
+          window.jQuery(document).on('submit', '.dms-contract-form', function () {
+            window.jQuery(this).find('select.chosen-select').each(function () {
+              var $el = window.jQuery(this);
+              if ($el.data('chosen')) {
+                $el.chosen('destroy');
+              }
+            });
+          });
+        }
+        setTimeout(initContractChosen, 50);
+      })();
+    </script>
+  <% end %>
+
+  <%# The eight remaining fields were one full-width column each, so a short
+      date sat in the same 1400px row as a notes box. Grouped by subject and
+      laid out on the crm grid: only the fields that need the width take it. %>
+  <section class="crm-form-section">
+    <div class="crm-form-section-head">
+      <h3 class="crm-form-section-title">Agreement</h3>
+      <span class="crm-form-section-note">What it is and how it is identified</span>
+    </div>
+
+    <div class="crm-form-grid">
+      <%= f.collection_select :contract_type_id, @contract_types, :id, :name,
+            { include_blank: true, label: 'Contract type' },
+            { class: 'form-control chosen-select', data: { placeholder: 'Contract type' } } %>
+
+      <%= f.text_field :reference_code, label: 'Reference code' %>
+
+      <%= f.select :status,
+            Contract.statuses.keys.map { |s| [s.titleize, s] },
+            { label: 'Status' },
+            { class: 'form-control chosen-select', data: { placeholder: 'Status' } } %>
+
+      <div class="crm-form-full">
+        <%= f.text_field :title, label: 'Title' %>
+      </div>
+    </div>
+  </section>
+
+  <section class="crm-form-section">
+    <div class="crm-form-section-head">
+      <h3 class="crm-form-section-title">Term</h3>
+      <span class="crm-form-section-note">Leave the expiry blank for an open-ended agreement</span>
+    </div>
+
+    <div class="crm-form-grid">
+      <%= f.date_field :effective_on, label: 'Effective on' %>
+      <%= f.date_field :expires_on, label: 'Expires on' %>
+    </div>
+  </section>
+
+  <section class="crm-form-section">
+    <div class="crm-form-section-head">
+      <h3 class="crm-form-section-title">Document &amp; notes</h3>
+    </div>
+
+    <div class="crm-form-grid crm-form-grid--single">
+      <%= f.file_field :document, label: 'Document' %>
+      <% if model_object.document.attached? %>
+        <p class="crm-field-note">
+          <i class="fas fa-paperclip" aria-hidden="true"></i>
+          A file is already attached — uploading another replaces it.
+        </p>
+      <% end %>
+
+      <%= f.text_area :notes, label: 'Notes', rows: 4 %>
+    </div>
+  </section>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", cancel_path, class: "crm-btn crm-btn--ghost" %>
+    <%= f.submit(model_object.id.nil? ? "Create contract" : "Save changes",
+          class: "crm-btn crm-btn--primary",
+          data: { disable_with: model_object.id.nil? ? "Creating…" : "Saving…" }) %>
+  </div>
+<% end %>

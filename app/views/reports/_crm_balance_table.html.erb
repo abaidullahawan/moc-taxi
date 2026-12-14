@@ -1,0 +1,82 @@
+<%#
+  One balance listing for the Chart of Account / Trial Balance reports:
+  records grouped by a field, with a subtotal per group and a grand total.
+
+  The v1 markup repeated this table four times (sys-user payable, sys-user
+  receivable, staff payable, staff receivable), each with its own copy of the
+  running-total logic and each carrying `id="search"` — the same id four times
+  on one page, nested three deep. Sharing one partial removes the duplication
+  and the duplicate ids with it.
+
+  Balances are printed as magnitudes: a receivable is stored negative, and the
+  section heading already says which direction it is, so a column of minus
+  signs adds nothing. The grand total is summed the same way.
+
+  locals:
+    records:    the rows to list
+    group_by:   symbol read for the grouping label (:user_group, :department)
+    columns:    array of { label:, value: (callable) } for the leading columns
+    empty_text: what to say when there is nothing
+    q:          optional Ransack object, for sortable headers
+    sort_keys:  optional { label => attribute } for sort_link headers
+%>
+<% records   = local_assigns[:records] || [] %>
+<% group_by  = local_assigns[:group_by] %>
+<% columns   = local_assigns[:columns] || [] %>
+<% total     = records.sum { |r| r.balance.to_f.abs } %>
+
+<% if records.blank? %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-scale-balanced",
+        title: local_assigns[:empty_text] || "Nothing to report",
+        subtitle: "No record carries a balance in this direction." %>
+<% else %>
+  <div class="crm-table-wrap">
+    <table class="crm-table crm-table--wide crm-tb-table" data-crm-table>
+      <thead>
+        <tr>
+          <% columns.each do |col| %>
+            <th scope="col"><%= col[:label] %></th>
+          <% end %>
+          <th class="crm-col-num" scope="col">Balance</th>
+        </tr>
+      </thead>
+      <tbody>
+        <%# Group subtotals are emitted when the group CHANGES, so the records
+            must already be ordered by that field — every caller orders on it. %>
+        <% running = 0.0 %>
+        <% last_group = nil %>
+        <% records.each_with_index do |record, idx| %>
+          <% this_group = group_by ? record.public_send(group_by).to_s : nil %>
+          <% if group_by && last_group && this_group != last_group %>
+            <tr class="crm-tb-subtotal">
+              <td colspan="<%= columns.size %>"><%= last_group.presence || "Ungrouped" %> total</td>
+              <td class="crm-col-num"><%= crm_amount(running) %></td>
+            </tr>
+            <% running = 0.0 %>
+          <% end %>
+          <tr>
+            <% columns.each do |col| %>
+              <td><%= col[:value].call(record) %></td>
+            <% end %>
+            <td class="crm-col-num"><%= crm_amount(record.balance.to_f.abs) %></td>
+          </tr>
+          <% running += record.balance.to_f.abs %>
+          <% last_group = this_group %>
+          <% if group_by && idx == records.size - 1 %>
+            <tr class="crm-tb-subtotal">
+              <td colspan="<%= columns.size %>"><%= this_group.presence || "Ungrouped" %> total</td>
+              <td class="crm-col-num"><%= crm_amount(running) %></td>
+            </tr>
+          <% end %>
+        <% end %>
+      </tbody>
+      <tfoot>
+        <tr class="crm-tb-total-row">
+          <td colspan="<%= columns.size %>">Total</td>
+          <td class="crm-col-num"><%= crm_amount(total) %></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+<% end %>

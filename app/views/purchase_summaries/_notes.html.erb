@@ -1,0 +1,97 @@
+<%# Purchase Notes — computed from the figures above, emitted only when the data
+    supports them. No advice, no invented insights. %>
+<%
+  h = @headline
+  notes = []
+
+  spend_growth = sales_growth(h[:spend_prev], h[:spend])
+  if spend_growth
+    notes << {
+      tone: spend_growth >= 0 ? 'down' : 'up',
+      body: "Purchase spend #{spend_growth >= 0 ? 'rose' : 'fell'} " \
+            "#{number_with_precision(spend_growth.abs, precision: 1)}% against the previous period, " \
+            "from #{sales_money(h[:spend_prev])} to #{sales_money(h[:spend])}."
+    }
+  end
+
+  if h[:revenue].positive?
+    notes << {
+      tone: h[:spend_ratio] > 100 ? 'down' : nil,
+      body: "#{number_with_precision(h[:spend_ratio], precision: 1)}% of the period's " \
+            "#{sales_money(h[:revenue])} in sales went back out on stock."
+    }
+  end
+
+  total_spend = @suppliers.sum { |s| s[:spend] }
+  if (lead = @suppliers.first) && total_spend.positive?
+    top_two = @suppliers.first(2).sum { |s| s[:spend] } / total_spend * 100
+    notes << {
+      tone: top_two >= 60 ? 'down' : nil,
+      body: "#{lead[:name]} holds the largest share of spend at " \
+            "#{number_with_precision(lead[:share], precision: 1)}%; the top 2 suppliers " \
+            "account for #{number_with_precision(top_two, precision: 1)}%."
+    }
+  end
+
+  if (cat = @categories.first)
+    notes << {
+      tone: nil,
+      body: "#{cat[:name]} is the largest spend category at " \
+            "#{number_with_precision(cat[:share], precision: 1)}% (#{sales_money(cat[:spend])})."
+    }
+  end
+
+  # The most actionable line on the page when it fires.
+  rising = @products.select { |p| p[:unit_cost_prev].positive? }
+                    .map { |p| [p, sales_growth(p[:unit_cost_prev], p[:unit_cost])] }
+                    .reject { |_, g| g.nil? }
+                    .select { |_, g| g > 2 }
+                    .max_by { |_, g| g }
+  if rising
+    product, growth = rising
+    notes << {
+      tone: 'down',
+      body: "#{product[:name]} now costs #{sales_money(product[:unit_cost])} per unit, " \
+            "up #{number_with_precision(growth, precision: 1)}% on the previous period."
+    }
+  end
+
+  cash = @suppliers.find { |s| s[:id].nil? }
+  if cash && cash[:share] >= 10
+    notes << {
+      tone: nil,
+      body: "#{number_with_precision(cash[:share], precision: 1)}% of spend " \
+            "(#{sales_money(cash[:spend])}) is unattributed cash purchasing."
+    }
+  end
+
+  if h[:invoices].positive?
+    notes << {
+      tone: nil,
+      body: "#{pluralize(h[:invoices], 'purchase')} from #{pluralize(h[:suppliers], 'supplier')}, " \
+            "averaging #{sales_money(h[:average_invoice])} each."
+    }
+  end
+%>
+
+<% if notes.any? %>
+  <section class="ss-panel">
+    <div class="ss-panel-head">
+      <div>
+        <h3 class="ss-panel-title">Purchase Notes</h3>
+        <p class="ss-panel-sub">Derived from the figures shown above</p>
+      </div>
+    </div>
+
+    <div class="ss-panel-body">
+      <div class="ss-notes">
+        <% notes.each do |note| %>
+          <div class="ss-note">
+            <i class="ss-note-mark <%= "ss-note-mark--#{note[:tone]}" if note[:tone] %>"></i>
+            <p><%= note[:body] %></p>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </section>
+<% end %>

@@ -1,0 +1,136 @@
+<%# ---------------------------------------------------------------------------
+    New company — Tailwind, no Bootstrap (ApplicationController::TAILWIND_PAGES).
+
+    Creates the company's database and its first super-admin user; the build
+    itself runs in the background (TenantProvisioner) and the show page tracks
+    it. The one script below only suggests a company key from the name.
+    --------------------------------------------------------------------------- %>
+
+<%= render 'layouts/shared/page_header',
+      title: 'New Company',
+      icon: :buildings,
+      crumbs: [['Dashboard', root_path],
+               ['Subscriptions', system_operator_subscriptions_path],
+               ['New company', nil]] %>
+
+<div class="mx-auto max-w-3xl">
+  <% if @company.errors.any? %>
+    <div class="mb-4 rounded-[14px] border border-red-200 bg-danger-soft px-4 py-3.5" role="alert">
+      <p class="flex items-center gap-2 text-[0.88rem] font-bold text-danger">
+        <%= dz_icon(:alert, size: 16) %>
+        <%= pluralize(@company.errors.count, "error") %> prevented this company from being created
+      </p>
+      <ul class="mt-2 list-disc space-y-0.5 pl-9 text-[0.84rem] text-danger">
+        <% @company.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <%= form_with model: @company, scope: :new_company, url: system_operator_companies_path, method: :post,
+        html: { class: "overflow-hidden rounded-[16px] border border-line bg-card shadow-card", id: "new-company-form" } do |f| %>
+
+    <header class="border-b border-line px-5 py-3.5">
+      <h2 class="text-[0.92rem] font-bold text-ink">Company</h2>
+      <p class="mt-0.5 text-[0.8rem] text-muted">
+        A new database is created for it and brought up to date with every migration.
+      </p>
+    </header>
+
+    <div class="grid gap-4 px-5 py-5 sm:grid-cols-2">
+      <div class="sm:col-span-2">
+        <%= f.label :name, "Company name", class: dz_label %>
+        <%= f.text_field :name, required: true, maxlength: 100, autofocus: true,
+              placeholder: "e.g. Acme Traders", class: dz_input %>
+      </div>
+
+      <div>
+        <%= f.label :company_type, "Company key", class: dz_label %>
+        <%= f.text_field :company_type, required: true, maxlength: 30, pattern: "[a-z][a-z0-9_]{1,29}",
+              autocomplete: "off", spellcheck: false, placeholder: "e.g. acme",
+              class: "#{dz_input} font-mono" %>
+        <p class="mt-1.5 text-[0.78rem] text-muted">
+          Database <code class="font-mono text-ink" id="new-company-db"><%= @company.database_name || "<key>_#{Rails.env}" %></code>.
+          Lowercase letters, digits and _; it cannot be changed later.
+        </p>
+      </div>
+
+      <div>
+        <%= f.label :sys_type, "System type", class: dz_label %>
+        <%= f.select :sys_type, PosSetting.sys_types.keys.map { |k| [k.titleize, k] },
+              { include_blank: false }, class: "#{dz_input} cursor-pointer" %>
+      </div>
+    </div>
+
+    <header class="border-y border-line px-5 py-3.5">
+      <h2 class="text-[0.92rem] font-bold text-ink">Owner account</h2>
+      <p class="mt-0.5 text-[0.8rem] text-muted">
+        The company's super admin. They can sign in once the build finishes.
+      </p>
+    </header>
+
+    <div class="grid gap-4 px-5 py-5 sm:grid-cols-2">
+      <div>
+        <%= f.label :owner_name, "Full name", class: dz_label %>
+        <%= f.text_field :owner_name, required: true, class: dz_input %>
+      </div>
+
+      <div>
+        <%= f.label :owner_user_name, "Username", class: dz_label %>
+        <%= f.text_field :owner_user_name, required: true, autocomplete: "off", class: dz_input %>
+      </div>
+
+      <div>
+        <%= f.label :owner_email, "Email", class: dz_label %>
+        <%= f.email_field :owner_email, required: true, autocomplete: "off", class: dz_input %>
+      </div>
+
+      <div>
+        <%= f.label :owner_password, "Password", class: dz_label %>
+        <%= f.password_field :owner_password, required: true, minlength: 6, autocomplete: "new-password", class: dz_input %>
+      </div>
+
+      <label class="flex cursor-pointer items-center gap-2.5 text-[0.85rem] text-text sm:col-span-2">
+        <%= f.check_box :add_to_switcher, class: "h-4 w-4 cursor-pointer accent-[var(--color-accent)]" %>
+        Add it to my company switcher when it is ready
+      </label>
+    </div>
+
+    <footer class="flex items-center justify-end gap-2 border-t border-line bg-canvas/50 px-5 py-3.5">
+      <%= link_to "Cancel", system_operator_subscriptions_path, class: dz_btn(:ghost) %>
+      <%= f.submit "Create company", data: { disable_with: "Creating..." }, class: "#{dz_btn(:primary)} cursor-pointer" %>
+    </footer>
+  <% end %>
+</div>
+
+<script>
+  (function () {
+    var form = document.getElementById('new-company-form');
+    if (!form) return;
+    var name = form.querySelector('[name="new_company[name]"]');
+    var key  = form.querySelector('[name="new_company[company_type]"]');
+    var db   = document.getElementById('new-company-db');
+    var env  = <%= raw Rails.env.to_json %>;
+    // Suggest a key from the name until the key is typed into directly.
+    var touched = key.value !== '';
+
+    function slug(text) {
+      return text.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^[^a-z]+|_+$/g, '').slice(0, 30);
+    }
+    function showDb() {
+      db.textContent = (key.value || '<key>') + '_' + env;
+    }
+
+    name.addEventListener('input', function () {
+      if (touched) return;
+      key.value = slug(name.value);
+      showDb();
+    });
+    key.addEventListener('input', function () {
+      touched = key.value !== '';
+      key.value = key.value.toLowerCase();
+      showDb();
+    });
+  })();
+</script>

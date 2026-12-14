@@ -1,0 +1,127 @@
+<%#
+  Contracts index, rebuilt Bootstrap-free for the Tailwind shell.
+
+  Follows the converted CRM index pattern (see v2/zerobase/follow_ups): the
+  shared crm_page_header / crm_tabs / crm_pagination primitives, native
+  <details> row menus rather than Alpine dropdowns, and no bootstrap-table.
+
+  The old page opened straight onto an unfiltered table. A contracts register is
+  read by state — what is live, what is about to lapse, what already has — so
+  the listing gains four server-side scopes alongside "All records", and the
+  tiles above them make the same counts clickable.
+%>
+<% listing_tabs = %w[search active expiring expired draft] %>
+<% current_tab  = (params[:tab].presence || 'search') %>
+<% listing_on   = listing_tabs.include?(current_tab) %>
+<% page_title   = t("system_type.#{@pos_setting_sys_type_downcase}.#{@i18n_model_segment}.title") %>
+<% crumb        = t("system_type.#{@pos_setting_sys_type_downcase}.#{@i18n_model_segment}.breadcrumb") %>
+
+<%# "Create" routes through the parent when the page is scoped to a sys user or
+    staff member, exactly as before. %>
+<% new_contract_path = if @contractable.is_a?(SysUser)
+                         v2_dms_new_sys_user_contract_path(@contractable)
+                       elsif @contractable.is_a?(Staff)
+                         v2_dms_new_staff_contract_path(@contractable)
+                       else
+                         v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path")
+                       end %>
+
+<div class="crm-page crm-index-page">
+  <%# Target for the flash messages crm_scaffold.js raises (bulk actions). %>
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-file-contract",
+        title: page_title,
+        crumb: crumb,
+        actions: capture {
+          if check_can_create(@module_permission)
+            concat(link_to(new_contract_path, class: "crm-btn crm-btn--primary") do
+              concat tag.i(class: "fas fa-plus", "aria-hidden": true)
+              concat "New contract"
+            end)
+          end
+          if can?(:manage, ContractType)
+            concat(link_to(v2_dms_contract_types_path, class: "crm-btn crm-btn--ghost") do
+              concat tag.i(class: "fas fa-list", "aria-hidden": true)
+              concat "Contract types"
+            end)
+          end
+        } %>
+
+  <%= render partial: "/v2/zerobase/contracts/partials/records_summary" %>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= listing_on ? 'listing' : current_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: (listing_on ? 'listing' : current_tab),
+          active_scope: current_tab,
+          tabs: [
+            # These five all render the `listing` pane — the server just
+            # re-queries — so they highlight on params[:tab], not the pane key.
+            { key: 'listing',   label: 'All records', count: @model_listing_total,
+              url: contract_filtered_tab_url(:search),   active_when: 'search' },
+            { key: 'listing',   label: 'Active',      count: @contract_tab_counts[:active],
+              url: contract_filtered_tab_url(:active),   active_when: 'active' },
+            { key: 'listing',   label: 'Expiring',    count: @contract_tab_counts[:expiring],
+              url: contract_filtered_tab_url(:expiring), active_when: 'expiring' },
+            { key: 'listing',   label: 'Expired',     count: @contract_tab_counts[:expired],
+              url: contract_filtered_tab_url(:expired),  active_when: 'expired' },
+            { key: 'listing',   label: 'Draft',       count: @contract_tab_counts[:draft],
+              url: contract_filtered_tab_url(:draft),    active_when: 'draft' },
+            { key: 'archived',  label: 'Archived',    count: @deleted_total },
+            { key: 'reports',   label: 'Reports' },
+            { key: 'analytics', label: 'Analytics' },
+            ( check_can_import_export(@module_permission) ? { key: 'import', label: 'Import / Export' } : nil ),
+            { key: 'logs',      label: 'Logs' },
+            { key: 'templates', label: 'Templates' },
+            { key: 'links',     label: 'Related links' }
+          ].compact %>
+
+    <section data-crm-pane="listing" role="tabpanel"<%= ' hidden'.html_safe unless listing_on %>>
+      <%= render partial: "/v2/zerobase/contracts/partials/index_search" %>
+    </section>
+
+    <section data-crm-pane="archived" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/contracts/partials/index_archived" %>
+    </section>
+
+    <section data-crm-pane="reports" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/contracts/partials/index_reports" %>
+    </section>
+
+    <section data-crm-pane="analytics" role="tabpanel" hidden>
+      <%= link_to 'Load analytics',
+            v2_route("v2_#{@pos_setting_sys_type_downcase}_analytics_path", model: @model_name),
+            remote: true, id: "analytics-content", class: 'crm-lazy-link',
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-analytics"></div>
+      <div class="loader mx-auto hidden"></div>
+    </section>
+
+    <% if check_can_import_export(@module_permission) %>
+      <section data-crm-pane="import" role="tabpanel" hidden>
+        <%= render partial: "/v2/zerobase/contracts/partials/index_import_export" %>
+      </section>
+    <% end %>
+
+    <section data-crm-pane="logs" role="tabpanel" hidden>
+      <%= link_to 'Load history',
+            v2_route("v2_#{@pos_setting_sys_type_downcase}_logs_path",
+                 q: { item_type_in: ["", @model_name], item_id_eq: params.dig(:q, :item_id_eq) }.compact),
+            remote: true, class: 'crm-lazy-link', id: "contracts-logs",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-logs"></div>
+      <div class="loader mx-auto hidden"></div>
+    </section>
+
+    <section data-crm-pane="templates" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/contracts/partials/index_templates" %>
+    </section>
+
+    <section data-crm-pane="links" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/contracts/partials/related_links" %>
+    </section>
+  </div>
+
+  <%= render partial: "/v2/zerobase/shared/download_files" %>
+</div>

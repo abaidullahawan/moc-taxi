@@ -1,0 +1,200 @@
+<%# SECTION — Production.
+
+    One card per stage, in the order the product moves through the kiln, so
+    the row reads left to right as the line itself. Each card leads with the
+    stage's own unit of work (moulded, carried, unloaded) rather than a common
+    "quantity", because they are not the same count: a brick is moulded once
+    but may be carried twice (ground → yard → kiln).
+
+    Loss is on every card and not tucked into a detail view. Breakage is the
+    kiln's main controllable cost, and where it happens (on the ground, in
+    transit, in the fire) decides who to talk to about it.
+
+    Bharai and Jalai appear only when the tenant has ProductionCycle rows —
+    see DashboardBatha#batha_firing_payload. %>
+<%
+  pa = batha[:pathair]
+  kh = batha[:khakar]
+  na = batha[:nakasi]
+  fi = batha[:firing]
+
+  from = batha[:range].begin.to_date.iso8601
+  to   = batha[:range].end.to_date.iso8601
+  book_q = { 'q[book_date_gteq]': from, 'q[book_date_lteq]': to }
+
+  pct_change = ->(cur, prev) { prev.to_f.zero? ? nil : (((cur.to_f - prev.to_f) / prev.to_f) * 100).round(1) }
+
+  # Period links keep the financial overview's own ?period= in place, and
+  # nothing else from the query string — the slice is a whitelist, so a
+  # crafted parameter cannot be echoed into the link.
+  keep = request.query_parameters.slice('period')
+
+  stages = []
+  stages << {
+    step: 'Pathair', verb: 'Moulded', value: pa[:moulded], delta: pct_change.(pa[:moulded], pa[:prev_moulded]),
+    split: pa[:by_raw],
+    loss: pa[:broken].positive? ? "#{number_with_delimiter(pa[:broken])} broken#{" · #{pa[:broken_pct]}%" if pa[:broken_pct]}" : nil,
+    path: daily_books_path(book_q)
+  }
+  stages << {
+    step: 'Khakar', verb: 'Carried', value: kh[:delivered], delta: pct_change.(kh[:delivered], kh[:prev_delivered]),
+    split: [{ title: 'From moulders', quantity: kh[:from_pathair] }, { title: 'From yard', quantity: kh[:from_stock] }].select { |r| r[:quantity].positive? },
+    loss: kh[:broken].positive? ? "#{number_with_delimiter(kh[:broken])} broken in transit" : nil,
+    path: khakar_daily_books_path(book_q)
+  }
+  # Loading and firing record no breakage, and no previous-period figure is
+  # computed for them, so they carry no delta and their footer holds a
+  # neutral fact instead of a loss line.
+  if fi
+    stages << {
+      step: 'Bharai', verb: 'Loaded', value: fi[:loaded], no_delta: true, split: [],
+      loss: fi[:chambers].positive? ? "#{fi[:chambers]} #{'chamber'.pluralize(fi[:chambers])} loaded" : nil,
+      loss_neutral: true, path: nil
+    }
+    stages << {
+      step: 'Jalai', verb: 'Fired', value: fi[:fired], no_delta: true,
+      split: fi[:cycles].positive? ? [{ title: 'Cycles', quantity: fi[:cycles] }] : [],
+      loss: fi[:per_thousand] ? "Rs. #{number_with_delimiter(fi[:per_thousand])} per 1,000" : nil,
+      loss_neutral: true, path: nil
+    }
+  end
+  stages << {
+    step: 'Nakasi', verb: 'Unloaded', value: na[:unloaded], delta: pct_change.(na[:unloaded], na[:prev_unloaded]),
+    split: na[:grades].first(2),
+    loss: na[:rohra].positive? ? "#{number_with_delimiter(na[:rohra])} rohra" : nil,
+    # The Nakasi list filters on created_at, not book_date like the other two.
+    path: nakasi_daily_books_path('q[created_at_gteq]': from, 'q[created_at_lteq]': to)
+  }
+
+  nothing_recorded = stages.all? { |s| s[:value].to_i.zero? }
+  dest_max  = kh[:destinations].map { |d| d[:quantity] }.max.to_f
+  grade_max = na[:grades].map { |g| g[:quantity] }.max.to_f
+%>
+
+<section class="dza-section" id="kiln">
+  <div class="dza-section-head dzk-head">
+    <h3 class="dza-section-title">Production</h3>
+    <span class="dza-section-sub">
+      <%= batha[:range].begin.strftime('%-d %b') %><%= " – #{batha[:range].end.strftime('%-d %b')}" unless batha[:period] == 'today' %>
+    </span>
+    <span class="dza-section-rule"></span>
+    <div class="dza-seg" role="group" aria-label="Production period">
+      <% DashboardBatha::BATHA_PERIODS.each do |key, label| %>
+        <%= link_to label,
+              dashboard_path(keep.symbolize_keys.merge(kiln_period: key, anchor: 'kiln')),
+              class: "dza-seg-btn #{'is-active' if key == batha[:period]}",
+              'aria-current': (key == batha[:period] ? 'true' : nil) %>
+      <% end %>
+    </div>
+  </div>
+
+  <div class="dzk-flow" style="--dzk-n: <%= stages.size %>;">
+    <% stages.each_with_index do |s, i| %>
+      <%= crm_link_to s[:path], class: "dzk-stage" do %>
+        <div class="dzk-stage-head">
+          <span class="dzk-step"><%= i + 1 %></span>
+          <span class="dzk-stage-name"><%= s[:step] %></span>
+          <span class="dzk-stage-verb"><%= s[:verb] %></span>
+        </div>
+        <div class="dzk-stage-value">
+          <%= number_with_delimiter(s[:value]) %>
+          <%# No delta on a zero: crews post a day's book at once, so a stage
+              reads 0 until its batch is in, and "↓100%" at noon would report
+              an ordinary morning as a collapse. %>
+          <%= dza_delta(s[:delta]) if s[:value].to_i.positive? && !s[:no_delta] %>
+        </div>
+        <% if s[:split].any? %>
+          <div class="dzk-stage-split">
+            <% s[:split].each do |r| %>
+              <span><%= r[:title] %> <b><%= number_with_delimiter(r[:quantity]) %></b></span>
+            <% end %>
+          </div>
+        <% end %>
+        <div class="dzk-stage-loss <%= 'dzk-stage-loss--none' if s[:loss].blank? %> <%= 'dzk-stage-loss--neutral' if s[:loss_neutral] %>">
+          <%= s[:loss].presence ||
+                (s[:value].to_i.zero? ? 'Nothing entered' : (s[:loss_neutral] ? '—' : 'No breakage recorded')) %>
+        </div>
+      <% end %>
+    <% end %>
+  </div>
+
+  <% if nothing_recorded %>
+    <p class="dza-empty">
+      No production entered for this period.
+      <%= link_to 'Add a Pathair entry', new_daily_book_path %> ·
+      <%# The Khakar list, not new_khakar: that action builds from a Pathair
+          book and raises without one (?id=). Khakar entry starts from the
+          list's per-book "Booking" buttons. %>
+      <%= link_to 'Khakar', khakar_daily_books_path %> ·
+      <%= link_to 'Nakasi', new_nakasi_daily_books_path %>
+    </p>
+  <% else %>
+    <div class="dza-grid" style="margin-top:0.9rem;">
+      <%# Where carrying went. Kiln vs yard is the question: bricks carried to
+          the yard are work done but not yet progress toward a firing. %>
+      <div class="dza-col-6">
+        <div class="dza-panel h-full">
+          <div class="dza-panel-head">
+            <h4 class="dza-panel-title">Where carried bricks went</h4>
+            <span class="dza-panel-sub"><%= number_with_delimiter(kh[:delivered]) %> set down</span>
+          </div>
+          <div class="dza-panel-body">
+            <% if kh[:delivered].positive? %>
+              <div class="dza-bars">
+                <% kh[:destinations].each do |d| %>
+                  <div class="dza-bar-row">
+                    <span class="dza-bar-name"><%= d[:title] %></span>
+                    <span class="dza-bar-value">
+                      <%= number_with_delimiter(d[:quantity]) %>
+                      <span class="dza-bar-share"><%= ((d[:quantity].to_f / kh[:delivered]) * 100).round(1) %>%</span>
+                    </span>
+                    <span class="dza-bar-track">
+                      <span class="dza-bar-fill <%= 'dza-bar-fill--success' if d[:key] == 'bhari' %> <%= 'dza-bar-fill--muted' if d[:key] != 'bhari' %>"
+                            style="width: <%= dza_bar_width(d[:quantity], dest_max) %>%"></span>
+                    </span>
+                  </div>
+                <% end %>
+              </div>
+            <% else %>
+              <p class="dza-empty">No Khakar entries in this period.</p>
+            <% end %>
+          </div>
+        </div>
+      </div>
+
+      <%# Unloaded by grade. The grades are the tenant's own products (A, B,
+          Awwal, Doyam...), so their order and names come from the data. %>
+      <div class="dza-col-6">
+        <div class="dza-panel h-full">
+          <div class="dza-panel-head">
+            <h4 class="dza-panel-title">Unloaded by grade</h4>
+            <span class="dza-panel-sub"><%= number_with_delimiter(na[:unloaded]) %> out of the kiln</span>
+          </div>
+          <div class="dza-panel-body">
+            <% if na[:grades].any? %>
+              <div class="dza-bars">
+                <% na[:grades].first(6).each_with_index do |g, gi| %>
+                  <div class="dza-bar-row">
+                    <span class="dza-bar-name" title="<%= g[:title] %>"><%= g[:title] %></span>
+                    <span class="dza-bar-value">
+                      <%= number_with_delimiter(g[:quantity]) %>
+                      <span class="dza-bar-share"><%= na[:unloaded].positive? ? ((g[:quantity].to_f / na[:unloaded]) * 100).round(1) : 0 %>%</span>
+                    </span>
+                    <span class="dza-bar-track">
+                      <span class="dza-bar-fill <%= 'dza-bar-fill--muted' if gi.positive? %>" style="width: <%= dza_bar_width(g[:quantity], grade_max) %>%"></span>
+                    </span>
+                  </div>
+                <% end %>
+              </div>
+              <% if na[:rohra].positive? %>
+                <p class="dzk-note">Plus <b><%= number_with_delimiter(na[:rohra]) %></b> rohra (broken pieces) booked to stock.</p>
+              <% end %>
+            <% else %>
+              <p class="dza-empty">No Nakasi entries in this period.</p>
+            <% end %>
+          </div>
+        </div>
+      </div>
+    </div>
+  <% end %>
+</section>

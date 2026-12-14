@@ -1,0 +1,173 @@
+<%# Full-page loading overlay.
+
+    Replaces the previous letter-animation loader, which had three structural
+    faults rather than merely looking dated:
+
+      * .cover-spin paints a dark scrim (rgba(9,4,4,.433)) while the loader
+        painted its own #f7f7f7 card on top, so the scrim never showed and the
+        result was black-on-white instead of a dimmed page.
+      * The "i" was animated into the bouncing line and its dot orbited
+        separately, so for most of the 1.8s cycle the word read "Loadlng".
+      * Everything was pinned in hardcoded pixels (left: 200px, top: 18px) with
+        #f7f7f7 rectangles masking parts of the glyphs. Those masks only line up
+        at exactly 60px Roboto, and on any other background they show as grey
+        blocks.
+
+    This version has no text-shaped animation, no masks and no fixed offsets:
+    a monogram that pulses, an indeterminate bar that sweeps, and a plain
+    centred label. It is sized in rem and centred with flexbox, so it survives
+    any font or viewport.
+
+    Colours come from the token system (--color-canvas / --color-card /
+    --color-text / --color-muted / --color-accent), all of which are redefined
+    in shared/dark_theme.css, so the overlay follows dark mode instead of
+    bleaching the page.
+
+    NOT rendered on the Tailwind shell — see layouts/application.html.erb. %>
+<div class="cover-spin" role="status" aria-live="polite" aria-label="Loading">
+  <div class="app-loader">
+    <%# The MunshiOnClick mark, from home/_logo_mark — the same partial the
+        sign-in page and footer use, rather than a second copy of the geometry.
+        It inherits currentColor, so .app-loader__mark sets the colour and the
+        mark follows dark mode with everything else. Its gradient id is
+        suffixed per render, so having it here as well as in the header does
+        not make one reference the other's definition. %>
+    <div class="app-loader__mark">
+      <div class="app-loader__logo">
+        <%= render 'home/logo_mark', height: 30 %>
+      </div>
+      <span class="app-loader__ring" aria-hidden="true"></span>
+    </div>
+
+    <p class="app-loader__label">Loading</p>
+
+    <%# The bar is what actually signals "still working". A pulse alone reads
+        as frozen if a request stalls, because a slow pulse and a stuck page
+        look identical. %>
+    <div class="app-loader__track" aria-hidden="true">
+      <span class="app-loader__bar"></span>
+    </div>
+  </div>
+</div>
+
+<style>
+  /* The overlay itself. .cover-spin keeps its name because chechbox-index.js
+     shows and hides it by that selector (addClass/removeClass 'd-none'), and
+     renaming it would leave the loader stuck on screen. */
+  .cover-spin {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: color-mix(in srgb, var(--color-canvas, #f5f7fb) 88%, transparent);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+  }
+
+  .app-loader {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.9rem;
+    font-family: 'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif;
+  }
+
+  /* --- brand mark ---
+     The logo is a wordmark (214x68), not a square monogram, so it sits on a
+     rounded card rather than inside a spinning ring — an arc orbiting a wide
+     lockup would have to be an ellipse and would read as a mistake. The card
+     pulses; the sweeping bar below carries the motion. */
+  .app-loader__mark {
+    position: relative;
+    display: grid;
+    place-items: center;
+    color: var(--color-text, #1e293b);
+  }
+
+  .app-loader__logo {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.9rem 1.4rem;
+    border-radius: 1rem;
+    background: var(--color-card, #fff);
+    box-shadow: 0 6px 20px rgba(15, 29, 89, 0.12);
+    animation: appLoaderPulse 1.6s ease-in-out infinite;
+  }
+
+  .app-loader__logo svg {
+    display: block;
+    height: 30px;
+    width: auto;
+  }
+
+  /* Kept as a no-op hook: the ring is not used with a wordmark, but the
+     element is left in the markup so a future square-monogram variant can
+     re-enable it without touching the partial. */
+  .app-loader__ring { display: none; }
+
+  /* --- label --- */
+  .app-loader__label {
+    margin: 0;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--color-muted, #64748b);
+  }
+
+  /* --- indeterminate bar --- */
+  .app-loader__track {
+    position: relative;
+    width: 9rem;
+    height: 2px;
+    border-radius: 2px;
+    overflow: hidden;
+    background: var(--color-line, #e6eaf2);
+  }
+
+  .app-loader__bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 100%;
+    width: 40%;
+    border-radius: 2px;
+    background: var(--color-accent, #2563eb);
+    animation: appLoaderSweep 1.4s ease-in-out infinite;
+  }
+
+  @keyframes appLoaderPulse {
+    0%, 100% { opacity: 0.62; transform: scale(0.97); }
+    50%      { opacity: 1;    transform: scale(1); }
+  }
+
+  @keyframes appLoaderSpin {
+    to { transform: rotate(360deg); }
+  }
+
+  @keyframes appLoaderSweep {
+    0%   { left: -40%; }
+    100% { left: 100%; }
+  }
+
+  /* Vestibular safety: motion is removed rather than slowed, and the mark is
+     left at full opacity so the overlay still reads as active. */
+  @media (prefers-reduced-motion: reduce) {
+    .app-loader__logo,
+    .app-loader__bar {
+      animation: none;
+    }
+
+    .app-loader__logo { opacity: 1; transform: none; }
+    .app-loader__bar  { left: 0; width: 100%; opacity: 0.55; }
+  }
+
+  @media (max-width: 480px) {
+    .app-loader__logo     { padding: 0.75rem 1.1rem; }
+    .app-loader__logo svg { height: 24px; }
+    .app-loader__track    { width: 7.5rem; }
+  }
+</style>

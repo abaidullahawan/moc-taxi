@@ -1,0 +1,174 @@
+<%#
+  Archived leads. Same shape as the live tab, sorted through archived_sort_link
+  (@deleted / :d scope), with restore + permanent delete. Bootstrap-free.
+%>
+<% archived_lead_names_search_url = v2_route("search_archived_lead_names_v2_#{@pos_setting_sys_type_downcase}_leads_path") %>
+<% agent_names_search_url_archived = v2_route("search_agent_names_v2_#{@pos_setting_sys_type_downcase}_leads_path") %>
+<%
+  d_raw = params[:d]
+  date_part = lambda do |key|
+    raw = d_raw&.dig(key.to_s) || d_raw&.dig(key.to_sym)
+    next '' if raw.blank?
+    begin
+      Time.zone.parse(raw.to_s).strftime('%Y-%m-%d')
+    rescue StandardError
+      ''
+    end
+  end
+%>
+
+<%= search_form_for @deleted, as: :d, url: v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"),
+      class: "crm-filters", id: "search-form-archived", method: "get" do |f| %>
+  <%= hidden_field_tag :tab, 'archived' %>
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label">Client names</label>
+      <%= f.select :id_in, options_for_select(@archived_leads_id_in_options, f.object.id_in), {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "Search names", search_url: archived_lead_names_search_url, min_chars: 1 } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Agents</label>
+      <%= f.select :assigned_to_id_in, options_for_select(@agents_assigned_d_options, f.object.assigned_to_id_in), {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "Search agents", search_url: agent_names_search_url_archived, min_chars: 0 } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Plot size</label>
+      <%= f.select :ntn_in, options_for_select(@all_plot_sizes, f.object.ntn_in), {},
+            { multiple: true, class: "crm-select", data: { crm_multi: true, placeholder: "Any plot size" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Client type</label>
+      <%= f.select :cms_data_cont, options_for_select(@client_type, f.object.cms_data_cont),
+            { include_blank: "Any client type" },
+            { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Category</label>
+      <%= f.select :cms_data_cont_any, options_for_select(@category, f.object.cms_data_cont_any),
+            { include_blank: "Any category" },
+            { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Project</label>
+      <%= f.select :lead_project_id_in,
+            options_from_collection_for_select(@lead_projects, :id, :title, f.object.lead_project_id_in), {},
+            { multiple: true, class: "crm-select", data: { crm_multi: true, placeholder: "Any project" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Deal status</label>
+      <%= f.select :lead_status_id_in,
+            options_from_collection_for_select(@lead_statuses, :id, :title, f.object.lead_status_id_in), {},
+            { multiple: true, class: "crm-select", data: { crm_multi: true, placeholder: "Any status" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Source</label>
+      <%= f.select :lead_source_id_in,
+            options_from_collection_for_select(@lead_sources, :id, :title, f.object.lead_source_id_in), {},
+            { multiple: true, class: "crm-select", data: { crm_multi: true, placeholder: "Any source" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Client status</label>
+      <%= f.select :client_status_id_in,
+            options_from_collection_for_select(@client_statuses, :id, :title, f.object.client_status_id_in), {},
+            { multiple: true, class: "crm-select", data: { crm_multi: true, placeholder: "Any client status" } } %>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_date_range",
+          label: "Created date", id_prefix: "arch_created_range",
+          gteq_id: "d_created_at_gteq", lteq_id: "d_created_at_lteq",
+          from_value: date_part.call(:created_at_gteq), to_value: date_part.call(:created_at_lteq) %>
+
+    <div class="crm-hidden">
+      <%= f.search_field :created_at_gteq, id: "d_created_at_gteq" %>
+      <%= f.search_field :created_at_lteq, id: "d_created_at_lteq" %>
+    </div>
+
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit-archived">Per page</label>
+      <%= select_tag :limit, options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+            class: "crm-input crm-input--select", id: "pagination-limit-archived" %>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+    </div>
+  </div>
+<% end %>
+
+<% if @deleted_data.any? %>
+  <div data-crm-bulk>
+    <div class="crm-toolbar">
+      <div class="crm-toolbar-actions">
+        <% if check_can_delete(@module_permission) %>
+          <button type="button" class="crm-btn crm-btn--danger-ghost crm-btn--sm delete-selected"
+                  data-crm-needs-selection data-delete-type="hard" value="<%= @model_name %>">
+            <i class="fas fa-trash" aria-hidden="true"></i>Delete permanently
+          </button>
+        <% end %>
+        <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm restore-selected"
+                data-crm-needs-selection value="<%= @model_name %>">
+          <i class="fas fa-rotate-left" aria-hidden="true"></i>Restore
+        </button>
+      </div>
+      <div class="crm-toolbar-filter">
+        <label class="crm-filter">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+          <input type="search" data-crm-filter placeholder="Filter these results"
+                 aria-label="Filter the rows shown below">
+        </label>
+      </div>
+    </div>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--wide" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th scope="col">Date <%= archived_sort_link(@deleted, :created_at, "", {}, class: "crm-sort") %></th>
+            <th scope="col">Client <%= archived_sort_link(@deleted, :name, "", {}, class: "crm-sort") %></th>
+            <th scope="col">Contact info</th>
+            <th scope="col">Agent <%= archived_sort_link(@deleted, :assigned_to_id, "", {}, class: "crm-sort") %></th>
+            <th scope="col">Deal status</th>
+            <th scope="col">Lead status</th>
+            <th scope="col"><span class="crm-sr">Follow ups and notes</span></th>
+            <th scope="col">Project</th>
+            <th scope="col">Source</th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/model_object",
+                collection: @deleted_data, locals: { archived: true } %>
+        </tbody>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination",
+          collection: @deleted_data,
+          entry_name: t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.title") %>
+  </div>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-archive",
+        title: "Nothing archived",
+        subtitle: "Deleted leads appear here and can be restored." %>
+<% end %>

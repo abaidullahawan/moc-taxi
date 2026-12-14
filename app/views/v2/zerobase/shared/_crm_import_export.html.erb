@@ -1,0 +1,69 @@
+<%#
+  "Import / Export" tab.
+
+  Replaces 33 near-identical Bootstrap + Alpine copies of this panel. Alpine is
+  not loaded on this shell (see layouts/application.html.erb - it is included
+  only `unless tailwind_shell?`), so every one of those was inert: x-show never
+  opened or closed the accordion, and the "Remove file" and "Close" buttons did
+  nothing. A native <details> gives the same disclosure with no JS at all, and
+  <input type="file"> already carries its own Browse button and filename.
+
+  Both forms post to exactly the same endpoints as before.
+
+  locals (all optional):
+    instructions:, tip: replace the generic import instructions, for a model
+           whose import takes its own columns (leads).
+    accept:, file_label:, heading: widen the file input past CSV (leads).
+    extra: a second export/import pair, for pages that carry one -
+           { export_param:, export_label:, export_icon:,
+             import_label:, import_url:, import_table:, instructions: [..], tip: }
+%>
+<% extra = local_assigns[:extra] %>
+
+<%# .crm-page scopes every crm-* rule. The CRM index pages provide it, but
+    the older Bootstrap-shell index pages that also render this tab do not. %>
+<div class="crm-page crm-index-page">
+<div class="crm-panel-section">
+  <%= search_form_for @q, url: v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"),
+        method: "get", html: { class: "crm-io-actions" } do |f| %>
+    <button class="crm-btn crm-btn--ghost crm-btn--sm" name="export_data" type="submit" value="export_data">
+      <i class="fas fa-file-export" aria-hidden="true"></i>Export data
+    </button>
+    <% if extra %>
+      <button class="crm-btn crm-btn--ghost crm-btn--sm"
+              name="<%= extra[:export_param] %>" type="submit" value="<%= extra[:export_param] %>">
+        <i class="fas <%= extra[:export_icon] || 'fa-users-gear' %>" aria-hidden="true"></i><%= extra[:export_label] %>
+      </button>
+    <% end %>
+  <% end %>
+
+  <%= render "v2/zerobase/shared/crm_import_panel",
+        label: "Import data",
+        url: bulk_import_data_path,
+        table_name: @model_name.to_s,
+        field_id: "bulk_import_file",
+        instructions: local_assigns[:instructions] || [
+          "Use a <code>.csv</code> file (UTF-8 encoded).".html_safe,
+          "Headers must match the column names shown in the table.",
+          "<strong>New records:</strong> do not include an <code>id</code>.".html_safe,
+          "<strong>Updating records:</strong> include a valid existing <code>id</code>.".html_safe,
+          "<strong>Invalid ids:</strong> ignored — a new record is created instead.".html_safe,
+          "<strong>Deleting content:</strong> clear the related columns but keep the <code>id</code>.".html_safe,
+          "Fill every required field, and avoid empty rows."
+        ],
+        tip: local_assigns[:tip] || "Tip: export a sample first to see the expected structure.",
+        accept: local_assigns[:accept],
+        file_label: local_assigns[:file_label],
+        heading: local_assigns[:heading] %>
+
+  <% if extra %>
+    <%= render "v2/zerobase/shared/crm_import_panel",
+          label: extra[:import_label],
+          url: extra[:import_url],
+          table_name: extra[:import_table],
+          field_id: "bulk_import_file_extra",
+          instructions: extra[:instructions],
+          tip: extra[:tip] %>
+  <% end %>
+</div>
+</div>

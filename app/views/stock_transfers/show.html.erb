@@ -1,0 +1,56 @@
+<%#
+  One stock transfer: its branches, date and who made it, then each line
+  with its serials.
+%>
+<% qty = ->(value) { (value.to_f % 1).zero? ? number_with_delimiter(value.to_i) : value.to_f.round(2).to_s } %>
+<% transfer = @transfer %>
+<% name = transfer.code.presence || "##{transfer.id}" %>
+<div class="crm-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-right-left",
+        title: "#{transfer.from_branch&.title} → #{transfer.to_branch&.title}",
+        badge: name,
+        sub: "#{transfer.created_at.strftime('%d %b %Y %H:%M')}#{" · by #{User.find_by(id: transfer.created_by_id)&.name}" if transfer.created_by_id}",
+        crumbs: [{ label: "Stock transfers", path: stock_transfers_path }, { label: name }],
+        actions: [{ label: "Back to list", path: stock_transfers_path, icon: "fa-arrow-left", style: "ghost" },
+                  { label: "Print", path: stock_transfer_path(transfer, print: 1), icon: "fa-print", style: "ghost", target: "_blank" },
+                  ({ label: "Download PDF", path: stock_transfers_path(pdf: 'show', ids: transfer.id), icon: "fa-file-pdf", style: "ghost" } if check_can_download_pdf(@module_permission)),
+                  ({ label: "Edit", path: edit_stock_transfer_path(transfer), icon: "fa-pen", style: "ghost" } if check_can_update(@module_permission))].compact %>
+
+  <section class="crm-card">
+    <% if transfer.comment.present? %>
+      <div class="crm-card-body"><p><%= transfer.comment %></p></div>
+    <% end %>
+    <div class="crm-card-body crm-card-body--flush">
+      <div class="crm-table-wrap">
+        <table class="crm-table">
+          <thead>
+            <tr>
+              <th scope="col">Product / item</th>
+              <th class="crm-col-num" scope="col">Quantity</th>
+              <th scope="col">Serials</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% transfer.stock_transfer_items.each do |line| %>
+              <tr>
+                <td class="crm-cell-strong"><%= line.stockable&.title %><span class="crm-cell-sub"><%= line.item_id? ? "Raw item" : "##{line.product_id}" %></span></td>
+                <td class="crm-col-num"><%= qty.call(line.quantity) %></td>
+                <td><%= safe_join(line.serial_titles.map { |s| content_tag(:code, s) }, ", ").presence || content_tag(:span, "—", class: "crm-muted") %></td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td class="crm-t-right">Total</td>
+              <td class="crm-col-num"><%= qty.call(transfer.quantity_total) %></td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>

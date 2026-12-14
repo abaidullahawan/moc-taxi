@@ -1,0 +1,149 @@
+<%# Settings → Social inbox (SocialPagesController#index): the Facebook Pages
+    feeding Inbox → Messenger and Inbox → Instagram (SocialPage), and the Pages
+    each connected Facebook login could add.
+
+    Instagram comes with the Page: a Page's linked Instagram professional
+    account is read when the inbox is turned on for it ("Check Instagram"
+    reads it again after linking one later). %>
+<% form_opts = { data: { turbo: false }, class: 'wa-num-inline' } %>
+<% connected_ids = @pages.map(&:page_id).to_set %>
+
+<div class="crm-page">
+  <%= render 'layouts/shared/page_header',
+        title: 'Social inbox',
+        subtitle: 'Facebook Pages and Instagram accounts whose messages come into the inbox',
+        icon: :chat,
+        crumbs: [['Dashboard', root_path], ['Settings', pos_settings_path], ['Social inbox', nil]],
+        actions: safe_join([
+          link_to(messenger_inbox_path, class: 'crm-btn crm-btn--ghost', data: { turbo: false }) {
+            tag.i(class: 'fab fa-facebook-messenger', 'aria-hidden': 'true') + ' Messenger'
+          },
+          link_to(instagram_inbox_path, class: 'crm-btn crm-btn--ghost', data: { turbo: false }) {
+            tag.i(class: 'fab fa-instagram', 'aria-hidden': 'true') + ' Instagram'
+          }
+        ], ' ') %>
+
+  <div class="si-settings">
+    <% if !@configured %>
+      <section class="crm-card">
+        <div class="crm-card-body wa-num-text">
+          <p>Facebook is not set up on this server yet.</p>
+          <p class="wa-num-muted">
+            A developer needs to set <code>META_APP_ID</code> and <code>META_APP_SECRET</code>
+            (see <code>doc/facebook_lead_ads.md</code>).
+          </p>
+        </div>
+      </section>
+    <% else %>
+      <div class="wa-num-intro">
+        <p>
+          Connect a Facebook Page to receive its Messenger chats, and the direct messages of the Instagram
+          professional account linked to it. Meta lets you reply within 24 hours of the person’s last message
+          (up to 7 days with its Human Agent tag); you cannot start a chat yourself.
+        </p>
+        <%= link_to connect_social_pages_path, class: 'crm-btn crm-btn--primary', data: { turbo: false } do %>
+          <i class="fab fa-facebook" aria-hidden="true"></i> Connect Facebook
+        <% end %>
+      </div>
+
+      <%# ---- Pages already in the inbox ---------------------------------- %>
+      <% @pages.each do |page| %>
+        <section class="crm-card wa-num" id="social-page-<%= page.id %>">
+          <header class="crm-card-head wa-num-head">
+            <span class="si-page-icon" aria-hidden="true">
+              <% if page.page_picture_url.present? %>
+                <img src="<%= page.page_picture_url %>" alt="" referrerpolicy="no-referrer">
+              <% else %>
+                <i class="fab fa-facebook"></i>
+              <% end %>
+            </span>
+            <span class="wa-num-title">
+              <h2 class="crm-card-title"><%= page.page_name.presence || "Page #{page.page_id}" %></h2>
+              <span class="wa-num-phone">
+                <%= page.enabled? ? 'Inbox on' : 'Inbox off' %>
+                <% if page.synced_at %> · history loaded <%= time_ago_in_words(page.synced_at) %> ago<% end %>
+              </span>
+            </span>
+          </header>
+          <div class="crm-card-body wa-num-body">
+            <div class="si-channels">
+              <span class="si-channel <%= 'is-on' if page.enabled? %>">
+                <i class="fab fa-facebook-messenger" aria-hidden="true"></i> Messenger
+              </span>
+              <% if page.instagram? %>
+                <span class="si-channel <%= 'is-on' if page.enabled? %>">
+                  <i class="fab fa-instagram" aria-hidden="true"></i> @<%= page.ig_username %>
+                </span>
+              <% else %>
+                <span class="si-channel"><i class="fab fa-instagram" aria-hidden="true"></i> No Instagram account linked</span>
+              <% end %>
+            </div>
+            <% if page.last_error.present? %>
+              <p class="wa-num-error" role="alert"><%= page.last_error %></p>
+            <% end %>
+            <div class="wa-num-actions">
+              <%= button_to(page.enabled? ? 'Turn off' : 'Turn on', social_page_path(page, enabled: !page.enabled?),
+                            method: :patch, class: 'crm-btn crm-btn--ghost crm-btn--sm', form: form_opts) %>
+              <% if page.enabled? %>
+                <%= button_to 'Load recent chats', sync_social_page_path(page), class: 'crm-btn crm-btn--ghost crm-btn--sm', form: form_opts %>
+              <% end %>
+              <% if page.facebook_account_id %>
+                <%= button_to 'Check Instagram', social_pages_path(account_id: page.facebook_account_id, page_id: page.page_id),
+                              class: 'crm-btn crm-btn--ghost crm-btn--sm', form: form_opts,
+                              title: 'Read the Page’s linked Instagram account and token again' %>
+              <% end %>
+              <%= button_to 'Remove', social_page_path(page), method: :delete, class: 'crm-btn crm-btn--ghost crm-btn--sm',
+                            form: form_opts.merge(onsubmit: "return confirm('Remove #{j(page.page_name)} and every chat saved from it?')") %>
+            </div>
+          </div>
+        </section>
+      <% end %>
+
+      <%# ---- Pages each Facebook login could add -------------------------- %>
+      <% if @accounts.empty? %>
+        <section class="crm-card">
+          <div class="crm-card-body wa-num-text">
+            <p>No Facebook login is connected yet. Use <strong>Connect Facebook</strong> and allow access to the Pages
+               (and their Instagram accounts) whose messages you want here.</p>
+          </div>
+        </section>
+      <% end %>
+      <% @accounts.each do |account| %>
+        <section class="crm-card">
+          <header class="crm-card-head">
+            <h2 class="crm-card-title">Add a Page from <%= account.name %></h2>
+          </header>
+          <div class="crm-card-body wa-num-body">
+            <% if account.needs_reconnect? || @account_errors[account.id] %>
+              <p class="wa-num-error"><%= @account_errors[account.id] || 'This Facebook login has expired. Connect Facebook again.' %></p>
+            <% elsif @available[account.id].blank? %>
+              <p class="wa-num-muted">This login shared no Pages. Connect Facebook again and tick the Pages you want.</p>
+            <% else %>
+              <ul class="si-pick">
+                <% @available[account.id].each do |p| %>
+                  <li>
+                    <span class="si-page-icon" aria-hidden="true">
+                      <% if p[:picture] %><img src="<%= p[:picture] %>" alt="" referrerpolicy="no-referrer"><% else %><i class="fab fa-facebook"></i><% end %>
+                    </span>
+                    <span class="si-pick-name">
+                      <%= p[:name] %>
+                      <% unless p[:can_message] %><br><span class="si-pick-note">You may not have messaging rights on this Page.</span><% end %>
+                    </span>
+                    <% if connected_ids.include?(p[:id]) %>
+                      <span class="si-pick-note">In the inbox</span>
+                    <% elsif p[:taken] %>
+                      <span class="si-pick-note">In another company’s inbox</span>
+                    <% else %>
+                      <%= button_to 'Turn on inbox', social_pages_path(account_id: account.id, page_id: p[:id]),
+                                    class: 'crm-btn crm-btn--primary crm-btn--sm', form: form_opts %>
+                    <% end %>
+                  </li>
+                <% end %>
+              </ul>
+            <% end %>
+          </div>
+        </section>
+      <% end %>
+    <% end %>
+  </div>
+</div>

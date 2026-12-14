@@ -1,0 +1,491 @@
+<%# Reports pane — the same figures as the Analytics pane, in the form a
+    controller prints or reads down rather than scans.
+
+    Converted off Bootstrap (.card / .row / .col-* / .list-group / .table /
+    .badge / .pagination) onto the ss-* layer. None of those exist on this
+    shell, so the pane previously rendered as a stack of unstyled blocks.
+
+    EVERY id here is the API. applyV2StaffReport() in the script below writes
+    by id, and the ids are the historical `sales-report-*` names even though
+    this is the staff screen — they are bindings, not labels, and renaming one
+    produces no error, just a figure that never updates (doc/design.md §6).
+    Preserved verbatim, along with the .v2sales-filter-group / .filter-btn /
+    data-target hooks that drive the Day/Month/Year switch.
+
+    The four KPI cards at the top duplicate the Analytics strip deliberately:
+    the two panes are alternative views of one screen and a controller landing
+    on Reports should not have to switch back to see today's position. %>
+<section class="ss-strip" aria-label="Today's staff ledger summary">
+  <div class="ss-strip-cell ss-strip-cell--lead">
+    <span class="ss-f-label">Credit today <b class="ss-unit">PKR</b></span>
+    <div class="ss-f-value ss-f-value--lead ss-f-value--credit ss-nums" id="sales-report-today-credit">&mdash;</div>
+    <div class="ss-f-meta">
+      <%# setDelta() overwrites className on BOTH of these, so they carry no
+          styling of their own — the wrapper it never touches does the layout.
+          See doc/design.md §6. %>
+      <span class="ss-delta-slot">
+        <span id="sales-report-today-arrow"></span>
+        <span id="sales-report-today-pct">0 %</span>
+      </span>
+      <span class="ss-f-vs">vs yesterday</span>
+    </div>
+  </div>
+
+  <div class="ss-strip-cell ss-strip-cell--lead">
+    <span class="ss-f-label">Debit today <b class="ss-unit">PKR</b></span>
+    <div class="ss-f-value ss-f-value--lead ss-f-value--debit ss-nums" id="sales-report-today-debit">&mdash;</div>
+    <div class="ss-f-meta">
+      <span class="ss-delta-slot">
+        <span id="sales-report-units-arrow"></span>
+        <span id="sales-report-units-pct">0 %</span>
+      </span>
+      <span class="ss-f-vs">vs yesterday</span>
+    </div>
+  </div>
+
+  <div class="ss-strip-cell">
+    <span class="ss-f-label">Balance today</span>
+    <div class="ss-f-value ss-nums" id="sales-report-total-balance">&mdash;</div>
+    <div class="ss-f-meta">
+      <span class="ss-delta-slot">
+        <span id="sales-report-customers-arrow"></span>
+        <span id="sales-report-customers-pct">0 %</span>
+      </span>
+      <span class="ss-f-vs">vs yesterday</span>
+    </div>
+  </div>
+
+  <div class="ss-strip-cell">
+    <span class="ss-f-label">Week on week</span>
+    <div class="ss-weekcmp">
+      <div class="ss-weekcmp-side">
+        <span class="ss-weekcmp-value ss-weekcmp-value--prev ss-nums" id="sales-report-week-prev">&mdash;</span>
+        <span class="ss-weekcmp-label">Previous</span>
+      </div>
+      <span class="ss-weekcmp-pct ss-nums" id="sales-report-week-pct">&mdash;</span>
+      <div class="ss-weekcmp-side">
+        <span class="ss-weekcmp-value ss-weekcmp-value--cur ss-nums" id="sales-report-week-cur">&mdash;</span>
+        <span class="ss-weekcmp-label">Current</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<%# Department lists. fillNameValueList() builds <li class="list-group-item
+    d-flex justify-content-between align-items-center"> rows with a rank span
+    and a .badge pill — Bootstrap class names this shell does not define. They
+    are restyled in the <style> block at the foot of this file rather than by
+    changing the JS, so the two panes keep one code path. %>
+<div class="ss-grid-2">
+  <section class="ss-panel" aria-labelledby="v2sa-rep-credit-title">
+    <div class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2sa-rep-credit-title">Credit by department</h2>
+        <p class="ss-panel-sub">Ranked, this month.</p>
+      </div>
+      <div class="ss-panel-tools">
+        <span class="ss-chip"><%= Time.zone.today.strftime('%B %Y') %></span>
+      </div>
+    </div>
+    <div class="ss-panel-body ss-panel-body--flush">
+      <ul id="sales-report-categories" class="ss-namelist ss-scroll"></ul>
+    </div>
+  </section>
+
+  <section class="ss-panel" aria-labelledby="v2sa-rep-debit-title">
+    <div class="ss-panel-head">
+      <div>
+        <h2 class="ss-panel-title" id="v2sa-rep-debit-title">Debit by department</h2>
+        <p class="ss-panel-sub">Ranked, this month.</p>
+      </div>
+      <div class="ss-panel-tools">
+        <span class="ss-chip"><%= Time.zone.today.strftime('%B %Y') %></span>
+      </div>
+    </div>
+    <div class="ss-panel-body ss-panel-body--flush">
+      <ul id="sales-report-subcategories" class="ss-namelist ss-scroll"></ul>
+    </div>
+  </section>
+</div>
+
+<%# Staff overview. Three tables over one dataset at three grains; only one is
+    visible at a time. The switch is the generic .v2sales-filter-group handler
+    at the foot of this file, which toggles inline style.display by
+    data-target — so the ids, the class names and the `style="display:none"`
+    on the two hidden tables must all survive. %>
+<section class="ss-panel" aria-labelledby="v2sa-rep-overview-title">
+  <div class="ss-panel-head">
+    <div>
+      <h2 class="ss-panel-title" id="v2sa-rep-overview-title">Staff overview</h2>
+      <p class="ss-panel-sub">Credit, debit and balance by day, month or year.</p>
+    </div>
+    <div class="ss-panel-tools">
+      <div class="ss-seg v2sales-filter-group" role="tablist" aria-label="Overview grain">
+        <button type="button" class="ss-seg-btn filter-btn active" data-target="staffDayTable" role="tab" aria-selected="true">Day</button>
+        <button type="button" class="ss-seg-btn filter-btn" data-target="staffMonthTable" role="tab" aria-selected="false">Month</button>
+        <button type="button" class="ss-seg-btn filter-btn" data-target="staffYearTable" role="tab" aria-selected="false">Year</button>
+      </div>
+    </div>
+  </div>
+  <div class="ss-panel-body ss-panel-body--flush">
+    <div id="staffDayTable">
+      <div class="ss-tablewrap ss-scroll">
+        <table class="ss-table">
+          <thead>
+            <tr>
+              <th>Day</th>
+              <th class="ss-t-num">Credit</th>
+              <th class="ss-t-num">Debit</th>
+              <th class="ss-t-num">Balance</th>
+            </tr>
+          </thead>
+          <tbody id="sales-report-overview-by-day"></tbody>
+        </table>
+      </div>
+      <nav class="ss-panel-foot" id="sales-report-overview-by-day-pagination" aria-label="Day overview pagination"></nav>
+    </div>
+
+    <div id="staffMonthTable" style="display:none;">
+      <div class="ss-tablewrap ss-scroll">
+        <table class="ss-table">
+          <thead>
+            <tr>
+              <th>Month</th>
+              <th class="ss-t-num">Credit</th>
+              <th class="ss-t-num">Debit</th>
+              <th class="ss-t-num">Balance</th>
+            </tr>
+          </thead>
+          <tbody id="sales-report-overview-by-month"></tbody>
+        </table>
+      </div>
+      <nav class="ss-panel-foot" id="sales-report-overview-by-month-pagination" aria-label="Month overview pagination"></nav>
+    </div>
+
+    <div id="staffYearTable" style="display:none;">
+      <div class="ss-tablewrap ss-scroll">
+        <table class="ss-table">
+          <thead>
+            <tr>
+              <th>Year</th>
+              <th class="ss-t-num">Credit</th>
+              <th class="ss-t-num">Debit</th>
+              <th class="ss-t-num">Balance</th>
+            </tr>
+          </thead>
+          <tbody id="sales-report-overview-by-year"></tbody>
+        </table>
+      </div>
+      <nav class="ss-panel-foot" id="sales-report-overview-by-year-pagination" aria-label="Year overview pagination"></nav>
+    </div>
+  </div>
+</section>
+
+<script>
+  document.querySelectorAll('.v2sales-filter-group').forEach(function (group) {
+    if (group.dataset.initialized) return;
+    group.dataset.initialized = 'true';
+    var buttons = group.querySelectorAll('.filter-btn');
+    var targetDivs = {};
+    buttons.forEach(function (btn) {
+      var target = btn.getAttribute('data-target');
+      var div = document.getElementById(target);
+      if (div) targetDivs[target] = div;
+    });
+    buttons.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        buttons.forEach(function (b) {
+          b.classList.remove('active');
+          b.setAttribute('aria-selected', 'false');
+        });
+        btn.classList.add('active');
+        btn.setAttribute('aria-selected', 'true');
+        Object.keys(targetDivs).forEach(function (k) { targetDivs[k].style.display = 'none'; });
+        var target = btn.getAttribute('data-target');
+        if (targetDivs[target]) targetDivs[target].style.display = 'block';
+      });
+    });
+  });
+  (function () {
+    var upSvg = '<svg width="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10 3L9.00001 4L11.2929 6.29289L8.50001 9.08579L5.50001 6.08579L0.292908 11.2929L1.70712 12.7071L5.50001 8.91421L8.50001 11.9142L12.7071 7.70711L15 10L16 9L16 3H10Z" fill="currentColor"></path></svg>';
+    var downSvg = '<svg width="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10 13L9.00001 12L11.2929 9.70712L8.50001 6.91423L5.50001 9.91423L0.292908 4.70712L1.70712 3.29291L5.50001 7.0858L8.50001 4.0858L12.7071 8.29291L15 6.00001L16 7.00001L16 13H10Z" fill="currentColor"></path></svg>';
+    function fmt(n) {
+      return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+    }
+    function setDelta(arrowId, pctId, pctVal) {
+      var a = document.getElementById(arrowId);
+      var p = document.getElementById(pctId);
+      if (!p) return;
+      var v = pctVal != null ? Number(pctVal) : 0;
+      p.textContent = v + " %";
+      // These two className assignments are why the surrounding markup carries
+      // no styling of its own: whatever the ERB puts here is erased the moment
+      // data arrives (doc/design.md §6). The wrapper .ss-delta-slot does the
+      // layout; these supply only the direction colour.
+      p.className = "ss-delta " + (v >= 0 ? "ss-delta--up" : "ss-delta--down");
+      if (a) {
+        a.innerHTML = v >= 0 ? upSvg : downSvg;
+        a.className = "ss-delta " + (v >= 0 ? "ss-delta--up" : "ss-delta--down");
+      }
+    }
+    function applyStaffReport(r) {
+      if (!r) return;
+      var el;
+      if ((el = document.getElementById("sales-report-today-credit"))) el.textContent = fmt(r.today_credit);
+      setDelta("sales-report-today-arrow", "sales-report-today-pct", r.today_credit_vs_yesterday_pct);
+      if ((el = document.getElementById("sales-report-today-debit"))) el.textContent = fmt(r.today_debit);
+      setDelta("sales-report-units-arrow", "sales-report-units-pct", r.today_debit_vs_yesterday_pct);
+      if ((el = document.getElementById("sales-report-total-balance"))) el.textContent = fmt(r.today_balance);
+      setDelta("sales-report-customers-arrow", "sales-report-customers-pct", r.today_balance_vs_yesterday_pct);
+      if ((el = document.getElementById("sales-report-week-prev"))) el.textContent = fmt(r.week_previous_balance);
+      if ((el = document.getElementById("sales-report-week-cur"))) el.textContent = fmt(r.week_current_balance);
+      if ((el = document.getElementById("sales-report-week-pct"))) el.textContent = fmt(r.week_change_pct) + "%";
+    }
+    function groupRowsToNameValue(g) {
+      if (!g || !g.labels || !g.labels.length) return [];
+      var series = g.series || [];
+      return g.labels.map(function (label, i) {
+        return { name: label, value: series[i] != null ? series[i] : 0 };
+      }).filter(function (row) { return Number(row.value) > 0; });
+    }
+    // Rows are built on the ss-* list classes (styled at the foot of this
+    // file), not Bootstrap's .list-group-item / .badge — this shell defines
+    // neither.
+    //
+    // The six-colour rotating badge palette is gone. It coloured rank 1 green,
+    // rank 2 blue, rank 3 amber and so on, which reads as a status the value
+    // does not carry — the rows are one measurement in rank order, and the
+    // colour was decoration competing with the money semantics used everywhere
+    // else on the screen (doc/design.md §1: one accent; red and green mean
+    // money direction, never "good / bad"). Rank now reads from position and a
+    // muted ordinal, and the figure carries the emphasis.
+    function fillNameValueList(ulId, rows) {
+      var ul = document.getElementById(ulId);
+      if (!ul) return;
+      ul.innerHTML = "";
+      if (!rows || !rows.length) {
+        var li0 = document.createElement("li");
+        li0.className = "ss-namelist-empty";
+        li0.textContent = "Nothing recorded this month.";
+        ul.appendChild(li0);
+        return;
+      }
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var li = document.createElement("li");
+        li.className = "ss-namelist-row";
+
+        var rank = document.createElement("span");
+        rank.className = "ss-namelist-rank";
+        rank.textContent = String(i + 1);
+        li.appendChild(rank);
+
+        var name = document.createElement("span");
+        name.className = "ss-namelist-name";
+        name.textContent = row.name != null ? String(row.name) : "";
+        li.appendChild(name);
+
+        var val = document.createElement("span");
+        val.className = "ss-namelist-val ss-nums";
+        val.textContent = fmt(row.value);
+        li.appendChild(val);
+
+        ul.appendChild(li);
+      }
+    }
+    var OVERVIEW_PAGE_SIZE = 10;
+    var overviewState = {
+      days: { rows: [], page: 1 },
+      months: { rows: [], page: 1 },
+      years: { rows: [], page: 1 }
+    };
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+    function renderOverviewPagination(navId, key, totalPages) {
+      var nav = document.getElementById(navId);
+      if (!nav) return;
+      var state = overviewState[key];
+      var page = state.page;
+      if (totalPages <= 1) {
+        nav.innerHTML = !state.rows.length
+          ? '<span class="ss-pg-total">No records</span>'
+          : '<span class="ss-pg-total">Showing all ' + state.rows.length + ' records</span>';
+        return;
+      }
+      var start = (page - 1) * OVERVIEW_PAGE_SIZE + 1;
+      var end = Math.min(page * OVERVIEW_PAGE_SIZE, state.rows.length);
+      // ss-pg / ss-pager, not Bootstrap's .pagination — is-disabled carries
+      // pointer-events:none, so the end buttons are inert without needing the
+      // click handler to re-check the bounds.
+      nav.innerHTML =
+        '<span class="ss-pg-total">Showing ' + start + '&ndash;' + end + ' of ' + state.rows.length + '</span>' +
+        '<span class="ss-pager">' +
+          '<button type="button" class="ss-pg' + (page <= 1 ? ' is-disabled' : '') + '"' +
+            ' data-overview-key="' + key + '" data-overview-page="' + (page - 1) + '">Prev</button>' +
+          '<span class="ss-pg is-disabled">' + page + ' / ' + totalPages + '</span>' +
+          '<button type="button" class="ss-pg' + (page >= totalPages ? ' is-disabled' : '') + '"' +
+            ' data-overview-key="' + key + '" data-overview-page="' + (page + 1) + '">Next</button>' +
+        '</span>';
+      nav.querySelectorAll("[data-overview-page]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var nextPage = parseInt(btn.getAttribute("data-overview-page"), 10);
+          var k = btn.getAttribute("data-overview-key");
+          if (!k || isNaN(nextPage)) return;
+          overviewState[k].page = nextPage;
+          renderOverviewTable(k);
+        });
+      });
+    }
+    function renderOverviewTable(key) {
+      var cfg = {
+        days: { tbodyId: "sales-report-overview-by-day", navId: "sales-report-overview-by-day-pagination", empty: "No ledger activity this month" },
+        months: { tbodyId: "sales-report-overview-by-month", navId: "sales-report-overview-by-month-pagination", empty: "No ledger activity this year" },
+        years: { tbodyId: "sales-report-overview-by-year", navId: "sales-report-overview-by-year-pagination", empty: "No ledger activity on record" }
+      }[key];
+      if (!cfg) return;
+      var tbody = document.getElementById(cfg.tbodyId);
+      if (!tbody) return;
+      var rows = overviewState[key].rows;
+      var totalPages = Math.max(1, Math.ceil(rows.length / OVERVIEW_PAGE_SIZE));
+      if (overviewState[key].page > totalPages) overviewState[key].page = totalPages;
+      if (overviewState[key].page < 1) overviewState[key].page = 1;
+      var page = overviewState[key].page;
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="ss-t-empty">' + cfg.empty + '</td></tr>';
+        renderOverviewPagination(cfg.navId, key, 0);
+        return;
+      }
+      var slice = rows.slice((page - 1) * OVERVIEW_PAGE_SIZE, page * OVERVIEW_PAGE_SIZE);
+      // Money right-aligned on tabular numerals so the columns can be scanned
+      // down; credit and debit carry their direction colour, balance is
+      // coloured by sign since it can go either way.
+      tbody.innerHTML = slice.map(function (row) {
+        var bal = Number(row.balance) || 0;
+        var balClass = bal > 0 ? " ss-t-credit" : (bal < 0 ? " ss-t-debit" : "");
+        return (
+          "<tr>" +
+            "<td>" + escapeHtml(row.label != null ? String(row.label) : "") + "</td>" +
+            '<td class="ss-t-num ss-t-credit">' + fmt(row.credit) + "</td>" +
+            '<td class="ss-t-num ss-t-debit">' + fmt(row.debit) + "</td>" +
+            '<td class="ss-t-num' + balClass + '">' + fmt(row.balance) + "</td>" +
+          "</tr>"
+        );
+      }).join("");
+      renderOverviewPagination(cfg.navId, key, totalPages);
+    }
+    function applyStaffOverview(overview) {
+      overview = overview || {};
+      overviewState.days.rows = overview.current_month_by_day || [];
+      overviewState.months.rows = overview.current_year_by_month || [];
+      overviewState.years.rows = overview.by_year || [];
+      overviewState.days.page = 1;
+      overviewState.months.page = 1;
+      overviewState.years.page = 1;
+      renderOverviewTable("days");
+      renderOverviewTable("months");
+      renderOverviewTable("years");
+    }
+    function applyV2StaffReport(p) {
+      if (!p) return;
+      if (p.report) {
+        applyStaffReport(p.report);
+      } else {
+        applyStaffReport({
+          today_credit: p.today_credit_total,
+          today_debit: p.today_debit_total,
+          today_balance: (p.today_credit_total || 0) - (p.today_debit_total || 0)
+        });
+      }
+      fillNameValueList("sales-report-categories", groupRowsToNameValue(p.credit_by_group_month));
+      fillNameValueList("sales-report-subcategories", groupRowsToNameValue(p.debit_by_group_month));
+      applyStaffOverview(p.staff_overview);
+    }
+    if (typeof StaffPageV2 !== "undefined" && StaffPageV2.onReady) {
+      StaffPageV2.onReady(function (p) { applyV2StaffReport(p); });
+    }
+  })();
+</script>
+<style>
+  /* Styling for markup this file's JS builds at runtime.
+     It lives here rather than in sales_summary.scss because these class names
+     exist only on this pane, and Tailwind never sees them anyway — they are
+     assigned from JavaScript, which its scanner does not read (doc/design.md
+     §6). Plain CSS on the shared --ss-* tokens sidesteps that entirely. */
+
+  /* Ranked department lists (fillNameValueList). */
+  .v2-staff-summary-page .ss-namelist {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .v2-staff-summary-page .ss-namelist-row {
+    display: grid;
+    grid-template-columns: 1.6rem minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: .55rem;
+    padding: .5rem .9rem;
+    border-bottom: 1px solid var(--ss-border);
+  }
+  .v2-staff-summary-page .ss-namelist-row:last-child { border-bottom: 0; }
+    /* #f8fafc is what the ss-* layer uses for a row hover tint
+     (.ss-table tbody tr:hover, .ss-bar:hover); there is no token for it. */
+  .v2-staff-summary-page .ss-namelist-row:hover { background: #f8fafc; }
+  .v2-staff-summary-page .ss-namelist-rank {
+    font-size: .7rem;
+    font-weight: 700;
+    color: var(--ss-faint);
+    font-variant-numeric: tabular-nums;
+  }
+  .v2-staff-summary-page .ss-namelist-name {
+    font-size: .8rem;
+    font-weight: 600;
+    color: var(--ss-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .v2-staff-summary-page .ss-namelist-val {
+    font-size: .8rem;
+    font-weight: 700;
+    color: var(--ss-ink);
+  }
+  .v2-staff-summary-page .ss-namelist-empty {
+    padding: 1.4rem .9rem;
+    text-align: center;
+    font-size: .8rem;
+    color: var(--ss-muted);
+  }
+
+  /* Money columns in the overview tables (renderOverviewTable). */
+  .v2-staff-summary-page .ss-table td.ss-t-num,
+  .v2-staff-summary-page .ss-table th.ss-t-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .v2-staff-summary-page .ss-table td.ss-t-credit { color: var(--ss-success); }
+  .v2-staff-summary-page .ss-table td.ss-t-debit { color: var(--ss-danger); }
+  .v2-staff-summary-page .ss-table td.ss-t-empty {
+    padding: 1.6rem .8rem;
+    text-align: center;
+    font-size: .8rem;
+    color: var(--ss-muted);
+  }
+
+  /* The pager sits in a panel foot: count left, buttons right. */
+  .v2-staff-summary-page .ss-panel-foot {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+  }
+  .v2-staff-summary-page .ss-pg {
+    background: none;
+    font: inherit;
+    cursor: pointer;
+  }
+  .v2-staff-summary-page .ss-pg.is-disabled { cursor: default; }
+</style>

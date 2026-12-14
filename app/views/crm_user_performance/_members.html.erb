@@ -1,0 +1,95 @@
+<%# Group view only: the selected people side by side, so the combined figures
+    on the cards can be read back to who produced them.
+
+    The best figure in each column is marked (bold plus a dot, not colour
+    alone); for Overdue the best is the lowest. A name opens that person's own
+    page with the same period. %>
+<%
+  rows = p[:members]
+  cols = [
+    [:raw_leads, 'Raw'], [:furnished_leads, 'Furnished'], [:visit_set, 'Visit set'],
+    [:visit_done, 'Visit done'], [:token, 'Token'], [:sale, 'Sale']
+  ]
+  cols = ctp_used(cols).map { |key, label| [key, ctp_words(label)] }
+  value_of = ->(r, key) { r[:metrics] ? r[:metrics][key].to_f : 0 }
+  best = cols.to_h { |key, _| [key, rows.map { |r| value_of.call(r, key) }.max.to_f] }
+  best_actions = rows.map { |r| r[:actions] }.max.to_i
+  best_closed  = rows.map { |r| r[:closed_moves] }.max.to_i
+  best_overdue = rows.map { |r| r[:overdue] }.min.to_i
+  mark = ->(v, top) { top.positive? && v == top ? 'cup-best' : nil }
+  single = ->(id) { crm_user_performance_path({ period: @period, users: [id] }.merge(@period == 'custom' ? { from: @range.first.iso8601, to: @range.last.iso8601 } : {})) }
+%>
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Side by side</h3>
+    <span class="dza-section-sub"><%= rows.size %> selected · <%= ctp_range_label(@range) %></span>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-panel">
+    <div class="dza-panel-head">
+      <h4 class="dza-panel-title">Selected members</h4>
+      <span class="dza-panel-sub">In Team Performance order · <span class="cup-best-key">best in column</span></span>
+    </div>
+    <div class="dza-panel-body dza-panel-body--flush">
+      <div class="dza-table-wrap ctp-table-wrap">
+        <table class="dza-table ctp-table cup-members">
+          <thead>
+            <tr>
+              <th class="ctp-sticky">Member</th>
+              <th class="dza-num">Rank</th>
+              <th>Target score</th>
+              <th class="dza-num" title="Share of colleagues beaten, averaged over the core KPIs">Index</th>
+              <% cols.each do |_, label| %><th class="dza-num"><%= label %></th><% end %>
+              <th class="dza-num" title="Leads this person moved to <%= crm_stage_map.describe('sale') %> in the period">→ <%= crm_stage_map.describe('sale') %></th>
+              <th class="dza-num" title="Edits, stage moves, follow-ups, notes and calls">Actions</th>
+              <th class="dza-num" title="Open follow-ups dated before today">Overdue</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% rows.each do |r| %>
+              <tr>
+                <td class="ctp-sticky">
+                  <%= link_to single.call(r[:id]), class: 'cup-member' do %>
+                    <span class="cup-pick-avatar" aria-hidden="true"><%= r[:name].to_s.split.first(2).map { |w| w[0] }.join.upcase %></span>
+                    <span class="ctp-member-link"><%= r[:name] %></span>
+                  <% end %>
+                </td>
+                <td class="dza-num"><%= r[:rank] ? "##{r[:rank]}" : '—' %></td>
+                <td>
+                  <% if r[:score] %>
+                    <span class="cup-member-score"><%= r[:score] %>%</span> <%= ctp_status(r[:status]) %>
+                  <% else %>
+                    <span class="cup-faint">No target</span>
+                  <% end %>
+                </td>
+                <td class="dza-num"><%= r[:peer_index] ? r[:peer_index] : '—' %></td>
+                <% cols.each do |key, _| %>
+                  <% v = value_of.call(r, key) %>
+                  <td class="dza-num <%= v.zero? ? 'ctp-zero' : mark.call(v, best[key]) %>"><%= ctp_number(v) %></td>
+                <% end %>
+                <td class="dza-num <%= r[:closed_moves].zero? ? 'ctp-zero' : mark.call(r[:closed_moves], best_closed) %>"><%= number_with_delimiter(r[:closed_moves]) %></td>
+                <td class="dza-num <%= r[:actions].zero? ? 'ctp-zero' : mark.call(r[:actions], best_actions) %>"><%= number_with_delimiter(r[:actions]) %></td>
+                <td class="dza-num <%= 'cup-low' if r[:overdue].positive? && r[:overdue] > best_overdue %>"><%= number_with_delimiter(r[:overdue]) %></td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td class="ctp-sticky">Together</td>
+              <td class="dza-num">—</td>
+              <td><%= p[:me][:score] ? "#{p[:me][:score]}% avg" : '—' %></td>
+              <td class="dza-num"><%= p[:peer_index] || '—' %></td>
+              <% cols.each do |key, _| %>
+                <td class="dza-num"><%= ctp_number(rows.sum { |r| value_of.call(r, key) }) %></td>
+              <% end %>
+              <td class="dza-num"><%= number_with_delimiter(rows.sum { |r| r[:closed_moves] }) %></td>
+              <td class="dza-num"><%= number_with_delimiter(rows.sum { |r| r[:actions] }) %></td>
+              <td class="dza-num"><%= number_with_delimiter(rows.sum { |r| r[:overdue] }) %></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>

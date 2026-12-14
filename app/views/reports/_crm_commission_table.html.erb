@@ -1,0 +1,70 @@
+<%#
+  Commission charged vs commission paid, per staff member, with the difference
+  as the status column.
+
+  The v1 table drew a fa-check when the two agreed and the raw difference when
+  they did not, but printed that difference in the same plain black as every
+  other figure — so an out-of-balance row read exactly like a balanced one with
+  a number in it. The difference is the only reason this table exists, so it is
+  coloured here: an unsettled row is visibly unsettled.
+
+  locals:
+    charged / paid:  Hashes of staff name => amount
+    charged_label:   header for the charged column
+    paid_label:      header for the paid column
+%>
+<% charged = local_assigns[:charged] || {} %>
+<% paid    = local_assigns[:paid] || {} %>
+
+<% if charged.blank? %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-hand-holding-dollar", title: "No commission recorded",
+        subtitle: "No sale in this period carried a commission." %>
+<% else %>
+  <div class="crm-table-wrap">
+    <table class="crm-table crm-tb-table" data-crm-table>
+      <thead>
+        <tr>
+          <th scope="col">Name</th>
+          <th class="crm-col-num" scope="col"><%= charged_label %></th>
+          <th class="crm-col-num" scope="col"><%= paid_label %></th>
+          <th class="crm-col-num" scope="col">Difference</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% total_charged = 0.0 %>
+        <% total_paid = 0.0 %>
+        <% charged.each do |name, amount| %>
+          <% charged_amt = amount.to_f.round(2) %>
+          <% paid_amt    = paid[name].to_f.round(2) %>
+          <% diff        = (charged_amt - paid_amt).round(2) %>
+          <% total_charged += charged_amt %>
+          <% total_paid += paid_amt %>
+          <tr>
+            <td><%= name.presence || "—" %></td>
+            <td class="crm-col-num"><%= crm_amount(charged_amt) %></td>
+            <td class="crm-col-num"><%= crm_amount(paid_amt) %></td>
+            <td class="crm-col-num<%= ' crm-fig-neg' unless diff.zero? %>">
+              <% if diff.zero? %>
+                <i class="fas fa-check" aria-hidden="true"></i>
+                <span class="crm-sr">Settled</span>
+              <% else %>
+                <%= crm_amount(diff) %>
+              <% end %>
+            </td>
+          </tr>
+        <% end %>
+      </tbody>
+      <tfoot>
+        <tr class="crm-tb-total-row">
+          <td>Total</td>
+          <td class="crm-col-num"><%= crm_amount(total_charged) %></td>
+          <td class="crm-col-num"><%= crm_amount(total_paid) %></td>
+          <td class="crm-col-num<%= ' crm-fig-neg' unless (total_charged - total_paid).round(2).zero? %>">
+            <%= crm_amount((total_charged - total_paid).round(2)) %>
+          </td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+<% end %>

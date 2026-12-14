@@ -1,0 +1,124 @@
+<div class="card">
+  <h6 class="mb-0 p-2">Current year (by month)</h6>
+  <div id="month_expense_types_chart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  var EXPENSE_TYPE_MONTHS_COLORS = ["#bf0603", "#001427", "#414833", "#f85e00", "#3a5a40", "#005f73", "#669bbc", "#33415c", "#5e6472", "#780116"];
+
+  function defaultExpenseTypeMonthsDemo() {
+    return {
+      categories: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+      series: [
+        { name: "Sample Type A", data: [500, 420, 380, 450, 520, 480, 510, 490, 530, 560, 540, 600] },
+        { name: "Sample Type B", data: [300, 280, 260, 290, 310, 295, 305, 300, 320, 330, 315, 340] }
+      ]
+    };
+  }
+
+  function expenseTypeMonthsFromPayload(payload) {
+    if (payload && payload.expense_by_type_months) {
+      return payload.expense_by_type_months;
+    }
+    return defaultExpenseTypeMonthsDemo();
+  }
+
+  function formatExpenseAmount(val) {
+    return "Rs " + Number(val).toLocaleString();
+  }
+
+  function initMonthExpenseTypesChart(payload) {
+    var el = document.querySelector("#month_expense_types_chart");
+    if (!el) return;
+
+    if (el._v2MonthExpenseTypesApex) {
+      try { el._v2MonthExpenseTypesApex.destroy(); } catch (e) {}
+      el._v2MonthExpenseTypesApex = null;
+    }
+    el.innerHTML = "";
+
+    var chartData;
+    if (typeof ExpensePageV2 !== "undefined" && ExpensePageV2.isV2 && ExpensePageV2.isV2()) {
+      chartData = expenseTypeMonthsFromPayload(payload);
+    } else {
+      chartData = defaultExpenseTypeMonthsDemo();
+    }
+
+    var categories = chartData.categories || [];
+    var series = (chartData.series || []).map(function (s) {
+      return {
+        name: s.name,
+        data: (s.data || []).map(function (v) { return Number(v) || 0; })
+      };
+    });
+
+    if (series.length === 0) {
+      series = [{ name: "No expense", data: categories.map(function () { return 0; }) }];
+    }
+
+    var options = {
+      chart: {
+        type: "bar",
+        height: 360,
+        stacked: true,
+        toolbar: { show: false },
+        zoom: { enabled: false }
+      },
+      series: series,
+      xaxis: {
+        categories: categories,
+        title: { text: "Month" },
+        labels: { rotate: -45, rotateAlways: false }
+      },
+      yaxis: {
+        labels: {
+          formatter: function (val) { return formatExpenseAmount(val); }
+        }
+      },
+      colors: EXPENSE_TYPE_MONTHS_COLORS,
+      plotOptions: {
+        bar: {
+          horizontal: false,
+          columnWidth: "10%"
+        }
+      },
+      dataLabels: { enabled: false },
+      legend: {
+        position: "top",
+        horizontalAlign: "left",
+        fontSize: "12px"
+      },
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val) { return formatExpenseAmount(val); }
+        }
+      },
+      noData: {
+        text: "No expense data for this year",
+        align: "center",
+        verticalAlign: "middle"
+      }
+    };
+
+    var chart = new ApexCharts(el, options);
+    el._v2MonthExpenseTypesApex = chart;
+    chart.render();
+  }
+
+  (function () {
+    if (typeof ExpensePageV2 !== "undefined" && ExpensePageV2.onReady) {
+      ExpensePageV2.onReady(function (payload) { initMonthExpenseTypesChart(payload); });
+    } else {
+      var run = function () { initMonthExpenseTypesChart(null); };
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", run);
+      } else {
+        run();
+      }
+      document.addEventListener("turbolinks:load", run);
+    }
+  })();
+</script>

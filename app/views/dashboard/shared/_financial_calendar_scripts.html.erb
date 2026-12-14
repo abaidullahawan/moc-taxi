@@ -1,0 +1,421 @@
+<%# Behaviour for the financial calendar.
+
+    Fetches dashboard/calendar.json, renders the month grid, keeps the day
+    inspector in sync with the selected day, and applies the filters.
+
+    Vanilla JS and no charting library: the grid, ledger and mix bars are all
+    plain DOM. The Tailwind shell loads no jQuery. %>
+<script>
+(function () {
+  'use strict';
+
+  var root = document.getElementById('financial-calendar');
+  if (!root) return;
+
+  var CREDIT = ['sale', 'ledger_credit', 'staff_ledger_credit'];
+  var DEBIT  = ['purchase', 'expense', 'salary', 'ledger_debit', 'staff_ledger_debit'];
+
+  // Display names for the raw payload keys. The app's accounting vocabulary,
+  // not renamed.
+  var LABEL = {
+    sale: 'Sale', ledger_credit: 'Ledger Credit', staff_ledger_credit: 'Staff Ledger Credit',
+    purchase: 'Purchase', expense: 'Expense', salary: 'Salary',
+    ledger_debit: 'Ledger Debit', staff_ledger_debit: 'Staff Ledger Debit'
+  };
+
+  var MONTHS = ['January','February','March','April','May','June',
+                'July','August','September','October','November','December'];
+  var DOW = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+
+  var state = {
+    year: new Date().getFullYear(),
+    month: new Date().getMonth() + 1,
+    selected: null,
+    filter: 'all',
+    type: '',
+    search: '',
+    data: {},      // "YYYY-MM-DD" -> amounts
+    counts: {},    // "YYYY-MM-DD" -> transaction count
+    entries: []    // rows for the selected day
+  };
+
+  var $ = function (sel) { return root.querySelector(sel); };
+
+  // Grouped thousands, two decimals only when the value actually has them —
+  // a column of trailing ".00" adds noise without adding information.
+  function fmt(n) {
+    n = Number(n) || 0;
+    var abs = Math.abs(n);
+    var hasCents = Math.abs(abs - Math.round(abs)) > 0.004;
+    return abs.toLocaleString('en-US', {
+      minimumFractionDigits: hasCents ? 2 : 0,
+      maximumFractionDigits: hasCents ? 2 : 0
+    });
+  }
+
+  function signed(n) { return (n < 0 ? '−' : '+') + fmt(n); }
+
+  function sumOf(day, keys) {
+    if (!day) return 0;
+    var t = 0;
+    for (var i = 0; i < keys.length; i++) t += Number(day[keys[i]]) || 0;
+    return t;
+  }
+
+  // The active filter narrows what a day contributes, so the calendar's
+  // density genuinely changes rather than only the ledger.
+  function creditOf(day) { return state.filter === 'debit' ? 0 : sumOf(day, CREDIT); }
+  function debitOf(day)  { return state.filter === 'credit' ? 0 : sumOf(day, DEBIT); }
+
+  function key(y, m, d) {
+    return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  }
+
+  // ── fetch ────────────────────────────────────────────────────────────────
+  function load(selectDay) {
+    var qs = new URLSearchParams({
+      calendar_year: state.year,
+      calendar_month: state.month
+    });
+    if (selectDay) qs.set('calendar_day', selectDay);
+
+    return fetch(root.dataset.calendarUrl + '?' + qs.toString(), {
+      headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      credentials: 'same-origin'
+    })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (json) {
+        if (!json) { failed(); return; }
+        state.data = json.calendar || {};
+        state.counts = json.counts || {};
+        state.entries = json.entries || [];
+        render();
+      })
+      // Leave the last good render in place — but never leave the skeleton
+      // sweeping forever. On the FIRST load there is no previous render to fall
+      // back on, so a failure here would animate indefinitely, promising data
+      // that is not coming.
+      .catch(failed);
+  }
+
+  // A failed fetch still has to resolve the loading state. Rendering from the
+  // current (empty) state draws a real month grid whose days are all zero and
+  // whose figures read "—", which is this calendar's honest "nothing here"
+  // rather than a permanent placeholder.
+  function failed() {
+    if (root.dataset.fcLoaded) { clearSkeleton(); return; }
+    render();
+  }
+
+  // ── render ───────────────────────────────────────────────────────────────
+
+  // The server renders a placeholder month and placeholder figures so the panel
+  // is not a blank rectangle while calendar.json is in flight. The first real
+  // render clears them. Called from render(), which every path goes through, so
+  // a month switch or a day click cannot leave the skeleton behind.
+  //
+  // Only the grid placeholder needs removing: the strip and inspector figures
+  // are skeletons INSIDE the spans that renderStrip/renderSide overwrite, so
+  // writing the real value clears them as a side effect.
+  function clearSkeleton() {
+    var sk = root.querySelector('[data-fc-grid-skeleton]');
+    if (sk) sk.remove();
+    var busy = root.querySelector('[data-fc-busy]');
+    if (busy) busy.removeAttribute('aria-busy');
+    // Marks that a real grid now exists, so a later failed fetch keeps it
+    // rather than redrawing the month from empty state.
+    root.dataset.fcLoaded = '1';
+  }
+
+  function render() {
+    clearSkeleton();
+
+    var label = MONTHS[state.month - 1] + ' ' + state.year;
+    $('[data-fc-period]').textContent = label;
+    $('[data-fc-period-short]').textContent = label;
+    $('[data-fc-month]').value = state.month;
+    $('[data-fc-year]').value = state.year;
+
+    renderGrid();
+    renderStrip();
+    renderSide();
+  }
+
+  function renderGrid() {
+    var grid = $('[data-fc-grid]');
+    var first = new Date(state.year, state.month - 1, 1);
+    var days = new Date(state.year, state.month, 0).getDate();
+    var lead = first.getDay();
+    var today = new Date();
+    var todayKey = key(today.getFullYear(), today.getMonth() + 1, today.getDate());
+
+    // Busiest day sets the scale for the activity rule, so the bar lengths are
+    // relative to this month rather than an arbitrary constant.
+    var maxCount = 1;
+    Object.keys(state.counts).forEach(function (k) {
+      if (state.counts[k] > maxCount) maxCount = state.counts[k];
+    });
+
+    var html = '';
+    for (var i = 0; i < lead; i++) html += '<div class="fc-day fc-day--pad"></div>';
+
+    for (var d = 1; d <= days; d++) {
+      var k = key(state.year, state.month, d);
+      var day = state.data[k];
+      var cr = creditOf(day), dr = debitOf(day);
+      var count = state.counts[k] || 0;
+      var active = (cr > 0 || dr > 0);
+      var net = cr - dr;
+
+      var cls = 'fc-day';
+      if (!active) cls += ' fc-day--empty';
+      if (k === todayKey) cls += ' fc-day--today';
+      if (k === state.selected) cls += ' fc-day--sel';
+
+      html += '<button type="button" class="' + cls + '" data-day="' + k + '"' +
+              ' aria-label="' + d + ' ' + MONTHS[state.month - 1] +
+              (active ? ', credit ' + fmt(cr) + ', debit ' + fmt(dr) + ', ' + count + ' transactions'
+                      : ', no activity') + '"' +
+              (k === state.selected ? ' aria-current="date"' : '') + '>';
+      html += '<span class="fc-day-num">' + d + '</span>';
+
+      if (active) {
+        html += '<span class="fc-day-figs">';
+        if (cr > 0) html += '<span class="fc-fig fc-fig--cr">+' + fmt(cr) + '</span>';
+        if (dr > 0) html += '<span class="fc-fig fc-fig--dr">−' + fmt(dr) + '</span>';
+        html += '</span>';
+        if (count) {
+          html += '<span class="fc-day-count">' + count +
+                  (count === 1 ? ' transaction' : ' transactions') + '</span>';
+        }
+        var w = Math.max(12, Math.round((count / maxCount) * 100));
+        html += '<span class="fc-spark' + (net < 0 ? ' fc-spark--neg' : '') +
+                '" style="width:' + w + '%"></span>';
+      } else {
+        html += '<span class="fc-day-empty-note">No activity</span>';
+      }
+      html += '</button>';
+    }
+
+    // Trailing pad so the final week keeps its seven columns.
+    var trail = (7 - ((lead + days) % 7)) % 7;
+    for (var t = 0; t < trail; t++) html += '<div class="fc-day fc-day--pad"></div>';
+
+    grid.innerHTML = html;
+  }
+
+  function renderStrip() {
+    var cr = 0, dr = 0, count = 0, activeDays = 0;
+    Object.keys(state.data).forEach(function (k) {
+      var c = creditOf(state.data[k]), d = debitOf(state.data[k]);
+      cr += c; dr += d;
+      count += state.counts[k] || 0;
+      if (c > 0 || d > 0) activeDays++;
+    });
+
+    var net = cr - dr;
+    $('[data-fc-sum-credit]').textContent = fmt(cr);
+    $('[data-fc-sum-debit]').textContent = fmt(dr);
+
+    var netEl = $('[data-fc-sum-net]');
+    netEl.textContent = signed(net);
+    netEl.className = 'fc-strip-value ' + (net < 0 ? 'fc-neg' : 'fc-pos');
+
+    $('[data-fc-sum-count]').textContent = count.toLocaleString('en-US');
+    $('[data-fc-sum-active]').textContent = activeDays +
+      (activeDays === 1 ? ' active day' : ' active days');
+    // Averaged over days that actually traded: dividing by 30 would understate
+    // a month with a handful of large days.
+    $('[data-fc-sum-avg]').textContent = activeDays ? fmt(cr / activeDays) : '—';
+  }
+
+  function renderSide() {
+    var k = state.selected;
+    var day = k ? state.data[k] : null;
+
+    if (!k) {
+      $('[data-fc-sel-date]').textContent = '—';
+      $('[data-fc-sel-dow]').textContent = 'Select a day';
+      $('[data-fc-sel-net]').textContent = '—';
+      $('[data-fc-sel-credit]').textContent = '—';
+      $('[data-fc-sel-debit]').textContent = '—';
+      $('[data-fc-ledger]').innerHTML = '<p class="fc-empty">Select a day to view its ledger.</p>';
+      $('[data-fc-mix]').innerHTML = '';
+      return;
+    }
+
+    var parts = k.split('-').map(Number);
+    var dt = new Date(parts[0], parts[1] - 1, parts[2]);
+    $('[data-fc-sel-date]').textContent =
+      String(parts[2]).padStart(2, '0') + ' ' + MONTHS[parts[1] - 1] + ' ' + parts[0];
+    $('[data-fc-sel-dow]').textContent = DOW[dt.getDay()];
+
+    var cr = creditOf(day), dr = debitOf(day), net = cr - dr;
+    var netEl = $('[data-fc-sel-net]');
+    netEl.textContent = signed(net);
+    netEl.className = 'fc-net-value ' + (net < 0 ? 'fc-neg' : 'fc-pos');
+    $('[data-fc-sel-credit]').textContent = fmt(cr);
+    $('[data-fc-sel-debit]').textContent = fmt(dr);
+
+    renderLedger();
+    renderMix(day);
+  }
+
+  function visibleEntries() {
+    var q = state.search.trim().toLowerCase();
+    return state.entries.filter(function (e) {
+      if (state.filter !== 'all' && e.direction !== state.filter) return false;
+      if (state.type && e.type !== state.type) return false;
+      if (q && (e.description || '').toLowerCase().indexOf(q) === -1 &&
+               (e.type || '').toLowerCase().indexOf(q) === -1) return false;
+      return true;
+    });
+  }
+
+  function renderLedger() {
+    var rows = visibleEntries();
+    var box = $('[data-fc-ledger]');
+
+    if (!rows.length) {
+      box.innerHTML = '<p class="fc-empty">No matching transactions.</p>';
+      return;
+    }
+
+    box.innerHTML = rows.map(function (e) {
+      var credit = e.direction === 'credit';
+      return '<div class="fc-entry">' +
+        '<span class="fc-entry-time">' + e.at + '</span>' +
+        '<span class="fc-entry-type">' + e.type + '</span>' +
+        '<span class="fc-entry-amt ' + (credit ? 'fc-pos' : 'fc-neg') + '">' +
+          (credit ? '+' : '−') + fmt(e.amount) + '</span>' +
+        '<span class="fc-entry-desc">' + (e.description || '') + '</span>' +
+      '</div>';
+    }).join('');
+  }
+
+  function renderMix(day) {
+    var box = $('[data-fc-mix]');
+    if (!day) { box.innerHTML = ''; return; }
+
+    var rows = [];
+    CREDIT.concat(DEBIT).forEach(function (k) {
+      var v = Number(day[k]) || 0;
+      if (v <= 0) return;
+      var isCredit = CREDIT.indexOf(k) !== -1;
+      if (state.filter === 'credit' && !isCredit) return;
+      if (state.filter === 'debit' && isCredit) return;
+      rows.push({ name: LABEL[k], value: v, credit: isCredit });
+    });
+
+    if (!rows.length) { box.innerHTML = ''; return; }
+
+    rows.sort(function (a, b) { return b.value - a.value; });
+    var max = rows[0].value;
+
+    box.innerHTML = rows.map(function (r) {
+      var w = Math.max(2, Math.round((r.value / max) * 100));
+      return '<div class="fc-mix-row">' +
+        '<span class="fc-mix-name">' + r.name + '</span>' +
+        '<span class="fc-mix-val">' + fmt(r.value) + '</span>' +
+        '<span class="fc-mix-track"><span class="fc-mix-fill ' +
+          (r.credit ? 'fc-mix-fill--cr' : 'fc-mix-fill--dr') +
+          '" style="width:' + w + '%"></span></span>' +
+      '</div>';
+    }).join('');
+  }
+
+  // ── interaction ──────────────────────────────────────────────────────────
+  function select(k) {
+    if (!k) return;
+    state.selected = k;
+    load(k); // re-fetch so the ledger gets that day's entries
+  }
+
+  root.addEventListener('click', function (ev) {
+    var day = ev.target.closest('[data-day]');
+    if (day) { select(day.dataset.day); return; }
+
+    var nav = ev.target.closest('[data-fc-nav]');
+    if (nav) {
+      var delta = Number(nav.dataset.fcNav);
+      var m = state.month + delta, y = state.year;
+      if (m < 1) { m = 12; y--; } else if (m > 12) { m = 1; y++; }
+      state.month = m; state.year = y; state.selected = null; state.entries = [];
+      load();
+      return;
+    }
+
+    if (ev.target.closest('[data-fc-today]')) {
+      var n = new Date();
+      state.year = n.getFullYear();
+      state.month = n.getMonth() + 1;
+      load(key(state.year, state.month, n.getDate())).then(function () {
+        state.selected = key(state.year, state.month, n.getDate());
+        render();
+      });
+      return;
+    }
+
+    var f = ev.target.closest('[data-fc-filter]');
+    if (f) {
+      state.filter = f.dataset.fcFilter;
+      root.querySelectorAll('[data-fc-filter]').forEach(function (b) {
+        b.classList.toggle('is-active', b === f);
+      });
+      render();
+      return;
+    }
+
+    if (ev.target.closest('[data-fc-export]')) { exportCsv(); }
+  });
+
+  root.addEventListener('change', function (ev) {
+    if (ev.target.matches('[data-fc-month]')) {
+      state.month = Number(ev.target.value); state.selected = null; load();
+    } else if (ev.target.matches('[data-fc-year]')) {
+      state.year = Number(ev.target.value); state.selected = null; load();
+    } else if (ev.target.matches('[data-fc-type]')) {
+      state.type = ev.target.value; renderLedger();
+    }
+  });
+
+  root.addEventListener('input', function (ev) {
+    if (ev.target.matches('[data-fc-search]')) {
+      state.search = ev.target.value; renderLedger();
+    }
+  });
+
+  // Arrow keys move between days, so the grid is operable without a mouse.
+  root.addEventListener('keydown', function (ev) {
+    if (!state.selected) return;
+    var step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[ev.key];
+    if (!step) return;
+    var p = state.selected.split('-').map(Number);
+    var dt = new Date(p[0], p[1] - 1, p[2] + step);
+    if (dt.getMonth() + 1 !== state.month || dt.getFullYear() !== state.year) return;
+    ev.preventDefault();
+    select(key(dt.getFullYear(), dt.getMonth() + 1, dt.getDate()));
+  });
+
+  function exportCsv() {
+    var lines = ['Date,Credit In,Debit Out,Net,Transactions'];
+    Object.keys(state.data).sort().forEach(function (k) {
+      var c = creditOf(state.data[k]), d = debitOf(state.data[k]);
+      lines.push([k, c.toFixed(2), d.toFixed(2), (c - d).toFixed(2), state.counts[k] || 0].join(','));
+    });
+    var blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'financial-calendar-' + state.year + '-' +
+                 String(state.month).padStart(2, '0') + '.csv';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    URL.revokeObjectURL(a.href);
+  }
+
+  // ── boot ─────────────────────────────────────────────────────────────────
+  var now = new Date();
+  var todayKey = key(now.getFullYear(), now.getMonth() + 1, now.getDate());
+  state.selected = todayKey;
+  load(todayKey);
+})();
+</script>

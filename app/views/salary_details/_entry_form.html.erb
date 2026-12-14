@@ -1,0 +1,133 @@
+<%#
+  Standalone salary entry form — a "Return From Staff" on new, or an edit of
+  an entry that was not written by a daily book (book lines are redirected
+  to their book by SalaryDetailsController#redirect_book_line_to_its_book).
+  Every tenant on new and edit; replaces _form_batha / _form_hscheme / the
+  Bootstrap _form branch. Batha says "worker", everyone else "staff".
+
+  Fixed in the move: _form_batha posted hidden comment = "Return From Staff"
+  and quantity = 1 on EDIT as well, so editing any other kind of entry
+  relabelled it and reset its quantity. Those two are now sent only when a
+  return is being created; an edit keeps the entry's own values and its
+  comment is editable.
+
+  Behaviour ported from common.js (not loaded on this shell): the payment's
+  credit follows the amount (salary_detail_credit). The worker's current
+  balance is shown for the chosen worker from data on the options rather
+  than fetched — the old fetch showed `advance_amount`, a field these kiln
+  crews do not use, under the heading "Balance".
+
+  locals: salary_detail
+%>
+<%
+  creating = salary_detail.new_record?
+  staff    = @staffs_list.to_a
+  balances = wage_book_balances(staff.map(&:id))
+  who      = pos_setting_sys_type == 'batha' ? 'worker' : 'staff member'
+%>
+<%= form_for(salary_detail, html: { class: "crm-form", data: { salary_entry_form: true } }) do |f| %>
+  <% if salary_detail.errors.any? %>
+    <div id="error_explanation" class="crm-form-errors" role="alert">
+      <h2><%= pluralize(salary_detail.errors.count, "error") %> prevented this entry from being saved:</h2>
+      <ul><% salary_detail.errors.full_messages.each do |m| %><li><%= m %></li><% end %></ul>
+    </div>
+  <% end %>
+
+  <section class="crm-form-section crm-form-section--first">
+    <h2 class="crm-form-section-title">Entry</h2>
+    <div class="crm-form-grid">
+      <div class="crm-field">
+        <%= f.label :staff_id, who.split.first.capitalize, class: "crm-label" %>
+        <%= f.select :staff_id,
+              staff.map { |s| [[s.name, s.code].compact_blank.join(' · '), s.id, { 'data-balance' => balances[s.id].to_f.round }] },
+              { include_blank: "Choose a #{who}…", selected: salary_detail.staff_id },
+              required: true, class: "crm-input crm-input--select", data: { salary_staff: true, owed_label: "Owed to the #{who}" } %>
+        <span class="crm-field-note" data-salary-balance-note>
+          <% if salary_detail.staff_id %>
+            <% b = balances[salary_detail.staff_id].to_f %>
+            <%= b.negative? ? "Advance outstanding: #{number_with_delimiter(b.abs.round)}" : "Owed to the #{who}: #{number_with_delimiter(b.round)}" %>
+          <% else %>
+            Their current balance appears here.
+          <% end %>
+        </span>
+      </div>
+      <div class="crm-field">
+        <%= f.label :amount, class: "crm-label" %>
+        <%= f.number_field :amount, step: :any, min: 0, required: true, placeholder: "0",
+              class: "crm-input crm-input--num", data: { salary_amount: true } %>
+      </div>
+      <div class="crm-field">
+        <%= f.label :created_at, "Date", class: "crm-label" %>
+        <%= f.datetime_local_field :created_at, value: (salary_detail.created_at || Time.current).strftime('%Y-%m-%dT%H:%M'),
+              class: "crm-input" %>
+      </div>
+      <% if creating %>
+        <%= f.hidden_field :comment, value: "Return From Staff" %>
+        <%= f.hidden_field :quantity, value: 1 %>
+      <% else %>
+        <%= crm_comment_history(SalaryDetail, class: "crm-field crm-form-full") do %>
+          <%= f.label :comment, class: "crm-label" %>
+          <%= f.text_area :comment, rows: 2, class: "crm-input urdu-font", data: { crm_history_target: true } %>
+        <% end %>
+      <% end %>
+    </div>
+  </section>
+
+  <% if f.object.payments.any? %>
+    <section class="crm-form-section">
+      <h2 class="crm-form-section-title">Payment</h2>
+      <%= f.fields_for :payments do |p| %>
+        <div class="crm-form-grid">
+          <%= p.hidden_field :id %>
+          <div class="crm-field">
+            <%= p.label :account_id, "Account", class: "crm-label" %>
+            <%= p.select :account_id,
+                  options_from_collection_for_select(@accounts, 'id', ->(a) { "#{a.title} · #{number_with_delimiter(a.amount.to_f.round)}" }, p.object.account_id),
+                  { include_blank: "No payment" }, class: "crm-input crm-input--select" %>
+          </div>
+          <div class="crm-field">
+            <%= p.label :credit, "Received", class: "crm-label" %>
+            <%# Follows the amount above (salary_detail_credit() did this). %>
+            <%= p.number_field :credit, step: :any, readonly: true, class: "crm-input crm-input--num crm-input--derived",
+                  data: { salary_payment_credit: true } %>
+          </div>
+          <%= crm_comment_history(Payment.where(paymentable_type: 'SalaryDetail'), class: "crm-field crm-form-full") do %>
+            <%= p.label :comment, class: "crm-label" %>
+            <%= p.text_area :comment, rows: 2, class: "crm-input urdu-font",
+                  value: (p.object.comment.presence || (creating ? "Return From Staff" : nil)),
+                  data: { crm_history_target: true } %>
+          <% end %>
+        </div>
+      <% end %>
+    </section>
+  <% end %>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", salary_details_path, class: "crm-btn crm-btn--ghost" %>
+    <%= f.button type: :submit, class: "crm-btn crm-btn--primary" do %>
+      <i class="fas fa-check" aria-hidden="true"></i><%= creating ? "Save return" : "Save changes" %>
+    <% end %>
+  </div>
+<% end %>
+
+<script>
+  (function () {
+    var form = document.querySelector('form[data-salary-entry-form]');
+    if (!form) return;
+    var amount = form.querySelector('[data-salary-amount]');
+    var credit = form.querySelector('[data-salary-payment-credit]');
+    var staff  = form.querySelector('[data-salary-staff]');
+    var note   = form.querySelector('[data-salary-balance-note]');
+    function syncCredit() { if (amount && credit) credit.value = amount.value; }
+    function showBalance() {
+      var opt = staff && staff.selectedOptions[0];
+      if (!note || !opt || !opt.value) return;
+      var b = Number(opt.getAttribute('data-balance') || 0);
+      note.textContent = b < 0 ? 'Advance outstanding: ' + Math.abs(b).toLocaleString()
+                               : (staff.getAttribute('data-owed-label') || 'Owed') + ': ' + b.toLocaleString();
+    }
+    if (amount) amount.addEventListener('input', syncCredit);
+    if (staff) staff.addEventListener('change', showBalance);
+    syncCredit();
+  })();
+</script>

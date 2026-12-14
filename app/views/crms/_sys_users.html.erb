@@ -1,0 +1,149 @@
+<%#
+  One CRM contact row.
+
+  Rebuilt Bootstrap-free: the hover icon-stack (six absolutely-positioned
+  tooltip divs per row) is a native <details> menu, and the agent picker submits
+  through crm_scaffold.js instead of onchange="$(this).closest('form').submit()".
+
+  Fixed while converting: the Phone, Message and WhatsApp buttons all pointed at
+  `tel:` — Message now uses sms: and WhatsApp uses wa.me.
+
+  locals: full (false hides the checkbox + agent picker, as index_staff did)
+%>
+<% contact = sys_users %>
+<% full = local_assigns.fetch(:full, true) %>
+<% deal = contact.cms_data.try(:[], 'deal_status').to_s %>
+<% row_tone = deal == "in process" ? "crm-row--process" : deal == "closed" ? "crm-row--closed" : "" %>
+<% phone = contact.occupation.to_s %>
+<% dial = WhatsappShare.dial_phone(phone) %>
+
+<tr id="row_<%= contact.id %>" class="<%= row_tone %>">
+  <% if full %>
+    <td class="crm-col-check">
+      <%# roles_mask 16 is the read-only role — it never got bulk controls. %>
+      <% if current_user.roles_mask != 16 %>
+        <%= check_box_tag 'object_ids[]', contact.id, false,
+              id: "model_#{contact.id}", class: "crm-check",
+              aria: { label: "Select #{contact.name}" } %>
+      <% end %>
+    </td>
+  <% end %>
+
+  <td class="crm-t-nowrap">
+    <span class="crm-date"><%= contact.created_at&.strftime("%d %b %Y") %></span>
+    <span class="crm-date-time"><%= contact.created_at&.strftime("%I:%M %p") %></span>
+  </td>
+
+  <td class="urdu-font">
+    <%= link_to contact.name.presence || "—", crm_path(contact), class: "crm-link" %>
+    <% if dial %>
+      <span class="crm-quick">
+        <a class="crm-quick-btn" href="tel:<%= dial %>" title="Call" aria-label="Call <%= contact.name %>">
+          <i class="fas fa-phone" aria-hidden="true"></i>
+        </a>
+        <a class="crm-quick-btn" href="sms:<%= dial %>" title="Message" aria-label="Message <%= contact.name %>">
+          <i class="fas fa-comment" aria-hidden="true"></i>
+        </a>
+        <a class="crm-quick-btn" href="https://wa.me/<%= WhatsappShare.normalize_phone(phone) %>" target="_blank" rel="noopener"
+           title="WhatsApp" aria-label="WhatsApp <%= contact.name %>">
+          <i class="fab fa-whatsapp" aria-hidden="true"></i>
+        </a>
+      </span>
+    <% end %>
+  </td>
+
+  <td>
+    <% if contact.contact&.email.present? || phone.present? %>
+      <% if phone.present? %><span class="crm-date"><%= phone %></span><% end %>
+      <% if contact.contact&.email.present? %>
+        <span class="crm-date-time" title="<%= contact.contact.email %>"><%= contact.contact.email %></span>
+      <% end %>
+    <% else %>
+      <span class="crm-muted">—</span>
+    <% end %>
+  </td>
+
+  <td>
+    <% if full && current_user.roles_mask != 16 %>
+      <%= form_with model: contact, url: update_credit_status_crm_path(contact), method: :patch,
+            html: { data: { remote: true, type: :script } },
+            class: "credit-status-form", id: "credit-status-form-#{contact.id}" do |f| %>
+        <%= f.select :credit_status,
+              options_from_collection_for_select(@users, 'id', 'name', contact&.credit_status.presence),
+              { include_blank: "Unassigned" },
+              { class: "crm-input crm-input--select crm-input--sm credit-status-select",
+                data: { id: contact.id, crm_submit_on_change: true } } %>
+      <% end %>
+    <% else %>
+      <%= contact&.credit_status.presence || content_tag(:span, "—", class: "crm-muted") %>
+    <% end %>
+  </td>
+
+  <td>
+    <% client_status = contact.cms_data.try(:[], 'client_status') %>
+    <% if client_status.present? %>
+      <span class="crm-pill crm-pill--muted"><%= client_status.titleize %></span>
+    <% end %>
+    <% if @total_followups&.keys&.include?(contact.id) %>
+      <%= link_to crm_path(contact), class: "crm-followup-chip", title: "Follow ups" do %>
+        <i class="fas fa-bell" aria-hidden="true"></i><%= @total_followups[contact.id] %>
+      <% end %>
+    <% else %>
+      <%= link_to crm_path(contact), class: "crm-followup-chip crm-followup-chip--add", title: "Add follow up" do %>
+        <i class="fas fa-plus" aria-hidden="true"></i>
+      <% end %>
+    <% end %>
+  </td>
+
+  <td><%= contact.cms_data.try(:[], 'project_name')&.titleize.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+  <td><%= contact.cms_data.try(:[], 'source')&.titleize.presence || content_tag(:span, "—", class: "crm-muted") %></td>
+  <td><%= deal.presence&.titleize || content_tag(:span, "—", class: "crm-muted") %></td>
+
+  <td class="crm-col-action">
+    <details class="crm-row-menu dash-row-menu">
+      <summary class="crm-row-menu-btn" aria-label="Actions for <%= contact.name %>">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path fill-rule="evenodd" clip-rule="evenodd"
+            d="M6 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S4.25 12.972 4.25 12v-.01c0-.967.783-1.745 1.75-1.745Zm12 0c.967 0 1.75.783 1.75 1.75v.01c0 .967-.783 1.75-1.75 1.75S16.25 12.972 16.25 12v-.01c0-.967.783-1.745 1.75-1.745ZM12 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S10.25 12.972 10.25 12v-.01c0-.967.783-1.745 1.75-1.745Z"
+            fill="currentColor"/>
+        </svg>
+      </summary>
+      <div class="crm-menu crm-menu--right">
+        <% if check_can_create(@module_permission) %>
+          <%= link_to convert_to_sys_user_crms_path(crm_id: contact.id), class: "crm-menu-item" do %>
+            <i class="fas fa-user-check" aria-hidden="true"></i>Make it user
+          <% end %>
+        <% end %>
+        <% if check_can_update(@module_permission) %>
+          <%= link_to edit_crm_path(contact), remote: true, class: "crm-menu-item" do %>
+            <i class="fas fa-pen" aria-hidden="true"></i>Edit
+          <% end %>
+        <% end %>
+        <% if check_can_read(@module_permission) %>
+          <%= link_to crm_path(contact), class: "crm-menu-item" do %>
+            <i class="fas fa-eye" aria-hidden="true"></i>View details
+          <% end %>
+        <% end %>
+        <% if check_can_download_pdf(@module_permission) %>
+          <%= link_to crms_path('q[id_eq]': contact.id, 'pdf': true), title: 'Download PDF',
+                target: '_blank', class: "crm-menu-item" do %>
+            <i class="fas fa-file-pdf" aria-hidden="true"></i>Export PDF
+          <% end %>
+        <% end %>
+        <% if check_can_download_csv(@module_permission) %>
+          <%= link_to crms_path('q[id_eq]': contact.id, 'csv': true), title: 'Download CSV',
+                class: "crm-menu-item" do %>
+            <i class="fas fa-file-csv" aria-hidden="true"></i>Export CSV
+          <% end %>
+        <% end %>
+        <% if check_can_delete(@module_permission) %>
+          <%= link_to crm_path(contact), method: :delete,
+                data: { title: 'Confirmation', confirm: "Are you sure you want to delete #{contact.name}?", commit: 'Sure!' },
+                class: 'crm-menu-item crm-menu-item--danger delete' do %>
+            <i class="fas fa-trash" aria-hidden="true"></i>Delete
+          <% end %>
+        <% end %>
+      </div>
+    </details>
+  </td>
+</tr>

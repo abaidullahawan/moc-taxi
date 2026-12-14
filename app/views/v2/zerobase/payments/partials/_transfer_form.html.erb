@@ -1,0 +1,179 @@
+<%#
+  Transfer form: move money from one account to another.
+
+  Same fields, same names, same endpoint (payments#create — `status` carries the
+  FROM account, which is how this has always worked). What changed and what
+  drives it now:
+
+    Chosen                    -> data-crm-single (crm_scaffold.js)
+    the Alpine file widget    -> shared/crm_gallery_field (initFileField)
+    .row / .col-lg-*          -> crm-form-grid and crm-form-split
+    .modal-footer             -> crm-form-foot
+    set_account_balance,      -> two data-crm-balance cards (initBalancePreview),
+      newBalancePayment and      one per side, calling the same
+      price_in_words in          /accounts/account_balance endpoint. The FROM
+      common.js                  card carries sign="-1" and the TO card "1",
+                                 which is the same arithmetic
+                                 newBalancePayment did.
+
+  All three of those live in the Bootstrap bundle, so once this page moved
+  shells both balance panels sat at 0.0 and the in-words line printed nothing.
+%>
+<% sys = @pos_setting_sys_type_downcase %>
+
+<%= bootstrap_form_for(
+      model_object,
+      url: v2_route("v2_#{sys}_#{@table_name}_path", via: :post),
+      method: :post,
+      html: { class: "crm-form", novalidate: true, data: { crm_validate: true } }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prohibited this
+        <%= t("system_type.#{sys}.#{@model_name.downcase}.title") %> from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="crm-form-split">
+    <div class="crm-form-main">
+      <%# The two accounts are the decision this form exists to make, so they sit
+          together on one row with the direction drawn between them, rather than
+          as two more fields in a grid that also holds the code and the date. %>
+      <div class="crm-transfer-route" data-crm-transfer-route>
+        <div class="crm-transfer-side">
+          <%= f.select :status,
+                options_from_collection_for_select(@accounts, "id", "title", f.object.status),
+                { include_blank: "Select name / code", label: "From account" },
+                { required: true, autocomplete: "off",
+                  data: { crm_single: true, crm_balance_account: "from" } } %>
+        </div>
+
+        <%# Swaps the two selections. Filling the wrong way round is the easy
+            mistake here, and the alternative is re-picking both. %>
+        <button type="button" class="crm-transfer-swap" data-crm-transfer-swap
+                title="Swap the two accounts" aria-label="Swap from and to accounts">
+          <i class="fas fa-right-left" aria-hidden="true"></i>
+        </button>
+
+        <div class="crm-transfer-side">
+          <%= f.select :account_id,
+                options_from_collection_for_select(@accounts, "id", "title", f.object.account_id),
+                { include_blank: "Select name / code", label: "To account" },
+                { required: true, autocomplete: "off",
+                  data: { crm_single: true, crm_balance_account: "to" } } %>
+        </div>
+      </div>
+
+      <%# Transferring an account to itself posts two rows that cancel out, so it
+          is caught here rather than after the fact. %>
+      <p class="crm-form-callout crm-form-callout--warn" data-crm-transfer-same hidden>
+        <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+        The From and To accounts are the same — pick two different accounts.
+      </p>
+
+      <div class="crm-form-grid">
+        <div class="crm-amount-field">
+          <%= f.number_field :credit, step: :any, label: "Amount", required: true,
+                autocomplete: "off", class: "credit", data: { crm_balance_credit: true } %>
+          <%= render "v2/zerobase/shared/crm_amount_words", f: f, attr: :credit, label: "Amount" %>
+        </div>
+
+        <%= f.datetime_select :transaction_at, { label: "Transaction date" }, {} %>
+
+        <%= render "v2/zerobase/shared/crm_voucher_code_field", f: f, document: "payment",
+              default: format("AGC-%04d", (@model_name.constantize.maximum(:id) || 0) + 1),
+              options: { placeholder: "Enter the code", required: true } %>
+
+        <%= crm_comment_history(Payment.where(paymentable_type: nil), class: "crm-form-full") do %>
+          <%= f.text_area :comment, label: "Summary / narration", required: true, class: "urdu-font",
+                data: { crm_history_target: true } %>
+        <% end %>
+      </div>
+
+      <div class="crm-form-section">
+        <div class="crm-form-section-head">
+          <h3 class="crm-form-section-title">Images</h3>
+          <p class="crm-form-section-note">Slips or receipts to file against this transfer.</p>
+        </div>
+        <%= render "v2/zerobase/shared/crm_gallery_field",
+              f: f, attr: :images, attachments: model_object.images,
+              accept: "image/*", hint: "PNG, JPG or JPEG",
+              remove_url: ->(img) { delete_image_attachment_application_path(img.signed_id) } %>
+        <%= f.hidden_field :table_name, value: @model_name %>
+      </div>
+    </div>
+
+    <aside class="crm-form-aside">
+      <%# The effect of the transfer, before it is made. Each card shows the
+          balance now and what it becomes, so the two are read together rather
+          than the "new" figure standing on its own. %>
+      <div class="crm-xfer-card crm-xfer-card--out"
+           data-crm-balance
+           data-crm-balance-for="from"
+           data-crm-balance-sign="-1"
+           data-crm-balance-url="<%= account_balance_accounts_path %>"
+           data-crm-balance-old=".crm-balance-old"
+           data-crm-balance-new=".crm-balance-new">
+        <div class="crm-xfer-head">
+          <span class="crm-xfer-icon" aria-hidden="true"><i class="fas fa-arrow-up"></i></span>
+          <span class="crm-xfer-title">Money out</span>
+        </div>
+        <div class="crm-xfer-rows">
+          <div class="crm-xfer-row">
+            <span class="crm-xfer-key">Balance now</span>
+            <span class="crm-xfer-val crm-balance-old">0.0</span>
+          </div>
+          <div class="crm-xfer-row crm-xfer-row--after">
+            <span class="crm-xfer-key">After transfer</span>
+            <span class="crm-xfer-val crm-xfer-val--lead crm-balance-new">0.00</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="crm-xfer-card crm-xfer-card--in"
+           data-crm-balance
+           data-crm-balance-for="to"
+           data-crm-balance-sign="1"
+           data-crm-balance-url="<%= account_balance_accounts_path %>"
+           data-crm-balance-old=".crm-balance-old"
+           data-crm-balance-new=".crm-balance-new"
+           data-crm-balance-words=".crm-total-words">
+        <div class="crm-xfer-head">
+          <span class="crm-xfer-icon" aria-hidden="true"><i class="fas fa-arrow-down"></i></span>
+          <span class="crm-xfer-title">Money in</span>
+        </div>
+        <div class="crm-xfer-rows">
+          <div class="crm-xfer-row">
+            <span class="crm-xfer-key">Balance now</span>
+            <span class="crm-xfer-val crm-balance-old">0.0</span>
+          </div>
+          <div class="crm-xfer-row crm-xfer-row--after">
+            <span class="crm-xfer-key">After transfer</span>
+            <span class="crm-xfer-val crm-xfer-val--lead crm-balance-new">0.00</span>
+          </div>
+        </div>
+        <%# The amount spelled out, which is how the figure gets checked before
+            a transfer is committed. %>
+        <div class="crm-xfer-words">
+          <span class="crm-xfer-key">In words</span>
+          <span class="crm-total-words">—</span>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", v2_route("v2_#{sys}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>

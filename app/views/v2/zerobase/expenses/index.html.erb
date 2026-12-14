@@ -1,0 +1,181 @@
+<%#
+  expenses index, on the Tailwind shell.
+
+  Was the standard Alpine + bootstrap-table scaffold. What it used and what
+  replaces it, all in crm_scaffold.js:
+
+    Alpine x-data/x-show     -> data-crm-tabs
+    the Alpine Create menu    -> a native <details>, like every other crm menu
+    the jQuery that clicked   -> [data-crm-lazy] inside each pane
+      the hidden load links
+    bootstrap-table           -> the crm table plus one labelled row filter
+    Chosen                    -> data-crm-multi
+    the daterangepicker       -> shared/crm_date_range, which writes the same
+                                 hidden q[created_at_gteq/lteq] values
+    the tree's slideToggle    -> a native <details> (see ExpenseTypesHelper)
+
+  Every endpoint is unchanged.
+%>
+<% sys        = @pos_setting_sys_type_downcase %>
+<% i18n_scope = "system_type.#{sys}.#{@model_name.downcase}" %>
+<% label_text = t("#{i18n_scope}.title") %>
+<%# The active tab comes from the controller (CrmIndexTabs#current_tab), which
+    is also what decided which data this request loaded. %>
+<% can_create = check_can_create(@module_permission) %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <header class="crm-head">
+    <div class="crm-head-main">
+      <span class="crm-head-icon" aria-hidden="true"><i class="fas fa-file-invoice-dollar"></i></span>
+      <div class="crm-head-text">
+        <h1 class="crm-head-title"><%= label_text %></h1>
+        <nav class="crm-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><%= link_to "Dashboard", root_path %></li>
+            <li aria-current="page"><%= t("#{i18n_scope}.breadcrumb", default: label_text) %></li>
+          </ol>
+        </nav>
+      </div>
+    </div>
+
+    <% if can_create %>
+      <div class="crm-head-actions">
+        <%# An expense is created as a credit or as a debit, and which one is
+            picked decides the whole form — so it stays a two-item menu rather
+            than a plain Create button, as it was. %>
+        <details class="crm-export dash-row-menu">
+          <summary class="crm-btn crm-btn--primary">
+            <i class="fas fa-plus" aria-hidden="true"></i>Create
+          </summary>
+          <div class="crm-menu crm-menu--right">
+            <%= link_to v2_route("new_v2_#{sys}_#{@object_name}_path", credit: true), class: "crm-menu-item" do %>
+              <i class="fas fa-arrow-up" aria-hidden="true"></i>Credit
+            <% end %>
+            <%= link_to v2_route("new_v2_#{sys}_#{@object_name}_path"), class: "crm-menu-item" do %>
+              <i class="fas fa-arrow-down" aria-hidden="true"></i>Debit
+            <% end %>
+          </div>
+        </details>
+
+        <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_expense_types_path"), class: "crm-btn crm-btn--ghost" do %>
+          <i class="fas fa-tags" aria-hidden="true"></i>Expense types
+        <% end %>
+        <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_expense_vouchers_path"), class: "crm-btn crm-btn--ghost" do %>
+          <i class="fas fa-file-lines" aria-hidden="true"></i>Vouchers
+        <% end %>
+        <%= link_to expense_entries_path, class: "crm-btn crm-btn--ghost" do %>
+          <i class="fas fa-receipt" aria-hidden="true"></i>Entries
+        <% end %>
+        <%= link_to follow_ups_path('q[followable_type_eq]': 'ExpenseVoucher'), class: "crm-btn crm-btn--ghost" do %>
+          <i class="fas fa-bell" aria-hidden="true"></i>Follow up
+        <% end %>
+      </div>
+    <% end %>
+  </header>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= current_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: current_tab,
+          tabs: [
+            { key: 'records',   label: 'All records', count: @model_listing_total, url: tab_url('records') },
+            { key: 'archived',  label: 'Archived',    count: @deleted_total, url: tab_url('archived') },
+            { key: 'tree',      label: 'Tree view', url: tab_url('tree') },
+            { key: 'reports',   label: 'Reports', url: tab_url('reports') },
+            { key: 'analytics', label: 'Analytics', url: tab_url('analytics') },
+            ( check_can_import_export(@module_permission) ? { key: 'import', label: 'Import / Export', url: tab_url('import') } : nil ),
+            { key: 'logs',      label: 'Logs', url: tab_url('logs') },
+            { key: 'templates', label: 'Templates', url: tab_url('templates') },
+            { key: 'links',     label: 'Related links', url: tab_url('links') }
+          ].compact %>
+
+    <%# --- All records ------------------------------------------------------ %>
+    <section data-crm-pane="records" role="tabpanel" <%= 'hidden' unless tab_active?('records') %>>
+      <% if tab_active?('records') %>
+        <%= render "v2/zerobase/expenses/partials/index_filters", tab: "records", search: @q %>
+        <%= render "v2/zerobase/expenses/partials/expenses_table",
+              tab: "records", collection: @model_listing, search: @q, totals: @expense_totals %>
+      <% end %>
+    </section>
+
+    <%# --- Archived --------------------------------------------------------- %>
+    <section data-crm-pane="archived" role="tabpanel" <%= 'hidden' unless tab_active?('archived') %>>
+      <% if tab_active?('archived') %>
+        <%= render "v2/zerobase/expenses/partials/index_filters", tab: "archived", search: @deleted, as: :d %>
+        <%= render "v2/zerobase/expenses/partials/expenses_table",
+              tab: "archived", collection: @deleted_data, search: @deleted, totals: @archived_expense_totals %>
+      <% end %>
+    </section>
+
+    <%# --- Tree view -------------------------------------------------------- %>
+    <section data-crm-pane="tree" role="tabpanel" <%= 'hidden' unless tab_active?('tree') %>>
+      <% if tab_active?('tree') %>
+        <% if @expense_types.present? %>
+          <%= expense_main_tree("All expense types", @expense_types, @expense_type_totals,
+                                show_empty: params[:show_empty].present?) %>
+        <% else %>
+          <%= render "v2/zerobase/shared/crm_empty",
+                icon: "fa-sitemap", title: "No expense types yet",
+                subtitle: "The hierarchy appears here once expense types exist." %>
+        <% end %>
+      <% end %>
+    </section>
+
+    <%# --- Reports ---------------------------------------------------------- %>
+    <section data-crm-pane="reports" role="tabpanel" <%= 'hidden' unless tab_active?('reports') %>>
+      <% if tab_active?('reports') %>
+        <%= render partial: "/v2/zerobase/expenses/partials/index_reports" %>
+      <% end %>
+    </section>
+
+    <%# --- Analytics (loaded on first open) --------------------------------- %>
+    <section data-crm-pane="analytics" role="tabpanel" <%= 'hidden' unless tab_active?('analytics') %>>
+      <% if tab_active?('analytics') %>
+        <%= link_to 'Load analytics', v2_route("v2_#{sys}_analytics_path", model: @model_name),
+              remote: true, id: "analytics-content", class: "crm-lazy-link",
+              data: { turbo: false, crm_lazy: true } %>
+        <div id="show-analytics"></div>
+        <div class="loader mx-auto hidden"></div>
+      <% end %>
+    </section>
+
+    <%# --- Import / Export -------------------------------------------------- %>
+    <% if check_can_import_export(@module_permission) %>
+      <section data-crm-pane="import" role="tabpanel" <%= 'hidden' unless tab_active?('import') %>>
+        <% if tab_active?('import') %>
+          <%= render partial: "/v2/zerobase/expenses/partials/index_import_export" %>
+        <% end %>
+      </section>
+    <% end %>
+
+    <%# --- Logs (its own URL; the payload still arrives over XHR) ------------ %>
+    <section data-crm-pane="logs" role="tabpanel" <%= 'hidden' unless tab_active?('logs') %>>
+      <% if tab_active?('logs') %>
+        <%= link_to 'Load history',
+              v2_route("v2_#{sys}_logs_path",
+                   q: { item_type_in: ["", @model_name], item_id_eq: params.dig(:q, :item_id_eq) }.compact),
+              remote: true, id: "item-type-logs", class: "crm-lazy-link",
+              data: { turbo: false, crm_lazy: true } %>
+        <div id="show-logs"></div>
+        <div class="loader mx-auto hidden"></div>
+      <% end %>
+    </section>
+
+    <%# --- Templates -------------------------------------------------------- %>
+    <section data-crm-pane="templates" role="tabpanel" <%= 'hidden' unless tab_active?('templates') %>>
+      <% if tab_active?('templates') %>
+        <%= render partial: "/v2/zerobase/expenses/partials/index_templates" %>
+      <% end %>
+    </section>
+
+    <%# --- Related links ---------------------------------------------------- %>
+    <section data-crm-pane="links" role="tabpanel" <%= 'hidden' unless tab_active?('links') %>>
+      <% if tab_active?('links') %>
+        <%= render partial: "/v2/zerobase/expenses/partials/related_links" %>
+      <% end %>
+    </section>
+  </div>
+
+  <%= render partial: "/v2/zerobase/shared/download_files" %>
+</div>

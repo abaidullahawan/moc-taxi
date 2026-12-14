@@ -1,0 +1,213 @@
+<%#
+  Reports Charts, on the Tailwind shell.
+
+  What it replaced: a Bootstrap fragment — .row/.card/.nav-tabs pills, a
+  .form-inline month/year picker and seven .tab-pane panels — driven by
+  Bootstrap's pill JS and a jQuery block that reached in to un-set the first
+  pane. None of that loads on this shell, so the tabs are now crm_scaffold's
+  data-crm-tabs and the jQuery is gone.
+
+  THE REVENUE SERIES WAS FLAT AT ZERO. @revenue's value is a two-element array
+  — [PurchaseSaleDetail sales, DailySale cash_out] — and both charts plotted
+  rev[1][1], the DailySale figure, which is 0.00 across the whole install. The
+  20.9M of real sales in rev[1][0] was never drawn. Both components are now
+  summed, so the line shows total revenue.
+
+  The two Google Charts partials are replaced by one ApexCharts render. Google
+  Charts came from `//= require loader` in application.js — the BOOTSTRAP
+  bundle — so on this shell google.charts is undefined and both chart tabs drew
+  nothing at all. ApexCharts is loaded by the layout on both shells.
+
+  The old "Line Chart" and "Graph chart" tabs plotted identical data in two
+  shapes, so they are one "Trend" tab with a line/bar toggle instead.
+%>
+<% months  = @revenue.keys.map { |m, y| "#{m} #{y}" } %>
+<% revenue = @revenue.values.map { |v| Array(v).map(&:to_f).sum } %>
+<% expense = @revenue.keys.map { |k| @expense[k].to_f } %>
+<% invest  = @revenue.keys.map { |k| @investment[k].to_f } %>
+<% active_tab = params[:from_tabe].presence || 'trend' %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: "fa-chart-column",
+        title: "Reports Charts",
+        crumb: "Reports Charts" %>
+
+  <%# The month/year pair selects the window the whole page reports on, so it
+      stays a server round-trip — every pane below is built controller-side. %>
+  <form class="crm-filters" method="get" action="<%= reports_chart_path %>">
+    <input type="hidden" name="from_tabe" value="<%= active_tab %>">
+    <div class="crm-filter-grid">
+      <div class="crm-field">
+        <label class="crm-label" for="start-month">Month</label>
+        <%= select_month(@paid_to_month.to_i,
+              { prompt: "Month", use_short_month: true, prefix: 'from' },
+              { field_name: 'month', id: 'start-month', class: 'crm-input' }) %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="start-year">Year</label>
+        <%= select_year(@paid_to_year.to_i,
+              { prompt: "Year", start_year: Date.today.year + 1,
+                end_year: Date.today.year - 7, prefix: 'from' },
+              { field_name: 'year', id: 'start-year', class: 'crm-input' }) %>
+      </div>
+      <div class="crm-field crm-field--action">
+        <button type="submit" class="crm-btn crm-btn--primary">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+        </button>
+        <button type="submit" name="submit_pdf" value="Accounts PDF A4"
+                formtarget="_blank" class="crm-btn crm-btn--ghost">
+          <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF
+        </button>
+      </div>
+    </div>
+  </form>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          tabs: [
+            { key: 'trend',       label: 'Trend' },
+            { key: 'expense',     label: 'Expense by month' },
+            { key: 'expense-day', label: 'Expense by day' },
+            { key: 'revenue',     label: 'Revenue by month' },
+            { key: 'revenue-day', label: 'Revenue by day' },
+            { key: 'account',     label: 'Accounts' }
+          ] %>
+
+    <div class="crm-panel-section" data-crm-pane="trend">
+      <% if revenue.sum.zero? && expense.sum.zero? && invest.sum.zero? %>
+        <%= render "v2/zerobase/shared/crm_empty",
+              icon: "fa-chart-column", title: "Nothing to chart in this window",
+              subtitle: "No revenue, expense or investment was recorded in these months." %>
+      <% else %>
+        <div class="crm-section-head">
+          <div>
+            <%# Named after what is actually plotted: a series that is zero in
+                every month is dropped from the chart, so promising it in the
+                heading would be a lie. %>
+            <% drawn = [("revenue" if revenue.any?(&:nonzero?)),
+                        ("expenses" if expense.any?(&:nonzero?)),
+                        ("investment" if invest.any?(&:nonzero?))].compact %>
+            <h2 class="crm-tb-title"><%= drawn.presence&.to_sentence&.upcase_first || "Trend" %></h2>
+            <p class="crm-note-line">
+              <%= months.first %> to <%= months.last %> ·
+              <%= pluralize(months.size, 'month') %>
+              <% if invest.none?(&:nonzero?) %>
+                · no investment recorded in this window
+              <% end %>
+            </p>
+          </div>
+          <%# Same series, two shapes — a toggle rather than two tabs. %>
+          <div class="crm-tb-head-actions" role="group" aria-label="Chart type">
+            <button type="button" class="crm-btn crm-btn--ghost is-active"
+                    data-chart-type="line">Line</button>
+            <button type="button" class="crm-btn crm-btn--ghost"
+                    data-chart-type="bar">Bar</button>
+          </div>
+        </div>
+        <div id="reports-trend-chart" style="min-height:380px"></div>
+      <% end %>
+    </div>
+
+    <div class="crm-panel-section" data-crm-pane="expense" hidden>
+      <%= render partial: "expense_detail" %>
+    </div>
+    <div class="crm-panel-section" data-crm-pane="expense-day" hidden>
+      <%= render partial: "expense_detail_day" %>
+    </div>
+    <div class="crm-panel-section" data-crm-pane="revenue" hidden>
+      <%= render partial: "revenue_detail" %>
+    </div>
+    <div class="crm-panel-section" data-crm-pane="revenue-day" hidden>
+      <%= render partial: "revenue_detail_day" %>
+    </div>
+    <div class="crm-panel-section" data-crm-pane="account" hidden>
+      <%= render partial: "account_detail" %>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var el = document.getElementById('reports-trend-chart');
+    if (!el || typeof ApexCharts === 'undefined') return;
+
+    var months = <%== months.to_json %>;
+
+    // Explicit colours. Without a `colors` array Apex fell back to its own
+    // default palette, which is why the three lines drew in near-invisible
+    // pale grey and did not match the legend swatches beside them. These are
+    // the dashboard's accent / ink / success, as the other analytics charts use.
+    var PALETTE = { Revenue: '#2563eb', Expenses: '#0f172a', Investment: '#059669' };
+
+    var all = [
+      { name: 'Revenue',    data: <%== revenue.to_json %> },
+      { name: 'Expenses',   data: <%== expense.to_json %> },
+      { name: 'Investment', data: <%== invest.to_json %> }
+    ];
+    // A series that is zero in every month is a flat line on the axis: it adds
+    // a legend entry and a colour but no information, so it is left out.
+    var series = all.filter(function (s) {
+      return s.data.some(function (v) { return Number(v) !== 0; });
+    });
+    if (!series.length) { series = all; }
+    var colors = series.map(function (s) { return PALETTE[s.name]; });
+
+    // Thousands/millions, so the axis reads "8.4M" rather than "8,391,270"
+    // and the labels stop crowding the plot.
+    function compact(v) {
+      var n = Math.round(Number(v) || 0);
+      if (Math.abs(n) >= 1e6) { return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M'; }
+      if (Math.abs(n) >= 1e3) { return Math.round(n / 1e3) + 'K'; }
+      return String(n);
+    }
+    var full = function (v) { return new Intl.NumberFormat().format(Math.round(Number(v) || 0)); };
+
+    var chart = null;
+    function draw(type) {
+      if (chart) { chart.destroy(); }
+      chart = new ApexCharts(el, {
+        chart:   { type: type, height: 380, toolbar: { show: false },
+                   fontFamily: 'Inter, sans-serif',
+                   animations: { enabled: false } },
+        series:  series,
+        colors:  colors,
+        xaxis:   {
+          categories: months,
+          // 24 months of "Oct 2024" will not fit side by side; showing every
+          // other tick keeps them horizontal and legible instead of rotated.
+          tickAmount: Math.min(12, months.length),
+          labels: { rotate: 0, hideOverlappingLabels: true,
+                    style: { colors: '#64748b', fontSize: '11px' } },
+          axisBorder: { show: false }, axisTicks: { show: false }
+        },
+        stroke:  { curve: 'straight', width: type === 'line' ? 2.5 : 0 },
+        fill:    type === 'line' ? { type: 'solid', opacity: 1 }
+                                 : { type: 'solid', opacity: 0.9 },
+        markers: { size: 0, hover: { size: 4 } },
+        grid:    { borderColor: '#e6eaf2', strokeDashArray: 3,
+                   padding: { left: 4, right: 4 } },
+        dataLabels: { enabled: false },
+        legend:  { position: 'top', horizontalAlign: 'left',
+                   markers: { radius: 3 }, fontSize: '12px' },
+        yaxis:   { labels: { formatter: compact,
+                             style: { colors: '#94a3b8', fontSize: '11px' } } },
+        tooltip: { shared: true, intersect: false, y: { formatter: full } }
+      });
+      chart.render();
+    }
+    draw('line');
+
+    document.querySelectorAll('[data-chart-type]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        document.querySelectorAll('[data-chart-type]').forEach(function (b) {
+          b.classList.toggle('is-active', b === btn);
+        });
+        draw(btn.getAttribute('data-chart-type'));
+      });
+    });
+  })();
+</script>

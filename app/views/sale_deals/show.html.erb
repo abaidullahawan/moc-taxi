@@ -1,0 +1,335 @@
+<%#
+  Sale deal record screen, on the Tailwind shell.
+
+  One template serves both deal types. transaction_type is the record's own
+  column here (not params[:type] as on the forms), because a deal reached by id
+  knows which kind it is.
+
+  What it was: a Bootstrap `.card` wrapping a data-bs-toggle collapse — which
+  never collapsed, since it was the only pane and the toggle had nothing to
+  hide against — containing seventeen identical `.col-lg-3.card` tiles. Every
+  tile was an <h3> label with an <h5> value nested INSIDE it, so the label
+  rendered twice the size of the number it described: you read "Booking Price:"
+  before 149.0. Every field got the same tile whether it was the client's name,
+  the money, or an empty Allotment Letter, and the only navigation was a bare
+  arrow glyph with no label.
+
+  What changed:
+
+    * the hierarchy is inverted back — the field's VALUE is what you read, the
+      label is a small uppercase caption beside it (.crm-kv, the same key/value
+      block the other converted record screens use);
+    * the money is a summary strip of its own (booking, rebate, received,
+      balance), formatted with delimiters rather than raw floats like "149.0",
+      and the balance is marked as the figure that matters;
+    * fields are grouped Client / Property / Paperwork, matching the form the
+      deal was entered on, so the two screens read the same way;
+    * a Re-Sale deal shows Stamp and no Form #/Allotment Letter, and a Fresh
+      Sale shows the reverse. The old page showed the fresh-sale fields on
+      BOTH, so a Re-Sale deal rendered two permanently empty tiles and hid the
+      stamp it actually carries;
+    * an absent value renders as .crm-kv-empty ("Not recorded") instead of a
+      blank tile, which reads as a failed render rather than as missing data;
+    * UnClear — the deal is awaiting approval — is stated in the header and in
+      a callout. The old screen did not mention status anywhere;
+    * the actions (back, receipt PDF, edit, approve) are labelled buttons.
+
+  #show skips authentication (see skip_before_action in the controller), so
+  this page can render with NO current_user. Every action below is guarded on
+  `signed_in`, and nothing outside those guards calls a method on it.
+%>
+<% deal      = @sale_deal %>
+<% resale    = deal.transaction_type.to_s == 'ReSaleDeal' %>
+<% list_path = sale_deals_path(q: { transaction_type_eq: resale ? 8 : 9 }) %>
+<% signed_in = current_user.present? %>
+<%# An UnClear deal is still awaiting approval, so only a privileged role may
+    touch it before it clears. `developer?` is included alongside super_admin?
+    — it is the role the dev login actually holds, and a super_admin?-only
+    check hides Edit and Approve from it even though its permission row grants
+    can_update. Same pairing the rest of the app uses (ability.rb,
+    users/_form). _row_menu carries the same guard. %>
+<% privileged = signed_in && (current_user.super_admin? || current_user.developer?) %>
+<% editable   = signed_in && (privileged || deal.status == 'Clear') %>
+<% awaiting  = deal.status == 'UnClear' %>
+<% client    = deal.sys_user&.name.presence %>
+
+<%# @module_permission is nil on THIS action and only this one: #show is the
+    single action the controller excludes from check_access (it is public, for
+    the shared receipt link), and that filter is what sets the ivar. The
+    check_can_* helpers dereference it with no nil guard, so calling one here
+    raises "undefined method `can_download_pdf' for nil".
+
+    Rather than drop the buttons for everyone, the row is looked up the same
+    way check_access looks it up — from @all_permissions, which the global
+    default_accees before_action sets for any signed-in user and so IS
+    populated here. A user with no sale_deals permission row, and an anonymous
+    visitor, both fall through to nil and simply get no action buttons. %>
+<% perms = signed_in ? @all_permissions&.find_by(module: 'sale_deals') : nil %>
+
+<% actions = [{ label: "Back to list", path: list_path, icon: "fa-arrow-left", style: "ghost" }] %>
+<% actions << whatsapp_share_action(deal) if signed_in %>
+<% if perms.present? && check_can_download_pdf(perms) %>
+  <% actions << { label: "Receipt PDF", path: sale_deal_path(deal, pdf: true),
+                  icon: "fa-file-pdf", style: "ghost" } %>
+  <% send_pdf = whatsapp_pdf_action(deal, sale_deal_path(deal, pdf: true)) %>
+  <% actions << send_pdf if send_pdf %>
+<% end %>
+<% if editable && perms.present? && check_can_update(perms) %>
+  <% actions << { label: "Edit", path: edit_sale_deal_path(id: deal.id,
+                                  type: resale ? 'ReSaleDeal' : 'NewSaleDeal'),
+                  icon: "fa-pen", style: "ghost" } %>
+<% end %>
+<%# Approval is the one thing this screen does that the list cannot do well:
+    you approve a deal after reading it. Same endpoint the Requested page uses
+    — PUT with ?approve=true, handled by #update before it reads any params. %>
+<% if awaiting && privileged %>
+  <% actions << { label: "Approve deal", path: sale_deal_path(deal, approve: true),
+                  icon: "fa-check", style: "primary", method: :put,
+                  data: { confirm: "Approve deal ##{deal.id}?" } } %>
+<% end %>
+
+<div class="crm-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: "fa-file-signature",
+        title: resale ? "Re-Sale Deal" : "Fresh Sale Deal",
+        badge: "##{deal.id}",
+        sub: [client, deal.created_at&.strftime('%d %b %Y')].compact.join(' · ').presence,
+        crumbs: [{ label: resale ? "Re-Sale Deals" : "Fresh Sale Deals", path: list_path },
+                 { label: "##{deal.id}" }],
+        actions: actions %>
+
+  <%# Awaiting approval is the most important fact about this record when it is
+      true — the deal is not yet live — so it is stated in full, not just
+      implied by a status word. %>
+  <% if awaiting %>
+    <p class="crm-callout crm-callout--warn">
+      <i class="fas fa-clock" aria-hidden="true"></i>
+      <span>This deal is <strong>awaiting approval</strong> and has not been cleared yet.</span>
+    </p>
+  <% end %>
+
+  <%# ---- Money ---------------------------------------------------------
+      The four figures, together and formatted. They were four tiles among
+      thirteen others, printed as raw floats ("149.0"). %>
+  <section class="crm-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Money</h2>
+    </div>
+    <div class="crm-card-body">
+      <%# --4up, not the default auto-fit: these four are one formula (three
+          inputs and their result), and auto-fit wrapped them 3 + 1 at this
+          width — stranding the balance on its own row, away from the figures
+          it is computed from. --4up gives 4 across on wide and a 2x2 below. %>
+      <div class="crm-stats crm-stats--4up">
+        <div class="crm-stat crm-stat--static">
+          <div class="crm-stat-body">
+            <span class="crm-stat-label">Booking price</span>
+          </div>
+          <span class="crm-stat-count crm-t-num"><%= number_with_delimiter(deal.total_bill.to_f.round) %></span>
+        </div>
+
+        <div class="crm-stat crm-stat--static">
+          <div class="crm-stat-body">
+            <span class="crm-stat-label">Rebate / own</span>
+          </div>
+          <span class="crm-stat-count crm-t-num"><%= number_with_delimiter(deal.carriage.to_f.round) %></span>
+        </div>
+
+        <div class="crm-stat crm-stat--static">
+          <div class="crm-stat-body">
+            <span class="crm-stat-label">Received</span>
+          </div>
+          <span class="crm-stat-count crm-t-num"><%= number_with_delimiter(deal.amount.to_f.round) %></span>
+        </div>
+
+        <%# What the deal is still owed — the figure the other three exist to
+            produce, marked accordingly. %>
+        <div class="crm-stat crm-stat--static crm-stat--accent">
+          <div class="crm-stat-body">
+            <span class="crm-stat-label">Remaining balance</span>
+            <span class="crm-stat-hint">Booking + rebate − received</span>
+          </div>
+          <span class="crm-stat-count crm-t-num"><%= number_with_delimiter(deal.remaining_balance.to_f.round) %></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="crm-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Client</h2>
+    </div>
+    <div class="crm-card-body">
+      <div class="crm-kv">
+        <%# .crm-cell-urdu, NOT the bare .urdu-font the old page used: that
+            class forces font-size:20px !important and a Nastaleeq family this
+            shell never loads, so a Latin name fell back to the browser serif
+            at 20px and towered over every other value. crm-cell-urdu resolves
+            the UI font first and lets Urdu -- which it has no glyphs for --
+            fall through to the Nastaliq faces. %>
+        <div class="crm-kv-row">
+          <span class="crm-kv-key">Client name</span>
+          <% if deal.sys_user&.name.present? %>
+            <span class="crm-kv-val crm-cell-urdu"><%= deal.sys_user.name %></span>
+          <% else %>
+            <span class="crm-kv-val crm-kv-empty">Not recorded</span>
+          <% end %>
+        </div>
+
+        <div class="crm-kv-row">
+          <span class="crm-kv-key">Client number</span>
+          <% if deal.sys_user&.occupation.present? %>
+            <span class="crm-kv-val crm-cell-urdu"><%= deal.sys_user.occupation %></span>
+          <% else %>
+            <span class="crm-kv-val crm-kv-empty">Not recorded</span>
+          <% end %>
+        </div>
+
+        <div class="crm-kv-row">
+          <span class="crm-kv-key">Client ID card #</span>
+          <% if deal.destination.present? %>
+            <span class="crm-kv-val"><%= deal.destination %></span>
+          <% else %>
+            <span class="crm-kv-val crm-kv-empty">Not recorded</span>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="crm-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Property</h2>
+    </div>
+    <div class="crm-card-body">
+      <div class="crm-kv">
+        <div class="crm-kv-row">
+          <span class="crm-kv-key">Project name</span>
+          <% if deal.l_c.present? %>
+            <span class="crm-kv-val crm-cell-urdu"><%= deal.l_c.titleize %></span>
+          <% else %>
+            <span class="crm-kv-val crm-kv-empty">Not recorded</span>
+          <% end %>
+        </div>
+
+        <div class="crm-kv-row">
+          <span class="crm-kv-key">Plot size</span>
+          <% if deal.bill_no.present? %>
+            <span class="crm-kv-val"><%= deal.bill_no %></span>
+          <% else %>
+            <span class="crm-kv-val crm-kv-empty">Not recorded</span>
+          <% end %>
+        </div>
+
+        <div class="crm-kv-row">
+          <span class="crm-kv-key">Category</span>
+          <% if deal.g_d.present? %>
+            <span class="crm-kv-val"><%= deal.g_d %></span>
+          <% else %>
+            <span class="crm-kv-val crm-kv-empty">Not recorded</span>
+          <% end %>
+        </div>
+
+        <div class="crm-kv-row">
+          <span class="crm-kv-key">Plot type</span>
+          <% if deal.g_d_type.present? %>
+            <span class="crm-kv-val"><%= deal.g_d_type %></span>
+          <% else %>
+            <span class="crm-kv-val crm-kv-empty">Not recorded</span>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="crm-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Paperwork</h2>
+    </div>
+    <div class="crm-card-body">
+      <div class="crm-kv">
+        <div class="crm-kv-row">
+          <span class="crm-kv-key">MS #</span>
+          <% if deal.job_no.present? %>
+            <span class="crm-kv-val"><%= deal.job_no %></span>
+          <% else %>
+            <span class="crm-kv-val crm-kv-empty">Not yet issued</span>
+          <% end %>
+        </div>
+
+        <% if resale %>
+          <%# Re-Sale carries a stamp and has no Form # or Allotment Letter.
+              @stamps is set by the set_stamps before_action, which runs for
+              every action on this controller including #show. %>
+          <div class="crm-kv-row">
+            <span class="crm-kv-key">Stamp</span>
+            <% if @stamps[deal.payment_method.to_s].present? %>
+              <span class="crm-kv-val"><%= @stamps[deal.payment_method.to_s] %></span>
+            <% else %>
+              <span class="crm-kv-val crm-kv-empty">Not recorded</span>
+            <% end %>
+          </div>
+        <% else %>
+          <div class="crm-kv-row">
+            <span class="crm-kv-key">Form #</span>
+            <% if deal.dispatched_to.present? %>
+              <span class="crm-kv-val"><%= deal.dispatched_to %></span>
+            <% else %>
+              <span class="crm-kv-val crm-kv-empty">Not recorded</span>
+            <% end %>
+          </div>
+
+          <div class="crm-kv-row">
+            <span class="crm-kv-key">Allotment letter</span>
+            <% if deal.reference_no.present? %>
+              <span class="crm-kv-val"><%= deal.reference_no %></span>
+            <% else %>
+              <span class="crm-kv-val crm-kv-empty">Not yet issued</span>
+            <% end %>
+          </div>
+        <% end %>
+
+        <div class="crm-kv-row">
+          <span class="crm-kv-key">Agent</span>
+          <% if deal.staff&.name.present? %>
+            <span class="crm-kv-val"><%= deal.staff.name %></span>
+          <% else %>
+            <span class="crm-kv-val crm-kv-empty">Unassigned</span>
+          <% end %>
+        </div>
+
+        <div class="crm-kv-row">
+          <span class="crm-kv-key">Created</span>
+          <span class="crm-kv-val"><%= deal.created_at&.strftime('%d %b %Y, %H:%M') %></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <%# Only when there is something to read — two empty tiles said nothing. %>
+  <% if deal.comment.present? || deal.payment_detail.present? %>
+    <section class="crm-card">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">Remarks</h2>
+      </div>
+      <div class="crm-card-body">
+        <div class="crm-kv">
+          <% if deal.comment.present? %>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">External</span>
+              <span class="crm-kv-val crm-cell-urdu"><%= deal.comment %></span>
+            </div>
+          <% end %>
+          <% if deal.payment_detail.present? %>
+            <div class="crm-kv-row">
+              <span class="crm-kv-key">Internal</span>
+              <span class="crm-kv-val crm-cell-urdu"><%= deal.payment_detail %></span>
+            </div>
+          <% end %>
+        </div>
+      </div>
+    </section>
+  <% end %>
+</div>

@@ -1,0 +1,374 @@
+<%# The shell, the look and the shared day behaviour (today marker, keyboard,
+    padded last row) all come from shared/_summary_calendar — identical on
+    every summary page. This file owns only the data: the fetch, and the
+    figures each day prints, as <span class="metric"><i>Abbr</i>1,234</span>
+    in the order of the figures list below. %>
+<%= render "v2/zerobase/shared/summary_calendar",
+  root_id: "product-summary-calendar-root",
+  lede: "Stock, sales and cost, by day.",
+  figures: [
+    { label: "Stock", id: "dashboardStock", abbr: "St" },
+    { label: "Sale", id: "dashboardSale", abbr: "Sa" },
+    { label: "Cost", id: "dashboardCost", abbr: "Co" }
+  ] %>
+
+<script>
+  (function () {
+    var CALENDAR_ROOT_ID = "product-summary-calendar-root";
+
+    function calendarRoot() {
+      return document.getElementById(CALENDAR_ROOT_ID);
+    }
+
+    var transactions = {};
+
+    function mergeCalendarFromServer(cal) {
+      if (!cal) return;
+      Object.keys(cal).forEach(function (k) {
+        var day = cal[k];
+        transactions[k] = {
+          stock: day.stock || 0,
+          sale: day.sale || 0,
+          cost: day.cost || 0,
+          sold_units: day.sold_units || 0
+        };
+      });
+    }
+
+    function mergeEmbeddedCalendarFromDashboard(p) {
+      if (!p || !p.calendar || !p.calendar.calendar) return;
+      if (typeof p.calendar.calendar === "object") mergeCalendarFromServer(p.calendar.calendar);
+    }
+
+    function fetchCalendarMonth(y, m, done) {
+      var root = document.getElementById("v2sales-api-root");
+      if (!root || !root.dataset.calendarUrl) {
+        if (done) done();
+        return;
+      }
+      var url = root.dataset.calendarUrl;
+      var sep = url.indexOf("?") >= 0 ? "&" : "?";
+      url += sep + "calendar_year=" + y + "&calendar_month=" + m;
+      var token = document.querySelector('meta[name="csrf-token"]');
+      var headers = { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" };
+      if (token) headers["X-CSRF-Token"] = token.getAttribute("content");
+      headers["Cache-Control"] = "no-cache";
+      headers["Pragma"] = "no-cache";
+      function parseCalJson(r) {
+        if (!r.ok) throw new Error("cal");
+        return r.text().then(function (text) {
+          if (!text || !String(text).trim()) throw new Error("empty");
+          return JSON.parse(text);
+        });
+      }
+      fetch(url, { credentials: "same-origin", headers: headers, cache: "no-store" })
+        .then(parseCalJson)
+        .then(function (data) {
+          if (data && data.calendar) mergeCalendarFromServer(data.calendar);
+          if (done) done();
+        })
+        .catch(function () {
+          if (done) done();
+        });
+    }
+
+    var currentDate = new Date();
+    var SELECTED_CLASS = "dashboard-calendar-day-selected";
+
+    var monthSelect;
+    var yearSelect;
+
+    function fmtNum(n) {
+      if (n == null || n === "") return "-";
+      return Number(n).toLocaleString();
+    }
+
+    function fmtCellMetric(n) {
+      var v = n == null || n === "" ? 0 : Number(n);
+      if (isNaN(v)) v = 0;
+      return v.toLocaleString();
+    }
+
+    function parseDateKeyLocal(key) {
+      var p = key.split("-");
+      return new Date(p[0], p[1] - 1, p[2]);
+    }
+
+    function highlightCalendarDay(dateKey) {
+      var root = calendarRoot();
+      if (!root) return;
+      root.querySelectorAll(".calendar-day").forEach(function (el) {
+        el.classList.toggle(SELECTED_CLASS, el.dataset.date === dateKey);
+      });
+    }
+
+    function applyMonthSummary(month, year) {
+      var root = calendarRoot();
+      if (!root) return;
+      var stockTotal = 0, saleTotal = 0, costTotal = 0;
+      var lastDayKey = null;
+
+      Object.keys(transactions).forEach(function (key) {
+        var d = parseDateKeyLocal(key);
+        if (d.getMonth() === month && d.getFullYear() === year) {
+          saleTotal += transactions[key].sale || 0;
+          costTotal += transactions[key].cost || 0;
+          if (!lastDayKey || key > lastDayKey) lastDayKey = key;
+        }
+      });
+      if (lastDayKey) stockTotal = transactions[lastDayKey].stock || 0;
+
+      root.querySelector("#dashboardSelectedDate").innerText =
+        new Date(year, month).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+
+      root.querySelector("#dashboardStock").innerText = fmtNum(stockTotal);
+      root.querySelector("#dashboardSale").innerText = fmtNum(saleTotal);
+      root.querySelector("#dashboardCost").innerText = fmtNum(costTotal);
+
+      highlightCalendarDay(null);
+    }
+
+    function applySummary(dateKey) {
+      var root = calendarRoot();
+      if (!root) return;
+      var d = parseDateKeyLocal(dateKey);
+
+      root.querySelector("#dashboardSelectedDate").innerText = d.toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+      });
+
+      var t = transactions[dateKey] || {};
+      root.querySelector("#dashboardStock").innerText = fmtNum(t.stock);
+      root.querySelector("#dashboardSale").innerText = fmtNum(t.sale);
+      root.querySelector("#dashboardCost").innerText = fmtNum(t.cost);
+
+      highlightCalendarDay(dateKey);
+    }
+
+    function applyCellBackground(td, st, sa, co) {
+      var hasSt = st > 0;
+      var hasSa = sa > 0;
+      var hasCo = co > 0;
+      if (!hasSt && !hasSa && !hasCo) return;
+
+      if (hasSt && hasSa && hasCo) {
+        td.classList.add("sale-purchase-expense-only");
+      } else if (hasSa && hasCo) {
+        td.classList.add("debit-credit");
+      } else if (hasSa) {
+        td.classList.add("sale-only");
+      } else if (hasCo) {
+        td.classList.add("expense-only");
+      } else if (hasSt) {
+        td.classList.add("purchase-only");
+      }
+    }
+
+    function createCell(day, month, year) {
+      var td = document.createElement("td");
+
+      var key = year + "-" +
+        String(month + 1).padStart(2, "0") + "-" +
+        String(day).padStart(2, "0");
+
+      var t = transactions[key];
+      if (!t) t = { stock: 0, sale: 0, cost: 0 };
+      var st = t.stock != null ? Number(t.stock) : 0;
+      var sa = t.sale != null ? Number(t.sale) : 0;
+      var co = t.cost != null ? Number(t.cost) : 0;
+      if (isNaN(st)) st = 0;
+      if (isNaN(sa)) sa = 0;
+      if (isNaN(co)) co = 0;
+
+      td.className = "calendar-day";
+      td.dataset.date = key;
+
+      var html = '<div class="calendar-day-inner"><div class="calendar-day-num">' + day + "</div>";
+
+      if (st > 0 || sa > 0 || co > 0) {
+        applyCellBackground(td, st, sa, co);
+        td.title = "Stock: " + fmtCellMetric(st) + " | Sale: " + fmtCellMetric(sa) + " | Cost: " + fmtCellMetric(co);
+        html +=
+          '<div class="transaction-inline">' +
+          (st ? '<span class="stock"><i>St</i>' + fmtCellMetric(st) + "</span>" : "") +
+          (sa ? '<span class="sale"><i>Sa</i>' + fmtCellMetric(sa) + "</span>" : "") +
+          (co ? '<span class="cost"><i>Co</i>' + fmtCellMetric(co) + "</span>" : "") +
+          "</div>";
+      }
+
+      html += "</div>";
+      td.innerHTML = html;
+      return td;
+    }
+
+    function renderCalendar() {
+      var root = calendarRoot();
+      if (!root) return;
+      var body = root.querySelector("#dashboardCalendarBody");
+      var title = root.querySelector("#dashboardMonthYear");
+
+      body.innerHTML = "";
+
+      var month = currentDate.getMonth();
+      var year = currentDate.getFullYear();
+
+      title.innerText = currentDate.toLocaleString("default", {
+        month: "long",
+        year: "numeric"
+      });
+
+      var firstDay = new Date(year, month, 1).getDay();
+      var daysInMonth = new Date(year, month + 1, 0).getDate();
+
+      var row = document.createElement("tr");
+      var day = 1;
+
+      for (var i = 0; i < firstDay; i++) {
+        row.appendChild(document.createElement("td"));
+      }
+
+      for (var j = firstDay; j < 7; j++) {
+        row.appendChild(createCell(day++, month, year));
+      }
+
+      body.appendChild(row);
+
+      while (day <= daysInMonth) {
+        row = document.createElement("tr");
+
+        for (var k = 0; k < 7; k++) {
+          if (day > daysInMonth) break;
+          row.appendChild(createCell(day++, month, year));
+        }
+
+        body.appendChild(row);
+      }
+
+      if (monthSelect) monthSelect.value = month;
+      if (yearSelect) yearSelect.value = year;
+    }
+
+    function populateMonths() {
+      var months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+      var root = calendarRoot();
+      if (!root) return;
+      monthSelect = root.querySelector("#dashboardMonthSelect");
+      if (!monthSelect) return;
+      monthSelect.innerHTML = "";
+
+      months.forEach(function (m, i) {
+        var opt = document.createElement("option");
+        opt.value = i;
+        opt.text = m;
+        monthSelect.appendChild(opt);
+      });
+
+      monthSelect.value = currentDate.getMonth();
+
+      monthSelect.onchange = function () {
+        currentDate.setMonth(parseInt(this.value, 10));
+        renderCalendar();
+        fetchCalendarMonth(currentDate.getFullYear(), currentDate.getMonth() + 1, function () {
+          renderCalendar();
+          applyMonthSummary(currentDate.getMonth(), currentDate.getFullYear());
+        });
+      };
+    }
+
+    function populateYears() {
+      var root = calendarRoot();
+      if (!root) return;
+      yearSelect = root.querySelector("#dashboardYearSelect");
+      if (!yearSelect) return;
+      yearSelect.innerHTML = "";
+
+      var currentYear = new Date().getFullYear();
+
+      for (var y = currentYear - 5; y <= currentYear + 5; y++) {
+        var opt = document.createElement("option");
+        opt.value = y;
+        opt.text = y;
+        yearSelect.appendChild(opt);
+      }
+
+      yearSelect.value = currentDate.getFullYear();
+
+      yearSelect.onchange = function () {
+        currentDate.setFullYear(parseInt(this.value, 10));
+        renderCalendar();
+        fetchCalendarMonth(currentDate.getFullYear(), currentDate.getMonth() + 1, function () {
+          renderCalendar();
+          applyMonthSummary(currentDate.getMonth(), currentDate.getFullYear());
+        });
+      };
+    }
+
+    function init() {
+      var root = calendarRoot();
+      if (!root) return;
+      var body = root.querySelector("#dashboardCalendarBody");
+      if (!body) return;
+      if (body.dataset.init === "1") return;
+      body.dataset.init = "1";
+
+      populateMonths();
+      populateYears();
+
+      root.addEventListener("click", function (e) {
+        var cell = e.target.closest(".calendar-day");
+        if (cell && root.contains(cell)) applySummary(cell.dataset.date);
+      });
+
+      root.querySelector("#dashboardPrevMonth").onclick = function () {
+        currentDate.setMonth(currentDate.getMonth() - 1);
+        renderCalendar();
+        fetchCalendarMonth(currentDate.getFullYear(), currentDate.getMonth() + 1, function () {
+          renderCalendar();
+          applyMonthSummary(currentDate.getMonth(), currentDate.getFullYear());
+        });
+      };
+
+      root.querySelector("#dashboardNextMonth").onclick = function () {
+        currentDate.setMonth(currentDate.getMonth() + 1);
+        renderCalendar();
+        fetchCalendarMonth(currentDate.getFullYear(), currentDate.getMonth() + 1, function () {
+          renderCalendar();
+          applyMonthSummary(currentDate.getMonth(), currentDate.getFullYear());
+        });
+      };
+
+      renderCalendar();
+      applyMonthSummary(currentDate.getMonth(), currentDate.getFullYear());
+
+      mergeEmbeddedCalendarFromDashboard(window.salesDashboardPayload);
+      fetchCalendarMonth(currentDate.getFullYear(), currentDate.getMonth() + 1, function () {
+        renderCalendar();
+        applyMonthSummary(currentDate.getMonth(), currentDate.getFullYear());
+      });
+    }
+
+    document.addEventListener("v2sales:dashboard", function () {
+      var p = window.salesDashboardPayload;
+      mergeEmbeddedCalendarFromDashboard(p);
+      var root = calendarRoot();
+      var body = root && root.querySelector("#dashboardCalendarBody");
+      if (body && body.dataset.init === "1") {
+        renderCalendar();
+        applyMonthSummary(currentDate.getMonth(), currentDate.getFullYear());
+      }
+    });
+    document.addEventListener("turbo:load", init);
+    document.addEventListener("turbolinks:load", init);
+    document.addEventListener("DOMContentLoaded", init);
+    function resetCalendarInitFlag() {
+      var root = calendarRoot();
+      var body = root && root.querySelector("#dashboardCalendarBody");
+      if (body) body.dataset.init = "0";
+    }
+    document.addEventListener("turbo:before-cache", resetCalendarInitFlag);
+    document.addEventListener("turbolinks:before-cache", resetCalendarInitFlag);
+
+  })();
+</script>

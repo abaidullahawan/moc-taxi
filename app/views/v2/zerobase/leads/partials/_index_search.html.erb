@@ -1,0 +1,352 @@
+<%#
+  Leads listing.
+
+  Rebuilt Bootstrap-free for the Tailwind shell:
+    * select2 (incl. the two AJAX-backed name pickers) -> data-crm-multi, which
+      speaks the same GET ?term= -> { results: [{id,text}] } contract;
+    * Chosen multi/single selects -> the same token field / native select;
+    * daterangepicker -> shared/crm_date_range, writing the identical hidden
+      q[*_gteq] / q[*_lteq] values, so Ransack sees no difference;
+    * bootstrap-table -> plain table + one clearly-labelled row filter;
+    * Bootstrap modals -> native <dialog> (see partials/_bulk_dialogs).
+%>
+<% lead_names_search_url  = v2_route("search_lead_names_v2_#{@pos_setting_sys_type_downcase}_leads_path") %>
+<% agent_names_search_url = v2_route("search_agent_names_v2_#{@pos_setting_sys_type_downcase}_leads_path") %>
+<%
+  q_raw = params[:q]
+  date_part = lambda do |key|
+    raw = q_raw&.dig(key.to_s) || q_raw&.dig(key.to_sym)
+    next '' if raw.blank?
+    begin
+      Time.zone.parse(raw.to_s).strftime('%Y-%m-%d')
+    rescue StandardError
+      ''
+    end
+  end
+%>
+
+<%# "My leads": a link that adds or drops q/d[assigned_to_id_eq] = me, keeping
+    every other filter. _eq, not the Agents picker's _in, so switching it on
+    does not fill that picker and force the filter panel open; the chip is its
+    own indicator. Only for roles that see other people's leads -- staff and
+    salesmen are already scoped to their own (get_leads_scope_for_role). %>
+<% show_my_leads = current_user.super_admin? || current_user.admin? || current_user.developer? %>
+<% if show_my_leads %>
+  <% me = current_user.id.to_s %>
+  <% query = request.query_parameters.deep_dup.except('page') %>
+  <% query['q'] = {} unless query['q'].is_a?(Hash) %>
+  <% my_leads_on = query['q']['assigned_to_id_eq'].to_s == me %>
+  <% %w[q d].each do |key|
+       query[key] = {} unless query[key].is_a?(Hash)
+       my_leads_on ? query[key].delete('assigned_to_id_eq') : query[key]['assigned_to_id_eq'] = me
+     end
+     query.delete_if { |_, v| v.respond_to?(:empty?) && v.empty? } %>
+  <% my_leads_url = query.empty? ? request.path : "#{request.path}?#{query.to_query}" %>
+<% end %>
+
+<%# url: this page's own path, so a search on Unassigned / Lead Killer stays
+    inside that subset (it used to submit to /leads and show every lead). %>
+<%= search_form_for @q, url: request.path,
+      class: "crm-filters", id: "search-form", method: "get" do |f| %>
+  <%# Kept across a search; the chip below is how it is switched off. %>
+  <% if show_my_leads && my_leads_on %>
+    <%= hidden_field_tag "q[assigned_to_id_eq]", me %>
+  <% end %>
+  <% if show_my_leads %>
+    <%# Lifted next to the Filters button by crm_scaffold.js initFilterPanel. %>
+    <%= link_to my_leads_url, class: "crm-filters-chip#{' is-active' if my_leads_on}",
+          hidden: true, data: { crm_filters_bar_item: true },
+          aria: { current: ('true' if my_leads_on) } do %>
+      <i class="fas fa-user-check" aria-hidden="true"></i>My leads
+    <% end %>
+  <% end %>
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label">Client names</label>
+      <%= f.select :id_in, options_for_select(@leads_id_in_options, f.object.id_in), {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "Search names", search_url: lead_names_search_url, min_chars: 1 } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Agents</label>
+      <%= f.select :assigned_to_id_in, options_for_select(@agents_assigned_q_options, f.object.assigned_to_id_in), {},
+            { multiple: true, class: "crm-select",
+              data: { crm_multi: true, placeholder: "Search agents", search_url: agent_names_search_url, min_chars: 0 } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Plot size</label>
+      <%= f.select :ntn_in, options_for_select(@all_plot_sizes, f.object.ntn_in), {},
+            { multiple: true, class: "crm-select", data: { crm_multi: true, placeholder: "Any plot size" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Client type</label>
+      <%= f.select :cms_data_cont, options_for_select(@client_type, f.object.cms_data_cont),
+            { include_blank: "Any client type" },
+            { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Category</label>
+      <%= f.select :cms_data_cont_any, options_for_select(@category, f.object.cms_data_cont_any),
+            { include_blank: "Any category" },
+            { class: "crm-input crm-input--select", data: { crm_select: true } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Project</label>
+      <%= f.select :lead_project_id_in,
+            options_from_collection_for_select(@lead_projects, :id, :title, f.object.lead_project_id_in), {},
+            { multiple: true, class: "crm-select", data: { crm_multi: true, placeholder: "Any project" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Deal status</label>
+      <%= f.select :lead_status_id_in,
+            options_from_collection_for_select(@lead_statuses, :id, :title, f.object.lead_status_id_in), {},
+            { multiple: true, class: "crm-select", data: { crm_multi: true, placeholder: "Any status" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Source</label>
+      <%= f.select :lead_source_id_in,
+            options_from_collection_for_select(@lead_sources, :id, :title, f.object.lead_source_id_in), {},
+            { multiple: true, class: "crm-select", data: { crm_multi: true, placeholder: "Any source" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Client status</label>
+      <%= f.select :client_status_id_in,
+            options_from_collection_for_select(@client_statuses, :id, :title, f.object.client_status_id_in), {},
+            { multiple: true, class: "crm-select", data: { crm_multi: true, placeholder: "Any client status" } } %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Block</label>
+      <%= f.search_field :nom_name_cont, class: "crm-input", placeholder: "Search block" %>
+    </div>
+
+    <div class="crm-field">
+      <label class="crm-label">Client number</label>
+      <%= f.search_field :occupation_cont, class: "crm-input", placeholder: "Search client number" %>
+    </div>
+
+    <% if @pos_setting.try(:extra_settings).try(:[], 'old_date_format').present? %>
+      <div class="crm-field">
+        <label class="crm-label">Created from</label>
+        <%= f.search_field :created_at_gteq, class: 'crm-input', placeholder: "YYYY-MM-DD" %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label">Created to</label>
+        <%= f.search_field :created_at_lteq, class: 'crm-input', placeholder: "YYYY-MM-DD" %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label">Assigned from</label>
+        <%= f.search_field :assigned_at_gteq, class: 'crm-input', placeholder: "YYYY-MM-DD" %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label">Assigned to</label>
+        <%= f.search_field :assigned_at_lteq, class: 'crm-input', placeholder: "YYYY-MM-DD" %>
+      </div>
+    <% else %>
+      <%= render "v2/zerobase/shared/crm_date_range",
+            label: "Created date", id_prefix: "lead_created_range",
+            gteq_id: "q_created_at_gteq", lteq_id: "q_created_at_lteq",
+            from_value: date_part.call(:created_at_gteq), to_value: date_part.call(:created_at_lteq) %>
+
+      <%= render "v2/zerobase/shared/crm_date_range",
+            label: "Assigned date", id_prefix: "lead_assigned_range",
+            gteq_id: "q_assigned_at_gteq", lteq_id: "q_assigned_at_lteq",
+            from_value: date_part.call(:assigned_at_gteq), to_value: date_part.call(:assigned_at_lteq) %>
+
+      <%# The fields Ransack actually reads; the range widget above writes them. %>
+      <div class="crm-hidden">
+        <%= f.search_field :created_at_gteq,  id: "q_created_at_gteq" %>
+        <%= f.search_field :created_at_lteq,  id: "q_created_at_lteq" %>
+        <%= f.search_field :assigned_at_gteq, id: "q_assigned_at_gteq" %>
+        <%= f.search_field :assigned_at_lteq, id: "q_assigned_at_lteq" %>
+      </div>
+    <% end %>
+
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit">Per page</label>
+      <%= select_tag :limit, options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+            class: "crm-input crm-input--select", id: "pagination-limit" %>
+    </div>
+
+    <div class="crm-field crm-field--check">
+      <label class="crm-check-row">
+        <%# include_hidden: false — unchecked must not submit "0" (Ransack treats
+            that as IS NOT NULL and hides unassigned rows). %>
+        <%= f.check_box :assigned_to_id_null, { class: "crm-check", include_hidden: false }, "1", "0" %>
+        <span>Show only unassigned leads</span>
+      </label>
+    </div>
+
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+      <button type='submit' class='dynamic-submit-btn crm-hidden' formtarget='_blank'></button>
+    </div>
+  </div>
+<% end %>
+
+<% if @model_listing.any? %>
+  <div data-crm-bulk>
+    <div class="crm-toolbar">
+      <div class="crm-toolbar-actions">
+        <% if check_can_delete(@module_permission) %>
+          <button class="crm-btn crm-btn--danger-ghost crm-btn--sm delete-selected" type="button"
+                  data-crm-needs-selection value="<%= @model_name %>" data-delete-type="soft">
+            <i class="fas fa-trash" aria-hidden="true"></i>Delete selected
+          </button>
+        <% end %>
+
+        <%# The selection actions. data-crm-selection-only keeps them out of the
+            toolbar until rows are actually checked, so the default view is just
+            Delete selected / Download report and these appear as a group the
+            moment a selection exists. Each keeps the permission check it had. %>
+        <%# Both use can_edit_lead_assignment?, the same helper that gates the
+            per-row agent and status pickers. It was three roles spelled out
+            here, which left developer? out and silently hid Bulk assign from a
+            developer who could still reassign the same leads row by row. %>
+        <% can_assign  = can_edit_lead_assignment? && @assignable_agents.present?
+           can_restatus = can_edit_lead_assignment?
+           can_pool    = (current_user.super_admin? || current_user.developer?) && @auto_assign_pools.present? %>
+
+        <% if can_restatus && @lead_statuses.present? %>
+          <button class="crm-btn crm-btn--ghost crm-btn--sm" type="button"
+                  data-crm-selection-only data-dz-modal="bulkDealStatusModal">
+            <i class="fas fa-handshake" aria-hidden="true"></i>Update deal status
+          </button>
+        <% end %>
+
+        <% if can_restatus && @client_statuses.present? %>
+          <button class="crm-btn crm-btn--ghost crm-btn--sm" type="button"
+                  data-crm-selection-only data-dz-modal="bulkClientStatusModal">
+            <i class="fas fa-flag" aria-hidden="true"></i>Update lead status
+          </button>
+        <% end %>
+
+        <% if can_restatus && @lead_projects.present? %>
+          <button class="crm-btn crm-btn--ghost crm-btn--sm" type="button"
+                  data-crm-selection-only data-dz-modal="bulkProjectModal">
+            <i class="fas fa-folder-open" aria-hidden="true"></i>Assign project
+          </button>
+        <% end %>
+
+        <% if can_assign %>
+          <button class="crm-btn crm-btn--ghost crm-btn--sm" type="button"
+                  data-crm-selection-only data-dz-modal="bulkAssignAgentModal">
+            <i class="fas fa-user-plus" aria-hidden="true"></i>Bulk assign
+          </button>
+        <% end %>
+
+        <%# Auto assign is not a selection action -- it distributes unassigned
+            leads when nothing is checked -- so it stays visible as before. %>
+        <% if can_pool %>
+          <button class="crm-btn crm-btn--ghost crm-btn--sm" type="button" data-dz-modal="autoAssignPoolModal">
+            <i class="fas fa-shuffle" aria-hidden="true"></i>Auto assign
+          </button>
+        <% end %>
+
+        <%# Gated on the download permissions as well as on reports existing,
+            as contracts already was. Without that, a user with neither PDF nor
+            CSV permission got a menu of report names with nothing to click.
+            Each link is the ticked rows when some are ticked, else the whole
+            filtered list: crm_scaffold.js adds ?ids= (data-crm-with-selection)
+            and the export services narrow to them (ExportSelection). They go
+            to this page's own path, so Unassigned leads exports unassigned
+            leads; the leads index route exported every lead from there. %>
+        <% if @reports.present? && @reports.any? &&
+              (check_can_download_pdf(@module_permission) || check_can_download_csv(@module_permission)) %>
+          <% report_params = request.query_parameters.except('ids') %>
+          <details class="crm-export dash-row-menu">
+            <summary class="crm-btn crm-btn--ghost crm-btn--sm">
+              <i class="fas fa-download" aria-hidden="true"></i>Download report
+            </summary>
+            <div class="crm-menu">
+              <% @reports.each do |report| %>
+                <div class="crm-menu-row">
+                  <span class="crm-menu-label"><%= report.title %></span>
+                  <span class="crm-menu-tags">
+                    <% if check_can_download_pdf(@module_permission) %>
+                      <%= link_to "PDF", "#{request.path}?#{report_params.merge('pdf' => 'index', 'report' => report.id).to_query}",
+                            title: 'Download PDF: the ticked rows, or the whole filtered list when none are ticked',
+                            class: "crm-chip crm-chip--pdf", data: { crm_with_selection: true } %>
+                    <% end %>
+                    <% if check_can_download_csv(@module_permission) %>
+                      <%= link_to "CSV", "#{request.path}?#{report_params.merge('csv' => 'index', 'report' => report.id).to_query}",
+                            title: 'Download CSV: the ticked rows, or the whole filtered list when none are ticked',
+                            class: "crm-chip crm-chip--csv", data: { crm_with_selection: true } %>
+                    <% end %>
+                  </span>
+                </div>
+              <% end %>
+            </div>
+          </details>
+        <% end %>
+      </div>
+
+      <div class="crm-toolbar-filter">
+        <label class="crm-filter">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+          <input type="search" data-crm-filter placeholder="Filter these results"
+                 aria-label="Filter the rows shown below">
+        </label>
+      </div>
+    </div>
+
+    <div class="crm-table-wrap">
+      <%# crm-table--leads fixes the column widths — see crm_components.css. With
+          auto layout the browser sized columns by content length, so Client and
+          Project wrapped on almost every row and the median row was 103px. %>
+      <table class="crm-table crm-table--wide crm-table--leads" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th class="crm-col-date" scope="col">Date <%= listing_sort_link(@q, :assigned_at, "", {}, class: "crm-sort") %></th>
+            <th class="crm-col-client" scope="col">Client <%= listing_sort_link(@q, :name, "", {}, class: "crm-sort") %></th>
+            <th class="crm-col-info" scope="col">Contact info</th>
+            <th class="crm-col-agent" scope="col">Agent <%= listing_sort_link(@q, :assigned_to_id, "", {}, class: "crm-sort") %></th>
+            <th class="crm-col-deal" scope="col">Deal status</th>
+            <th class="crm-col-status" scope="col">Lead status</th>
+            <th class="crm-col-activity" scope="col"><span class="crm-sr">Follow ups and notes</span></th>
+            <th class="crm-col-proj" scope="col">Project</th>
+            <th class="crm-col-src" scope="col">Source</th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <%= render partial: "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/model_object",
+                collection: @model_listing %>
+        </tbody>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination",
+          collection: @model_listing,
+          entry_name: t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.title") %>
+  </div>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-user-group",
+        title: "No leads found",
+        subtitle: "Nothing matches these filters. Clear them, or create a lead to get started.",
+        new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") : nil),
+        new_label: "Create lead" %>
+<% end %>
+
+<%= render "v2/zerobase/leads/partials/bulk_dialogs" %>
+<%= render "v2/zerobase/leads/partials/activity_dialog" %>
+<%= render "v2/zerobase/leads/partials/duplicates_dialog" %>

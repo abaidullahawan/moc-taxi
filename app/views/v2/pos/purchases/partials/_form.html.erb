@@ -1,0 +1,328 @@
+<%
+  line_items_assoc      = @model_name == 'Purchase' ? :purchase_items : :sale_items
+  line_item_class       = @model_name == 'Purchase' ? PurchaseItem : SaleItem
+  voucher_kinds         = @options_for_kind_select || @model_name.constantize.kinds
+%>
+
+<div id="custom-alert" class="flash success d-none">
+  <span class="custom-alert-text flash-message"></span>
+  <button type="button" class="close" data-dismiss="alert" aria-label="Close">
+    <span aria-hidden="true">×</span>
+  </button>
+</div>
+
+<%= bootstrap_form_for(model_object,
+      as: @param_key.to_sym,
+      url: model_object.new_record? ?
+            v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", via: :post) :
+            v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      multipart: true,
+      html: { id: "#{@object_name}-form" }) do |f| %>
+  <%= hidden_field_tag :pos_setting_sys_type, pos_setting_sys_type, id: 'pos_setting_sys_type' %>
+  <%= hidden_field_tag :purchase_sale_detail_id, (model_object.id || ''), id: 'purchase_sale_detail_id' %>
+  <%= hidden_field_tag :purchase_sale_detail_transaction_type, (@model_name == 'Purchase' ? 'Purchase' : 'Sale'), id: 'purchase_sale_detail_transaction_type' %>
+
+  <div class="sticky-div p-0">
+    <div class="card pos-candela neumorphic-card psd-card-border border-radius-1 shadow mb-2" style="background-color: #fafafa !important;">
+      <div class="pt-3 pb-3 px-3">
+        <div class="row">
+          <div class="col">
+            <div class="float-left d-flex justify-content-center pt-1 mt-1">
+              <div>
+                <%= link_to(
+                      v2_route("new_v2_#{@pos_setting_sys_type_downcase}_sales_invoice_path", with_gst: true, product: true),
+                      class: "btn btn-dark mr-3 p-2",
+                      style: "width: 150px;"
+                    ) do %>
+                  <i class="fa fa-shopping-cart" aria-hidden="true"></i>
+                  with GST
+                <% end %>
+              </div>
+              <div>
+                <h3 class="font-weight-bold mt-1">
+                  <% next_id = (Purchase.maximum(:id).present? ? Purchase.maximum(:id).next : 1) %>
+                  <%= model_object.new_record? ? "New Purchase # #{next_id}" : "Purchase #{model_object.code_or_number}" %> /
+                  <span class="oldBalance" id="sys_user_balance">0.0</span>
+                </h3>
+              </div>
+            </div>
+          </div>
+          <div class="col">
+            <div class="float-right d-flex">
+              <div class="float-left card pos-candela neumorphic-card border-radius-1 bg-dark text-light align-items-center shadow mr-2 px-2 py-1" style="min-width: 200px;">New Balance <h5 class="newBalance1 neumorphic-card-text text-light mb-0">0.00</h5></div>
+              <div class="float-left card pos-candela neumorphic-card border-radius-1 bg-dark text-light align-items-center shadow mr-2 px-2 py-1 d-none" style="min-width: 200px;">Total Bill <h5 class="purchase_sale_detail_total_bill totalBill neumorphic-card-text text-light mb-0">0.00</h5></div>
+              <div class="float-left card pos-candela neumorphic-card border-radius-1 bg-dark text-light align-items-center shadow mr-2 px-2 py-1" style="min-width: 200px;">Total <h5 class="purchase_sale_discount_amount neumorphic-card-text text-light mb-0">0.00</h5></div>
+              <div class="float-left card pos-candela neumorphic-card border-radius-1 bg-dark text-light align-items-center shadow mr-2 px-2 py-1" style="min-width: 200px;">Remaining <h5 class="purchase_sale_detail_amount neumorphic-card-text text-light mb-0">0.00</h5></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2><%= pluralize(model_object.errors.count, "error") %> prohibited this voucher from being saved:</h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <%# keep kind/status for model, but match legacy UI (no visible kind/status for purchases) %>
+  <div class="d-none">
+    <%= f.hidden_field :kind, value: (f.object.kind.presence || 'Purchase') %>
+    <%= f.hidden_field :status, value: (f.object.status.presence || 'Clear') %>
+    <%= f.number_field :vat, step: 'any', id: 'purchase_sale_detail_vat' %>
+    <%= f.number_field :vat_prct, step: 'any', id: 'purchase_sale_detail_vat_prct' %>
+  </div>
+
+  <%# ------------------------------------------------------------------ %>
+  <%# EXACT legacy purchase UI (order-card + product-card)               %>
+  <%# ------------------------------------------------------------------ %>
+  <a id="button-bottom"><i class="fa fa-arrow-down ml-4"></i></a>
+  <div class="clearfix"></div>
+
+  <div class="card pos-candela neumorphic-card psd-card-border border-radius-1 shadow">
+    <a href="#order-card" data-toggle="collapse" class="card-link" role="button" aria-expanded="true" aria-controls="order-card">
+      <div class="card-header">
+        <h5><i class="fa fa-angle-down mr-3"></i>Order Details</h5>
+      </div>
+    </a>
+    <div class="card-body collapse show p-1" id="order-card">
+      <div class="row">
+        <div class="col-lg-7" style="border-right: 0.5px solid lightgray;">
+          <div class="row">
+            <div class="col-lg-6 px-4 py-3">
+              <div class="row d-flex px-2">
+                <label class="col-lg-3 col-form-label"><span>User</span></label>
+                <div class="col-lg-9">
+                  <%= f.select :sys_user_id,
+                        options_from_collection_for_select(@suppliers, 'id', 'name', f.object.sys_user_id),
+                        { prompt: "Select the Supplier", hide_label: true },
+                        required: true,
+                        class: "chosen-select",
+                        onchange: "set_sys_user_balance(this.value,'sys_user_balance')",
+                        onkeyup: "set_sys_user_balance(this.value,'sys_user_balance')" %>
+                </div>
+              </div>
+
+              <div class="row d-flex px-2">
+                <label class="col-lg-3 col-form-label"><span>Order</span></label>
+                <div class="col-lg-9">
+                  <%= f.select :order_id,
+                        options_from_collection_for_select(@orders, 'id', ->(st) { arrow_label(st.id, st.total_bill) }, f.object.order_id),
+                        { prompt: "Select the Order", hide_label: true },
+                        class: "chosen-select",
+                        id: 'purchase_sale_detail_order_id' %>
+                </div>
+              </div>
+
+              <div class="row d-flex px-2">
+                <label class="col-lg-3 col-form-label"><span>Account</span></label>
+                <div class="col-lg-9">
+                  <%= f.select :account_id,
+                        options_from_collection_for_select(@accounts, 'id', 'title', f.object.account_id),
+                        { hide_label: true },
+                        class: "chosen-select" %>
+                </div>
+              </div>
+            </div>
+
+            <div class="col-lg-6 px-4 py-3">
+              <div class="row d-flex px-2">
+                <label class="col-lg-5 col-form-label d-flex"><span class="">Paid</span><span class="ml-1">Amount</span></label>
+                <div class="col-lg-7">
+                  <%= f.hidden_field :total_bill, id: 'purchase_sale_detail_total_bill' %>
+                  <%= f.number_field :amount,
+                        step: :any,
+                        hide_label: true,
+                        required: true,
+                        id: 'purchase_sale_detail_amount',
+                        onchange: "remaingUpdateAmount()",
+                        onkeyup: "remaingUpdateAmount()" %>
+                </div>
+              </div>
+
+
+              <div class="row d-flex px-2 mt-1">
+                <label class="col-lg-5 col-form-label"><span>Discount</span></label>
+                <div class="col-lg-7">
+                  <%= f.number_field :discount_price,
+                        step: :any,
+                        hide_label: true,
+                        id: 'purchase_sale_detail_discount_price',
+                        onchange: "remaingUpdateAmount()",
+                        onkeyup: "remaingUpdateAmount()" %>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-lg-5">
+          <div class="pt-2">
+            <div class="row d-flex px-2">
+              <label class="col-lg-2 col-form-label"><span>Bill No</span></label>
+              <div class="col-lg-6">
+                <%= f.text_field :bill_no, hide_label: true %>
+              </div>
+            </div>
+
+            <div class="row d-flex px-2">
+              <label class="col-lg-2 col-form-label"><span>Carriage</span></label>
+              <div class="col-lg-6">
+                <%= f.text_field :carriage,
+                      hide_label: true,
+                      required: true,
+                      id: 'purchase_sale_detail_carriage',
+                      onchange: "costUpdateReturn()",
+                      onkeyup: "costUpdateReturn()" %>
+              </div>
+            </div>
+
+            <div class="row d-flex px-2">
+              <label class="col-lg-2 col-form-label"><span>Loading</span></label>
+              <div class="col-lg-6">
+                <%= f.number_field :loading,
+                      hide_label: true,
+                      required: true,
+                      id: 'purchase_sale_detail_loading',
+                      onchange: "costUpdateReturn()",
+                      onkeyup: "costUpdateReturn()" %>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card pos-candela neumorphic-card psd-card-border border-radius-1 shadow mt-2">
+    <a href="#product-card" data-toggle="collapse" class="card-link" role="button" aria-expanded="true" aria-controls="product-card">
+      <div class="card-header">
+        <h5><i class="fa fa-angle-down mr-3"></i>Product Details</h5>
+      </div>
+    </a>
+    <div class="card-body collapse show" id="product-card">
+      <div class="row d-lg-block d-sm-none pl-1">
+        <div class="col-lg-2 float-left">Item</div>
+        <div class="col-lg-1 float-left">Quantity</div>
+        <div class="col-lg-2 float-left">Cost Price</div>
+        <div class="col-lg-2 float-left">Total Cost Price</div>
+        <div class="col-lg-2 float-left">Sale Price</div>
+        <div class="col-lg-2 float-left">Extra Expence</div>
+        <div class="col-lg-1 float-left"></div>
+      </div>
+      <div class="row no-gutters align-items-center">
+        <div class="col mr-2">
+          <%= f.fields_for line_items_assoc do |li| %>
+            <%= render "/v2/zerobase/#{@table_name}/partials/line_item_fields", f: li %>
+          <% end %>
+          <div class="links font-weight-bold text-uppercase">
+            <%= link_to_add_association f, line_items_assoc,
+                  partial: "/v2/zerobase/#{@table_name}/partials/line_item_fields",
+                  class: "new_product btn btn-success mt-2 add_fields" do %>
+              <i class="fa fa-plus"></i> Add Product(<span id="total_product_quantity"></span>)
+            <% end %>
+          </div>
+          <br>
+          <div id="return_links"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%# legacy JS reads these spans for display totals %>
+  <div class="d-none"><span class="purchase_sale_detail_total_bill">0.00</span></div>
+
+  <%# extra v2-only fields kept but hidden to match legacy purchase flow %>
+  <div class="d-none">
+    <%= f.text_field :user_name %>
+    <%= f.text_field :deposit_type %>
+    <%= f.text_field :reference_no, id: 'purchase_sale_detail_reference_no' %>
+    <%= f.text_field :destination %>
+    <%= f.text_field :makkah_hotel %>
+    <%= f.text_field :madinah_hotel %>
+    <%= f.datetime_field :start_date %>
+    <%= f.datetime_field :end_date %>
+    <%= f.text_area :external_comments %>
+    <%= f.select :staff_id, options_for_select(@staffs.map { |s| [s.full_name, s.id] }, f.object.staff_id) %>
+  </div>
+
+  <%# Line items are now rendered inside the legacy-style Product Details card above. %>
+
+  <hr/>
+  <h4 class="mb-3">Expense Entries</h4>
+  <table class="table table-bordered" id="<%= @object_name %>-expense-entries-table">
+    <thead>
+      <tr>
+        <th>Expense Type</th>
+        <th>Amount</th>
+        <th>Account</th>
+        <th>Comment</th>
+        <th>Remove</th>
+      </tr>
+    </thead>
+    <tbody class="expense-entries-body">
+      <%= f.fields_for :expense_entries do |ee| %>
+        <%= render "/v2/zerobase/#{@table_name}/partials/expense_entry_fields", f: ee %>
+      <% end %>
+    </tbody>
+  </table>
+  <div class="mb-4">
+    <%= link_to_add_association 'Add Expense Entry', f, :expense_entries,
+          partial: "/v2/zerobase/#{@table_name}/partials/expense_entry_fields",
+          class: 'btn btn-outline-secondary btn-sm' %>
+  </div>
+
+  <hr/>
+  <h4 class="mb-3">Product Warranties</h4>
+  <table class="table table-bordered" id="<%= @object_name %>-product-warranties-table">
+    <thead>
+      <tr>
+        <th>Product</th>
+        <th>Serials (one per line)</th>
+        <th>Remove</th>
+      </tr>
+    </thead>
+    <tbody class="product-warranties-body">
+      <%= f.fields_for :product_warranties do |pw| %>
+        <%= render "/v2/zerobase/#{@table_name}/partials/product_warranty_fields", f: pw %>
+      <% end %>
+    </tbody>
+  </table>
+  <div class="mb-4">
+    <%= link_to_add_association 'Add Product Warranty', f, :product_warranties,
+          partial: "/v2/zerobase/#{@table_name}/partials/product_warranty_fields",
+          class: 'btn btn-outline-info btn-sm' %>
+  </div>
+
+  <div class="modal-footer px-0 pb-0">
+    <%= link_to "Cancel", v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.object.id.nil? ?
+          f.submit("Create", class: "create-btn", data: { disable_with: "Creating..." }) :
+          f.submit("Update", class: "update-btn", data: { disable_with: "Updating..." }) %>
+  </div>
+<% end %>
+
+<script>
+  $(document).ready(function () {
+    setTimeout(function () {
+      $(".chosen-select").chosen({ allow_single_deselect: true, width: '100%' });
+    }, 50);
+  });
+</script>
+
+<script>
+  document.addEventListener("turbolinks:load", function() {
+    try { costUpdateReturn(); } catch(e) {}
+    try { remaingUpdateAmount(); } catch(e) {}
+    $('#return_links, #new_links, #data_list').on("cocoon:after-remove", function() {
+      try { costUpdateReturn(); } catch(e) {}
+      try { remaingUpdateAmount(); } catch(e) {}
+    });
+  });
+</script>

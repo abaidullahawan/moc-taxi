@@ -1,0 +1,156 @@
+<%# SECTION — Menu & team.
+
+    One row of three for the Sales period, kept short on purpose: the full
+    lists are a click away on the Reports screen (each panel links to its own
+    report for the same period).
+
+      Best sellers      the five dishes bringing in the most, with quantity
+      Waiters           the five with the most takings, and dishes voided
+      Payments & losses where the money went in, and what did not reach the
+                        till: discount, cancelled orders, voided dishes
+
+    Same figures as the Reports screen's Dishes, Waiters, Payments and Losses
+    (Restaurant::Report). %>
+<%
+  range_param = rst[:period] == 'today' ? nil : rst[:period]
+  dishes = rst[:dishes]
+  dish_max = dishes.map { |d| d[:value] }.max.to_f
+  total = rst[:dish_total]
+  waiters = rst[:waiters]
+  accounts = rst[:accounts].first(4)
+  acc_max = accounts.map { |a| a[:paid] }.max.to_f
+  paid = rst[:accounts].sum { |a| a[:paid] }
+  t = rst[:totals]
+  l = rst[:losses]
+  unpaid = t[:net] - paid
+%>
+
+<section class="dza-section" id="restaurant-menu">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Menu &amp; team</h3>
+    <span class="dza-section-sub"><%= rst[:label] %></span>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-grid">
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Best sellers</h4>
+          <span class="dza-panel-tools">
+            <%= link_to(rst[:dishes_more].positive? ? "All #{dishes.size + rst[:dishes_more]}" : 'Report',
+                        dishes_restaurant_report_path(range: range_param), class: 'dza-btn-ghost') %>
+          </span>
+        </div>
+        <div class="dza-panel-body">
+          <% if dishes.any? %>
+            <div class="dza-bars dzf-bars">
+              <% dishes.each do |d| %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name" title="<%= d[:category] %>"><%= d[:title] %></span>
+                  <span class="dza-bar-value">
+                    Rs. <%= number_with_delimiter(d[:value].round) %>
+                    <span class="dza-bar-share"><%= rst_qty(d[:quantity]) %> sold · <%= total.positive? ? (d[:value] / total * 100).round : 0 %>%</span>
+                  </span>
+                  <span class="dza-bar-track"><span class="dza-bar-fill" style="width: <%= dza_bar_width(d[:value], dish_max) %>%"></span></span>
+                </div>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="dza-empty">Nothing sold in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4" id="restaurant-team">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Waiters</h4>
+          <span class="dza-panel-tools">
+            <%= link_to 'Report', waiters_restaurant_report_path(range: range_param), class: 'dza-btn-ghost' %>
+          </span>
+        </div>
+        <div class="dza-panel-body dza-panel-body--flush">
+          <% if waiters.any? %>
+            <div class="dza-table-wrap">
+              <table class="dza-table dzf-table">
+                <thead>
+                  <tr>
+                    <th>Waiter</th>
+                    <th class="dza-num">Bills</th>
+                    <th class="dza-num">Takings</th>
+                    <th class="dza-num" title="Dishes voided">Voids</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% waiters.each do |w| %>
+                    <tr>
+                      <td class="dza-strong"><%= w[:name] %></td>
+                      <td class="dza-num"><%= w[:orders] %></td>
+                      <td class="dza-num"><%= number_with_delimiter(w[:net].round) %></td>
+                      <td class="dza-num <%= w[:removed].positive? ? 'dzk-neg' : 'dzk-zero' %>"><%= rst_qty(w[:removed]) %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% else %>
+            <p class="dza-empty">No bills in this period.</p>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <div class="dza-col-4">
+      <div class="dza-panel h-full">
+        <div class="dza-panel-head">
+          <h4 class="dza-panel-title">Payments &amp; losses</h4>
+          <span class="dza-panel-tools">
+            <%= link_to 'Losses', losses_restaurant_report_path(range: range_param), class: 'dza-btn-ghost' %>
+          </span>
+        </div>
+        <div class="dza-panel-body">
+          <% if accounts.any? %>
+            <div class="dza-bars dzf-bars">
+              <% accounts.each do |a| %>
+                <div class="dza-bar-row">
+                  <span class="dza-bar-name"><%= a[:name] %></span>
+                  <span class="dza-bar-value">
+                    Rs. <%= number_with_delimiter(a[:paid].round) %>
+                    <span class="dza-bar-share"><%= pluralize(a[:bills], 'bill') %></span>
+                  </span>
+                  <span class="dza-bar-track"><span class="dza-bar-fill dza-bar-fill--success" style="width: <%= dza_bar_width(a[:paid], acc_max) %>%"></span></span>
+                </div>
+              <% end %>
+            </div>
+          <% else %>
+            <p class="dza-empty">No payments taken in this period.</p>
+          <% end %>
+
+          <dl class="dzf-losses">
+            <div>
+              <dt>Unpaid</dt>
+              <dd class="<%= unpaid > 0.5 ? 'dzk-neg' : 'dzk-zero' %>">
+                <%= link_to_if unpaid > 0.5, "Rs. #{number_with_delimiter([unpaid, 0].max.round)}",
+                               bills_restaurant_report_path(range: range_param, filter: 'unpaid') %>
+              </dd>
+            </div>
+            <div>
+              <dt>Discount</dt>
+              <dd class="<%= 'dzk-zero' unless t[:discount].positive? %>">Rs. <%= number_with_delimiter(t[:discount].round) %></dd>
+            </div>
+            <div>
+              <dt>Cancelled</dt>
+              <dd class="<%= 'dzk-zero' unless l[:cancelled_orders].positive? %>"><%= l[:cancelled_orders] %> · Rs. <%= number_with_delimiter(l[:cancelled_value].round) %></dd>
+            </div>
+            <div>
+              <dt>Voided</dt>
+              <dd class="<%= 'dzk-zero' unless l[:removed_dishes].positive? %>"><%= rst_qty(l[:removed_dishes]) %> · Rs. <%= number_with_delimiter(l[:removed_value].round) %></dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,161 @@
+<%
+  # Factory sale-invoice detail (parity with legacy factory purchase_sale_detail show, sale side).
+  line_items = model_object.line_items.to_a
+  row_tb   = model_object.total_bill.to_f
+  row_dis  = model_object.discount_price.to_f
+  row_vat  = model_object.vat.to_f
+  row_paid = model_object.amount.to_f
+  row_rem  = (row_tb - row_dis - row_vat - row_paid).round(2)
+%>
+
+<%# ---- Voucher / customer summary -------------------------------------- %>
+<div class="d-flex flex-wrap align-items-center justify-content-between mb-3 pb-3" style="border-bottom:1px solid #e7ebf0;">
+  <div class="d-flex align-items-center">
+    <span class="d-inline-flex align-items-center justify-content-center mr-3"
+          style="width:44px;height:44px;border-radius:10px;background:#eef2ff;color:#4f46e5;">
+      <i class="fas fa-file-invoice"></i>
+    </span>
+    <div>
+      <div class="font-weight-bold" style="font-size:1.1rem;line-height:1.2;">
+        <%= model_object.sys_user&.name.presence || model_object.l_c.presence || "Voucher" %>
+      </div>
+      <div class="text-muted" style="font-size:0.82rem;">
+        Voucher <span class="font-weight-bold"><%= model_object.code_or_list_number %></span>
+        <% if model_object.bill_no.present? %><span class="mx-1">·</span>Bill <%= model_object.bill_no %><% end %>
+        <% if model_object.reference_no.present? %><span class="mx-1">·</span>Ref <%= model_object.reference_no %><% end %>
+        <span class="mx-1">·</span>
+        <span class="badge badge-pill px-2" style="background:#eef2ff;color:#4f46e5;font-size:0.7rem;"><%= model_object.kind&.titleize %></span>
+        <% if model_object.with_gst.to_s == 'true' %><span class="badge badge-pill px-2 ml-1" style="background:#fef9c3;color:#92760a;font-size:0.7rem;">GST</span><% end %>
+        <% if model_object.status.present? %><span class="badge badge-pill px-2 ml-1" style="background:#f1f5f9;color:#475569;font-size:0.7rem;"><%= model_object.status %></span><% end %>
+      </div>
+    </div>
+  </div>
+  <div class="text-right mt-2 mt-sm-0">
+    <div class="text-muted" style="font-size:0.72rem;letter-spacing:.04em;text-transform:uppercase;">Total Bill</div>
+    <div class="font-weight-bold" style="font-size:1.3rem;color:#0f172a;"><%= number_with_delimiter(row_tb.round(2)) %></div>
+  </div>
+</div>
+
+<%# ---- Detail grid ----------------------------------------------------- %>
+<%
+  details = []
+  details << ["Customer", model_object.l_c]
+  details << ["Account", model_object.account&.title]
+  details << ["Order", model_object.order_id]
+  details << ["Staff", (model_object.respond_to?(:staff_full_name) ? model_object.staff_full_name : model_object.staff_id)]
+  details << ["Carriage", (model_object.carriage.to_f != 0 ? number_with_delimiter(model_object.carriage.to_f.round(2)) : nil)]
+  details << ["Loading", (model_object.loading.to_f != 0 ? number_with_delimiter(model_object.loading.to_f.round(2)) : nil)]
+  details << ["Internal Comment", model_object.comment]
+  details << ["External Comment", model_object.external_comments]
+  details << ["Created", model_object.created_at&.strftime('%d %b %y, %I:%M %p')]
+  details = details.select { |_l, v| v.present? }
+%>
+<div class="row no-gutters mb-3">
+  <% details.each do |label, value| %>
+    <div class="col-6 col-md-4 col-lg-3 pr-3 mb-3">
+      <div class="text-muted" style="font-size:0.7rem;letter-spacing:.04em;text-transform:uppercase;"><%= label %></div>
+      <div style="font-size:0.9rem;color:#0f172a;"><%= value %></div>
+    </div>
+  <% end %>
+</div>
+
+<%# ---- line items ----------------------------------------------------- %>
+<% if line_items.any? %>
+  <div class="d-flex align-items-center justify-content-between mb-2 mt-2">
+    <h6 class="mb-0 font-weight-bold text-uppercase text-muted" style="font-size:0.78rem;letter-spacing:.05em;">
+      <i class="fas fa-boxes mr-1"></i>Items
+    </h6>
+    <span class="badge badge-pill px-3 py-1" style="background:#eef2ff;color:#4f46e5;font-size:0.72rem;">
+      <%= pluralize(line_items.count, 'item') %>
+    </span>
+  </div>
+
+  <div class="table-responsive">
+    <table class="table table-sm table-bordered bg-white mb-0">
+      <thead class="table-warning">
+        <tr>
+          <th>Product</th>
+          <th class="text-right">Qty</th>
+          <th class="text-right">Rate</th>
+          <th class="text-right">Amount</th>
+          <th>Date</th>
+          <th class="text-right">Profit</th>
+          <th class="text-right">GST</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% line_items.each do |item| %>
+          <% is_return = item.purchase_sale_type.to_s == 'Return_type' %>
+          <% profit = (item.total_sale_price.to_f - item.total_cost_price.to_f) %>
+          <% profit = -profit if is_return %>
+          <tr>
+            <td>
+              <%= item.product&.title.presence || item.item&.title.presence || "—" %>
+              <% if is_return %><span class="badge badge-warning ml-1" style="font-size:0.62rem;">Return</span><% end %>
+            </td>
+            <td class="text-right"><%= number_with_delimiter(item.quantity.to_f) %></td>
+            <td class="text-right"><%= number_with_delimiter(item.sale_price.to_f) %></td>
+            <td class="text-right font-weight-bold"><%= number_with_delimiter(item.total_sale_price.to_f) %></td>
+            <td class="text-nowrap"><%= item.created_at&.strftime("%d/%m/%Y") %></td>
+            <td class="text-right" style="color:<%= profit >= 0 ? '#16a34a' : '#dc2626' %>;"><%= number_with_delimiter(profit.round(2)) %></td>
+            <td class="text-right"><%= item.gst.present? ? number_with_delimiter(item.gst_amount.to_f) : "—" %></td>
+          </tr>
+        <% end %>
+        <tr class="bg-info text-light fw-bold">
+          <td>Total</td>
+          <td class="text-right"><%= number_with_delimiter(line_items.sum { |i| i.quantity.to_f }) %></td>
+          <td></td>
+          <td class="text-right"><%= number_with_delimiter(line_items.sum { |i| i.total_sale_price.to_f }) %></td>
+          <td></td>
+          <td class="text-right"><%= number_with_delimiter(line_items.sum { |i| (i.total_sale_price.to_f - i.total_cost_price.to_f) * (i.purchase_sale_type.to_s == 'Return_type' ? -1 : 1) }.round(2)) %></td>
+          <td class="text-right"><%= number_with_delimiter(line_items.sum { |i| i.gst_amount.to_f }) %></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+<% end %>
+
+<%# ---- Payment summary ------------------------------------------------- %>
+<div class="row no-gutters mt-4 mb-2">
+  <% summary = [
+       ["Total Bill", row_tb, "#0f172a"],
+       ["Discount", row_dis, "#475569"],
+       ["WHT/GST", row_vat, "#475569"],
+       ["Paid", row_paid, "#16a34a"],
+       ["Remaining", row_rem, (row_rem > 0 ? "#dc2626" : (row_rem < 0 ? "#4f46e5" : "#16a34a"))]
+     ] %>
+  <% summary.each do |label, value, color| %>
+    <div class="col-6 col-md-4 col-lg-2 pr-3 mb-3">
+      <div class="p-2 rounded" style="background:#f8fafc;border:1px solid #e7ebf0;">
+        <div class="text-muted" style="font-size:0.68rem;letter-spacing:.03em;text-transform:uppercase;"><%= label %></div>
+        <div class="font-weight-bold" style="font-size:1.05rem;color:<%= color %>;"><%= number_with_delimiter(value.round(2)) %></div>
+      </div>
+    </div>
+  <% end %>
+</div>
+
+<%# ---- Expense entries (only when present) ----------------------------- %>
+<% if model_object.expense_entries.any? %>
+  <div class="mt-4">
+    <h6 class="mb-2 font-weight-bold text-uppercase text-muted" style="font-size:0.78rem;letter-spacing:.05em;">
+      <i class="fas fa-receipt mr-1"></i>Expense Entries
+    </h6>
+    <div class="table-responsive">
+      <table class="table table-sm table-bordered bg-white mb-0">
+        <thead class="table-warning">
+          <tr><th>Type</th><th class="text-right">Amount</th><th>Account</th><th>Comment</th></tr>
+        </thead>
+        <tbody>
+          <% model_object.expense_entries.each do |ee| %>
+            <tr>
+              <td><%= ee.expense_type&.title %></td>
+              <td class="text-right"><%= number_with_delimiter(ee.amount.to_f.round(2)) %></td>
+              <td><%= ee.account&.title %></td>
+              <td><%= ee.comment %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+<% end %>

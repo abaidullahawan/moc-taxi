@@ -1,0 +1,96 @@
+<div class="card h-100 p-2">
+  <h6 class="mb-0">Yearly Recovery (<%= Time.zone.today.year %>)</h6>
+  <div id="yearRecoveryChart"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+
+<script>
+  function initYearRecoveryChart(payload) {
+    var el = document.querySelector("#yearRecoveryChart");
+    if (!el || el.dataset.initialized === "true") return;
+    el.dataset.initialized = "true";
+
+    var categories = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    var credit = [1200, 1500, 1000, 1700, 2000, 900, 1300, 1600, 1400, 1200, 1800, 1100];
+    var debit = [1500, 1800, 1200, 2000, 2200, 1000, 1600, 1800, 1600, 1500, 2000, 1300];
+    if (payload && payload.recovery && payload.recovery.year) {
+      var y = payload.recovery.year;
+      if (y.categories) categories = y.categories;
+      if (y.credit) credit = y.credit;
+      if (y.debit) debit = y.debit;
+    } else if (typeof AccountsPageV2 !== "undefined" && AccountsPageV2.isV2 && AccountsPageV2.isV2()) {
+      credit = Array(12).fill(0);
+      debit = Array(12).fill(0);
+    }
+    var balance = credit.map(function (v, i) { return v - debit[i]; });
+    var periodKey = "year";
+    window.RecoverySummaryData = window.RecoverySummaryData || {};
+    window.RecoverySummaryData[periodKey] = { categories: categories, credit: credit, debit: debit, balance: balance };
+
+    var options = {
+      chart: {
+        type: "area",
+        height: 260,
+        toolbar: { show: false },
+        zoom: { enabled: false },
+        events: {
+          dataPointSelection: function (_event, _chartContext, config) {
+            if (!window.SalesSummary) return;
+            var i = config.dataPointIndex;
+            if (i < 0) return;
+            window.SalesSummary.set("recovery-summary", {
+              label: categories[i],
+              metrics: { credit: credit[i], debit: debit[i], balance: balance[i] }
+            });
+          }
+        }
+      },
+      series: [
+        { name: "Credit", data: credit },
+        { name: "Debit", data: debit },
+        { name: "Balance", data: balance }
+      ],
+      colors: ["#28a745", "#17a2b8", "#465fff"],
+      stroke: { curve: "smooth", width: 3 },
+      markers: { size: 0 },
+      dataLabels: { enabled: false },
+      xaxis: {
+        categories: categories,
+        labels: { show: true, rotate: -45, style: { fontSize: "12px" } }
+      },
+      fill: {
+        type: "gradient",
+        gradient: { shadeIntensity: 0.4, opacityFrom: 0.5, opacityTo: 0.1, stops: [0, 90, 100] }
+      },
+      tooltip: {
+        shared: true,
+        intersect: false,
+        y: {
+          formatter: function (val, ctx) {
+            var seriesIndex = ctx.seriesIndex;
+            var i = ctx.dataPointIndex;
+            var c = credit[i] || 0;
+            var d = debit[i] || 0;
+            var b = balance[i] || 0;
+            var pct = c > 0 ? ((d / c) * 100).toFixed(1) : "0.0";
+            var bPct = c > 0 ? ((b / c) * 100).toFixed(1) : "0.0";
+            if (seriesIndex === 0) return val + " (100%)";
+            if (seriesIndex === 1) return val + " (" + pct + "%)";
+            if (seriesIndex === 2) return val + " (" + bPct + "%)";
+            return val;
+          }
+        }
+      }
+    };
+    new ApexCharts(el, options).render();
+  }
+  (function () {
+    if (typeof AccountsPageV2 !== "undefined" && AccountsPageV2.onReady) {
+      AccountsPageV2.onReady(function (p) { initYearRecoveryChart(p); });
+    } else {
+      document.addEventListener("DOMContentLoaded", function () { initYearRecoveryChart(null); });
+      document.addEventListener("turbolinks:load", function () { initYearRecoveryChart(null); });
+    }
+  })();
+</script>

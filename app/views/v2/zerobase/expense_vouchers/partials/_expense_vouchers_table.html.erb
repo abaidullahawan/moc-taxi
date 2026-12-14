@@ -1,0 +1,187 @@
+<%#
+  Records table for expense_vouchers, on the Tailwind shell.
+
+  One table for both listing tabs. They rendered separate copies before, and
+  only the live one had a totals row.
+
+  The "Add bill" cell is unchanged — it opens the expense form pre-linked to
+  this voucher, which is the whole point of the module — but it is a ghost
+  button now rather than a solid green one, so it stops competing with the page
+  header's Create.
+
+  locals:
+    collection: paginated records
+    search:     Ransack object, for the sort links
+    tab:        'records' | 'archived'
+    totals:     { credit:, debit: } for the rows on this page
+%>
+<% archived = (tab == 'archived') %>
+<% sort_tab = archived ? 'archived' : 'search' %>
+
+<% if collection.any? %>
+  <div data-crm-bulk>
+    <%= render "v2/zerobase/shared/crm_toolbar", archived: archived, reports: @reports %>
+
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--wide" data-crm-table>
+        <thead>
+          <tr>
+            <th class="crm-col-check" scope="col">
+              <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+            </th>
+            <th class="crm-col-id" scope="col">ID <%= crm_sort_link(search, :id, tab: sort_tab) %></th>
+            <th scope="col">Code <%= crm_sort_link(search, :code, tab: sort_tab) %></th>
+            <%# A per-type breakdown, not a single value, so no sort link. It
+                used to hang one off :expense_type_title, which sorts by the
+                voucher's own expense_type — a different field from the one this
+                cell adds up. %>
+            <th scope="col">Type wise</th>
+            <th class="crm-col-num" scope="col">Credit</th>
+            <th class="crm-col-num" scope="col">Debit</th>
+            <th scope="col">Comment <%= crm_sort_link(search, :comment, tab: sort_tab) %></th>
+            <th scope="col">Date <%= crm_sort_link(search, :created_at, tab: sort_tab) %></th>
+            <%# Which bill(s) this voucher was raised against. A voucher only
+                reaches the ledger once it is billed, so "not billed" is the
+                one thing this list could not previously tell you -- the
+                Add bill button looked identical either way. Not sortable:
+                the value comes from the has_many, not a column. %>
+            <th scope="col">Linked bill</th>
+            <th scope="col"><span class="crm-sr">Add bill</span></th>
+            <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+          </tr>
+        </thead>
+
+        <tbody>
+          <% collection.each do |record| %>
+            <%
+              sums = @expense_vouchers_sums[record.id] || { total_credit: 0.0, total_debit: 0.0 }
+              by_type = record.expense_entry_vouchers
+                              .joins(:expense_type)
+                              .group('expense_types.id', 'expense_types.title')
+                              .select('expense_types.id',
+                                      'expense_types.title',
+                                      'COALESCE(SUM(expense_entry_vouchers.credit), 0) AS total_credit',
+                                      'COALESCE(SUM(expense_entry_vouchers.debit), 0) AS total_debit')
+            %>
+            <tr id="row_<%= record.id %>">
+              <td class="crm-col-check">
+                <%= render "v2/zerobase/shared/crm_checkbox", record: record %>
+              </td>
+              <td class="crm-col-id">
+                <%= link_to record.id, v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", record),
+                      class: "crm-id-link" %>
+              </td>
+              <td>
+                <% if record.code.present? %>
+                  <%= link_to record.code, expense_entry_vouchers_path('q[expense_voucher_id_eq]': record.id),
+                        class: "crm-code" %>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <td>
+                <% rows = by_type.select { |t| t.total_credit.to_f.positive? || t.total_debit.to_f.positive? } %>
+                <% if rows.any? %>
+                  <ul class="crm-typelist">
+                    <% rows.each do |t| %>
+                      <li>
+                        <span class="crm-t-strong"><%= t.title %></span>
+                        <% if t.total_credit.to_f.positive? %>
+                          <span class="crm-pill crm-pill--ok">Cr <%= number_with_delimiter(t.total_credit.to_f.round(2)) %></span>
+                        <% end %>
+                        <% if t.total_debit.to_f.positive? %>
+                          <span class="crm-pill crm-pill--danger">Dr <%= number_with_delimiter(t.total_debit.to_f.round(2)) %></span>
+                        <% end %>
+                      </li>
+                    <% end %>
+                  </ul>
+                <% else %>
+                  <span class="crm-muted">—</span>
+                <% end %>
+              </td>
+              <td class="crm-col-num"><%= number_with_delimiter(sums[:total_credit].to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(sums[:total_debit].to_f.round(2)) %></td>
+              <%# crm-cell-urdu, not the bare urdu-font: that class carries
+                  `font-size: 20px !important` and a Nastaleeq family this
+                  shell does not load, so a Latin comment rendered in the
+                  browser's fallback serif at 20px. The cell class keeps the
+                  Nastaliq fallback for actual Urdu at the table's own size. %>
+              <td class="crm-cell-comment crm-cell-urdu">
+                <%= record.comment.presence || content_tag(:span, "—", class: "crm-muted") %>
+              </td>
+              <td class="crm-cell-muted">
+                <%= record.created_at&.strftime("%d %b %y, %H:%M") %>
+                <% if record.updated_at.present? && record.updated_at.to_date != record.created_at.to_date %>
+                  <span class="crm-note-line">Updated <%= record.updated_at.strftime("%d %b %y, %H:%M") %></span>
+                <% end %>
+              </td>
+              <%# Reads record.expenses, which the index already eager-loads
+                  (see the includes in the controller), so this adds no query
+                  per row. %>
+              <% bills = record.expenses.to_a %>
+              <td class="crm-cell-linked">
+                <% if bills.any? %>
+                  <% bills.first(2).each do |bill| %>
+                    <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_expense_path", bill),
+                          class: "crm-chip crm-chip--ok",
+                          title: "Bill ##{bill.id}#{" · #{bill.code}" if bill.code.present?}" do %>
+                      <i class="fas fa-link" aria-hidden="true"></i><%= bill.code.presence || "##{bill.id}" %>
+                    <% end %>
+                  <% end %>
+                  <% if bills.size > 2 %>
+                    <span class="crm-muted">+<%= bills.size - 2 %> more</span>
+                  <% end %>
+                <% else %>
+                  <span class="crm-chip crm-chip--warn">Not billed</span>
+                <% end %>
+              </td>
+              <td>
+                <% unless archived %>
+                  <%= link_to new_expense_path(expense_id: record.id),
+                        class: "crm-btn crm-btn--ghost crm-btn--sm" do %>
+                    <i class="fas fa-plus" aria-hidden="true"></i><%= bills.any? ? "Add another" : "Add bill" %>
+                  <% end %>
+                <% end %>
+              </td>
+              <td class="crm-col-action">
+                <%= render "v2/zerobase/shared/crm_row_menu", record: record, archived: archived %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+
+        <% if local_assigns[:totals].present? %>
+          <%# Labelled "this page": calculate_table_totals sums the rows listed. %>
+          <tfoot>
+            <tr>
+              <td colspan="4">Total (this page)</td>
+              <td class="crm-col-num"><%= number_with_delimiter(totals[:credit].to_f.round(2)) %></td>
+              <td class="crm-col-num"><%= number_with_delimiter(totals[:debit].to_f.round(2)) %></td>
+              <%# 5, not 4: Comment, Date, Linked bill, Add bill, Actions. %>
+              <td colspan="5"></td>
+            </tr>
+          </tfoot>
+        <% end %>
+      </table>
+
+      <div class="crm-nofilter" data-crm-empty hidden>
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        No rows match that filter.
+      </div>
+    </div>
+
+    <%= render "v2/zerobase/shared/crm_pagination",
+          collection: collection, entry_name: "voucher",
+          page_params: (archived ? { tab: 'archived' } : nil) %>
+  </div>
+<% elsif archived %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-box-archive", title: "Nothing archived",
+        subtitle: "Deleted vouchers appear here and can be restored." %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-file-lines", title: "No vouchers yet",
+        subtitle: "Raise one to book expenses against it, or adjust the filters above.",
+        new_path: (check_can_create(@module_permission) ? v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path") : nil),
+        new_label: "Raise a voucher" %>
+<% end %>

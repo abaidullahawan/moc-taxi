@@ -1,0 +1,107 @@
+<div class="card h-100 border-0">
+  <h6 class="mb-0 pt-2 pl-2">Expense Status</h6>
+  <div id="expenseStatusChart"></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script>
+  function defaultExpenseStatusDemo() {
+    return { paid: 65000, unpaid: 50000 };
+  }
+  function expenseStatusFromPayload(payload) {
+    if (payload && payload.expense_status) {
+      return {
+        paid: Number(payload.expense_status.paid) || 0,
+        unpaid: Number(payload.expense_status.unpaid) || 0
+      };
+    }
+    return { paid: 0, unpaid: 0 };
+  }
+  function initExpenseStatusChart(payload) {
+    var chartContainer = document.querySelector("#expenseStatusChart");
+    if (!chartContainer) return;
+
+    if (chartContainer._v2ExpenseStatusApex) {
+      try { chartContainer._v2ExpenseStatusApex.destroy(); } catch (e) {}
+      chartContainer._v2ExpenseStatusApex = null;
+    }
+    chartContainer.innerHTML = "";
+
+    var amounts;
+    if (typeof ExpensePageV2 !== "undefined" && ExpensePageV2.isV2 && ExpensePageV2.isV2()) {
+      amounts = expenseStatusFromPayload(payload);
+    } else {
+      amounts = defaultExpenseStatusDemo();
+    }
+
+    var paid = amounts.paid;
+    var unpaid = amounts.unpaid;
+    var total = paid + unpaid;
+
+    var options = {
+      chart: {
+        type: "donut",
+        height: 250
+      },
+      series: [paid, unpaid],
+      labels: ["Paid Expense", "Unpaid Expense"],
+      colors: ["#4a5759", "#005f73"],
+      legend: {
+        position: "bottom",
+        fontSize: "14px"
+      },
+      dataLabels: {
+        enabled: true,
+        formatter: function (val) {
+          return val.toFixed(0) + "%";
+        }
+      },
+      tooltip: {
+        y: {
+          formatter: function (val) {
+            return "Rs " + Number(val).toLocaleString();
+          }
+        }
+      },
+      plotOptions: {
+        pie: {
+          donut: {
+            size: "70%",
+            labels: {
+              show: true,
+              total: {
+                show: true,
+                label: "Total Expense",
+                formatter: function () {
+                  return "Rs " + total.toLocaleString();
+                }
+              }
+            }
+          }
+        }
+      },
+      stroke: {
+        width: 2
+      },
+      noData: {
+        text: "No expense data",
+        align: "center",
+        verticalAlign: "middle"
+      }
+    };
+
+    var chart = new ApexCharts(chartContainer, options);
+    chartContainer._v2ExpenseStatusApex = chart;
+    chart.render();
+  }
+  (function () {
+    if (typeof ExpensePageV2 !== "undefined" && ExpensePageV2.onReady) {
+      ExpensePageV2.onReady(function (payload) { initExpenseStatusChart(payload); });
+    } else {
+      if (document.readyState === "loading")
+        document.addEventListener("DOMContentLoaded", function () { initExpenseStatusChart(null); });
+      else
+        initExpenseStatusChart(null);
+      document.addEventListener("turbolinks:load", function () { initExpenseStatusChart(null); });
+    }
+  })();
+</script>

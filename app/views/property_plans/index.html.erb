@@ -1,0 +1,373 @@
+<% if params[:short_advance].present? %>
+  <%= render 'short_advance' %>
+<% else %>
+<div id="custom-alert" class="alert alert-danger d-none">
+  <span class="custom-alert-text"></span>
+  <button type="button" class="close" data-bs-dismiss="alert" aria-label="Close">
+    <span aria-hidden="true">×</span>
+  </button>
+</div>
+<div class="row-lg-12 m-4">
+  <div class="float-left">
+    <h2 class="ml-2 logo-back"><i class="fas fa-building  mr-2"></i>Property Plans</h2>
+    <ol class="breadcrumb">
+      <li class="breadcrumb-item">
+        <a href="<%= root_path %>">Dashboard</a>
+      </li>
+      <li class="breadcrumb-item active">
+        <a href="<%= property_plans_path %>">Property Plans</a>
+      </li>
+    </ol>
+  </div>
+</div>
+<div class="clearfix"></div>
+<div class="hidden m-3" id="city_list">
+  <div class="float-right">
+    <div class="dropdown ml-auto ">
+      <span class="btn btn-outline-info btn-sm mt-2" title= "About This page"><i class="fa fa-question-circle mr-1"></i>Help</span>
+      <div class="dropdown-content">
+        <% if @help.present? %>
+        <% @help&.help_links.each do |link| %>
+        <a type="button" class="" target="_blank" href="<%= link[1] %>" >Help in <%= link[0] %></a>
+         <% end %>
+        <% end %>
+      </div>
+    </div>
+  </div>
+  <div class="row mt-2">
+    <ul class="nav nav-tabs" role="tablist">
+      <li class="nav-item">
+        <a class="nav-link tab-label active " data-bs-toggle="tab" href="#search" role="tab"><i class="fa fa-search mr-2"></i>Search</a>
+      </li>
+      <!--li class="nav-item">
+        <a class="nav-link tab-label" data-bs-toggle="tab" href="#create" role="tab">Create</a>
+      </li-->
+      <%if (check_can_import_export(@module_permission))%>
+      <li class="nav-item">
+	  		<a class="nav-link tab-label" data-bs-toggle="tab" href="#import-export" role="tab"><i class="fa fa-exchange-alt mr-2"></i>Import/Export</a>
+      </li>
+      <% end %>
+    </ul>
+  </div>  
+    <div class="tab-content">
+      <div class="tab-pane active no-tab-border mt-2"  id="search" role="tabpanel">
+        <%= search_form_for @q, url: property_plans_path, class: "admin-controls", method: "get" do |f| %>
+          <div class="card shadow p-3 mb-3">
+            <div class="row d-flex mt-3 mr-2">
+              <div class="col">
+                <div class="col-lg-3 form-group float-left">
+                  <%= f.select :sale_order_sys_user_id_eq, options_from_collection_for_select(@customers, 'id', 'name', f.object.sale_order_sys_user_id_eq),{:include_blank => "Select Customer"},class: 'form-control chosen-select'%>
+                </div>
+                <div class="col-lg-6 form-group float-left d-flex">
+                  <% if @pos_setting.try(:extra_settings).try(:[], 'old_date_format').present? %>              
+                    <div class="ml-1">
+                      <p>From:</p>
+                    </div>
+                    <div class="col-lg-5 form-group float-left">
+                      <%= f.search_field :created_at_gteq, class: 'form-control input-sm datepicker',  placeholder: "YYYY-MM-DD" %>
+                    </div>
+                    <div class="ml-1">
+                      <p>To:</p>
+                    </div>
+                    <div class="col-lg-5 form-group float-left">
+                      <%= f.search_field :created_at_lteq, class: 'form-control input-sm datepicker',  placeholder: "YYYY-MM-DD" %>
+                    </div>
+                  <% else %>
+                    <div class="col-lg-6 form-group float-left d-flex">
+                      <%= f.search_field :created_at, id: "reportrange", class: 'form-control' %>
+                    </div>
+                    <div class="d-none">
+                      <%= f.search_field :created_at_gteq, class: 'form-control input-sm datepicker',placeholder: "YYYY-MM-DD" %>
+                      <%= f.search_field :created_at_lteq, class: 'form-control input-sm datepicker' ,placeholder: "YYYY-MM-DD"%>
+                    </div>
+                  <% end %>
+                  <div class="col-lg-2 form-group float-left">
+                    <button class="form-control btn btn-primary" name="search_submit" type="submit" value="Search" style="width:100px"><i class="fa fa-search"></i></button>
+                    <button type='submit' class='dynamic-submit-btn d-none' formtarget='_blank'></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        <% end %> 
+        <div class='card shadow p-4'>
+          <%= render 'map_columns/map_column_partials' %>
+          <div class="row d-flex" style="position: absolute;">
+            <div>
+              <%if (check_can_delete(@module_permission))%>
+	              <button class="btn btn-danger file-btn-color delete-selected mt-4 ml-3" type='button' value='PropertyPlan'>
+	              	<i class="fa fa-trash"></i>
+	              </button>		
+              <%end%>
+            </div> 
+            <div class="mt-4 ml-3">
+              <%if (check_can_download_pdf(@module_permission))%>
+                <button class="btn btn-danger file-btn-color files-download-btn mr-1" style="width:80px" title= "download plans pdf" name="pdf" type="submit" value="pdf" formtarget="_blank" >PDF</button>
+              <% end %>
+              <%if (check_can_download_csv(@module_permission))%>
+                <button class="btn btn-warning file-btn-color files-download-btn mr-1" style="width:80px" title= "download plans csv" name="csv" type="submit" value="csv">CSV</button>
+              <% end %>
+            </div> 
+            <%= search_form_for @q, url: property_plans_path, class: "admin-controls ml-2", method: "get" do |f| %>
+              <div class="d-flex mt-4" style="width: 100%;">
+                <%= select_tag :limit, options_for_select(['Show Entries',5, 10, 15, 20, 25], selected: :limit), id: 'pagination-limit', class:'file-btn-color', title:'Show Entries', style:'cursor: pointer;' %>
+              </div>
+            <% end %>
+          </div>
+          <div class="mt-3">  
+            <table data-toggle="table" data-search="true" class="overflow-hidden content-table">
+              <thead>
+                <tr>
+                  <th class="p-2"><input type="checkbox" id="master" class='select-all-checkbox'>
+                  </th>
+                  <th><div class="d-flex">ID<%= sort_link(@q, :id,"", {}, class: 'sorting-button ml-auto') %></div></th>
+                  <th><div class="d-flex">User<%= sort_link(@q, :property_type, 'User',  {}, class: 'sorting-button ml-auto') %></div></th>
+                  <th><div class="d-flex">Phone<%= sort_link(@q, :property_type, 'Phone',  {}, class: 'sorting-button ml-auto') %></div></th>
+                  <th><div class="d-flex">Plot<%= sort_link(@q, :area_in_marla, 'Plot',  {}, class: 'sorting-button ml-auto') %></div></th>
+                  <th><div class="d-flex">Last Payment<%= sort_link(@q, :area_in_marla, 'Last Payment',  {}, class: 'sorting-button ml-auto') %></div></th>
+                  <th><div class="d-flex">Last Payment Date<%= sort_link(@q, :area_in_marla, 'Last Payment Date',  {}, class: 'sorting-button ml-auto') %></div></th>
+                  <th><div class="d-flex">Advance<%= sort_link(@q, :price_per_marla, 'Advance',  {}, class: 'sorting-button ml-auto') %></div></th>
+                  <th><div class="d-flex">Size<%= sort_link(@q, :area_in_marla, 'Size',  {}, class: 'sorting-button ml-auto') %></div></th>
+                  <th><div class="d-flex">Due Date<%= sort_link(@q, :area_in_marla, 'Due Date',  {}, class: 'sorting-button ml-auto') %></div></th>
+                  <th>Dealer</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% @property_plans.each do |property_plan| %>
+                  <tr>
+                    <td><%= check_box_tag 'object_ids[]', property_plan.id %></td>
+                    <td><%= property_plan.id %></td>
+                    <td>
+                      <% if property_plan.order&.sys_user&.id.present? %>
+                        <% sale_history_opts = { sale: true, q: { sys_user_id_in: [property_plan.order.sys_user.id] }, search_submit: 'Search' } %>
+                        <%= link_to property_plan.order.sys_user.name, (pos_setting_sys_type == 'Tower' ? tower_orders_path(sale_history_opts) : pos_setting_sys_type == 'HousingScheme' ? hscheme_orders_path(sale_history_opts) : orders_path(sale_history_opts)) %>
+                      <% end %>
+                    </td>
+                    <td><%= property_plan.order&.sys_user&.contact&.phone %></td>
+                    <td><%= property_plan.order&.order_items_names_and_quantity&.first&.first %></td>
+                    <td><%= number_with_delimiter((property_plan.order&.sys_user&.ledger_books.where('credit>0')&.last&.credit).to_f.round(2)) %></td>
+                    <td><%= property_plan.order&.sys_user&.ledger_books.where('credit>0')&.last&.created_at&.strftime("%d/%b/%y, %I:%M")%></td>
+                    <td><%= number_with_delimiter(property_plan.advance.to_f.round(2)) %></td>
+                    <td><%= property_plan.order&.order_items_names_and_quantity&.first[8]%>-M <%= property_plan.order&.order_items_names_and_quantity&.first[9]%>-sqr</td>
+                    <td><%= property_plan.due_date.present? ? property_plan.due_date.strftime("%d/%b/%y, %I:%M") : '' %></td>
+                    <td><%= property_plan&.order&.order_plot_dealer&.first&.staff&.name%></td>
+                    <td>
+                      <div class="icon-container-1">
+                        <div class="my-icon-1 my-view-1">
+                          <div class="my-tooltip-1">
+                            <div class="icon-container">
+	                    				<%if (check_can_update(@module_permission))%>
+                              	<div class="my-icon my-view">
+                              	  <div class="my-tooltip">
+                              	    Edit
+                              	  </div>
+                              	    <%= link_to edit_property_plan_path(property_plan), remote: true, class:"icon-div" do %>
+                              	      <i class="fa fa-edit mt-2" aria-hidden="true"></i>
+                              	    <%end %>
+                              	</div>
+	                    				<% end %>
+	                    				<%if (check_can_delete(@module_permission))%>
+                              	<div class="my-icon my-view">
+                              	  <div class="my-tooltip">
+                              	    Delete
+                              	  </div>
+                              	    <%= link_to property_plan, method: :delete, data: {title: 'Confirmation' ,confirm: 'Are you sure?', commit: 'Sure!'}, :remote => true, :class => 'delete icon-div' do %>
+                              	      <i class="fa fa-trash mt-2" aria-hidden="true"></i>
+                              	    <%end %>
+                              	</div>
+	                    				<% end %> 
+	                    				<%if (check_can_read(@module_permission))%>
+                              	<div class="my-icon my-view">
+                              	  <div class="my-tooltip">
+                              	    Show
+                              	  </div>
+                              	    <%= link_to property_plan_path(property_plan), remote: true, class:"icon-div" do %>
+                              	      <i class="fa fa-eye mt-2" aria-hidden="true"></i>
+                              	    <%end %>
+                              	</div>
+	                    				<%end%>
+	                    				<%if (check_can_download_pdf(@module_permission))%>
+                              	<div class="my-icon my-view">
+                              	  <div class="my-tooltip">
+                              	    PDF
+                              	  </div>
+                              	    <%= link_to property_plans_path('q[id_eq]':property_plan.id,'pdf':true), title: 'Download PDF', target: '_blank', class:"icon-div" do %>
+                              	      <i class="fa fa-file-pdf text-danger mt-2 " aria-hidden="true"></i>
+                              	    <%end %>  
+                              	</div>
+                                <div class="my-icon my-view">
+                              	  <div class="my-tooltip">
+                              	    Challan Form
+                              	  </div>
+                              	    <%= link_to property_plan_path(property_plan.id,'pdf':true), title: 'Download PDF', target: '_blank', class:"icon-div" do %>
+                              	      <i class="fa fa-file-pdf text-danger mt-2 " aria-hidden="true"></i>
+                              	    <%end %>  
+                              	</div>
+	                    				<% end %>  
+	                    				<%if (check_can_download_csv(@module_permission))%>
+                              	<div class="my-icon my-view">
+                              	  <div class="my-tooltip">
+                              	    CSV
+                              	  </div>
+                              	    <%= link_to property_plans_path('q[id_eq]':property_plan.id,'csv':true), title: 'Download CSV', class:"icon-div" do%>
+                              	      <i class="fa fa-file-excel mt-2 text-success" aria-hidden="true"></i>
+                              	    <%end %>
+                              	</div>
+	                    				<% end %>
+                            </div>
+                          </div>
+                          <span class="icon-div-1">
+                                <i class="fa fa-ellipsis-v mt-2" aria-hidden="true"></i>
+                          </span>
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                <% end %>
+                <tr>
+                  <td></td>          
+                  <td>Total</td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td colspan="7"><h4><%= number_with_delimiter(@total_advance.to_f.round(2)) %></h4></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>  
+          <div class="col-lg-12 digg_pagination">
+            <div class="float-left page_info">
+              <%= page_entries_info @property_plans %>
+            </div>
+            <div class="float-right">
+            <%= paginate @property_plans, :container => false %>
+            </div>
+          </div>
+        </div>
+      </div>
+        <!--div class="tab-pane" id="create" role="tabpanel">
+          <p>
+            <% if can?(:add, :all) %>
+              <div id="new_city">
+                <%= link_to new_property_plan_path, remote: true,class: "btn btn-success ml-3" do %>
+                  <i class="fa fa-plus" aria-hidden="false"></i>
+                  Create Property Plan
+                <% end %>
+              </div>
+            <% end %>
+          </p>
+        </div-->
+      <div class="tab-pane mb-3 card shadow mt-2 p-3" id="import-export" role="tabpanel">
+        <p>
+          <%= search_form_for @q, url: property_plans_path, class: "admin-controls", method: "get" do |f| %>
+            <div class="d-flex ml-2">
+              <button class="btn btn-danger ml-2" name="export_data" type="submit" value="export_data">Export Data</button>
+              <button class="btn btn-info ml-2" type="button" data-bs-toggle="modal" data-bs-target="#importFile">Import Data</button>
+            </div>
+          <%end%>
+        </p>
+     </div>
+     </div>
+    <%= form_for :bulk_import, url: bulk_import_data_path, method: :post, html: {class: "bulk-import-form"} do |f| %>
+      <div class="modal fade" id="importFile" tabindex="-1" role="dialog" aria-labelledby="importFileTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered" role="document">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title" id="exampleModalLongTitle">Import file</h5>
+              <button type="button" class="close" data-bs-dismiss="modal" aria-label="Close">
+                <span aria-hidden="true">&times;</span>
+              </button>
+            </div>
+            <div class="modal-body">
+              <%= f.file_field :file, required: true, accept: '.csv' %>
+              <%= f.hidden_field :table_name, value: 'PropertyPlan' %>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+              <%= f.submit 'Import', class: 'btn btn-primary' %>
+            </div>
+          </div>
+        </div>
+      </div>
+    <% end %>
+<div class="show-data"></div>
+
+
+<script>
+  $(document).ready(function() {
+     var sortingButtons = $('.sorting-button')
+    for(var i=0; i<sortingButtons.length; i++){
+      $(sortingButtons[i]).html("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' fill='blue' enable-background='new 0 0 512 512' viewBox='0 0 512 512'><path d='M163.919,494.293c-2.83,0-5.496-1.33-7.196-3.593L45.97,343.348c-2.986-3.974-2.187-9.615,1.787-12.602 c3.974-2.986,9.616-2.187,12.602,1.787l103.557,137.777l103.493-137.775c2.986-3.975,8.627-4.775,12.602-1.791 c3.974,2.985,4.775,8.627,1.79,12.602L171.113,490.698C169.414,492.961,166.749,494.293,163.919,494.293z'/><path d='M163.917 494.293c-4.971 0-9-4.029-9-9V26.192c0-4.971 4.029-9 9-9s9 4.029 9 9v459.101C172.917 490.264 168.888 494.293 163.917 494.293zM459.507 182.622c-2.734 0-5.435-1.241-7.203-3.597L348.78 41.18 245.257 179.025c-2.985 3.975-8.626 4.777-12.601 1.792-3.974-2.984-4.777-8.626-1.792-12.601l110.72-147.43c1.699-2.263 4.365-3.595 7.196-3.595s5.497 1.332 7.196 3.595l110.72 147.43c2.985 3.975 2.183 9.616-1.792 12.601C463.285 182.034 461.388 182.621 459.507 182.622z'/><path d='M348.78,494.293c-4.971,0-9-4.029-9-9V26.192c0-4.971,4.029-9,9-9s9,4.029,9,9v459.101 C357.78,490.264,353.751,494.293,348.78,494.293z'/></svg>")
+    }
+    if ($(".bootstrap-table").length == 0){
+      $("table").bootstrapTable();
+    }
+    $("#city_list").removeClass('hidden');
+    FontAwesome.dom.i2svg();
+  });
+  
+  $('.files-download-btn').on('click', function(){
+      var name_btn = $(this).attr('name')
+      $('.dynamic-submit-btn').attr('name', name_btn)
+      $('.dynamic-submit-btn').val($(this).val())
+      $('.dynamic-submit-btn').click()
+  })
+  $('#pagination-limit').on('change', function(){
+    $(this).closest('form').submit();
+  })
+
+  $(function() {
+
+    var start = moment();
+    var end = moment();
+
+    function cb(start, end) {
+        $('#reportrange span').html(start.format('YYYY/MM/DD') + ' - ' + end.format('YYYY/MM/DD'));
+    }
+
+    var gteq = $('#q_created_at_gteq').val()
+    var lteq = $('#q_created_at_lteq').val()
+    if (gteq !== ''){
+      start = moment(new Date(gteq))
+    }
+    if(lteq !== ''){
+      end = moment(new Date(lteq))
+    }
+
+    $('#reportrange').daterangepicker({
+        startDate: start,
+        endDate: end,
+      ranges: {
+          'Select Date Range':[],
+           'Today': [moment(), moment()],
+           'Yesterday': [moment().subtract(1, 'days'), moment().subtract(1, 'days')],
+           'Last 7 Days': [moment().subtract(6, 'days'), moment()],
+           'Last 30 Days': [moment().subtract(29, 'days'), moment()],
+           '1 Year': [moment().subtract(1, 'years')],
+           '5 Year': [moment().subtract(5, 'years')],
+           'This Month': [moment().startOf('month'), moment().endOf('month')],
+           'Last Month': [moment().subtract(1, 'month').startOf('month'), moment().subtract(1, 'month').endOf('month')],
+           'This Month Last Year': [moment().subtract(1, 'years').startOf('month'), moment().subtract(1, 'years').endOf('month')],
+           'This Year': [moment().startOf('year'), moment().endOf('year')],
+           'Last Year': [moment().subtract(1, 'year').startOf('year'), moment().subtract(1, 'year').endOf('year')]
+        },
+        locale: {
+          format: 'YYYY/MM/DD'
+        }
+    }, cb);
+
+    cb(start, end);
+
+    $('#reportrange').on('change', function(){
+	      var value = $(this).val()
+	      var greater_eq = value.split(' - ')[0]
+	      var less_eq = value.split(' - ')[1]
+	      $('#q_created_at_gteq').val(greater_eq)
+	      $('#q_created_at_lteq').val(less_eq)
+	    })
+
+  });
+</script>
+<% end %>

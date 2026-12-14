@@ -1,0 +1,149 @@
+<%#
+  Pathair (moulding) book form — new and edit.
+
+  What it was: two bare <table>s used as layout on the Bootstrap shell — the
+  first mixing a department <select> that could still be changed (readonly
+  does nothing on a select), the date, a paragraph of running figures and
+  four "rate" inputs of which three were type="hidden" with onchange handlers
+  that could never fire; the second the moulder rows.
+
+  The arithmetic is kiln_forms.js#pathair, a line-for-line port of
+  common.js#daily_book_update. Every field it writes is still a hidden input
+  the server saves (wage_debit, amount, gift_pay, coverge_pay,
+  pather_remaning_quanity), under the same names; only the layout around
+  them changed. See the header of kiln_forms.js for why that matters.
+
+  Department is no longer a select: this form is the Pathair form, and
+  DailyBooksController#create branches on department_id to decide which
+  stock and wage entries to write, so it is fixed to the first department.
+
+  locals:
+    daily_book
+%>
+<% pathair_dept = @departments.first %>
+<%= form_for(daily_book, html: { class: "crm-form", data: { kiln_form: "pathair" } }) do |f| %>
+  <%= render "daily_books/form_errors", daily_book: daily_book %>
+  <%= f.hidden_field :department_id, value: pathair_dept&.id %>
+
+  <section class="crm-form-section crm-form-section--first">
+    <h2 class="crm-form-section-title">Book</h2>
+    <div class="crm-form-grid">
+      <div class="crm-field">
+        <%= f.label :book_date, "Moulding date", class: "crm-label" %>
+        <%= f.date_field :book_date, required: true, class: "crm-input",
+              value: (daily_book.book_date || Date.current).to_date %>
+      </div>
+      <div class="crm-field">
+        <label class="crm-label" for="kiln_rate_all">Rate for everyone</label>
+        <%# Copies into every row's Rate (paakiRate() did this). No name: it
+            was posted as a stray salary_details_wage_rate param before. %>
+        <input class="crm-input crm-input--num" type="number" step="any" min="0"
+               id="kiln_rate_all" placeholder="Per brick" data-kiln-apply="rate">
+        <span class="crm-field-note">Or set each moulder's rate in the table.</span>
+      </div>
+      <%= crm_comment_history(DailyBook, class: "crm-field crm-form-full") do %>
+        <%= f.label :comment, class: "crm-label" %>
+        <%= f.text_area :comment, rows: 2, class: "crm-input urdu-font", placeholder: "Optional note for this book",
+              data: { crm_history_target: true } %>
+      <% end %>
+    </div>
+  </section>
+
+  <section class="crm-form-section">
+    <div class="crm-form-section-head">
+      <h2 class="crm-form-section-title">Moulders</h2>
+      <span class="crm-form-section-note"><%= pluralize(daily_book.salary_details.size, 'line') %> · one per moulder and item</span>
+    </div>
+
+    <% if daily_book.salary_details.any? %>
+      <div class="crm-table-wrap">
+        <table class="crm-table dbk-entry">
+          <thead>
+            <tr>
+              <th scope="col">Moulder</th>
+              <th scope="col">Item</th>
+              <th class="crm-col-num" scope="col">Moulded</th>
+              <th class="crm-col-num" scope="col">Broken</th>
+              <th class="crm-col-num" scope="col">Cement</th>
+              <th class="crm-col-num" scope="col">Rate</th>
+              <th class="crm-col-num" scope="col" title="Moulded minus broken">Ready</th>
+              <th class="crm-col-num" scope="col">Wages</th>
+            </tr>
+          </thead>
+          <tbody>
+            <%= f.fields_for :salary_details do |d| %>
+              <% locked = !can?(:update, :all) && d.object.quantity.present? %>
+              <tr data-kiln-row>
+                <td>
+                  <%= d.hidden_field :id %>
+                  <%= d.hidden_field :staff_id %>
+                  <span class="crm-t-strong"><%= d.object.staff&.name %></span>
+                  <span class="crm-note-line"><%= [d.object.staff&.code, d.object.staff&.father.presence].compact.join(' · ') %></span>
+                </td>
+                <td>
+                  <%= d.hidden_field :raw_product_id %>
+                  <%= d.object.raw_product&.title %>
+                  <%# Kachi count: no longer entered, still posted as before. %>
+                  <%= d.hidden_field :raw_quantity, data: { k: "raw" } %>
+                  <%= d.hidden_field :raw_wage_rate, data: { k: "raw-rate" } %>
+                  <%= d.hidden_field :gift_rate, data: { k: "gift-rate" } %>
+                  <%= d.hidden_field :coverge_rate, data: { k: "cov-rate" } %>
+                  <%= d.hidden_field :pather_remaning_quanity, data: { k: "remaining" } %>
+                  <%= d.hidden_field :wage_debit, value: 0.00, data: { k: "debit" } %>
+                  <%= d.hidden_field :amount, value: 0.00, data: { k: "amount" } %>
+                  <%= d.hidden_field :gift_pay, value: 0.00, data: { k: "gift-pay" } %>
+                  <%= d.hidden_field :coverge_pay, value: 0.00, data: { k: "cov-pay" } %>
+                </td>
+                <td class="crm-col-num">
+                  <%= d.number_field :quantity, min: 0, class: "crm-input crm-input--num dbk-cell-input",
+                        readonly: locked, placeholder: "0", data: { k: "qty" }, 'aria-label': "Moulded by #{d.object.staff&.name}" %>
+                </td>
+                <td class="crm-col-num">
+                  <%= d.number_field :extra, min: 0, class: "crm-input crm-input--num dbk-cell-input",
+                        placeholder: "0", data: { k: "wast" }, 'aria-label': "Broken" %>
+                </td>
+                <td class="crm-col-num">
+                  <%= d.number_field :cement, min: 0, step: :any, class: "crm-input crm-input--num dbk-cell-input",
+                        placeholder: "0", 'aria-label': "Cement" %>
+                </td>
+                <td class="crm-col-num">
+                  <%= d.number_field :wage_rate, step: :any, min: 0, class: "crm-input crm-input--num dbk-cell-input dbk-cell-input--rate",
+                        value: (d.object.wage_rate.presence || d.object.raw_product&.cost),
+                        data: { k: "rate" }, 'aria-label': "Rate per piece" %>
+                </td>
+                <td class="crm-col-num dbk-derived" data-show="ready">0</td>
+                <td class="crm-col-num dbk-derived crm-t-strong" data-show="amount">0</td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="2">Total</td>
+              <td class="crm-col-num" data-kiln-total="qty">0</td>
+              <td class="crm-col-num" data-kiln-total="wast">0</td>
+              <td></td>
+              <td></td>
+              <td class="crm-col-num" data-kiln-total="ready">0</td>
+              <td class="crm-col-num" data-kiln-total="amount">0</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    <% else %>
+      <%# new builds one row per active Pathair staff member per raw product
+          they are set up for (staff_raw_products). No rows means nobody is. %>
+      <p class="crm-form-callout crm-form-callout--warn">
+        No moulders to book. Add active staff to the <%= pathair_dept&.title || 'Pathair' %> department
+        and give each the items they mould on their staff record.
+        <%= link_to "Open staff", staffs_path %>
+      </p>
+    <% end %>
+  </section>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", daily_books_path, class: "crm-btn crm-btn--ghost" %>
+    <%= f.button type: :submit, class: "crm-btn crm-btn--primary" do %>
+      <i class="fas fa-check" aria-hidden="true"></i><%= daily_book.persisted? ? "Save changes" : "Save book" %>
+    <% end %>
+  </div>
+<% end %>

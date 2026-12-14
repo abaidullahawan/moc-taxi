@@ -1,0 +1,53 @@
+<%# Phone side of Flow 2: "Sign in as <Name>?" for a Link a device code.
+    Works signed out (that is the point). The tap POSTs to
+    QrLogin::TicketsController#claim, which creates this phone's session; a
+    failed claim comes back here with ?error=. %>
+<% failed = {
+     "expired" => ["This code has expired", "Codes last two minutes. Open Link a device again on your other device."],
+     "conflict" => ["This code was already used", "Each code signs in one device. Show a new one on your other device."],
+     "account_unavailable" => ["This account can't sign in", "It may be disabled or its subscription has lapsed. Contact your administrator."],
+     "rate_limited" => ["Too many attempts", "Wait a minute and try again."]
+   } %>
+<%= render layout: "qr_logins/page", locals: { back: nil } do %>
+  <% if @error.present? && failed[@error] %>
+    <%= render "qr_logins/notice", tone: "warning", title: failed[@error][0], body: failed[@error][1],
+          action_label: (user_signed_in? ? "Back to the app" : "Go to sign in"),
+          action_path: (user_signed_in? ? dashboard_index_path : new_user_session_path) %>
+
+  <% elsif @ticket.nil? || @state != "approved" || @ticket.user.nil? %>
+    <%# Unknown, used, expired or an archived account all read the same, so
+        the page says nothing about whether a code ever existed. %>
+    <%= render "qr_logins/notice", tone: "warning",
+          title: "This code is no longer valid",
+          body: "It has expired or was already used. Show a new code on your other device and scan again.",
+          action_label: (user_signed_in? ? "Back to the app" : "Go to sign in"),
+          action_path: (user_signed_in? ? dashboard_index_path : new_user_session_path) %>
+
+  <% else %>
+    <% user = @ticket.user %>
+    <div class="flex flex-col items-center text-center">
+      <span class="grid h-16 w-16 place-items-center rounded-full bg-gradient-to-br from-brand-400 to-brand-600
+                   text-[1.5rem] font-bold text-white" aria-hidden="true">
+        <%= user.name.to_s.strip.first&.upcase || "U" %>
+      </span>
+      <h1 class="mt-4 text-[1.35rem] font-extrabold tracking-[-0.02em] text-ink-900">Sign in as <%= user.name %>?</h1>
+      <p class="mt-1.5 text-[0.88rem] text-slate-body">
+        Requested from <%= QrLogin::DeviceInfo.label(@ticket.requester_user_agent) %>.
+      </p>
+
+      <% if user_signed_in? && current_user.id != user.id %>
+        <p class="mt-4 rounded-[12px] bg-amber-50 px-3.5 py-2.5 text-[0.8rem] text-amber-900">
+          You&rsquo;re signed in as <strong class="font-semibold"><%= current_user.name %></strong> on this phone.
+          Continuing switches to <%= user.name %>.
+        </p>
+      <% end %>
+
+      <%= button_to "Sign in", qr_login_link_claim_path(token: params[:token]), method: :post, form_class: "mt-6 w-full",
+            class: "w-full cursor-pointer rounded-full bg-brand-500 px-6 py-3.5 text-[0.95rem] font-semibold text-white
+                    shadow-[0_4px_16px_-4px_rgba(43,113,245,0.5)] transition-colors hover:bg-brand-600
+                    focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/30" %>
+      <%= link_to "Not you? Cancel", (user_signed_in? ? dashboard_index_path : new_user_session_path),
+            class: "mt-3 text-[0.84rem] font-semibold text-slate-body hover:text-ink-900" %>
+    </div>
+  <% end %>
+<% end %>

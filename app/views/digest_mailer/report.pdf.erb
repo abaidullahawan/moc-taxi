@@ -1,0 +1,163 @@
+<%# Full daily report attached to DigestMailer#daily. Self-contained on purpose:
+    layouts/pdf.html reads current_user helpers and the tenant logo from
+    ActiveStorage, neither of which exists in a cron run. wkhtmltopdf is an old
+    WebKit -- tables and CSS 2.1 only, no flexbox or grid. %>
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "DejaVu Sans", Arial, Helvetica, sans-serif; font-size: 10.5px; color: #1e293b; }
+    table { width: 100%; border-collapse: collapse; }
+    thead { display: table-header-group; }
+    tr { page-break-inside: avoid; }
+    .header { border-bottom: 1px solid #1a1a1a; margin-bottom: 14px; }
+    .header td { vertical-align: bottom; padding: 0 0 10px; }
+    .eyebrow { font-size: 9px; font-weight: bold; letter-spacing: 1.2px; text-transform: uppercase; color: #64748b; }
+    .company { font-family: Georgia, "DejaVu Serif", serif; font-size: 21px; font-weight: normal; color: #1a1a1a; margin: 3px 0 2px; }
+    .muted { color: #64748b; }
+    .summary { margin: 6px 0 18px; }
+    .summary td { width: 33.33%; padding: 0 4px 8px 0; vertical-align: top; }
+    .kpi { border-top: 1px solid #cfcfcb; padding: 7px 0 0; }
+    .kpi-label { font-size: 8.5px; font-weight: bold; letter-spacing: 0.6px; text-transform: uppercase; color: #475569; }
+    .kpi-value { font-size: 15px; font-weight: bold; color: #0f172a; margin-top: 3px; }
+    .kpi-sub { font-size: 9px; color: #64748b; margin-top: 1px; }
+    .section { margin: 0 0 18px; page-break-inside: auto; }
+    .section-title { font-size: 12.5px; font-weight: bold; color: #1a1a1a; padding: 0 0 6px; margin: 0; }
+    .grid th { background: #f4f4f2; color: #475569; font-size: 8.5px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.4px; text-align: left; padding: 6px 7px; border-bottom: 1px solid #cbd5e1; }
+    .grid td { padding: 6px 7px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+    .grid tr.alt td { background: #fafbfc; }
+    .grid .num { text-align: right; white-space: nowrap; }
+    .grid .idx { width: 22px; color: #94a3b8; }
+    .grid .time { width: 58px; white-space: nowrap; color: #64748b; }
+    .grid tfoot td { font-weight: bold; border-top: 1px solid #1a1a1a; border-bottom: 0; }
+    .empty { padding: 8px 0; color: #8a8a8a; border-top: 1px solid #e3e3e0; }
+  </style>
+</head>
+<body>
+  <table class="header">
+    <tr>
+      <td>
+        <div class="eyebrow">Daily report</div>
+        <div class="company"><%= @digest.company_name %></div>
+        <div class="muted"><%= @digest.date.strftime('%A, %d %B %Y') %></div>
+      </td>
+      <td style="text-align: right;">
+        <img src="<%= @logo_data_uri %>" alt="MunshiOnClick" style="height: 26px; width: 82px;">
+      </td>
+    </tr>
+  </table>
+
+  <table class="summary">
+    <% @digest.rows.each_slice(3) do |trio| %>
+      <tr>
+        <% trio.each do |row| %>
+          <td>
+            <div class="kpi">
+              <div class="kpi-label"><%= row.label %></div>
+              <div class="kpi-value"><%= row.amount.nil? ? number_with_delimiter(row.count) : digest_money(row.amount) %></div>
+              <div class="kpi-sub">
+                <%= row.amount.nil? ? '&nbsp;'.html_safe : pluralize(row.count, 'entry', plural: 'entries') %>
+              </div>
+            </div>
+          </td>
+        <% end %>
+        <% (3 - trio.size).times do %><td></td><% end %>
+      </tr>
+    <% end %>
+  </table>
+
+  <% @digest.rows.each do |row| %>
+    <% list = @digest.records.fetch(row.key, []) %>
+    <div class="section">
+      <div class="section-title">
+        <%= row.label %> <span class="muted" style="font-weight: normal;">(<%= list.size %>)</span>
+      </div>
+
+      <% if list.empty? %>
+        <div class="empty">None recorded on this day.</div>
+      <% elsif row.key == :leads %>
+        <table class="grid">
+          <thead>
+            <tr><th class="idx">#</th><th>Code</th><th>Name</th><th>Contact</th><th>Source</th><th>Status</th><th>Assigned to</th><th class="time">Time</th></tr>
+          </thead>
+          <tbody>
+            <% list.each_with_index do |lead, i| %>
+              <tr class="<%= 'alt' if i.odd? %>">
+                <td class="idx"><%= i + 1 %></td>
+                <td><%= lead.code %></td>
+                <td><%= lead.name %></td>
+                <td><%= digest_lead_phone(lead) %></td>
+                <td><%= lead.lead_source&.title.presence || (lead.cms_data['source'] if lead.cms_data.is_a?(Hash)) %></td>
+                <td><%= lead.lead_status&.title %></td>
+                <td><%= lead.assigned_user&.name %></td>
+                <td class="time"><%= digest_time(lead) %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      <% elsif row.key == :expenses %>
+        <table class="grid">
+          <thead>
+            <tr><th class="idx">#</th><th>Code</th><th>Expense type</th><th>Account</th><th>Comment</th><th class="num">Amount</th><th class="time">Time</th></tr>
+          </thead>
+          <tbody>
+            <% list.each_with_index do |entry, i| %>
+              <tr class="<%= 'alt' if i.odd? %>">
+                <td class="idx"><%= i + 1 %></td>
+                <td><%= entry.code %></td>
+                <td><%= entry.expense_type&.title %></td>
+                <td><%= entry.account&.title %></td>
+                <td><%= entry.comment.to_s.truncate(80) %></td>
+                <td class="num"><%= digest_money(entry.amount) %></td>
+                <td class="time"><%= digest_time(entry) %></td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <tr><td colspan="5">Total</td><td class="num"><%= digest_money(row.amount) %></td><td></td></tr>
+          </tfoot>
+        </table>
+      <% else %>
+        <%# Sales, purchases and their returns: Sale, Purchase, SaleReturn and PurchaseReturn share these columns. %>
+        <table class="grid">
+          <thead>
+            <tr><th class="idx">#</th><th>Bill no</th><th>Party</th><th>Account</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th><th class="time">Time</th></tr>
+          </thead>
+          <tbody>
+            <% list.each_with_index do |voucher, i| %>
+              <% total, paid = voucher.total_bill.to_f, voucher.amount.to_f %>
+              <tr class="<%= 'alt' if i.odd? %>">
+                <td class="idx"><%= i + 1 %></td>
+                <td><%= voucher.try(:bill_no).presence || voucher.try(:code_or_number) || "##{voucher.id}" %></td>
+                <td><%= voucher.sys_user&.name %></td>
+                <td><%= voucher.account&.title %></td>
+                <td class="num"><%= digest_money(total) %></td>
+                <td class="num"><%= digest_money(paid) %></td>
+                <td class="num"><%= digest_money(total - paid) %></td>
+                <td class="time"><%= digest_time(voucher) %></td>
+              </tr>
+            <% end %>
+          </tbody>
+          <tfoot>
+            <%# SQL sums, the same figures the summary shows -- see DailyDigest#day_sum. %>
+            <% total, paid = row.amount, @digest.day_sum(row.key, :amount) %>
+            <tr>
+              <td colspan="4">Total</td>
+              <td class="num"><%= digest_money(total) %></td>
+              <td class="num"><%= digest_money(paid) %></td>
+              <td class="num"><%= digest_money(total - paid) %></td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+      <% end %>
+    </div>
+  <% end %>
+
+  <p class="muted" style="margin-top: 22px; padding-top: 8px; border-top: 1px solid #e2e8f0; font-size: 9px;">
+    Generated by MunshiOnClick on <%= Time.zone.now.strftime('%d %b %Y, %I:%M %p') %> &middot; <%= @digest.company_name %>
+  </p>
+</body>
+</html>

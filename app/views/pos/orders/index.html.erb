@@ -1,0 +1,959 @@
+<%# Orders — on the shared .crm-page chrome (doc/design.md), the same treatment
+    v2/pos/sale_returns/index.html.erb got.
+
+    MOVED TO THE TAILWIND SHELL. 'pos/orders' => %w[index] is now in
+    TAILWIND_PAGES and there is an @source line for this file in
+    dashboard.tailwind.css — without the second one none of the markup below
+    gets any CSS compiled (doc/design.md §4). Only :index moved; new/edit/show
+    and the PDF actions still render on the Bootstrap shell.
+
+    What that shell does and does not carry, because it decides the markup here:
+
+      * Bootstrap CSS/JS, jQuery, Chosen and bootstrap-table are NOT loaded.
+        dashboard_compat.js supplies a small jQuery surface plus delegated
+        data-bs-toggle="collapse" and ="tab" handlers, and stubs .bootstrapTable()
+        and .chosen() as no-ops. So the inline scripts at the foot of this file
+        and both accordion levels keep working untouched — but the Chosen
+        multi-selects would have silently become plain listboxes, which is why
+        the three of them now carry data-crm-multi (crm_scaffold.js replaces
+        Chosen and submits the identical params).
+      * Single <select>s are upgraded by crm_scaffold.js automatically for
+        everything inside .crm-page — no attribute needed.
+      * FontAwesome ships stylesheet-only, so `fas fa-*` still renders and
+        FontAwesome.dom.i2svg() is stubbed.
+
+    Everything the JS binds to is untouched on purpose: #order_list,
+    .order-search-exp-tab / .order-logs-tab, #order-logs, .order-book-index-card,
+    .accordion-toggle +
+    data-bs-toggle="collapse", and every ransack field name. .chosen-select is
+    kept alongside data-crm-multi rather than removed — doc/tailwind-migration.md
+    is explicit that hooks get added to, never swapped. %>
+<div class="crm-page crm-index-page hidden" id="order_list">
+  <% sale_view = sale_view? %>
+  <%# This is the ORDER list on both sides -- the purchase side was titled
+      "Purchases", the name of the purchase invoices' own page. Cancel Orders is
+      the same page filtered to status Cancel (the sidebar's ?q[status_eq]). %>
+  <% cancelled_view = params.dig(:q, :status_eq) == 'Cancel' %>
+  <%# Archived (?archived=1): the orders the list's Delete archived, with
+      Restore and Delete permanently instead of the usual actions. Every link
+      on the page that re-queries the list carries it along. %>
+  <% archived = @archived %>
+  <% archived_param = archived ? { archived: 1 } : {} %>
+  <% list_title = "#{'Archived ' if archived}#{'Cancelled ' if cancelled_view}#{sale_view ? 'Orders' : 'Purchase Orders'}" %>
+
+  <% head_actions = capture do %>
+    <% if sale_view %>
+      <%# Points at the v2 Follow Ups index, not the legacy follow_ups_path: this
+          page is on the Tailwind shell, and the v1 index is still Bootstrap, so
+          the old link dropped the user from a redesigned screen onto an old one.
+          Same ransack filter — FollowUp has no ransackable_attributes allowlist,
+          so followable_type_eq passes through and the v2 index applies it.
+          Built with the tenant prefix (the sidebar does the same) because these
+          routes resolve per module, not as a fixed v2_pos_ helper.
+
+          Note this widens the result set: the v1 index scoped to the current
+          user's own follow-ups, the v2 one scopes to their visible team, which
+          is how the other converted CRM screens already behave. %>
+      <%# v2_route, not moc-pos's flattened_follow_ups_path: this app has no
+          flattened routes, so that helper raised and the sale orders list 500'd. %>
+      <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_follow_ups_path", 'q[followable_type_eq]': 'SaleOrder'), class: "crm-btn crm-btn--ghost" do %>
+        <i class="fas fa-clock" aria-hidden="true"></i>Follow Up
+      <% end %>
+    <% else %>
+      <%= link_to new_order_record_path(sale: false), class: "crm-btn crm-btn--ghost" do %>
+        <i class="fas fa-cube" aria-hidden="true"></i>Raw Material Order
+      <% end %>
+      <%= link_to new_order_record_path(sale: false, product: true), class: "crm-btn crm-btn--primary" do %>
+        <i class="fas fa-plus" aria-hidden="true"></i>Product Order
+      <% end %>
+    <% end %>
+  <% end %>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: sale_view ? "fa-file-invoice" : "fa-shopping-basket",
+        title: list_title,
+        crumb: list_title,
+        new_path: (sale_view && check_can_create(@module_permission) ? new_order_record_path(sale: true, product: true) : nil),
+        actions: head_actions %>
+
+  <%# Summary strip. The controller has computed these four figures on every
+      index request for as long as the action has existed (@order_total_bill_count,
+      @order_total_received_count, @order_discount_count) and the page has never
+      shown one of them — the operator had to scan the table and add up. They are
+      scoped to the CURRENT ransack result, so they move with the filters, which
+      is what makes them worth showing rather than a static header.
+
+      Outstanding is derived here rather than in the controller because it is the
+      same subtraction the Remaining column already does per row: bill − received
+      − discount. Tone follows the money-direction rule (design.md §1): amber only
+      when something is genuinely outstanding, never a permanent red badge.
+
+      The tiles are links, per the "a tile is always clickable" rule (design.md
+      §5). Each narrows the table to the rows behind its own figure, on top of
+      whatever the search form has already applied — the q[] params are carried
+      through so a tile never silently discards the operator's filters.
+
+      Total is the "all" tile: it drops the settlement filter and keeps the rest.
+      Received and Outstanding go through ransackable_scopes on Order (see
+      Order.remaining_sql), because "remaining" is arithmetic across orders and
+      their delivery rows, not a column anything could filter on directly.
+
+      Total sales has no filter of its own — it is the same row set as Total,
+      summed rather than counted — so it stays static rather than being given a
+      click that would land on the identical page. %>
+  <% total_orders   = @order_total.count %>
+  <% total_bill     = @order_total_bill_count.to_f %>
+  <% total_received = @order_total_received_count.to_f %>
+  <% total_discount = @order_discount_count.to_f %>
+  <% outstanding    = total_bill - total_received - total_discount %>
+
+  <%# Tile links keep the existing q[] (so Customer/date/product filters survive
+      a tile click) minus the three settlement scopes, which are mutually
+      exclusive — clicking Outstanding while Received is on has to replace it,
+      not stack a contradictory pair. permit! then to_h because params[:q] is
+      ActionController::Parameters and these go straight into a URL helper. %>
+  <% base_q = (params[:q].present? ? params[:q].permit!.to_h : {}).except("outstanding", "settled", "received") %>
+  <% tile_path = ->(scope) {
+       q = scope ? base_q.merge(scope => "1") : base_q
+       orders_list_path(sale: sale_view, **archived_param, **(q.present? ? { q: q } : {}))
+     } %>
+  <% active_scope = %w[outstanding received].find { |s| params.dig(:q, s).present? } %>
+
+  <%# Plain .crm-stats — its auto-fit/235px track already lands on four columns
+      at this page's width, so no new modifier was needed. %>
+  <div class="crm-stats">
+    <%# nil scope = clear the settlement filter, keeping the search form's own. %>
+    <%= link_to tile_path.call(nil),
+          class: "crm-stat crm-stat--accent #{'is-active' if active_scope.nil?}",
+          "aria-current": (active_scope.nil? ? "true" : nil) do %>
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-file-invoice"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Total orders</span>
+        <span class="crm-stat-hint">Matching these filters</span>
+      </div>
+      <span class="crm-stat-count crm-t-num"><%= number_with_delimiter(total_orders) %></span>
+    <% end %>
+
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-coins"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label"><%= sale_view ? "Total sales" : "Order value" %></span>
+        <span class="crm-stat-hint">Before discount</span>
+      </div>
+      <span class="crm-stat-count crm-t-num"><%= number_with_delimiter(total_bill.round(2)) %></span>
+    </div>
+
+    <%= link_to tile_path.call("received"),
+          class: "crm-stat crm-stat--teal #{'is-active' if active_scope == 'received'}",
+          "aria-current": (active_scope == "received" ? "true" : nil) do %>
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-check-circle"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Received</span>
+        <span class="crm-stat-hint"><%
+          # Discount is the more useful line when there is one — it explains the
+          # gap between billed and received. Falls back to naming the two sources
+          # the figure adds up.
+          if total_discount.positive?
+        %><%= number_with_delimiter(total_discount.round(2)) %> discounted<%
+          else
+        %>Incl. deliveries<%
+          end
+        %></span>
+      </div>
+      <span class="crm-stat-count crm-t-num"><%= number_with_delimiter(total_received.round(2)) %></span>
+    <% end %>
+
+    <%= link_to tile_path.call("outstanding"),
+          class: "crm-stat #{outstanding.abs < 0.01 ? 'crm-stat--teal' : 'crm-stat--amber'} #{'is-active' if active_scope == 'outstanding'}",
+          "aria-current": (active_scope == "outstanding" ? "true" : nil) do %>
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-hourglass-half"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Outstanding</span>
+        <span class="crm-stat-hint">
+          <%= outstanding.abs < 0.01 ? "Fully settled" : (sale_view ? "Still to collect" : "Still to pay") %>
+        </span>
+      </div>
+      <span class="crm-stat-count crm-t-num"><%= number_with_delimiter(outstanding.round(2)) %></span>
+    <% end %>
+  </div>
+
+  <div class="crm-panel">
+    <div class="crm-tabbar">
+      <nav class="crm-tabs" role="tablist" aria-label="Orders views">
+        <a class="crm-tab is-active tab-label order-search-exp-tab" data-bs-toggle="tab" href="#search" role="tab">
+          <i class="fas fa-search" aria-hidden="true"></i>Search
+        </a>
+        <a class="crm-tab tab-label order-logs-tab" data-bs-toggle="tab" href="#logs" role="tab">
+          <i class="fas fa-history" aria-hidden="true"></i>Logs
+        </a>
+      </nav>
+    </div>
+  <div class="tab-content">
+    <div class="tab-pane active no-tab-border" id="search" role="tabpanel">
+      <%# The fields keep their ransack names, .chosen-select and .datepicker
+          hooks. data-crm-multi is what actually drives the three multi-selects
+          now: Chosen is not loaded on this shell and $.chosen() is a no-op, so
+          without it they would render as raw multi-row listboxes. The native
+          <select multiple> stays in the DOM either way, so the submitted params
+          are unchanged. %>
+      <%# Line Item and Product are read back from params: the controller applies
+          them itself (LineSearch), so @q does not hold them. %>
+      <% line_value = ->(name) { params[:q].respond_to?(:[]) ? params[:q][name] : nil } %>
+      <%= search_form_for @q, url: orders_list_path(sale: sale_view), class: "admin-controls crm-filters", method: "get" do |f| %>
+        <div class="crm-filter-grid">
+          <div class="crm-field">
+            <label class="crm-label">Line Item</label>
+            <%= f.select :order_items_product_item_type_id_in, options_from_collection_for_select(ItemType.all, 'id', "title", line_value.call(:order_items_product_item_type_id_in)), {:include_blank => "Select the Line Item"},{:multiple => true,:class=>"form-control chosen-select", :data => {:placeholder => "Select the Line Item", :crm_multi => true} } %>
+          </div>
+          <div class="crm-field">
+            <label class="crm-label">Product</label>
+            <%= f.select :order_items_product_id_in, options_from_collection_for_select(@products, 'id', ->(st){arrow_label(st.title, st.code)}, line_value.call(:order_items_product_id_in)), {:include_blank => "Select the Products"},{:multiple => true,:class=>"form-control chosen-select", :data => {:placeholder => "Select the Products", :crm_multi => true} } %>
+          </div>
+          <div class="crm-field">
+            <% party_label = sale_view ? "Customer" : "Supplier" %>
+            <label class="crm-label"><%= party_label %></label>
+            <%= f.select :sys_user_id_in, options_from_collection_for_select(@customers, 'id', 'name', f.object.sys_user_id_in), {:include_blank => "Select the #{party_label}"},{:multiple => true,:class=>"form-control chosen-select", :data => {:placeholder => "Select the #{party_label}", :crm_multi => true} } %>
+          </div>
+          <%# The settlement filter lives in q[] but has no field in this form,
+              so without carrying it here a Search submit would silently drop the
+              tile the operator had selected. Hidden rather than a visible
+              control because the tiles above are that control. %>
+          <% if active_scope.present? %>
+            <%= hidden_field_tag "q[#{active_scope}]", "1", id: nil %>
+          <% end %>
+          <% if archived %>
+            <%= hidden_field_tag :archived, 1, id: nil %>
+          <% end %>
+          <div class="crm-field">
+            <label class="crm-label">Date from</label>
+            <%= f.search_field :created_at_gteq, class: 'form-control crm-input input-sm datepicker', placeholder: "YYYY-MM-DD" %>
+          </div>
+          <div class="crm-field">
+            <label class="crm-label">Date to</label>
+            <%= f.search_field :created_at_lteq, class: 'form-control crm-input input-sm datepicker', placeholder: "YYYY-MM-DD"%>
+          </div>
+          <div class="crm-field">
+            <label class="crm-label">Voucher #</label>
+            <%= f.text_field :id_eq, class: "form-control crm-input", placeholder: "Voucher Number"%>
+          </div>
+          <% if @q.klass.codes_in_use? %>
+            <div class="crm-field">
+              <label class="crm-label">Code</label>
+              <%= f.text_field :code_cont, class: "form-control crm-input", placeholder: "e.g. SO-0001" %>
+            </div>
+          <% end %>
+          <div class="crm-field crm-field--action">
+            <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+              <i class="fa fa-search" aria-hidden="true"></i>Search
+            </button>
+            <%# Clear returns to the same view (the `sale` flag decides Orders vs
+                Purchases) with no q[], rather than resetting the fields client-side
+                — the results have to come back from the server anyway. Shown only
+                when something is actually filtered. %>
+            <% if params[:q].present? %>
+              <%= link_to orders_list_path(sale: sale_view, **archived_param), class: "crm-btn crm-btn--ghost" do %>
+                <i class="fas fa-times" aria-hidden="true"></i>Clear
+              <% end %>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+    </div>
+    <div class="tab-pane" id="logs" role="tabpanel">
+      <div class="crm-panel-body">
+        <%= link_to order_history_path(sale: sale_view, type: @transaction_type_order_logs), class: "btn btn-success d-none", id: "order-logs", remote:true do %>
+          show logs
+        <% end %>
+        <div id="show-logs"></div>
+        <div class="my-loader mx-auto"></div>
+      </div>
+    </div>
+  </div><%# /.tab-content %>
+  </div><%# /.crm-panel — the filter + logs panel %>
+
+  <%# .order-book-index-card is toggled by this page's own script when the Logs
+      tab is opened — it must stay on the results card. data-crm-bulk scopes the
+      row checkboxes to the toolbar's selection buttons (crm_scaffold.js). %>
+  <% list_q = params[:q].present? ? { q: params[:q].permit!.to_h } : {} %>
+  <div class="order-book-index-card crm-panel" data-crm-bulk>
+    <%# The list and its Archived, as server-side scopes (links), each with the
+        count under the search's filters. data-crm-tab names them for the row
+        and bulk actions, which move these counts in place. %>
+    <div class="crm-tabbar">
+      <nav class="crm-tabs" aria-label="Orders and archived orders">
+        <%= link_to orders_list_path(sale: sale_view, **list_q), class: "crm-tab#{' is-active' unless archived}",
+              data: { crm_tab: 'records' } do %>
+          <i class="fas fa-list" aria-hidden="true"></i><%= sale_view ? 'Orders' : 'Purchase orders' %>
+          <span class="crm-tab-count"><%= number_with_delimiter(@live_count.to_i) %></span>
+        <% end %>
+        <%= link_to orders_list_path(sale: sale_view, archived: 1, **list_q), class: "crm-tab#{' is-active' if archived}",
+              data: { crm_tab: 'archived' } do %>
+          <i class="fas fa-box-archive" aria-hidden="true"></i>Archived
+          <span class="crm-tab-count"><%= number_with_delimiter(@archived_count.to_i) %></span>
+        <% end %>
+      </nav>
+    </div>
+    <div class="crm-toolbar">
+      <%# Client-side filter box for the current page of rows. crm_scaffold.js
+          binds it to the table below via [data-crm-filter]; it is what
+          bootstrap-table's own search box used to provide (data-search="true"),
+          which does nothing on this shell. Server-side querying still belongs
+          to the ransack form above — this only narrows what is already loaded. %>
+      <%# Hidden when there is nothing to filter: "Filter these 0 rows" offered
+          to narrow an empty list, and it binds to a table that is not rendered
+          in that case. %>
+      <% if @orders.present? %>
+        <label class="crm-filter">
+          <i class="fas fa-search" aria-hidden="true"></i>
+          <input type="search" data-crm-filter placeholder="Filter <%= pluralize(@orders.size, 'row') %>" aria-label="Filter loaded rows">
+        </label>
+      <% end %>
+      <div class="crm-toolbar-actions">
+        <%# The ticked rows' actions, as on the other lists (shared/_crm_toolbar):
+            disabled until a row is ticked. Delete archives them; on Archived,
+            Restore and Delete permanently. They post to this side's bulk
+            actions (data-url), which apply each row's own rules -- an order
+            with deliveries is not archived -- and say which were refused. %>
+        <% if check_can_delete(@module_permission) %>
+          <% if archived %>
+            <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm restore-selected" data-crm-needs-selection
+                    data-url="<%= orders_bulk_path(:bulk_restore, sale: sale_view) %>">
+              <i class="fas fa-rotate-left" aria-hidden="true"></i>Restore
+            </button>
+            <button type="button" class="crm-btn crm-btn--danger-ghost crm-btn--sm delete-selected" data-crm-needs-selection
+                    data-delete-type="hard" data-url="<%= orders_bulk_path(:bulk_really_destroy, sale: sale_view) %>">
+              <i class="fas fa-trash" aria-hidden="true"></i>Delete permanently
+            </button>
+          <% else %>
+            <button type="button" class="crm-btn crm-btn--danger-ghost crm-btn--sm delete-selected" data-crm-needs-selection
+                    data-delete-type="soft" data-url="<%= orders_bulk_path(:bulk_destroy, sale: sale_view) %>">
+              <i class="fas fa-trash" aria-hidden="true"></i>Delete selected
+            </button>
+          <% end %>
+        <% end %>
+        <%# Export the ticked orders, as the sales invoices list does: Export
+            PDF prints each one's invoice, one to a page, in one file, on the
+            sales list's own template (?invoices_pdf=, v2/zerobase/purchases/
+            bulk_invoices); Export CSV is the
+            order list spreadsheet (?csv=) of just those. crm_scaffold.js adds
+            the ticked ?ids= (data-crm-export-selected). The search goes along
+            too, so Cancel Orders' ticked rows are found. Gated on the same
+            download permissions as the row menu's PDF and Download report;
+            not on Archived, as Download report is not. %>
+        <% unless archived %>
+          <% if check_can_download_pdf(@module_permission) %>
+            <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm"
+                    data-crm-needs-selection data-crm-export-selected data-crm-export-target="_blank"
+                    data-url="<%= orders_list_path(sale: sale_view, invoices_pdf: 1, **list_q) %>"
+                    title="The selected orders' PDFs as one file, each on its own page">
+              <i class="fas fa-file-pdf" aria-hidden="true"></i>Export PDF
+            </button>
+          <% end %>
+          <% if check_can_download_csv(@module_permission) %>
+            <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm"
+                    data-crm-needs-selection data-crm-export-selected
+                    data-url="<%= orders_list_path(sale: sale_view, csv: 1, **list_q) %>"
+                    title="The selected orders as a spreadsheet">
+              <i class="fas fa-file-csv" aria-hidden="true"></i>Export CSV
+            </button>
+          <% end %>
+        <% end %>
+        <%# Download report, as on the voucher lists (shared/_crm_toolbar): the
+            order list as a PDF (?list_pdf=, pos/orders/list) or a spreadsheet
+            (?csv=) -- of the ticked orders when any are ticked, else of the
+            search's filtered list. crm_scaffold.js adds the ticked ids
+            (data-crm-with-selection). Gated on the same two download
+            permissions. Its second row is the items summary (?items_pdf=,
+            pos/orders/_index.pdf): each product's rate, quantity and total
+            over the ticked orders, or over the search's dates and products
+            when none are ticked -- it was a lone "Sale" button on both sides. %>
+        <% if !archived && (check_can_download_pdf(@module_permission) || check_can_download_csv(@module_permission)) %>
+          <% report_q = list_q %>
+          <% report_hint = "The ticked orders, or the whole filtered list when none are ticked" %>
+          <details class="crm-export dash-row-menu">
+            <summary class="crm-btn crm-btn--ghost crm-btn--sm">
+              <i class="fas fa-download" aria-hidden="true"></i>Download report
+            </summary>
+            <div class="crm-menu">
+              <div class="crm-menu-row">
+                <span class="crm-menu-label"><%= sale_view ? 'Sale' : 'Purchase' %> orders list</span>
+                <span class="crm-menu-tags">
+                  <% if check_can_download_pdf(@module_permission) %>
+                    <%= link_to "PDF", orders_list_path(sale: sale_view, list_pdf: 1, **report_q),
+                          target: "_blank", title: "Download PDF: #{report_hint.downcase}", class: "crm-chip crm-chip--pdf",
+                          data: { crm_with_selection: true } %>
+                  <% end %>
+                  <% if check_can_download_csv(@module_permission) %>
+                    <%= link_to "CSV", orders_list_path(sale: sale_view, csv: 1, **report_q),
+                          title: "Download CSV: #{report_hint.downcase}", class: "crm-chip crm-chip--csv",
+                          data: { crm_with_selection: true } %>
+                  <% end %>
+                </span>
+              </div>
+              <% if check_can_download_pdf(@module_permission) %>
+                <div class="crm-menu-row">
+                  <span class="crm-menu-label"><%= sale_view ? 'Sold' : 'Purchased' %> items summary</span>
+                  <span class="crm-menu-tags">
+                    <%= link_to "PDF", orders_list_path(sale: sale_view, items_pdf: 1, **report_q),
+                          target: "_blank", class: "crm-chip crm-chip--pdf",
+                          title: "Download PDF: the ticked orders' items, or each product over the search's dates (this month when none are set)",
+                          data: { crm_with_selection: true } %>
+                  </span>
+                </div>
+              <% end %>
+            </div>
+          </details>
+        <% end %>
+      </div>
+    </div>
+    <%# The table is rendered only when it has rows. .crm-table--wide is 1040px
+        and lives in a horizontally scrolling wrapper, so an empty table still
+        laid out a 1040px header strip with nothing under it -- which scrolled
+        independently of the toolbar above and the empty state below, leaving
+        the column labels visibly offset from both. The empty state replaces it
+        entirely rather than sitting underneath it. %>
+    <% if @orders.present? %>
+    <div class="crm-table-wrap">
+    <%# data-toggle="table" is retained but inert (bootstrap-table is not loaded
+        and $.bootstrapTable() is stubbed); data-crm-table is what gives the
+        table its filter and client-side sort now. The server-side sort_link
+        headers below are unaffected — they still round-trip through ransack. %>
+    <table class="crm-table crm-table--wide" data-toggle="table" data-search="true" data-crm-table>
+      <thead>
+        <tr>
+          <th class="crm-col-check"><span class="crm-sr">Expand</span></th>
+          <th class="crm-col-check" scope="col">
+            <%= render "v2/zerobase/shared/crm_checkbox", all: true %>
+          </th>
+          <%# Once codes are in use (VoucherCode) the order's code takes the
+              place of its number, and opens the order as Show does; an order
+              saved before its prefix was set still shows its number there. %>
+          <% show_code = @q.klass.codes_in_use? %>
+          <% if show_code %>
+            <th class="crm-col-id crm-t-nowrap"><%= sort_link(@q, :code, 'Code') %></th>
+          <% else %>
+            <th class="crm-col-id">#</th>
+          <% end %>
+          <th class= "urdu-font"><%= sort_link(@q, :sys_user_name, sale_view ? 'Customers' : 'Suppliers') %></th>
+          <th class="crm-t-right"><%= sort_link(@q, :purchase_sale_item_count, 'Items') %></th>
+          <th class="crm-t-right"><%= sort_link(@q, :total_bill, 'Total Bill') %></th>
+          <th class="crm-t-right"><%= sort_link(@q, :discount_price, 'Discount') %></th>
+          <th class="crm-t-right"><%= sort_link(@q, :amount, 'Paid') %></th>
+          <%# Remaining is computed per row (bill − discount − paid, including the
+              delivery rows), so there is no column to sort it by — it used to
+              carry a sort_link on :amount, which is the Paid column's key and
+              silently sorted by the wrong figure. Left as a plain header. %>
+          <th class="crm-t-right">Remaining</th>
+          <th class="crm-t-nowrap"><%= sort_link(@q, :created_at, 'Date/Time') %></th>
+          <%# This column holds purchase_sale_items.expiry, not comment — it had
+              been given an empty sort_link on :comment, which rendered a stray
+              sort control above the expiry values. %>
+          <th class="crm-t-nowrap">Expiry</th>
+          <th><%= sort_link(@q, :comment, 'Comment') %></th>
+          <th class="crm-col-action">Action</th>
+        </tr>
+      </thead>
+
+      <%# A Product / Line Item search shows only the lines searched for under
+          each order (LineSearch); the Items column then reads "matching of all". %>
+      <% line_search = LineSearch.new(params[:q], :order_items) %>
+      <tbody>
+        <% @orders.each_with_index do |order, index| %>
+          <% demo_id = "demo#{index}"%>
+          <% all_lines = order.order_items.to_a %>
+          <% lines     = line_search.lines(all_lines) %>
+          <%# row_<id>: the row and bulk actions take the row out by it, and
+              the detail row below with it (data-crm-row-detail). %>
+          <tr id="row_<%= order.id %>">
+            <td class="accordion-toggle acc-pointer" data-bs-toggle="collapse" data-bs-target="#<%= demo_id %>">
+              <i class="fas fa-chevron-circle-down"></i>
+            </td>
+            <td class="crm-col-check">
+              <%= render "v2/zerobase/shared/crm_checkbox", record: order %>
+            </td>
+            <%# A GST order is marked beside its number, as a GST invoice is on
+                the sales / purchases lists (crm-gst-badge). %>
+            <td class="crm-col-id crm-t-nowrap">
+              <% if show_code %>
+                <% label = order.code.presence || "#{order.voucher_id}##{order.id}" %>
+                <% if !archived && check_can_read(@module_permission) %>
+                  <%= link_to label, order_record_path(order), class: "crm-id-link" %>
+                <% else %>
+                  <span class="crm-id"><%= label %></span>
+                <% end %>
+              <% else %>
+                <span class="crm-id"><%= order.voucher_id.to_s+'#'+order.id.to_s %></span>
+              <% end %>
+              <% if order.with_gst.to_s == 'true' %>
+                <span class="crm-gst-badge" title="GST order">
+                  <i class="fas fa-percent" aria-hidden="true"></i>GST
+                </span>
+              <% end %>
+            </td>
+            <td class="crm-t-strong">
+              <%= link_to sys_users_path('q[id_eq]':order.sys_user), class: "crm-id-link" do %>
+                <%= order.sys_user.name %>
+              <%end %>
+            </td>
+            <td class="crm-t-num crm-t-right">
+              <%= lines.size %>
+              <% if lines.size != all_lines.size %>
+                <span class="crm-muted" title="<%= lines.size %> of the order's <%= all_lines.size %> lines match the search">of <%= all_lines.size %></span>
+              <% end %>
+            </td>
+            <td class="crm-t-num crm-t-right crm-t-strong"><%= number_with_delimiter(order.total_bill.to_f.round(2)) rescue 0 %></td>
+            <td class="crm-t-num crm-t-right"><%= number_with_delimiter(order&.discount_price.to_f + order.delivered_discount)%></td>
+            <td class="crm-t-num crm-t-right"><%= number_with_delimiter(order&.amount.to_f + order.delivered_amount) %></td>
+            <% remaining_balance = order.remaining %>
+            <td class="crm-t-num crm-t-right">
+              <%= number_with_delimiter(remaining_balance&.round(2)) rescue 0%>
+              <%# Money direction on the pill colour instead of an arrow glyph.
+                  Tones follow the original cell: Jama/Payable was text-primary
+                  (informational, still owed to the shop) and Benam/Receivable
+                  was text-danger — kept that way round so the meaning does not
+                  flip for anyone reading the column today. %>
+              <%if remaining_balance.to_f > 0  %>
+                <span class="crm-pill crm-pill--info" title="Jama / Payable">Jama</span>
+              <%elsif remaining_balance.to_f < 0  %>
+                <span class="crm-pill crm-pill--danger" title="Benam / Receivable">Benam</span>
+              <%else%>
+                <span class="crm-pill crm-pill--ok" title="Settled">Nil</span>
+              <% end %>
+            </td>
+            <td class="crm-date-time crm-t-nowrap">
+              <%if order.created_at.strftime("%d%b%y")!=order.updated_at.strftime("%d%b%y")%>
+                <%= order.created_at.present? ? order.created_at.strftime("%d/%b/%y at %I:%M %p") : '' %>
+                <span class="crm-muted"><%= order.updated_at.present? ? order.updated_at.strftime("%d%b%y at %H:%M%p") : '' %></span>
+              <%else%>
+                <%= order.created_at.present? ? order.created_at.strftime("%d/%b/%y at %I:%M %p") : '' %>
+              <%end%>
+            </td>
+            <td class="crm-t-nowrap"><%= order.purchase_sale_items.expiry rescue '' %></td>
+            <%# .crm-cell-comment ellipsises its inner <span>, not the cell, so a
+                long comment needs the wrapper or it just widens the column. %>
+            <td class="crm-cell-comment"><span title="<%= order.comment %>"><%= order.comment %></span></td>
+            <td class="crm-col-action">
+              <%# Was a hover-tooltip icon stack; now the same <details> menu the
+                  converted CRM tables use. The delete link keeps its `delete`
+                  class, remote flag and confirm data — those drive the handler. %>
+              <details class="crm-row-menu dash-row-menu">
+                <summary class="crm-row-menu-btn" aria-label="Actions for order <%= order.voucher_id %>">
+                  <i class="fas fa-ellipsis-v" aria-hidden="true"></i>
+                </summary>
+                <div class="crm-menu crm-menu--right">
+                  <%# An archived order has only these two, as on the other
+                      lists' Archived (shared/_crm_row_menu). %>
+                  <% if archived %>
+                    <% if check_can_delete(@module_permission) %>
+                      <%= link_to restore_order_record_path(order), method: :patch, remote: true,
+                            data: { title: 'Restore order', confirm: "Restore order ##{order.id}? Its advance goes back on the ledger and the account.", commit: 'Restore' },
+                            class: 'crm-menu-item' do %>
+                        <i class="fas fa-rotate-left" aria-hidden="true"></i>Restore
+                      <% end %>
+                      <%= link_to really_destroy_order_record_path(order), method: :delete, remote: true,
+                            data: { title: 'Delete permanently', confirm: "Delete order ##{order.id} permanently? This cannot be undone.", commit: 'Delete permanently' },
+                            class: 'delete crm-menu-item crm-menu-item--danger' do %>
+                        <i class="fas fa-trash" aria-hidden="true"></i>Delete permanently
+                      <% end %>
+                    <% else %>
+                      <span class="crm-menu-item crm-muted">No actions</span>
+                    <% end %>
+                  <% else %>
+                  <%if (check_can_read(@module_permission))%>
+                    <%= link_to order_record_path(order), class: "crm-menu-item" do %>
+                      <i class="fas fa-eye" aria-hidden="true"></i>Show
+                    <% end %>
+                    <%= whatsapp_share_menu_item(order) %>
+                  <% end %>
+                  <%if (check_can_download_pdf(@module_permission))%>
+                    <% pdf_path = order_record_path(order, pdf: true, **(order.with_gst == "true" ? { with_gst: true } : {})) %>
+                    <%= link_to pdf_path, target: "_blank", class: "crm-menu-item" do %>
+                      <i class="fas fa-print" aria-hidden="true"></i>PDF
+                    <% end %>
+                    <%= whatsapp_pdf_menu_item(order, pdf_path) %>
+                  <% end %>
+                  <%if order.order_items.present? && check_can_update(@module_permission)%>
+                    <% edit_opts = if order.order_items.first.product.present?
+                                     order.with_gst == "true" ? { product: true, with_gst: true } : { product: true }
+                                   else
+                                     {}
+                                   end %>
+                    <%= link_to edit_order_record_path(order, **edit_opts), class: "crm-menu-item" do %>
+                      <i class="fas fa-edit" aria-hidden="true"></i>Edit
+                    <% end %>
+                  <%end%>
+                  <%if order.order_items.present? && check_can_create(@module_permission)%>
+                    <%= link_to duplicate_order_record_path(order), class: "crm-menu-item" do %>
+                      <i class="fas fa-copy" aria-hidden="true"></i>Duplicate
+                    <% end %>
+                  <%end%>
+                  <%# The detail row's "Add Delivery", here too so it needs no
+                      expanding: the order into a new sales invoice / purchase. %>
+                  <% unless order.Cancel? %>
+                    <%= link_to order_delivery_path(order), class: "crm-menu-item", data: { turbo: false } do %>
+                      <i class="fas fa-file-invoice" aria-hidden="true"></i><%= sale_view ? 'Add to sales invoice' : 'Add to purchase' %>
+                    <% end %>
+                  <% end %>
+                  <%# Cancel moves the order to Cancel Orders; Restore brings it
+                      back (Pos::OrdersController#cancel_order), on both sides.
+                      Not offered once an order has deliveries. %>
+                  <% if check_can_update(@module_permission) %>
+                    <% if order.Cancel? %>
+                      <%= link_to cancel_order_record_path(order), method: :patch,
+                            data: { title: 'Restore order', confirm: "Restore order ##{order.id} to the orders list?", commit: 'Restore' },
+                            class: 'crm-menu-item' do %>
+                        <i class="fas fa-undo" aria-hidden="true"></i>Restore order
+                      <% end %>
+                    <% elsif !order.delivered? %>
+                      <%= link_to cancel_order_record_path(order), method: :patch,
+                            data: { title: 'Cancel order', confirm: "Cancel order ##{order.id}? It moves to Cancel Orders and can be restored from there.", commit: 'Cancel order' },
+                            class: 'crm-menu-item crm-menu-item--danger' do %>
+                        <i class="fas fa-ban" aria-hidden="true"></i>Cancel order
+                      <% end %>
+                    <% end %>
+                  <% end %>
+                  <%if (check_can_delete(@module_permission))%>
+                    <%= link_to order_record_path(order), method: :delete,
+                          data: { title: 'Delete order', confirm: "Delete order ##{order.id}? It moves to Archived, where it can be restored.", commit: 'Delete' },
+                          :remote => true, :class => 'delete crm-menu-item crm-menu-item--danger' do %>
+                      <i class="fas fa-trash" aria-hidden="true"></i>Delete
+                    <% end %>
+                  <% end %>
+                  <% end %>
+                </div>
+              </details>
+            </td>
+          </tr>
+          <tr data-crm-row-detail>
+            <td colspan="13" class="hiddenRow">
+              <div class="accordian-body collapse"  id="<%= demo_id %>">
+              <div class="crm-subcard">
+                <div class="crm-section-head">
+                  <h5 class="crm-section-title">Order Details</h5>
+                </div>
+                <%# An order with GST on its lines also shows each line's GST %,
+                    GST and total with it, and their sums (the bill includes
+                    the GST). The rows are its order_items in order, so
+                    all_lines[i] is the line of row i; a search keeps the
+                    pairs of the lines it shows (lines[i] is then row i's). %>
+                <% gst_order = all_lines.any? { |line| line.gst_amount.to_f.positive? } %>
+                <% rows      = order.order_items_names_and_quantity != 0 ? order.order_items_names_and_quantity : [] %>
+                <% if lines.size != all_lines.size %>
+                  <% rows = all_lines.zip(rows).select { |line, _row| lines.include?(line) }.map(&:last) %>
+                  <p class="crm-muted">
+                    <i class="fas fa-filter" aria-hidden="true"></i>
+                    <%= pluralize(lines.size, 'line') %> matching the search, of the <%= all_lines.size %> on this order.
+                  </p>
+                <% end %>
+                <table class="crm-table">
+                  <thead>
+                    <tr class='order-details-th'>
+                      <th>Product</th>
+                      <th class="crm-t-right">Quantity</th>
+                      <th class="crm-t-right">Rate</th>
+                      <th class="crm-t-right">Total</th>
+                      <% if gst_order %>
+                        <th class="crm-t-right">GST %</th>
+                        <th class="crm-t-right">GST</th>
+                        <th class="crm-t-right">Total incl. GST</th>
+                      <% end %>
+                      <th class="crm-t-nowrap">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <% rows.each_with_index do |name_quantity, i| %>
+                      <tr>
+                        <td class="urdu-font"><%=name_quantity.first%></td>
+                        <td class="crm-t-num crm-t-right"><%= number_with_delimiter(name_quantity.second) %></td>
+                        <td class="crm-t-num crm-t-right"><%= number_with_delimiter(name_quantity.third) %></td>
+                        <td class="crm-t-num crm-t-right crm-t-strong"><%= number_with_delimiter(name_quantity.fourth) %></td>
+                        <% if gst_order %>
+                          <td class="crm-t-num crm-t-right"><%= number_with_precision(lines[i].gst.to_f, precision: 2, strip_insignificant_zeros: true) %>%</td>
+                          <td class="crm-t-num crm-t-right"><%= number_with_delimiter(lines[i].gst_amount.to_f.round(2)) %></td>
+                          <td class="crm-t-num crm-t-right crm-t-strong"><%= number_with_delimiter((name_quantity.fourth.to_f + lines[i].gst_amount.to_f).round(2)) %></td>
+                        <% end %>
+                        <td class="crm-t-nowrap">
+                          <% if name_quantity.fifth.present? %>
+                            <%=name_quantity.fifth.strftime("%d%b%y")%>
+                          <% end %>
+                        </td>
+                      </tr>
+                    <% end %>
+                    <% if gst_order %>
+                      <tr class="crm-t-strong">
+                        <td colspan="3">Total</td>
+                        <td class="crm-t-num crm-t-right"><%= number_with_delimiter(rows.sum { |row| row.fourth.to_f }.round(2)) %></td>
+                        <td></td>
+                        <% shown_gst = lines.sum { |line| line.gst_amount.to_f } %>
+                        <td class="crm-t-num crm-t-right"><%= number_with_delimiter(shown_gst.round(2)) %></td>
+                        <td class="crm-t-num crm-t-right"><%= number_with_delimiter((rows.sum { |row| row.fourth.to_f } + shown_gst).round(2)) %></td>
+                        <td></td>
+                      </tr>
+                    <% end %>
+                  </tbody>
+                </table>
+
+                <%# Deliveries are the side's invoices that name this order (a sale
+                    order's sales invoices and sale returns, a purchase order's
+                    purchases and purchase returns; OrderHeader#deliveries). "Add
+                    Delivery" opens a new one, pre-filled from the order's lines
+                    when it is the first. %>
+                <% sys = @pos_setting_sys_type_downcase %>
+                <div class="crm-section-head">
+                  <h5 class="crm-section-title">Delivery Details</h5>
+                  <% unless archived %>
+                    <%= link_to order_delivery_path(order),
+                          class: "crm-btn crm-btn--primary crm-btn--sm", data: { turbo: false } do %>
+                      <i class="fas fa-plus" aria-hidden="true"></i>Add Delivery
+                    <% end %>
+                  <% end %>
+                </div>
+                <table class="crm-table">
+                  <thead>
+                    <tr class='delivery-details-th'>
+                      <th class="crm-col-check"></th>
+                      <th class="crm-col-id">#</th>
+                      <th class="crm-t-right">Items</th>
+                      <th class="crm-t-right">Total Bill</th>
+                      <th class="crm-t-right">Discount</th>
+                      <th class="crm-t-right">Paid</th>
+                      <th class="crm-t-right">Remaining</th>
+                      <th class="crm-t-nowrap">Date/Time</th>
+                      <th>C/L</th>
+                      <th>Expiry</th>
+                      <th>Summary</th>
+                      <th class="crm-col-action">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                  <%if order.delivered?%>
+                    <% order.deliveries.each do |delivery| %>
+                      <% delivery_object = { 'Sale' => 'sales_invoice', 'SaleReturn' => 'sale_return',
+                                             'Purchase' => 'purchase', 'PurchaseReturn' => 'purchase_return' }[delivery.class.name] %>
+                      <tr>
+                        <%# Ids are only unique per table, so the accordion target
+                            carries the table name. %>
+                        <% psd_id = "#{delivery.class.table_name}_delivery#{delivery.id}" %>
+                        <td class="accordion-toggle acc-pointer" data-bs-toggle="collapse" data-bs-target="#<%= psd_id %>">
+                          <i class="fas fa-chevron-circle-down"></i>
+                        </td>
+                        <td class="crm-col-id">
+                          <span class="crm-id"><%= delivery.code_or_list_number %></span>
+                          <% if delivery.class.name.end_with?('Return') %>
+                            <span class="crm-pill crm-pill--warn">Return</span>
+                          <% end %>
+                        </td>
+                        <td class="crm-t-num crm-t-right"><%= delivery.purchase_sale_items.count rescue 0 %></td>
+                        <td class="crm-t-num crm-t-right crm-t-strong"><%= number_with_delimiter(delivery.total_bill.to_f.round(2)) rescue 0 %></td>
+                        <td class="crm-t-num crm-t-right"><%= number_with_delimiter(delivery.discount_price.to_f.round(2)) rescue 0%></td>
+                        <td class="crm-t-num crm-t-right"><%= number_with_delimiter(delivery.amount.to_f.round(2)) rescue 0%></td>
+                        <td class="crm-t-num crm-t-right"><%= number_with_delimiter(delivery.total_bill.to_f.round(2) - delivery.discount_price.to_f.round(2) - delivery.amount.to_f.round(2)) rescue 0%></td>
+                        <td class="crm-date-time crm-t-nowrap">
+                          <%if delivery.created_at.strftime("%d%b%y")!=delivery.updated_at.strftime("%d%b%y")%>
+                            <%= delivery.created_at.present? ? delivery.created_at.strftime("%d/%b/%y at %I:%M%p") : '' %>
+                            <span class="crm-muted"><%= delivery.updated_at.present? ? delivery.updated_at.strftime("%d/%b/%y at %H:%M%p") : '' %></span>
+                          <%else%>
+                            <%= delivery.created_at.present? ? delivery.created_at.strftime("%d/%b/%y at %I:%M%p") : '' %>
+                          <%end%>
+                        </td>
+                        <td class="crm-t-nowrap"><%=delivery.carriage%> / <%=delivery.loading%></td>
+                        <td><%= delivery.purchase_sale_items.expiry rescue '' %> </td>
+                        <td class="crm-cell-comment"><%= delivery.comment %></td>
+                        <td class="crm-col-action">
+                          <details class="crm-row-menu dash-row-menu">
+                            <summary class="crm-row-menu-btn" aria-label="Actions for delivery <%= delivery.voucher_id %>">
+                              <i class="fas fa-ellipsis-v" aria-hidden="true"></i>
+                            </summary>
+                            <div class="crm-menu crm-menu--right">
+                                <%# No Delete here: invoices are archived and restored from
+                                    their own screen. %>
+                                <%if (check_can_read(@module_permission))%>
+                                  <%= link_to v2_route("v2_#{sys}_#{delivery_object}_path", delivery), class: "crm-menu-item", data: { turbo: false } do %>
+                                    <i class="fas fa-eye" aria-hidden="true"></i>Show
+                                  <% end %>
+                                <%end%>
+                                <%if (check_can_download_pdf(@module_permission))%>
+                                  <%= link_to v2_route("v2_#{sys}_#{delivery_object}_path", delivery, pdf: true), target: "_blank", class: "crm-menu-item", data: { turbo: false } do %>
+                                    <i class="fas fa-print" aria-hidden="true"></i>PDF
+                                  <% end %>
+                                <% end %>
+                                <%if (check_can_update(@module_permission))%>
+                                  <%= link_to v2_route("edit_v2_#{sys}_#{delivery_object}_path", delivery), class: "crm-menu-item", data: { turbo: false } do %>
+                                    <i class="fas fa-edit" aria-hidden="true"></i>Edit
+                                  <% end %>
+                                <%end%>
+                            </div>
+                          </details>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td colspan="12" class="hiddenRow">
+                          <div class="accordian-body collapse"  id="<%= psd_id %>">
+                            <div class="crm-subcard">
+                              <%if delivery.purchase_sale_items_names_and_quantity!=0%>
+                                <table class="crm-table">
+                                  <thead>
+                                    <tr class='order-details-th'>
+                                      <th colspan="3">Product</th>
+                                      <th colspan="3" class="crm-t-right">Quantity</th>
+                                      <th colspan="3" class="crm-t-right">Rate</th>
+                                      <th class="crm-t-right">Total</th>
+                                      <th class="crm-t-nowrap">Date</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                  <%delivery.purchase_sale_items_names_and_quantity.each do |name_quantity|%>
+                                    <tr>
+                                      <td class="urdu-font" colspan="3"><%=name_quantity.first%></td>
+                                      <td colspan="3" class="crm-t-num crm-t-right"><%=name_quantity.second%></td>
+                                      <td colspan="3" class="crm-t-num crm-t-right"><%= number_with_delimiter(name_quantity.third) %></td>
+                                      <td class="crm-t-num crm-t-right crm-t-strong"><%= number_with_delimiter(name_quantity.fourth) %></td>
+                                      <td class="crm-t-nowrap">
+                                        <% if name_quantity.fifth.present? %>
+                                          <%=name_quantity.fifth.strftime("%d%b%y") %>
+                                        <% end %>
+                                      </td>
+                                    </tr>
+                                  <%end%>
+                                  </tbody>
+                                </table>
+                              <%end%>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    <% end %>
+                  <% end %>
+                  </tbody>
+                </table>
+
+                <%if order.delivered?%>
+                  <table class="crm-table">
+                    <thead>
+                      <tr class='order-total-th'>
+                        <th class="crm-t-right">Order Total</th>
+                        <th class="crm-t-right">Delivery Total</th>
+                        <th class="crm-t-right">Order Remaining</th>
+                        <th class="crm-t-right">Balance</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <%# The order's bill against its deliveries' bills, as the
+                          order's PDF (O-Total, D-Total, Remaining). Not
+                          order.amount: that is the advance paid on it. %>
+                      <tr>
+                        <td class="crm-t-num crm-t-right"><%= number_with_delimiter(order.total_bill.to_f.round(2)) %></td>
+                        <td class="crm-t-num crm-t-right"><%= number_with_delimiter(order.delivered_bill.round(2)) %></td>
+                        <td class="crm-t-num crm-t-right"><%= number_with_delimiter((order.total_bill.to_f - order.delivered_bill).round(2)) %></td>
+                        <td class="crm-t-num crm-t-right crm-t-strong"><%= number_with_delimiter(order.sys_user.balance.to_f.round(2)) rescue ''%></td>
+                        <td>
+                            <%# Same Jama / Benam / Nil tones as the Remaining column above. %>
+                            <%if (order.sys_user.balance > 0 ) %>
+                              <span class="crm-pill crm-pill--info">Jama</span>
+                            <%elsif (order.sys_user.balance < 0 ) %>
+                              <span class="crm-pill crm-pill--danger">Benam</span>
+                            <%else%>
+                              <span class="crm-pill crm-pill--ok">Nil</span>
+                            <%end%>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                <%end%>
+              </div>
+              </div>
+            </td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+    </div>
+    <% end %>
+    <%# No-results state, shown INSTEAD of the table (see above) rather than
+        beneath it. %>
+    <% if @orders.blank? %>
+      <div class="crm-empty-state">
+        <span class="crm-empty-icon" aria-hidden="true"><i class="fas <%= archived ? 'fa-box-archive' : 'fa-file-invoice' %>"></i></span>
+        <p class="crm-empty-title">No <%= list_title.downcase %> found</p>
+        <p class="crm-empty-sub">
+          <% if params[:q].present? %>
+            No records match these filters.
+          <% elsif archived %>
+            Deleted orders appear here and can be restored.
+          <% else %>
+            Nothing has been recorded yet.
+          <% end %>
+        </p>
+        <% if params[:q].present? %>
+          <%= link_to "Clear filters", orders_list_path(sale: sale_view, **archived_param), class: "crm-btn crm-btn--ghost crm-empty-cta" %>
+        <% end %>
+      </div>
+    <% end %>
+
+    <%# The footer is suppressed when there is nothing to page through: with no
+        rows it rendered "No orders found" directly under the empty state's own
+        "No purchases found" -- two different nouns for the same emptiness, one
+        of them wrong on this view -- above a pager with no pages in it.
+
+        entry_name is passed because page_entries_info derives the noun from the
+        model (Order), which is right for the sale view and wrong for the
+        purchase view; sale_view already decides that wording above. %>
+    <% if @orders.present? %>
+      <div class="crm-pagefoot digg_pagination order-book-index-card">
+        <div class="crm-pagefoot-info page_info">
+          <%= page_entries_info @orders, entry_name: (sale_view ? "order" : "purchase order") %>
+        </div>
+        <div class="crm-pagefoot-nav">
+          <%= paginate @orders, :container => false %>
+        </div>
+      </div>
+    <% end %>
+  </div>
+</div>
+
+
+
+
+<script>
+  $(document).ready(function() {
+    if ($(".bootstrap-table").length == 0){
+      $("table").bootstrapTable();
+    }
+    $("#order_list").removeClass('hidden');
+    FontAwesome.dom.i2svg();
+
+    $('.accordion-toggle').on('click', function(){
+      $(this).find('.fa-chevron-circle-down').toggleClass('rotate-icon')
+    })
+
+    $('.order-logs-tab').on('click', function(){
+      $('#order-logs').click();
+      $('.order-book-index-card').addClass('d-none')
+    })
+
+    $('.order-search-exp-tab').on('click', function(){
+      $('.order-book-index-card').removeClass('d-none')
+    })
+  });
+  $(document).ready(function() {
+    setTimeout(function(){
+      $(".chosen-select").chosen({
+  allow_single_deselect: true,
+  width: '100%'
+});
+    }, 50);
+  });
+
+  $(function() {
+    setTimeout(function() { $(".my-loader").fadeOut(1500); }, 5000)
+  })
+</script>
+<script>
+$('.accordian-body').on('show.bs.collapse', function () {
+    $(this).closest("table")
+        .find(".collapse.in")
+        .not(this)
+        .collapse('toggle')
+})
+</script>

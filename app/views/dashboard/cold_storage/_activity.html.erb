@@ -1,0 +1,81 @@
+<%# SECTION — Store activity.
+
+    The four documents in the order goods move through the store, so the row
+    reads left to right as the gate and the rooms do. Racked and issued lead
+    (they move stock in and out of the rooms); the gate cards count arrivals
+    and departures cleared at the gate.
+
+    Each card's footer is the backlog behind it rather than a loss: gate
+    entries still waiting for a room, gate passes still waiting to be issued.
+    Those are standing counts (any age) — a week-old unracked entry is the
+    thing to chase — while the headline figures follow the period. %>
+<%
+  fl = store[:flow]
+  pct_change = ->(cur, prev) { prev.to_f.zero? ? nil : (((cur.to_f - prev.to_f) / prev.to_f) * 100).round(1) }
+  keep = request.query_parameters.slice('period')
+  ago = ->(t) { t ? "oldest #{time_ago_in_words(t)} old" : nil }
+  qty_word = ->(n) { "#{number_with_delimiter(n)} #{n == 1 ? 'unit' : 'units'}" }
+
+  stages = [
+    { step: 'Gate in', verb: 'Arrived', value: fl[:gate_in][:qty], no_delta: true,
+      split: [{ title: 'Entries', quantity: fl[:gate_in][:docs] }],
+      loss: fl[:unracked][:docs].positive? ? "#{fl[:unracked][:docs]} not racked yet · #{qty_word.(fl[:unracked][:qty])}" : nil,
+      loss_warn: fl[:unracked][:docs].positive?, loss_title: ago.(fl[:unracked][:oldest]),
+      done: 'Everything at the gate is racked', path: paths[:order_inwards] },
+    { step: 'Racked', verb: 'Stored', value: fl[:racked][:qty], delta: pct_change.(fl[:racked][:qty], fl[:racked][:prev]),
+      split: [{ title: 'Lots', quantity: fl[:racked][:lots] }, { title: 'Receipts', quantity: fl[:racked][:docs] }],
+      loss: nil, done: 'Rent clock started on these', neutral: true, path: paths[:cold_storage_inwards] },
+    { step: 'Issued', verb: 'Released', value: fl[:issued][:qty], delta: pct_change.(fl[:issued][:qty], fl[:issued][:prev]),
+      split: [{ title: 'Lots', quantity: fl[:issued][:lots] }, { title: 'Issues', quantity: fl[:issued][:docs] }],
+      loss: nil, done: 'Rent billed on these', neutral: true, path: paths[:cold_storage_outwards] },
+    { step: 'Gate out', verb: 'Departed', value: fl[:gate_out][:qty], no_delta: true,
+      split: [{ title: 'Passes', quantity: fl[:gate_out][:docs] }],
+      loss: fl[:unissued][:docs].positive? ? "#{pluralize(fl[:unissued][:docs], 'pass')} not issued · #{qty_word.(fl[:unissued][:qty])}" : nil,
+      loss_warn: fl[:unissued][:docs].positive?, loss_title: ago.(fl[:unissued][:oldest]),
+      done: 'Every gate pass is issued', path: paths[:order_outwards] }
+  ]
+  net = fl[:racked][:qty] - fl[:issued][:qty]
+%>
+
+<section class="dza-section" id="store">
+  <div class="dza-section-head dzk-head">
+    <h3 class="dza-section-title">Store activity</h3>
+    <span class="dza-section-sub">
+      <%= store[:range].begin.strftime('%-d %b') %><%= " – #{store[:range].end.strftime('%-d %b')}" unless store[:period] == 'today' %>
+      · net <%= net.negative? ? '−' : '+' %><%= number_with_delimiter(net.abs) %> in the rooms
+    </span>
+    <span class="dza-section-rule"></span>
+    <div class="dza-seg" role="group" aria-label="Store activity period">
+      <% DashboardColdStorage::STORE_PERIODS.each do |key, label| %>
+        <%= link_to label,
+              dashboard_path(keep.symbolize_keys.merge(store_period: key, anchor: 'store')),
+              class: "dza-seg-btn #{'is-active' if key == store[:period]}",
+              'aria-current': (key == store[:period] ? 'true' : nil) %>
+      <% end %>
+    </div>
+  </div>
+
+  <div class="dzk-flow" style="--dzk-n: <%= stages.size %>;">
+    <% stages.each_with_index do |s, i| %>
+      <%= crm_link_to s[:path], class: "dzk-stage" do %>
+        <div class="dzk-stage-head">
+          <span class="dzk-step"><%= i + 1 %></span>
+          <span class="dzk-stage-name"><%= s[:step] %></span>
+          <span class="dzk-stage-verb"><%= s[:verb] %></span>
+        </div>
+        <div class="dzk-stage-value">
+          <%= number_with_delimiter(s[:value]) %>
+          <%= dza_delta(s[:delta]) if s[:value].to_i.positive? && !s[:no_delta] %>
+        </div>
+        <div class="dzk-stage-split">
+          <% s[:split].each do |r| %>
+            <span><%= r[:title] %> <b><%= number_with_delimiter(r[:quantity]) %></b></span>
+          <% end %>
+        </div>
+        <%= tag.div(s[:loss].presence || (s[:value].to_i.zero? && !s[:neutral] ? 'Nothing in this period' : s[:done]),
+                    class: ['dzk-stage-loss', s[:loss_warn] ? 'dzk-stage-loss--warn' : 'dzk-stage-loss--neutral'],
+                    title: s[:loss_title]) %>
+      <% end %>
+    <% end %>
+  </div>
+</section>

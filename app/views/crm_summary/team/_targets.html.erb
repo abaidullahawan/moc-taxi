@@ -1,0 +1,85 @@
+<%# KPI targets vs team achievement.
+
+    Each bar is achievement against the WHOLE period's target; the tick on the
+    track marks where the team should be by today (the share of the period
+    elapsed). Ahead of the tick is on pace, behind it is not — so on the 5th of
+    the month a bar at 20% can be fine, which a plain percentage would hide.
+
+    Bar colour is status (on pace / behind / well behind), and the words after
+    the figure say the same thing, so colour is never the only signal. %>
+<%
+  pace = t[:pace]
+  rows = CrmTarget::KPIS.select { |kpi, _| ctp_uses?(kpi) }.map do |kpi, meta|
+    k = kpi.to_sym
+    target = t[:targets][k]
+    actual = t[:totals][k]
+    due    = target.to_f.positive? ? (meta[:daily] ? target.to_f : target.to_f * pace) : nil
+    ratio  = due&.positive? ? actual.to_f / due : nil
+    state  =
+      if ratio.nil? then nil
+      elsif ratio >= 1 then :on
+      elsif ratio >= 0.6 then :behind
+      else :risk
+      end
+    { key: k, label: ctp_words(meta[:label]), daily: meta[:daily], target: target, actual: actual, state: state }
+  end
+  any_target = rows.any? { |r| r[:target].to_f.positive? }
+  # User Performance renders this for one person.
+  subject = local_assigns.fetch(:subject, 'team')
+%>
+
+<section class="dza-section">
+  <div class="dza-section-head">
+    <h3 class="dza-section-title">Targets</h3>
+    <span class="dza-section-sub"><%= (pace * 100).round %>% of the period elapsed</span>
+    <span class="dza-section-rule"></span>
+  </div>
+
+  <div class="dza-panel">
+    <div class="dza-panel-head">
+      <h4 class="dza-panel-title">KPI targets vs <%= subject %> achievement</h4>
+      <% if can_set_crm_targets? && t[:targets_available] %>
+        <div class="dza-panel-tools">
+          <%= link_to 'Edit targets', crm_summary_targets_path(month: t[:range].first.strftime('%Y-%m')), class: 'dza-btn-ghost' %>
+        </div>
+      <% end %>
+    </div>
+    <div class="dza-panel-body">
+      <% unless any_target %>
+        <p class="ctp-foot-note ctp-foot-note--lead">
+          No targets are set for this period<%= can_set_crm_targets? && t[:targets_available] ? ' — use Edit targets to add them.' : '.' %>
+          Figures below are actuals only.
+        </p>
+      <% end %>
+      <div class="ctp-targets">
+        <% rows.each do |r| %>
+          <% fmt = ->(v) { r[:daily] ? ctp_minutes(v) : ctp_number(v) } %>
+          <% has = r[:target].to_f.positive? %>
+          <% pct = has ? ((r[:actual].to_f / r[:target].to_f) * 100).round : nil %>
+          <div class="ctp-target">
+            <span class="ctp-target-name"><%= r[:label] %><%= ' (a day)' if r[:daily] %></span>
+            <span class="ctp-target-figure">
+              <strong><%= fmt.call(r[:actual]) %></strong>
+              <% if has %>
+                / <%= fmt.call(r[:target]) %> · <%= pct %>%
+                <span class="ctp-target-state ctp-target-state--<%= r[:state] %>">
+                  <%= { on: 'on pace', behind: 'behind pace', risk: 'well behind' }[r[:state]] %>
+                </span>
+              <% else %>
+                <span class="ctp-target-state">no target</span>
+              <% end %>
+            </span>
+            <span class="dza-bar-track ctp-target-track">
+              <% if has %>
+                <span class="dza-bar-fill ctp-target-fill--<%= r[:state] %>" style="width: <%= [pct, 100].min %>%"></span>
+                <% unless r[:daily] %>
+                  <span class="ctp-pace-tick" style="left: <%= (pace * 100).round(1) %>%" title="Expected by today"></span>
+                <% end %>
+              <% end %>
+            </span>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </div>
+</section>

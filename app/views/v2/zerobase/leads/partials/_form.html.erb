@@ -1,0 +1,244 @@
+<%#
+  Lead form.
+
+  Same fields, routes and submit behaviour as before; rebuilt on the crm form
+  grid so it matches the index and detail screens. The Bootstrap
+  .row/.col-lg-4 columns and the `.text-black` divs around every field are
+  gone — bootstrap_form emits its own wrapper, and the grid handles the
+  columns without breakpoint classes. The contact block is now a labelled
+  section rather than an `.card-header` heading floating mid-form.
+%>
+<%= bootstrap_form_for(
+      model_object,
+      url: model_object.new_record? ?
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", via: :post) :
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name.singularize}_path", model_object),
+      method: model_object.new_record? ? :post : :patch,
+      html: { class: "crm-form" }
+    ) do |f| %>
+
+  <% if model_object.errors.any? %>
+    <div id="error_explanation">
+      <h2>
+        <%= pluralize(model_object.errors.count, "error") %> prohibited this
+        <%= t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.title") %> from being saved:
+      </h2>
+      <ul>
+        <% model_object.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="crm-form-grid">
+    <%= f.text_field :name, required: true, placeholder: "Enter the name", class: "urdu-font" %>
+    <%# Generated from the name (Lead.generate_code); shown, never typed. A new
+        lead's code follows the name as it is entered, via next_code. %>
+    <%= f.text_field :code, readonly: true, placeholder: "Generated on save",
+          value: (f.object.code.presence || (f.object.new_record? ? Lead.generate_code(f.object.name) : nil)),
+          data: (f.object.new_record? ? { next_code_url: v2_route("next_code_v2_#{@pos_setting_sys_type_downcase}_leads_path", format: :json) } : {}) %>
+    <%= f.text_field :cnic, placeholder: "Enter CNIC" %>
+    <%= f.select :deal_type_id, options_from_collection_for_select(@deal_types, 'id', 'title', model_object.deal_type_id), { include_blank: "Select Deal Type" }, { class: "form-control" } %>
+    <%= f.select :lead_project_id, options_from_collection_for_select(@lead_projects, 'id', 'title', model_object.lead_project_id), { include_blank: "Select Lead Project" }, { class: "form-control" } %>
+    <%= f.select :assigned_to_id, options_from_collection_for_select(@users || [], 'id', 'name', model_object.assigned_to_id), { include_blank: "Select Assigned User" }, { class: "form-control" } %>
+    <%= f.select :lead_status_id, options_from_collection_for_select(@lead_statuses, 'id', 'title', model_object.lead_status_id), { include_blank: "Select Lead Status" }, { class: "form-control" } %>
+    <%= f.select :client_status_id, options_from_collection_for_select(@client_statuses, 'id', 'title', model_object.client_status_id), { include_blank: "Select Client Status" }, { class: "form-control" } %>
+    <%= f.select :lead_source_id, options_from_collection_for_select(@lead_sources, 'id', 'title', model_object.lead_source_id), { include_blank: "Select Lead Source" }, { class: "form-control" } %>
+    <%= f.text_field :occupation, placeholder: "Enter Occupation" %>
+    <%= f.text_field :ntn, placeholder: "Enter NTN" %>
+    <%= f.file_field :profile_image %>
+  </div>
+
+  <div class="crm-form-section">
+    <h3 class="crm-form-section-title">Contact details</h3>
+
+    <%# "Already a lead" warning. Filled by the script below as the mobile or
+        email is typed (leads#check_duplicate), and by the server when #create
+        refused a new lead whose number was already taken (@existing_leads).
+        A new lead only saves past it with the box ticked; on edit it only
+        warns. %>
+    <% existing = Array(@existing_leads) %>
+    <% sys = @pos_setting_sys_type_downcase %>
+    <div class="crm-lead-dup" data-lead-dup
+         data-check-url="<%= v2_route("check_duplicate_v2_#{sys}_leads_path", format: :json) %>"
+         data-lead-id="<%= model_object.id %>"
+         <%= "hidden" if existing.empty? %>>
+      <div class="crm-dup-summary" role="alert">
+        <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+        <p>
+          <strong data-lead-dup-title><%= existing.size == 1 ? "This mobile or email is already a lead." : "This mobile or email is already on #{existing.size} leads." %></strong>
+          <% if model_object.new_record? %>
+            Open it and add to it rather than entering the visitor again. Two leads for one person count twice in reports.
+          <% else %>
+            Another lead has the same mobile number or email.
+          <% end %>
+        </p>
+      </div>
+      <ol class="crm-dup-list" data-lead-dup-list>
+        <% existing.each do |e| %>
+          <li class="crm-dup-item">
+            <span class="crm-dup-icon" aria-hidden="true"><i class="fas fa-user"></i></span>
+            <span class="crm-dup-main">
+              <span class="crm-dup-when"><%= e.name.presence || "—" %></span>
+              <span class="crm-dup-what"><%= e.agent.present? ? e.agent.to_s.titleize : "Unassigned" %><span class="crm-dup-dot">·</span>Added <%= e.created_at&.strftime("%d %b %Y, %I:%M %p") %></span>
+            </span>
+            <% if e.visible %>
+              <%= link_to "Open", v2_route("v2_#{sys}_lead_path", e.id), class: "crm-dup-open", target: "_blank", rel: "noopener" %>
+            <% end %>
+          </li>
+        <% end %>
+      </ol>
+      <% if model_object.new_record? %>
+        <label class="crm-choice crm-lead-dup-confirm">
+          <input type="checkbox" name="confirm_duplicate" value="1" data-lead-dup-confirm>
+          <span class="crm-choice-text">
+            <span class="crm-choice-title"><strong>Save as a new lead anyway</strong></span>
+            <span class="crm-choice-hint">Only when this really is a different person, e.g. a family member sharing the number.</span>
+          </span>
+        </label>
+      <% end %>
+    </div>
+
+    <%= f.fields_for :contact do |af| %>
+      <%= render "/v2/zerobase/#{@model_name.underscore.pluralize}/partials/contact", af: af %>
+    <% end %>
+  </div>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"), class: "btn-outline-custom" %>
+    <%= f.submit(model_object.id.nil? ? "Create" : "Update",
+          class: model_object.id.nil? ? "create-btn" : "update-btn",
+          data: { disable_with: model_object.id.nil? ? "Creating..." : "Updating..." }) %>
+  </div>
+<% end %>
+
+<script>
+  (function () {
+    var code = document.querySelector("input[data-next-code-url]");
+    var name = document.getElementById("lead_name");
+    if (!code || !name) return;
+
+    // The code depends only on the name's first three letters or digits
+    // (Lead.generate_code), so ask again only when those change.
+    function prefix(value) {
+      return value.replace(/[^a-zA-Z0-9]/g, "").slice(0, 3).toUpperCase() || "LED";
+    }
+
+    var timer, last = prefix(name.value);
+    name.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        var value = name.value;
+        if (prefix(value) === last) return;
+        last = prefix(value);
+        var url = code.dataset.nextCodeUrl + "?name=" + encodeURIComponent(value);
+        fetch(url, { headers: { Accept: "application/json" }, credentials: "same-origin" })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) { if (data && data.code && prefix(name.value) === prefix(value)) code.value = data.code; })
+          .catch(function () {});
+      }, 300);
+    });
+  })();
+
+  // "Already a lead" check: as the mobile or email is typed, ask
+  // leads#check_duplicate and fill the warning above the contact fields. A new
+  // lead with a match won't submit until "Save as a new lead anyway" is ticked;
+  // the server enforces the same rule, so a submit sent before this answers is
+  // refused there instead.
+  (function () {
+    var box = document.querySelector("[data-lead-dup]");
+    var form = box && box.closest("form");
+    if (!form) return;
+    var mobile = form.querySelector('[name="lead[contact_attributes][mobile]"]');
+    var email = form.querySelector('[name="lead[contact_attributes][email]"]');
+    var list = box.querySelector("[data-lead-dup-list]");
+    var title = box.querySelector("[data-lead-dup-title]");
+    var confirm = box.querySelector("[data-lead-dup-confirm]");
+
+    function tail(v) {
+      var d = (v || "").replace(/\D/g, "");
+      return d.length >= 10 ? d.slice(-10) : "";
+    }
+    function mail(v) {
+      v = (v || "").trim().toLowerCase();
+      return /.+@.+\..+/.test(v) ? v : "";
+    }
+
+    function el(tag, cls, text) {
+      var n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    }
+
+    function render(leads) {
+      list.textContent = "";
+      if (!leads.length) { box.hidden = true; return; }
+      leads.forEach(function (l) {
+        var li = el("li", "crm-dup-item");
+        var icon = el("span", "crm-dup-icon");
+        icon.setAttribute("aria-hidden", "true");
+        icon.appendChild(el("i", "fas fa-user"));
+        var main = el("span", "crm-dup-main");
+        main.appendChild(el("span", "crm-dup-when", l.name || "—"));
+        var what = el("span", "crm-dup-what", l.agent || "Unassigned");
+        what.appendChild(el("span", "crm-dup-dot", "·"));
+        what.appendChild(document.createTextNode("Added " + (l.added_on || "")));
+        main.appendChild(what);
+        li.appendChild(icon);
+        li.appendChild(main);
+        if (l.url) {
+          var a = el("a", "crm-dup-open", "Open");
+          a.href = l.url; a.target = "_blank"; a.rel = "noopener";
+          li.appendChild(a);
+        }
+        list.appendChild(li);
+      });
+      title.textContent = leads.length === 1
+        ? "This mobile or email is already a lead."
+        : "This mobile or email is already on " + leads.length + " leads.";
+      box.hidden = false;
+    }
+
+    var timer, last = null;
+    function check() {
+      var m = tail(mobile && mobile.value), e = mail(email && email.value);
+      var key = m + "|" + e;
+      if (key === last) return;
+      last = key;
+      // A different number is a different question: the earlier tick doesn't carry over.
+      if (confirm) confirm.checked = false;
+      if (!m && !e) { render([]); return; }
+      var url = box.dataset.checkUrl + "?mobile=" + encodeURIComponent(m) + "&email=" + encodeURIComponent(e) +
+                "&id=" + encodeURIComponent(box.dataset.leadId || "");
+      fetch(url, { headers: { Accept: "application/json" }, credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) {
+          if (!data || key !== (tail(mobile && mobile.value) + "|" + mail(email && email.value))) return;
+          render(data.existing_leads || []);
+        })
+        .catch(function () {});
+    }
+
+    [mobile, email].forEach(function (input) {
+      if (!input) return;
+      input.addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(check, 400); });
+      input.addEventListener("change", function () { clearTimeout(timer); check(); });
+    });
+
+    // A server re-render already shows its matches; otherwise check what the
+    // form opened with (an edit, or a re-render after another error).
+    if (box.hidden) check();
+    else last = tail(mobile && mobile.value) + "|" + mail(email && email.value);
+
+    if (confirm) {
+      form.addEventListener("submit", function (ev) {
+        if (box.hidden || confirm.checked) return;
+        ev.preventDefault();
+        box.scrollIntoView({ behavior: "smooth", block: "center" });
+        confirm.focus({ preventScroll: true });
+      });
+    }
+  })();
+</script>

@@ -1,0 +1,180 @@
+<%#
+  Detail page for the four cold-storage documents, on the Tailwind shell.
+  Replaces shared/_show_shell (Bootstrap rows/cards and badges).
+
+  Same content: the document, its lots, what it posted to the party's ledger
+  and the account, the loading wages it created and its history — plus four
+  headline figures for the document and links along the chain (the gate
+  entry a receipt racked, the issues drawn from a receipt, and so on).
+  History now shows what changed (LogsHelper#log_changeset), not only that
+  something did.
+
+  locals:
+    title        document name ("Inward with Racking")
+    list_label   breadcrumb for the list ("Storage receipts")
+    icon
+    tiles        [{ label:, value:, hint:, tone: }]
+    items        the document's lots partial
+    actions      [{ label:, path:, icon:, opts: }] beside Edit
+    links        [{ label:, path: }] related documents, shown under Details
+%>
+<% sys     = @pos_setting_sys_type_downcase %>
+<% doc     = @model_object %>
+<% ledger  = doc.ledger_book %>
+<% payment = doc.payments.first %>
+<% wages   = doc.respond_to?(:salary_details) ? doc.salary_details.order(:id).to_a : [] %>
+<% due     = doc.total_bill.to_f - doc.discount_price.to_f - doc.amount.to_f %>
+
+<div class="crm-page crm-form-page cs-page cs-show-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "daily_books/page_head", icon: local_assigns[:icon] || "fa-warehouse",
+        title: "#{title} ##{doc.id}",
+        list_path: v2_route("v2_#{sys}_#{@table_name}_path"), list_label: list_label,
+        crumb: "##{doc.id}",
+        actions: capture {
+          Array(local_assigns[:actions]).each do |a|
+            concat(link_to(a[:path], (a[:opts] || {}).merge(class: "crm-btn crm-btn--ghost")) {
+              tag.i(nil, class: "fas #{a[:icon]}", aria: { hidden: true }) + a[:label]
+            })
+          end
+          if (share_path = whatsapp_share_path_for(doc))
+            concat(link_to(share_path, class: "crm-btn crm-btn--ghost", target: "_blank", rel: "noopener", data: { turbo: false, whatsapp_share: true }) {
+              tag.i(nil, class: "fab fa-whatsapp", aria: { hidden: true }) + "WhatsApp"
+            })
+          end
+          if check_can_update(@module_permission)
+            concat(link_to(v2_route("edit_v2_#{sys}_#{@object_name}_path", doc), class: "crm-btn crm-btn--primary") {
+              tag.i(nil, class: "fas fa-pen", aria: { hidden: true }) + "Edit"
+            })
+          end
+        } %>
+
+  <div class="crm-stats crm-stats--4up">
+    <% Array(local_assigns[:tiles]).each do |t| %>
+      <div class="crm-stat crm-stat--static crm-stat--<%= t[:tone] || 'accent' %>">
+        <span class="crm-stat-icon" aria-hidden="true"><i class="fas <%= t[:icon] || 'fa-cubes' %>"></i></span>
+        <div class="crm-stat-body"><span class="crm-stat-label"><%= t[:label] %></span>
+          <% if t[:hint].present? %><span class="crm-stat-hint"><%= t[:hint] %></span><% end %></div>
+        <span class="crm-stat-count"><%= t[:value] %></span>
+      </div>
+    <% end %>
+  </div>
+
+  <div class="cs-show-grid">
+    <div class="cs-show-main">
+      <section class="crm-card">
+        <div class="crm-card-head"><h2 class="crm-card-title">Details</h2><%= cs_status_pill(doc.status) %></div>
+        <div class="crm-card-body">
+          <dl class="crm-kv cs-kv-2">
+            <div class="crm-kv-row"><dt class="crm-kv-key">Party</dt>
+              <dd class="crm-kv-val urdu-font"><%= doc.sys_user&.name.presence || '—' %></dd></div>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Date</dt>
+              <dd class="crm-kv-val"><%= doc.created_at&.strftime('%A, %-d %B %Y · %H:%M') || '—' %></dd></div>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Voucher</dt>
+              <dd class="crm-kv-val"><%= doc.voucher_id.presence || '—' %><span class="crm-muted"> · No. <%= doc.id %></span></dd></div>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Account</dt>
+              <dd class="crm-kv-val"><%= doc.account&.title.presence || '—' %></dd></div>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Total bill</dt>
+              <dd class="crm-kv-val"><%= cs_qty(doc.total_bill) %></dd></div>
+            <div class="crm-kv-row"><dt class="crm-kv-key">Received</dt>
+              <dd class="crm-kv-val"><%= cs_qty(doc.amount) %><% if doc.discount_price.to_f.nonzero? %><span class="crm-muted"> · discount <%= cs_qty(doc.discount_price) %></span><% end %></dd></div>
+            <% if due.abs > 0.005 %>
+              <div class="crm-kv-row"><dt class="crm-kv-key">Remaining</dt>
+                <dd class="crm-kv-val <%= 'dbk-neg' if due.positive? %>"><%= cs_qty(due) %></dd></div>
+            <% end %>
+            <% if doc.respond_to?(:staff) && doc.staff %>
+              <div class="crm-kv-row"><dt class="crm-kv-key">Loading staff</dt>
+                <dd class="crm-kv-val"><%= doc.staff.full_name %></dd></div>
+            <% end %>
+            <% if doc.respond_to?(:bill_no) && doc.bill_no.present? %>
+              <div class="crm-kv-row"><dt class="crm-kv-key">Bill no.</dt><dd class="crm-kv-val"><%= doc.bill_no %></dd></div>
+            <% end %>
+            <% Array(local_assigns[:links]).each do |l| %>
+              <div class="crm-kv-row"><dt class="crm-kv-key"><%= l[:label] %></dt>
+                <dd class="crm-kv-val"><%= l[:value] %></dd></div>
+            <% end %>
+            <% if doc.comment.present? %>
+              <div class="crm-kv-row cs-kv-full"><dt class="crm-kv-key">Comment</dt>
+                <dd class="crm-kv-val urdu-font"><%= doc.comment %></dd></div>
+            <% end %>
+          </dl>
+          <% if doc.document_images.attached? %>
+            <div class="cs-thumbs">
+              <% doc.document_images.each do |image| %>
+                <%= link_to url_for(image), target: '_blank' do %><%= image_tag image, alt: "" %><% end %>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
+      </section>
+
+      <section class="crm-card">
+        <div class="crm-card-head"><h2 class="crm-card-title">Lots</h2>
+          <span class="crm-muted"><%= pluralize(doc.line_items.size, 'lot') %></span></div>
+        <%= render local_assigns.fetch(:items) %>
+      </section>
+    </div>
+
+    <aside class="cs-show-side">
+      <section class="crm-card">
+        <div class="crm-card-head"><h2 class="crm-card-title">Posted</h2></div>
+        <div class="crm-card-body">
+          <h3 class="wsb-subhead cs-subhead-first">Party ledger</h3>
+          <% if ledger %>
+            <dl class="crm-kv">
+              <div class="crm-kv-row"><dt class="crm-kv-key">Debit</dt><dd class="crm-kv-val"><%= cs_qty(ledger.debit) %></dd></div>
+              <div class="crm-kv-row"><dt class="crm-kv-key">Credit</dt><dd class="crm-kv-val"><%= cs_qty(ledger.credit) %></dd></div>
+              <div class="crm-kv-row"><dt class="crm-kv-key">Balance after</dt><dd class="crm-kv-val"><%= cs_qty(ledger.balance) %></dd></div>
+            </dl>
+          <% else %>
+            <p class="crm-card-note">No ledger entry.</p>
+          <% end %>
+          <h3 class="wsb-subhead">Account payment</h3>
+          <% if payment %>
+            <dl class="crm-kv">
+              <div class="crm-kv-row"><dt class="crm-kv-key"><%= payment.account&.title || 'Account' %></dt>
+                <dd class="crm-kv-val"><%= payment.credit.to_f.nonzero? ? "In #{cs_qty(payment.credit)}" : "Out #{cs_qty(payment.debit)}" %></dd></div>
+            </dl>
+          <% else %>
+            <p class="crm-card-note">No account payment.</p>
+          <% end %>
+          <% if wages.any? %>
+            <h3 class="wsb-subhead">Loading wages</h3>
+            <dl class="crm-kv">
+              <% wages.each do |w| %>
+                <div class="crm-kv-row"><dt class="crm-kv-key"><%= w.comment %></dt><dd class="crm-kv-val"><%= cs_qty(w.amount) %></dd></div>
+              <% end %>
+            </dl>
+          <% end %>
+        </div>
+      </section>
+
+      <section class="crm-card">
+        <div class="crm-card-head"><h2 class="crm-card-title">History</h2></div>
+        <div class="crm-card-body">
+          <% if @versions.blank? %>
+            <p class="crm-card-note">No changes recorded.</p>
+          <% else %>
+            <ol class="cs-history">
+              <% @versions.each do |v| %>
+                <% ch = log_changeset(v).except('updated_at', 'created_at') %>
+                <li>
+                  <span class="cs-history-head">
+                    <b><%= { 'create' => 'Created', 'update' => 'Updated', 'destroy' => 'Deleted' }[v.event] || v.event.humanize %></b>
+                    <span class="crm-muted"><%= @user_list[v.whodunnit.to_i] || 'System' %> · <%= v.created_at.strftime('%-d %b %Y, %H:%M') %></span>
+                  </span>
+                  <% if v.event == 'update' && ch.any? %>
+                    <span class="cs-history-changes">
+                      <%= safe_join(ch.first(4).map { |k, pair| "#{k.humanize}: #{Array(pair).map { |x| x.presence || '—' }.join(' → ')}" }, tag.br) %>
+                    </span>
+                  <% end %>
+                </li>
+              <% end %>
+            </ol>
+          <% end %>
+        </div>
+      </section>
+    </aside>
+  </div>
+</div>

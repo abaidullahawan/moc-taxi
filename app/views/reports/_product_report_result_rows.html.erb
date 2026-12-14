@@ -1,0 +1,46 @@
+<%# The period's result rows in the Product Report's By product table
+    (reports/_all_product_report): the Total (the sales, before returns),
+    then what comes off its profit (the Returns line, Investment, Expense, a previous month's loss
+    added to expense, Salary), then the net profit row. The PDF has the same
+    rows (_product_report_result_rows.pdf).
+
+    Locals: f (ProductReportHelper#product_report_figures), returns (show the Returns line),
+    returns_note, net_label, net_notes (lines under the label), shares (show
+    the profit shares). %>
+<% returns_note = local_assigns[:returns_note] %>
+<% net_notes = local_assigns[:net_notes] || [] %>
+<% show_shares = local_assigns.fetch(:shares, true) && f[:shares].any? %>
+<tr class="crm-tb-total-row">
+  <td>Total</td>
+  <% product_report_sales_cells(f).each do |v| %>
+    <td class="crm-col-num<%= ' crm-fig-neg' if v.negative? %>"><%= crm_amount(v) %></td>
+  <% end %>
+</tr>
+<% if returns %>
+  <tr>
+    <td>Returns<% if returns_note %> <span class="crm-note-line"><%= returns_note %></span><% end %></td>
+    <% product_report_return_cells(f).each do |v| %>
+      <td class="crm-col-num<%= v.negative? ? ' crm-fig-neg' : (' crm-fig-zero' if v.zero?) %>"><%= crm_amount(v) %></td>
+    <% end %>
+  </tr>
+<% end %>
+<% f[:costs].each do |label, value| %>
+  <tr>
+    <td colspan="6"><%= label %></td>
+    <td class="crm-col-num<%= value.zero? ? ' crm-fig-zero' : ' crm-fig-neg' %>"><%= crm_amount(0 - value) %></td>
+    <td></td>
+  </tr>
+<% end %>
+<tr class="crm-tb-total-row">
+  <td colspan="6">
+    <%= net_label %>
+    <% net_notes.each do |line| %>
+      <span class="crm-note-line"><%= line %></span>
+    <% end %>
+    <% if show_shares %>
+      <span class="crm-note-line">Profit shares: <%= safe_join(f[:shares].map { |p, amount| "#{(p.to_f * 100).round(2).to_s.delete_suffix(".0")}%: #{crm_amount(amount)}" }, ' | ') %></span>
+    <% end %>
+  </td>
+  <td class="crm-col-num<%= ' crm-fig-neg' if f[:t_net_profit].negative? %>"><%= crm_amount(f[:t_net_profit]) %></td>
+  <td class="crm-col-num" title="Net profit with GST"><%= crm_amount(f[:t_net_profit_with_gst]) %></td>
+</tr>

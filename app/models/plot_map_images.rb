@@ -1,0 +1,2 @@
+class PlotMapImages < ApplicationRecord
+end

@@ -1,0 +1,69 @@
+<%# SALESMAN — their own book: what they sold, to whom, and who they owe a
+    call. "Own" is Sale#user_name (see DashboardRole#salesman_dashboard_payload);
+    nothing here is company-wide. Replaces the old redirect to /leads. %>
+<%
+  mine = { 'q[user_name_eq]': current_user.name }
+  fu   = data[:follow_ups]
+%>
+<div class="dashboard-page">
+  <%= render 'dashboard/roles/hero', icon: :sales %>
+
+  <div class="dz-kpi-grid">
+    <%= render 'dashboard/roles/kpi', label: 'My Sales Today', icon: :sales, tone: 'success', money: true,
+               value: data[:today][:total], meta: pluralize(data[:today][:count], 'invoice'),
+               href: role_dashboard_path(:sales_invoices, **mine, 'q[created_at_gteq]': Date.current.iso8601,
+                                         'q[created_at_lteq]': Date.current.iso8601) %>
+    <%= render 'dashboard/roles/kpi', label: 'My Sales This Month', icon: :money, tone: 'ink', money: true,
+               value: data[:month][:total], meta: pluralize(data[:month][:count], 'invoice'),
+               href: role_dashboard_path(:sales_invoices, **mine) %>
+    <%= render 'dashboard/roles/kpi', label: 'My Customers', icon: :users,
+               value: data[:customers], meta: 'Bought from you this month' %>
+    <%= render 'dashboard/roles/kpi', label: 'Follow-ups Due', icon: :calendar,
+               tone: fu[:overdue].positive? ? 'danger' : nil,
+               value: fu[:due_today], meta: "#{number_with_delimiter(fu[:overdue])} overdue",
+               href: role_dashboard_path(:follow_ups) %>
+  </div>
+
+  <%= render 'dashboard/crm/agenda', crm: data, subject: 'Contact' %>
+
+  <section class="dza-section">
+    <div class="dza-section-head">
+      <h3 class="dza-section-title">My sales</h3>
+      <span class="dza-section-rule"></span>
+    </div>
+    <div class="dza-grid">
+      <div class="dza-col-7">
+        <%= render 'dashboard/roles/recent_sales', rows: data[:recent_sales], title: 'Latest invoices',
+                   empty: 'You have not made a sale yet.', amounts: true %>
+      </div>
+      <div class="dza-col-5">
+        <div class="dza-panel h-full">
+          <div class="dza-panel-head">
+            <h4 class="dza-panel-title">Top customers</h4>
+            <span class="dza-panel-sub">this month</span>
+          </div>
+          <div class="dza-panel-body dza-panel-body--flush">
+            <% if data[:top_customers].any? %>
+              <div class="dza-table-wrap">
+                <table class="dza-table">
+                  <thead><tr><th>Customer</th><th class="dza-num">Invoices</th><th class="dza-num">Total</th></tr></thead>
+                  <tbody>
+                    <% data[:top_customers].each do |c| %>
+                      <tr>
+                        <td class="dza-strong"><%= c[:name] %></td>
+                        <td class="dza-num"><%= c[:count] %></td>
+                        <td class="dza-num">Rs <%= number_with_delimiter(c[:total].round) %></td>
+                      </tr>
+                    <% end %>
+                  </tbody>
+                </table>
+              </div>
+            <% else %>
+              <p class="dza-empty" style="padding: 1rem;">No sales to a customer this month.</p>
+            <% end %>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>

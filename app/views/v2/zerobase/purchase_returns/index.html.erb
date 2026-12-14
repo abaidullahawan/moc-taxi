@@ -1,0 +1,185 @@
+<%#
+  purchase_returns index, on the Tailwind shell.
+
+  This template used to live only under v2/pos and was a hybrid: Alpine tabs
+  over a body that jQuery, bootstrap-table and Chosen were expected to finish.
+  None of those load on this shell, so the inline `$(document).ready` threw on
+  the first line — and because that handler was the thing that removed
+  `class="hidden"` from the list wrapper, the page rendered an entirely blank
+  body below the breadcrumb. The header was the only visible markup.
+
+  What that costs, and what replaces it:
+    - the inline jQuery unhide -> gone; the panel is simply not hidden
+    - Alpine x-data/x-show     -> data-crm-tabs (crm_scaffold.js)
+    - Chosen                   -> data-crm-multi / data-crm-single
+    - bootstrap-table          -> .crm-table plus the toolbar filter
+    - Bootstrap collapse rows  -> native <details> for the line-item panel
+  Every endpoint, Ransack key and permission check is unchanged.
+
+  v2/pos/purchase_returns/index.html.erb now renders this file, so both routes
+  serve one template rather than drifting apart.
+
+  The purchases and sales invoices indexes render it as well. The wording and
+  icon that differ come from voucher_index_labels; the search / archived panes
+  are per-table partials, which render this directory's filter bar and table.
+%>
+<% sys        = @pos_setting_sys_type_downcase %>
+<% active_tab = (params[:tab].presence || 'search') %>
+<% labels     = voucher_index_labels %>
+<%# Every voucher list opens New on stocked products, with raw items one click
+    away — the two New buttons the legacy list had. Returns too: opened on raw
+    items, a new return could not take back a product, nor its serials. %>
+<% dual_mode  = %w[purchases sales_invoices sale_returns purchase_returns sale_settlements purchase_settlements].include?(@table_name) %>
+<% can_create = check_can_create(@module_permission) %>
+<%# The legacy voucher list's print-outs (VoucherListReports), over whatever the
+    search below currently shows: the request's own filters go along. Offered to
+    anyone who can read the list, as the legacy list's "PDF List" menu was —
+    gating it on the download permissions, which are unset for most users,
+    would take printing away from people who have it today.
+    With rows ticked on All records, each covers only those: crm_scaffold.js
+    adds their ?ids= (data-crm-with-selection; the menu sits above the
+    table, so data-crm-selection-scope names the pane whose ticks count) and
+    VoucherListReports#selected_voucher_ids narrows the report to them. %>
+<% list_report_menu = if %w[purchases sales_invoices].include?(@table_name) && check_can_read(@module_permission)
+     report_params = request.query_parameters.except('list_report', 'page', 'tab', 'ids')
+     report_path   = ->(name) { v2_route("v2_#{sys}_#{@table_name}_path", **report_params.merge('list_report' => name).symbolize_keys) }
+     selection     = { crm_with_selection: true, crm_selection_scope: '[data-crm-pane="search"]' }
+     hint          = "The ticked rows, or the whole filtered list when none are ticked"
+     capture do %>
+       <details class="crm-export dash-row-menu">
+         <summary class="crm-btn crm-btn--ghost">
+           <i class="fas fa-print" aria-hidden="true"></i>Print list
+         </summary>
+         <div class="crm-menu crm-menu--right">
+           <%= link_to "Quantity details (receipt)", report_path.call('quantity_a8'), target: "_blank", class: "crm-menu-item", title: hint, data: selection %>
+           <%= link_to "Quantity details (A4)", report_path.call('quantity_a4'), target: "_blank", class: "crm-menu-item", title: hint, data: selection %>
+           <%= link_to "#{labels[:title] || @model_name.pluralize} list", report_path.call('list'), target: "_blank", class: "crm-menu-item", title: hint, data: selection %>
+           <%= link_to "All invoices", report_path.call('bulk'), target: "_blank", class: "crm-menu-item", title: hint, data: selection %>
+           <%= link_to "Spreadsheet (CSV)", report_path.call('day_csv'), class: "crm-menu-item", title: hint, data: selection %>
+           <%= link_to "Email this report", report_path.call('email'), class: "crm-menu-item", title: hint,
+                 data: selection.merge(turbo: false, confirm: "Email this list and its quantity details to the company's report address?") %>
+         </div>
+       </details>
+<%   end
+   end %>
+
+<div class="crm-page crm-index-page">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: labels[:icon],
+        title: t("system_type.#{sys}.#{@object_name}.title", default: labels[:title] || @model_name.titleize.pluralize),
+        crumb: t("system_type.#{sys}.#{@object_name}.breadcrumb", default: labels[:title] || @model_name.titleize.pluralize),
+        new_path: (can_create ? v2_route("new_v2_#{sys}_#{@object_name}_path", **(dual_mode ? { product: true } : {})) : nil),
+        new_label: labels[:new_label],
+        actions: safe_join([
+                   list_report_menu,
+                   (if can_create && dual_mode
+                      link_to(v2_route("new_v2_#{sys}_#{@object_name}_path"), class: "crm-btn crm-btn--ghost") do
+                        safe_join([tag.i(class: "fas fa-cubes", "aria-hidden": true), "#{labels[:new_label]} (items)"])
+                      end
+                    end)
+                 ].compact) %>
+
+  <%# Re-fetched after a row action, like the table's totals (crm_scaffold.js). %>
+  <div data-crm-refresh="stats">
+    <%= render "v2/zerobase/purchase_returns/partials/index_stats_cards" %>
+  </div>
+
+  <div class="crm-panel" data-crm-tabs data-active-tab="<%= active_tab %>">
+    <%= render "v2/zerobase/shared/crm_tabs",
+          active: active_tab,
+          help: @help,
+          tabs: [
+            { key: 'search',    label: 'All records', count: @model_listing_total },
+            ( @sale_of_day.present? ? { key: 'sale_of_day', label: 'Sale of the day' } : nil ),
+            { key: 'archived',  label: 'Archived',    count: @deleted_total },
+            { key: 'reports',   label: 'Reports' },
+            { key: 'analytics', label: 'Analytics' },
+            ( check_can_import_export(@module_permission) ? { key: 'import', label: 'Import / Export' } : nil ),
+            { key: 'logs',      label: 'Logs' },
+            { key: 'templates', label: 'Templates' },
+            { key: 'links',     label: 'Related links' }
+          ].compact %>
+
+    <section data-crm-pane="search" role="tabpanel">
+      <%= render partial: "/v2/zerobase/#{voucher_partials_dir}/partials/index_search" %>
+    </section>
+
+    <%# Sales invoices: one day's trade, as on the legacy sale list
+        (SaleOfDayAnalytics). It ignores the filters on All records, so the
+        day's totals stay the day's totals; the stepper changes only the day. %>
+    <% if @sale_of_day.present? %>
+      <section data-crm-pane="sale_of_day" role="tabpanel" hidden>
+        <% day_path = ->(date) { v2_route("v2_#{sys}_#{@table_name}_path", **{ date: date&.to_s, tab: 'sale_of_day' }.compact) } %>
+        <div class="sod-daynav" role="group" aria-label="Change day">
+          <%= link_to day_path.call(@sale_of_day_date - 1), class: "sod-daynav-step", 'aria-label': "Previous day" do %>
+            <i class="fas fa-chevron-left" aria-hidden="true"></i>
+          <% end %>
+          <span class="sod-daynav-date">
+            <span class="sod-daynav-label">Date</span>
+            <span class="sod-daynav-value"><%= @sale_of_day_date.strftime('%B %-d, %Y') %></span>
+          </span>
+          <% if @sale_of_day_date < Date.current %>
+            <%= link_to day_path.call(@sale_of_day_date + 1), class: "sod-daynav-step", 'aria-label': "Next day" do %>
+              <i class="fas fa-chevron-right" aria-hidden="true"></i>
+            <% end %>
+          <% else %>
+            <span class="sod-daynav-step is-disabled" aria-disabled="true">
+              <i class="fas fa-chevron-right" aria-hidden="true"></i>
+            </span>
+          <% end %>
+          <% unless @sale_of_day_date == Date.current %>
+            <%= link_to "Today", day_path.call(nil), class: "sod-daynav-today" %>
+          <% end %>
+        </div>
+        <%= render "pos/purchase_sale_details/sale_of_day",
+              product_path:  ->(id) { v2_route("v2_#{sys}_#{@table_name}_path", q: { sale_items_product_id_eq: id }) },
+              customer_path: ->(id) { v2_route("v2_#{sys}_#{@table_name}_path", q: { sys_user_id_eq: id }) } %>
+      </section>
+    <% end %>
+
+    <section data-crm-pane="archived" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/#{voucher_partials_dir}/partials/index_archived" %>
+    </section>
+
+    <section data-crm-pane="reports" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/#{voucher_partials_dir}/partials/index_reports" %>
+    </section>
+
+    <%# The lazy panes keep remote: true and data-crm-lazy, so crm_scaffold
+        clicks the link the first time the tab is opened. The old markup did the
+        same thing with a jQuery click forwarder bound to the tab button. %>
+    <section data-crm-pane="analytics" role="tabpanel" hidden>
+      <%= link_to 'Load analytics', v2_route("v2_#{sys}_analytics_path", model: @model_name),
+            remote: true, id: "analytics-content", class: "crm-lazy-link",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-analytics"></div>
+    </section>
+
+    <% if check_can_import_export(@module_permission) %>
+      <section data-crm-pane="import" role="tabpanel" hidden>
+        <%= render partial: "/v2/zerobase/#{voucher_partials_dir}/partials/index_import_export" %>
+      </section>
+    <% end %>
+
+    <section data-crm-pane="logs" role="tabpanel" hidden>
+      <%= link_to 'Load history',
+            v2_route("v2_#{sys}_logs_path",
+                 q: { item_type_in: ["", @model_name], item_id_eq: params.dig(:q, :item_id_eq) }.compact),
+            remote: true, id: "#{@object_name}-logs", class: "crm-lazy-link",
+            data: { turbo: false, crm_lazy: true } %>
+      <div id="show-logs"></div>
+    </section>
+
+    <section data-crm-pane="templates" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/#{voucher_partials_dir}/partials/index_templates" %>
+    </section>
+
+    <section data-crm-pane="links" role="tabpanel" hidden>
+      <%= render partial: "/v2/zerobase/#{voucher_partials_dir}/partials/related_links" %>
+    </section>
+  </div>
+
+  <%= render partial: "/v2/zerobase/shared/download_files" %>
+</div>

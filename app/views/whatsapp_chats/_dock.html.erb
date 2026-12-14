@@ -1,0 +1,2239 @@
+<%#
+  WhatsApp chat dock: the company's linked WhatsApp number as a Messenger-style
+  panel in the bottom-right corner, opened by whatsapp_chats/_button.
+
+  Two views: the chat list (with a search box that also starts a chat with a
+  typed number) and one conversation with a composer, which can also send one
+  photo or PDF at a time (the paperclip, or a pasted photo), and fill the
+  message box from the company's saved replies (the bolt, or "/"; see
+  WhatsappTemplate). Data comes from
+  WhatsappChatsController as JSON, fetched when the dock opens. After that it
+  does not poll: new messages, ticks and connection changes arrive over
+  ActionCable (WhatsappChatChannel, fed by Evolution's webhook; WhatsappLive).
+  After a dropped connection it fetches once to catch up.
+
+  Render inside .crm-page (its styles live in whatsapp_chat.css, scoped there).
+  window.waDock.openNumber('923001234567', 'Name') opens a chat from elsewhere.
+
+  lead_only: true for users without the whole inbox (not
+  WhatsappChatsController.allowed?): no chat list and no back arrow; the dock
+  opens only on a lead's chat, from that lead's row.
+
+  layout: :page for Inbox → WhatsApp (whatsapp_chats/inbox): not a floating
+  panel but a two-pane page, the list always on screen beside the open chat
+  (one pane at a time on a phone). No minimise / close; the conversation's
+  header sits over the conversation and the live dot over the list.
+  open_number: / open_name: open that chat once the page loads.
+%>
+<% page = local_assigns[:layout].to_s == 'page' %>
+<% live_dot = capture do %><span class="wa-live" data-wa-live hidden></span><% end %>
+<% head = capture do %>
+  <header class="wa-dock-head" data-wa-head>
+    <button type="button" class="wa-dock-icon-btn" data-wa-back hidden aria-label="Back to chats">
+      <i class="fas fa-arrow-left" aria-hidden="true"></i>
+    </button>
+    <span class="wa-avatar" data-wa-head-avatar aria-hidden="true"><i class="fab fa-whatsapp"></i></span>
+    <span class="wa-dock-head-text">
+      <span class="wa-dock-title"><span data-wa-title>WhatsApp</span><%= live_dot unless page %></span>
+      <span class="wa-dock-sub" data-wa-sub>Chats</span>
+    </span>
+    <%# Voice call (official numbers only, WhatsappCall); shown on an open chat. %>
+    <button type="button" class="wa-dock-icon-btn" data-wa-call hidden aria-label="Call on WhatsApp" title="Call on WhatsApp">
+      <i class="fas fa-phone" aria-hidden="true"></i>
+    </button>
+    <% unless page %>
+      <% unless local_assigns[:lead_only] %>
+        <%# The same chats as a full page (Inbox → WhatsApp), on the open chat. %>
+        <a class="wa-dock-icon-btn" data-wa-expand href="<%= whatsapp_inbox_path %>"
+           aria-label="Open the full WhatsApp inbox" title="Open the full inbox">
+          <i class="fas fa-expand-alt" aria-hidden="true"></i>
+        </a>
+      <% end %>
+      <button type="button" class="wa-dock-icon-btn" data-wa-sound aria-pressed="true"
+              aria-label="Sound for new messages" title="Sound for new messages: on">
+        <i class="fas fa-bell" aria-hidden="true"></i>
+      </button>
+      <button type="button" class="wa-dock-icon-btn" data-wa-minimize aria-label="Minimise">
+        <i class="fas fa-minus" aria-hidden="true"></i>
+      </button>
+      <button type="button" class="wa-dock-icon-btn" data-wa-close aria-label="Close WhatsApp">
+        <i class="fas fa-times" aria-hidden="true"></i>
+      </button>
+    <% end %>
+  </header>
+<% end %>
+<div id="wa-dock" class="wa-dock<%= ' wa-dock--page' if page %>"
+     <% if page %>role="region" data-layout="page"<% else %>role="dialog" hidden<% end %>
+     aria-label="WhatsApp chats"
+     <%= 'data-scope=lead' if local_assigns[:lead_only] && !page %>
+     <% if page && local_assigns[:open_number].present? %>
+       data-open-number="<%= open_number %>" data-open-name="<%= local_assigns[:open_name] %>"
+     <% end %>
+     data-chats-url="<%= whatsapp_chats_path %>"
+     data-live-url="<%= whatsapp_chat_live_path %>"
+     data-messages-url="<%= whatsapp_chat_messages_path %>"
+     data-read-url="<%= whatsapp_chat_read_path %>"
+     data-media-url="<%= whatsapp_chat_media_path %>"
+     data-file-url="<%= whatsapp_chat_file_path('ID') %>"
+     data-settings-url="<%= whatsapp_connection_path %>"
+     data-templates-url="<%= whatsapp_chat_templates_path %>"
+     data-cloud-templates-url="<%= whatsapp_chat_cloud_templates_path %>"
+     data-cloud-template-url="<%= whatsapp_chat_cloud_template_path %>"
+     data-calls-url="<%= whatsapp_chat_calls_path %>"
+     data-ringing-url="<%= whatsapp_chat_ringing_calls_path %>"
+     data-call-permission-url="<%= whatsapp_chat_call_permission_path %>"
+     <% if !local_assigns[:lead_only] && whatsapp_leads_on? %>
+       data-lead-url="<%= whatsapp_chat_lead_path %>"
+     <% end %>>
+  <%= head unless page %>
+
+  <div class="wa-dock-body">
+    <%# A WhatsApp voice call on an official number (WhatsappCall): a call
+        screen over the whole page while it rings, connects or ends, which can
+        be made into a small bar at the bottom during the call (is-compact).
+        The audio itself plays through the hidden <audio>. %>
+    <div class="wa-call" data-wa-call-panel role="dialog" aria-modal="false" aria-labelledby="wa-call-name" hidden>
+      <div class="wa-call-card">
+        <div class="wa-call-top">
+          <span class="wa-call-kind"><i class="fab fa-whatsapp" aria-hidden="true"></i> WhatsApp voice call</span>
+          <button type="button" class="wa-call-icon-btn" data-wa-call-min hidden aria-label="Make the call smaller" title="Make smaller">
+            <i class="fas fa-down-left-and-up-right-to-center" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="wa-call-avatar" data-wa-call-avatar aria-hidden="true"></div>
+        <div class="wa-call-who">
+          <strong id="wa-call-name" data-wa-call-name></strong>
+          <span data-wa-call-phone></span>
+        </div>
+        <p class="wa-call-state" data-wa-call-state aria-live="assertive"></p>
+        <div class="wa-call-actions">
+          <button type="button" class="wa-call-btn wa-call-btn--ask" data-wa-call-ask hidden>
+            <i class="fas fa-user-check" aria-hidden="true"></i> Ask to allow calls
+          </button>
+          <span class="wa-call-action" data-wa-call-mute-wrap hidden>
+            <button type="button" class="wa-call-round wa-call-round--soft" data-wa-call-mute aria-pressed="false" aria-label="Mute">
+              <i class="fas fa-microphone" aria-hidden="true"></i>
+            </button>
+            <span data-wa-call-mute-label>Mute</span>
+          </span>
+          <span class="wa-call-action" data-wa-call-decline-wrap hidden>
+            <button type="button" class="wa-call-round wa-call-round--end" data-wa-call-decline aria-label="Decline">
+              <i class="fas fa-phone" aria-hidden="true"></i>
+            </button>
+            <span>Decline</span>
+          </span>
+          <span class="wa-call-action" data-wa-call-answer-wrap hidden>
+            <button type="button" class="wa-call-round wa-call-round--answer" data-wa-call-answer aria-label="Answer">
+              <i class="fas fa-phone" aria-hidden="true"></i>
+            </button>
+            <span>Answer</span>
+          </span>
+          <span class="wa-call-action" data-wa-call-hangup-wrap hidden>
+            <button type="button" class="wa-call-round wa-call-round--end" data-wa-call-hangup aria-label="Hang up">
+              <i class="fas fa-phone" aria-hidden="true"></i>
+            </button>
+            <span>End</span>
+          </span>
+          <button type="button" class="wa-call-btn wa-call-btn--close" data-wa-call-close hidden>Close</button>
+        </div>
+      </div>
+      <%# The small bar during a call; click to bring the call screen back. %>
+      <div class="wa-call-bar" data-wa-call-bar>
+        <button type="button" class="wa-call-bar-main" data-wa-call-expand aria-label="Show the call">
+          <span class="wa-call-bar-dot" aria-hidden="true"></span>
+          <span class="wa-call-bar-text"><strong data-wa-call-bar-name></strong><span data-wa-call-bar-state></span></span>
+        </button>
+        <button type="button" class="wa-call-round wa-call-round--soft wa-call-round--sm" data-wa-call-bar-mute aria-pressed="false" aria-label="Mute">
+          <i class="fas fa-microphone" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="wa-call-round wa-call-round--end wa-call-round--sm" data-wa-call-bar-hangup aria-label="Hang up">
+          <i class="fas fa-phone" aria-hidden="true"></i>
+        </button>
+      </div>
+      <audio data-wa-call-audio autoplay hidden></audio>
+    </div>
+    <section class="wa-dock-view" data-wa-view="list" <%= 'aria-label=Chats' if page %>>
+      <% if page %>
+        <header class="wa-pane-head">
+          <span class="wa-pane-head-icon" aria-hidden="true"><i class="fab fa-whatsapp"></i></span>
+          <span class="wa-dock-head-text">
+            <span class="wa-dock-title">Chats<%= live_dot %></span>
+            <span class="wa-dock-sub" data-wa-list-sub>Loading…</span>
+          </span>
+          <button type="button" class="wa-pane-btn" data-wa-sound aria-pressed="true"
+                  aria-label="Sound for new messages" title="Sound for new messages: on">
+            <i class="fas fa-bell" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="wa-pane-btn" data-wa-refresh aria-label="Refresh chats" title="Refresh chats">
+            <i class="fas fa-sync-alt" aria-hidden="true"></i>
+          </button>
+        </header>
+      <% end %>
+      <%# Which of the company's numbers the list shows (WhatsappNumber), for the
+          whole inbox when there is more than one. Filled from index's numbers. %>
+      <div class="wa-dock-numbers" data-wa-numbers hidden>
+        <select class="crm-input" data-wa-number-select aria-label="WhatsApp number"></select>
+      </div>
+      <div class="wa-dock-search">
+        <i class="fas fa-search" aria-hidden="true"></i>
+        <input type="search" data-wa-search autocomplete="off"
+               placeholder="Search chats or type a number" aria-label="Search chats or type a number">
+      </div>
+      <ul class="wa-dock-list" data-wa-list aria-live="polite"></ul>
+    </section>
+
+    <% if page %>
+      <%# Where the conversation goes until a chat is picked. %>
+      <div class="wa-pane-empty" data-wa-empty>
+        <i class="fab fa-whatsapp" aria-hidden="true"></i>
+        <strong>Pick a chat</strong>
+        <span>Choose a conversation on the left, or type a mobile number in the search box to start a new one.</span>
+      </div>
+    <% end %>
+
+    <section class="wa-dock-view" data-wa-view="thread" hidden <%= 'aria-label=Conversation' if page %>>
+      <%= head if page %>
+      <%# A chat whose number is in no lead, customer or supplier: make it a lead
+          (WhatsappChatsController#make_lead). Shown only when data-lead-url is
+          set, i.e. the company has WhatsApp leads on. %>
+      <div class="wa-lead-bar" data-wa-lead-bar hidden>
+        <span class="wa-lead-bar-text" data-wa-lead-text>Not in the CRM yet.</span>
+        <button type="button" class="wa-lead-btn" data-wa-make-lead>
+          <i class="fas fa-user-plus" aria-hidden="true"></i> Create lead
+        </button>
+        <a class="wa-lead-btn" data-wa-lead-link hidden>
+          <i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i> Open lead
+        </a>
+      </div>
+      <ol class="wa-thread" data-wa-thread aria-live="polite"></ol>
+      <p class="wa-dock-error" data-wa-error role="alert" hidden></p>
+      <%# The photo or PDF waiting to be sent; the message box becomes its caption. %>
+      <div class="wa-attach-preview" data-wa-attach-preview hidden>
+        <span class="wa-attach-thumb" data-wa-attach-thumb aria-hidden="true"></span>
+        <span class="wa-attach-name" data-wa-attach-name></span>
+        <button type="button" class="wa-attach-remove" data-wa-attach-remove aria-label="Remove attachment">
+          <i class="fas fa-times" aria-hidden="true"></i>
+        </button>
+      </div>
+      <%# Saved replies (WhatsappTemplate, from #templates): the bolt button, or
+          "/" typed into an empty message box, which then filters by what
+          follows it. Picking one fills the message box; nothing is sent. %>
+      <div class="wa-tpl" data-wa-tpl hidden>
+        <div class="wa-tpl-head">
+          <i class="fas fa-bolt" aria-hidden="true"></i>
+          <input type="search" data-wa-tpl-search autocomplete="off" placeholder="Search templates"
+                 aria-label="Search templates" aria-controls="wa-tpl-list">
+          <span class="wa-tpl-hint" data-wa-tpl-hint hidden>Templates</span>
+          <a class="wa-tpl-manage" data-wa-tpl-manage data-turbo="false" hidden>Manage</a>
+          <button type="button" class="wa-attach-remove" data-wa-tpl-close aria-label="Close templates">
+            <i class="fas fa-times" aria-hidden="true"></i>
+          </button>
+        </div>
+        <ul class="wa-tpl-list" id="wa-tpl-list" data-wa-tpl-list role="listbox" aria-label="Templates"></ul>
+      </div>
+      <%# An official number (WhatsApp Cloud API) whose customer has not written in
+          24 hours: WhatsApp only lets an approved Meta template through
+          (WhatsappChatsController#send_cloud_template), so the composer is off
+          and this bar picks and fills one. %>
+      <div class="wa-cloud" data-wa-cloud hidden>
+        <p class="wa-cloud-note">
+          <i class="fas fa-clock" aria-hidden="true"></i>
+          <span>No message from this customer in 24 hours. WhatsApp only allows an approved template until they reply.</span>
+        </p>
+        <div class="wa-cloud-row">
+          <select class="crm-input" data-wa-cloud-select aria-label="Approved template"></select>
+          <button type="button" class="crm-btn crm-btn--primary crm-btn--sm" data-wa-cloud-send disabled>
+            <i class="fas fa-paper-plane" aria-hidden="true"></i> Send template
+          </button>
+        </div>
+        <div class="wa-cloud-params" data-wa-cloud-params></div>
+        <p class="wa-cloud-preview" data-wa-cloud-preview></p>
+      </div>
+      <form class="wa-composer" data-wa-composer>
+        <button type="button" class="wa-attach" data-wa-attach aria-label="Attach a photo or PDF" title="Send a photo or PDF">
+          <i class="fas fa-paperclip" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="wa-attach" data-wa-tpl-open aria-expanded="false" aria-controls="wa-tpl-list"
+                aria-label="Reply templates" title="Reply templates (or type / in the message box)">
+          <i class="fas fa-bolt" aria-hidden="true"></i>
+        </button>
+        <input type="file" data-wa-file accept="image/jpeg,image/png,image/webp,application/pdf" hidden>
+        <textarea rows="1" data-wa-input placeholder="Type a message" aria-label="Message" maxlength="4000"></textarea>
+        <button type="submit" class="wa-send" data-wa-send aria-label="Send" disabled>
+          <i class="fas fa-paper-plane" aria-hidden="true"></i>
+        </button>
+      </form>
+    </section>
+  </div>
+</div>
+
+<%# A photo full size (opened from a photo in the conversation). Outside the
+    dock so it can fill the window. %>
+<div class="wa-lightbox" data-wa-lightbox role="dialog" aria-modal="true" aria-label="Photo" hidden>
+  <div class="wa-lightbox-bar">
+    <span class="wa-lightbox-caption" data-wa-lightbox-caption></span>
+    <a class="wa-lightbox-btn" data-wa-lightbox-open target="_blank" rel="noopener" title="Open in a new tab" aria-label="Open in a new tab">
+      <i class="fas fa-external-link-alt" aria-hidden="true"></i>
+    </a>
+    <a class="wa-lightbox-btn" data-wa-lightbox-download title="Download" aria-label="Download">
+      <i class="fas fa-download" aria-hidden="true"></i>
+    </a>
+    <button type="button" class="wa-lightbox-btn" data-wa-lightbox-close aria-label="Close photo">
+      <i class="fas fa-times" aria-hidden="true"></i>
+    </button>
+  </div>
+  <div class="wa-lightbox-stage" data-wa-lightbox-stage>
+    <img data-wa-lightbox-img alt="" hidden>
+    <p class="wa-lightbox-status" data-wa-lightbox-status role="status"></p>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var dock = document.getElementById('wa-dock');
+    if (!dock || dock.dataset.bound) return;
+    dock.dataset.bound = '1';
+
+    var token = (document.querySelector('meta[name="csrf-token"]') || {}).content;
+    var urls = dock.dataset;
+    var leadOnly = dock.dataset.scope === 'lead';
+    // Inbox → WhatsApp: the list stays on screen beside the conversation, so
+    // the list view is never hidden; the empty state stands in for the thread.
+    var page = dock.dataset.layout === 'page';
+    var pageTitle = document.title;
+    function q(sel) { return dock.querySelector(sel); }
+    var el = {
+      head: q('[data-wa-head]'), back: q('[data-wa-back]'), avatar: q('[data-wa-head-avatar]'),
+      title: q('[data-wa-title]'), sub: q('[data-wa-sub]'), live: q('[data-wa-live]'),
+      minimize: q('[data-wa-minimize]'), close: q('[data-wa-close]'),
+      listView: q('[data-wa-view="list"]'), threadView: q('[data-wa-view="thread"]'),
+      search: q('[data-wa-search]'), list: q('[data-wa-list]'),
+      numbers: q('[data-wa-numbers]'), numberSelect: q('[data-wa-number-select]'),
+      thread: q('[data-wa-thread]'), error: q('[data-wa-error]'),
+      composer: q('[data-wa-composer]'), input: q('[data-wa-input]'), send: q('[data-wa-send]'),
+      attach: q('[data-wa-attach]'), file: q('[data-wa-file]'), preview: q('[data-wa-attach-preview]'),
+      previewThumb: q('[data-wa-attach-thumb]'), previewName: q('[data-wa-attach-name]'),
+      previewRemove: q('[data-wa-attach-remove]'),
+      listSub: q('[data-wa-list-sub]'), empty: q('[data-wa-empty]'), refresh: q('[data-wa-refresh]'),
+      expand: q('[data-wa-expand]'), sound: q('[data-wa-sound]'),
+      leadBar: q('[data-wa-lead-bar]'), leadText: q('[data-wa-lead-text]'),
+      makeLead: q('[data-wa-make-lead]'), leadLink: q('[data-wa-lead-link]'),
+      tpl: q('[data-wa-tpl]'), tplOpen: q('[data-wa-tpl-open]'), tplSearch: q('[data-wa-tpl-search]'),
+      tplHint: q('[data-wa-tpl-hint]'), tplManage: q('[data-wa-tpl-manage]'), tplClose: q('[data-wa-tpl-close]'),
+      tplList: q('[data-wa-tpl-list]'),
+      cloud: q('[data-wa-cloud]'), cloudSelect: q('[data-wa-cloud-select]'), cloudSend: q('[data-wa-cloud-send]'),
+      cloudParams: q('[data-wa-cloud-params]'), cloudPreview: q('[data-wa-cloud-preview]'),
+      callBtn: q('[data-wa-call]'), callPanel: q('[data-wa-call-panel]'), callName: q('[data-wa-call-name]'),
+      callState: q('[data-wa-call-state]'), callAsk: q('[data-wa-call-ask]'), callMute: q('[data-wa-call-mute]'),
+      callAnswer: q('[data-wa-call-answer]'), callDecline: q('[data-wa-call-decline]'),
+      callHangup: q('[data-wa-call-hangup]'), callClose: q('[data-wa-call-close]'), callAudio: q('[data-wa-call-audio]'),
+      callPhone: q('[data-wa-call-phone]'), callAvatar: q('[data-wa-call-avatar]'), callMin: q('[data-wa-call-min]'),
+      callExpand: q('[data-wa-call-expand]'), callBarName: q('[data-wa-call-bar-name]'),
+      callBarState: q('[data-wa-call-bar-state]'), callBarMute: q('[data-wa-call-bar-mute]'),
+      callBarHangup: q('[data-wa-call-bar-hangup]'), callMuteLabel: q('[data-wa-call-mute-label]'),
+      callMuteWrap: q('[data-wa-call-mute-wrap]'), callDeclineWrap: q('[data-wa-call-decline-wrap]'),
+      callAnswerWrap: q('[data-wa-call-answer-wrap]'), callHangupWrap: q('[data-wa-call-hangup-wrap]')
+    };
+    // The call screen lives beside the dock, not in it, so minimising or
+    // closing the dock during a call leaves the call on screen.
+    if (el.callPanel && dock.parentNode) dock.parentNode.insertBefore(el.callPanel, dock.nextSibling);
+    var lb = document.querySelector('[data-wa-lightbox]');
+    function lq(sel) { return lb.querySelector(sel); }
+    Object.assign(el, {
+      lb: lb, lbImg: lq('[data-wa-lightbox-img]'), lbStatus: lq('[data-wa-lightbox-status]'),
+      lbCaption: lq('[data-wa-lightbox-caption]'), lbOpen: lq('[data-wa-lightbox-open]'),
+      lbDownload: lq('[data-wa-lightbox-download]'), lbClose: lq('[data-wa-lightbox-close]'),
+      lbStage: lq('[data-wa-lightbox-stage]')
+    });
+
+    // Mirrors WhatsappChatsController::MAX_FILE / MEDIA_TYPES; the server checks again.
+    var MAX_FILE = 16 * 1024 * 1024;
+    var FILE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+
+    // numberId: the WhatsappNumber picked in the switcher; null is the user's own.
+    // The inbox page starts on ?wa_number= (a call answered from another page).
+    var state = { chats: null, linked: false, current: null, threadSig: '', server: [], live: null, lastTrigger: null,
+                  numberId: (page && new URL(window.location.href).searchParams.get('wa_number')) || null,
+                  file: null, fileUrl: null, fileReady: false, busy: false, xhr: null, lbReturn: null };
+
+    // ── helpers ──────────────────────────────────────────────────────────
+    // Builds an element; text is always set with textContent, never as HTML.
+    function h(tag, attrs, children) {
+      var node = document.createElement(tag);
+      Object.keys(attrs || {}).forEach(function (k) {
+        if (k === 'text') node.textContent = attrs[k];
+        else if (k === 'class') node.className = attrs[k];
+        else node.setAttribute(k, attrs[k]);
+      });
+      (children || []).forEach(function (c) { if (c) node.appendChild(c); });
+      return node;
+    }
+    function icon(cls) { return h('i', { class: cls, 'aria-hidden': 'true' }); }
+
+    // Every request names the switcher's number, so the list, a thread and a
+    // send all go to the same phone.
+    function withNumber(url) {
+      if (!state.numberId) return url;
+      return url + (url.indexOf('?') === -1 ? '?' : '&') + 'wa_number=' + encodeURIComponent(state.numberId);
+    }
+
+    function api(url, options) {
+      options = options || {};
+      url = withNumber(url);
+      var headers = { Accept: 'application/json' };
+      var form = options.body instanceof FormData;
+      if (options.method === 'POST') {
+        headers['X-CSRF-Token'] = token;
+        if (!form) headers['Content-Type'] = 'application/json';
+      }
+      return fetch(url, { method: options.method || 'GET', credentials: 'same-origin', headers: headers,
+                          body: form ? options.body : (options.body ? JSON.stringify(options.body) : undefined) })
+        .then(function (r) {
+          if (r.status === 204) return {};
+          return r.json().catch(function () { return {}; }).then(function (data) {
+            if (!r.ok || data.error) throw new Error(data.error || 'WhatsApp did not answer (' + r.status + ').');
+            return data;
+          });
+        });
+    }
+
+    function initials(name) {
+      var parts = String(name || '').replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/);
+      var s = (parts[0] || '').charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : '');
+      return s.toUpperCase() || '#';
+    }
+    function avatar(chat) {
+      var node = h('span', { class: 'wa-avatar', 'aria-hidden': 'true' });
+      if (chat.group) node.appendChild(icon('fas fa-users'));
+      else if (chat.unknown || !/\p{L}/u.test(chat.name || '')) node.appendChild(icon('fas fa-user'));
+      else node.appendChild(document.createTextNode(initials(chat.name)));
+      if (chat.picture) {
+        var img = h('img', { src: chat.picture, alt: '', referrerpolicy: 'no-referrer', loading: 'lazy' });
+        img.addEventListener('error', function () { img.remove(); });
+        node.appendChild(img);
+      }
+      return node;
+    }
+
+    function sameDay(a, b) { return a.toDateString() === b.toDateString(); }
+    function clock(d) { return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+    function listTime(iso) {
+      if (!iso) return '';
+      var d = new Date(iso), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
+      if (sameDay(d, now)) return clock(d);
+      if (sameDay(d, y)) return 'Yesterday';
+      return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+    }
+    function dayLabel(d) {
+      var now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
+      if (sameDay(d, now)) return 'Today';
+      if (sameDay(d, y)) return 'Yesterday';
+      return d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+    }
+    function tick(status) {
+      if (status === 'read') return icon('fas fa-check-double is-read');
+      if (status === 'delivered') return icon('fas fa-check-double');
+      if (status === 'pending') return icon('far fa-clock');
+      return icon('fas fa-check');
+    }
+    function digits(value) { return String(value || '').replace(/\D/g, ''); }
+
+    function note(target, title, body, action) {
+      target.replaceChildren(h('li', { class: 'wa-dock-note' }, [
+        icon('fab fa-whatsapp'), h('strong', { text: title }), body ? h('span', { text: body }) : null, action || null
+      ]));
+    }
+
+    // ── open / close ─────────────────────────────────────────────────────
+    function setExpanded(open) {
+      document.querySelectorAll('[data-wa-dock-open]').forEach(function (b) { b.setAttribute('aria-expanded', open ? 'true' : 'false'); });
+    }
+    function open() {
+      dock.hidden = false;
+      dock.classList.remove('is-minimized');
+      setExpanded(true);
+      if (state.current) showThread(); else showList();
+      loadChats();
+      if (state.current && state.current.jid) loadThread(false);
+      (state.current ? el.input : el.search).focus();
+    }
+    // The live connection stays up while the page is open, so the list is
+    // current the moment the dock is opened again.
+    function close() {
+      if (page) return;
+      dock.hidden = true;
+      setExpanded(false);
+      if (state.lastTrigger) state.lastTrigger.focus();
+    }
+    function toggleMinimized() {
+      if (page) return;
+      var min = dock.classList.toggle('is-minimized');
+      el.minimize.setAttribute('aria-label', min ? 'Expand' : 'Minimise');
+      el.minimize.querySelector('i').className = min ? 'fas fa-chevron-up' : 'fas fa-minus';
+    }
+
+    // ── live updates (ActionCable, no polling) ───────────────────────────
+    // A minimal ActionCable client: the page loads no Rails JS bundle. The
+    // protocol is welcome → subscribe → confirm, then a ping every 3s and our
+    // messages. The ticket comes from the chat list (state.live) and names
+    // this company's WhatsApp instance; an expired one is replaced by fetching
+    // the list again.
+    var cable = { ws: null, lastPing: 0, retry: 0, timer: null, watchdog: null, confirmed: false, ever: false };
+
+    function liveIdentifier() {
+      return JSON.stringify({ channel: 'WhatsappChatChannel', ticket: state.live.ticket });
+    }
+    function setLive(mode) {
+      el.live.hidden = !mode;
+      el.live.className = 'wa-live' + (mode ? ' is-' + mode : '');
+      var label = { on: 'Live: new messages appear as they arrive',
+                    connecting: 'Reconnecting… new messages will appear once connected',
+                    off: 'Live updates are not set up on this server. Reopen the panel to see new messages.' }[mode] || '';
+      el.live.title = label;
+      el.live.setAttribute('aria-label', label);
+      el.live.setAttribute('role', 'img');
+    }
+    function liveConnect() {
+      if (!state.live || cable.ws) return;
+      var url = new URL(state.live.url, window.location.href);
+      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+      var ws;
+      try { ws = new WebSocket(url.href, ['actioncable-v1-json', 'actioncable-unsupported']); }
+      catch (e) { return liveRetry(); }
+      cable.ws = ws;
+      cable.confirmed = false;
+      cable.lastPing = Date.now();
+      setLive('connecting');
+      ws.onmessage = function (e) {
+        if (!document.body.contains(dock)) { ws.close(); return; } // page replaced
+        var msg;
+        try { msg = JSON.parse(e.data); } catch (err) { return; }
+        if (msg.type === 'ping') { cable.lastPing = Date.now(); return; }
+        if (msg.type === 'welcome') { ws.send(JSON.stringify({ command: 'subscribe', identifier: liveIdentifier() })); return; }
+        if (msg.type === 'confirm_subscription') {
+          cable.confirmed = true;
+          cable.retry = 0;
+          setLive('on');
+          // Back after a drop: fetch once what was missed meanwhile.
+          if (cable.ever) catchUp();
+          cable.ever = true;
+          return;
+        }
+        if (msg.type === 'reject_subscription') {
+          // The ticket expired: a fresh chat list carries a new one.
+          state.live = null;
+          ws.onclose = null;
+          ws.close();
+          cable.ws = null;
+          loadChats();
+          return;
+        }
+        if (msg.type === 'disconnect') return; // onclose follows
+        if (msg.message) onLiveEvent(msg.message);
+      };
+      ws.onclose = function () {
+        if (cable.ws === ws) cable.ws = null;
+        if (!document.body.contains(dock)) return;
+        setLive(state.live ? 'connecting' : null);
+        liveRetry();
+      };
+      // ActionCable pings every 3s; silence for 12s means a dead connection
+      // the browser has not noticed (a sleeping laptop, a dropped Wi-Fi).
+      clearInterval(cable.watchdog);
+      cable.watchdog = setInterval(function () {
+        if (!document.body.contains(dock)) { clearInterval(cable.watchdog); if (cable.ws) cable.ws.close(); return; }
+        if (cable.ws && Date.now() - cable.lastPing > 12000) cable.ws.close();
+      }, 4000);
+    }
+    function liveRetry() {
+      if (!state.live || cable.timer) return;
+      var wait = Math.min(30000, 1000 * Math.pow(2, cable.retry++));
+      cable.timer = setTimeout(function () { cable.timer = null; liveConnect(); }, wait);
+    }
+    function catchUp() {
+      loadChats();
+      if (state.current && state.current.jid && !el.threadView.hidden) loadThread(false);
+    }
+
+    // ── new-message sound ────────────────────────────────────────────────
+    // A short two-note chime made with Web Audio (no sound file to ship).
+    // Browsers only let a page play sound after the user has clicked or typed
+    // on it, so the audio context is created on the first such gesture.
+    // Muting is per browser (localStorage); the bell in the header toggles it.
+    var sound = { ctx: null, last: 0, on: true };
+    try { sound.on = window.localStorage.getItem('waDockSound') !== 'off'; } catch (e) {}
+    function soundUnlock() {
+      if (sound.ctx) { if (sound.ctx.state === 'suspended') sound.ctx.resume(); return; }
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) { try { sound.ctx = new AC(); } catch (e) {} }
+    }
+    ['pointerdown', 'keydown'].forEach(function (type) {
+      document.addEventListener(type, soundUnlock, { capture: true, passive: true });
+    });
+    function renderSoundToggle() {
+      if (!el.sound) return;
+      el.sound.setAttribute('aria-pressed', sound.on ? 'true' : 'false');
+      el.sound.title = 'Sound for new messages: ' + (sound.on ? 'on' : 'off');
+      el.sound.querySelector('i').className = sound.on ? 'fas fa-bell' : 'fas fa-bell-slash';
+    }
+    function chime() {
+      var ctx = sound.ctx;
+      if (!ctx || ctx.state !== 'running') return;
+      var t = ctx.currentTime;
+      [[880, 0], [1320, 0.12]].forEach(function (note) {
+        var osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = note[0];
+        gain.gain.setValueAtTime(0.0001, t + note[1]);
+        gain.gain.exponentialRampToValueAtTime(0.18, t + note[1] + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + note[1] + 0.35);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(t + note[1]);
+        osc.stop(t + note[1] + 0.4);
+      });
+    }
+    // Rings for a message someone sent us, unless the user is already looking
+    // at that chat. Not for our own sends, not for old messages Evolution
+    // replays after a reconnect, and at most once every 2s for a burst.
+    function notifySound(ev) {
+      var m = ev.message;
+      if (!sound.on || m.from_me) return;
+      if (m.at && Date.now() - new Date(m.at).getTime() > 120000) return;
+      var watching = state.current && chatMatches(state.current, ev) && !el.threadView.hidden &&
+                     !dock.hidden && !dock.classList.contains('is-minimized') &&
+                     !document.hidden && document.hasFocus();
+      if (watching) return;
+      if (Date.now() - sound.last < 2000) return;
+      sound.last = Date.now();
+      chime();
+    }
+
+    // One event from WhatsappLive.event_for.
+    function onLiveEvent(ev) {
+      if (ev.type === 'message' && ev.message) {
+        notifySound(ev);
+        var chat = state.current;
+        if (chat && chatMatches(chat, ev)) {
+          chat.live = upsert(chat.live || [], ev.message);
+          // Their message opens an official number's 24-hour window.
+          if (!ev.message.from_me) cloudWindow(true);
+          if (!el.threadView.hidden) {
+            draw(false);
+            if (!ev.message.from_me && !dock.hidden && !document.hidden) markRead(chat);
+          }
+        }
+        updateListFor(ev);
+      } else if (ev.type === 'status' && ev.id) {
+        var c = state.current;
+        if (c) {
+          [state.server, c.live || [], c.outbox || []].forEach(function (list) {
+            list.forEach(function (m) { if (m.id === ev.id) m.status = best(m.status, ev.status); });
+          });
+          if (!el.threadView.hidden) draw(false);
+        }
+      } else if (ev.type === 'call') {
+        onCallEvent(ev);
+      } else if (ev.type === 'connection') {
+        // Acted on once the state has held for 3s: a gateway stuck in a
+        // reconnect loop reports open/close every second, and reloading the
+        // list on each would hammer it (WhatsappLive.note_connection logs that).
+        connState = ev.state;
+        clearTimeout(connTimer);
+        connTimer = setTimeout(function () {
+          if ((connState === 'open') !== state.linked) loadChats();
+        }, 3000);
+      }
+    }
+    var connState = null, connTimer = null;
+    function chatMatches(chat, ev) {
+      var jids = chat.jids || [chat.jid];
+      return (ev.jids || []).some(function (j) { return jids.indexOf(j) !== -1; }) ||
+             (!!ev.phone && !!chat.phone && ev.phone === chat.phone);
+    }
+    function upsert(list, m) {
+      var i = list.findIndex(function (x) { return x.id && x.id === m.id; });
+      if (i === -1) return list.concat(m);
+      m.status = best(list[i].status, m.status);
+      list[i] = m;
+      return list;
+    }
+    var RANK = { pending: 0, sent: 1, delivered: 2, read: 3 };
+    function best(a, b) { return (RANK[b] || 0) >= (RANK[a] || 0) ? (b || a) : a; }
+
+    // The chat list from a live message: the chat's preview, time and unread
+    // count, and the chat moved to the top. A chat not in the list yet means a
+    // new conversation, which only a fresh list can name.
+    var reloadSoon = null;
+    function updateListFor(ev) {
+      if (!state.chats) return;
+      var m = ev.message;
+      var chat = state.chats.find(function (c) { return chatMatches(c, ev); });
+      if (!chat) {
+        clearTimeout(reloadSoon);
+        reloadSoon = setTimeout(loadChats, 600);
+        return;
+      }
+      var open = state.current && chatMatches(state.current, ev) && !el.threadView.hidden && !dock.hidden;
+      chat.preview = m.text;
+      chat.from_me = m.from_me;
+      chat.at = m.at || chat.at;
+      if (!m.from_me && !open) chat.unread = (chat.unread || 0) + 1;
+      state.chats = [chat].concat(state.chats.filter(function (c) { return c !== chat; }));
+      updateListSub();
+      renderChats();
+    }
+
+    var readTimer = null;
+    function markRead(chat) {
+      clearTimeout(readTimer);
+      readTimer = setTimeout(function () {
+        api(urls.readUrl + chatQuery(chat), { method: 'POST' }).catch(function () {});
+      }, 800);
+    }
+
+    // ── number switcher ──────────────────────────────────────────────────
+    // index lists the company's numbers (numbers:) only for the whole inbox
+    // and only when there is more than one; number: is the one it answered for.
+    function renderNumbers(data) {
+      var list = data.numbers || [];
+      el.numbers.hidden = list.length < 2;
+      if (list.length < 2) return;
+      var current = String((data.number && data.number.id) || '');
+      el.numberSelect.replaceChildren.apply(el.numberSelect, list.map(function (n) {
+        var label = n.label + (n.phone ? ' · +' + n.phone : '') + (n.linked ? '' : ' (not linked)');
+        var opt = h('option', { value: String(n.id), text: label });
+        if (String(n.id) === current) opt.selected = true;
+        return opt;
+      }));
+    }
+    el.numberSelect.addEventListener('change', function () {
+      state.numberId = el.numberSelect.value || null;
+      // Another phone: its own chats, and its own live stream.
+      state.chats = null;
+      state.linked = false;
+      state.live = null;
+      if (cable.ws) {
+        var old = cable.ws;
+        old.onclose = null;
+        old.close();
+        cable.ws = null;
+      }
+      cable.ever = false;
+      setLive('off');
+      showList();
+      loadChats();
+    });
+
+    // ── chat list ────────────────────────────────────────────────────────
+    function showList() {
+      tplHide(false);
+      state.current = null;
+      state.threadSig = '';
+      el.listView.hidden = false;
+      el.threadView.hidden = true;
+      el.back.hidden = true;
+      el.title.textContent = 'WhatsApp';
+      el.avatar.replaceChildren(icon('fab fa-whatsapp'));
+      el.callBtn.hidden = true;
+      if (page) {
+        el.empty.hidden = false;
+        dock.classList.remove('is-thread');
+        pageUrl(null);
+      }
+      updateListSub();
+      renderChats();
+    }
+    function updateListSub() {
+      var unread = (state.chats || []).filter(function (c) { return c.unread > 0; }).length;
+      if (page) {
+        // The list's own header; the tab title carries the unread count too.
+        var total = (state.chats || []).length;
+        el.listSub.textContent = !state.chats ? 'Loading…' : !state.linked ? 'Not linked'
+          : unread ? unread + ' unread chat' + (unread === 1 ? '' : 's')
+          : total + ' chat' + (total === 1 ? '' : 's');
+        document.title = (unread ? '(' + unread + ') ' : '') + pageTitle;
+        return;
+      }
+      if (!el.threadView.hidden) return;
+      el.sub.textContent = !state.chats ? 'Loading…' : unread ? unread + ' unread chat' + (unread === 1 ? '' : 's') : 'Chats';
+    }
+    // The page's address follows the open chat (?number=), so a refresh or a
+    // copied link lands on it. Groups have no number and keep the bare page.
+    function pageUrl(chat) {
+      if (!page || !window.history.replaceState) return;
+      var url = new URL(window.location.href);
+      url.searchParams.delete('name');
+      if (chat && chat.phone && !chat.group) url.searchParams.set('number', chat.phone);
+      else url.searchParams.delete('number');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    }
+
+    function loadChats() {
+      // Lead-only: just the open chat's own entry (its other addresses, picture
+      // and a live ticket for that number alone).
+      var lead = leadOnly && state.current;
+      if (leadOnly && !(lead && lead.phone)) return Promise.resolve();
+      if (state.chats === null && !leadOnly) note(el.list, 'Loading chats…');
+      var asked = state.numberId;
+      return api(urls.chatsUrl + (lead ? '?number=' + encodeURIComponent(lead.phone) : '')).then(function (data) {
+        if (lead && state.current !== lead) return; // switched leads meanwhile
+        if (asked !== state.numberId) return; // switched numbers meanwhile
+        renderNumbers(data);
+        state.cloud = !!(data.number && data.number.cloud);
+        if (state.cloud) checkRinging();
+        if (data.state !== 'open') {
+          state.linked = false;
+          state.chats = [];
+          if (lead) {
+            note(el.thread, 'WhatsApp isn’t linked', data.state === 'not_configured'
+              ? 'A developer needs to start the WhatsApp gateway first.'
+              : 'Ask a super admin to link the company’s WhatsApp number.');
+            el.sub.textContent = 'Not linked';
+            return;
+          }
+          // Opened on a lead's chat: there is no chat to show, so show why.
+          if (state.current) showList();
+          if (data.state === 'not_configured') {
+            note(el.list, 'WhatsApp isn’t set up on this server', 'A developer needs to start the WhatsApp gateway first.');
+          } else {
+            var link = h('a', { class: 'crm-btn crm-btn--primary crm-btn--sm', href: urls.settingsUrl, text: 'Link WhatsApp' });
+            note(el.list, 'No WhatsApp number linked', 'Scan the QR code once from the company’s phone to see its chats here.', link);
+          }
+          el.sub.textContent = 'Not linked';
+          if (page) updateListSub();
+          return;
+        }
+        state.linked = true;
+        state.chats = data.chats || [];
+        if (lead) mergeLeadChat(lead, state.chats[0]);
+        // A chat opened by number (?number=) before the list had loaded: take
+        // its listed entry's other addresses (a LID), picture and name.
+        if (page && state.current && state.current.byNumber && state.current.phone) {
+          var cur = state.current;
+          var listed = state.chats.find(function (c) { return c !== cur && c.phone === cur.phone; });
+          if (listed) {
+            if (!cur.named && listed.name) { cur.name = listed.name; el.title.textContent = cur.name; }
+            listed.unread = 0;
+            mergeLeadChat(cur, listed);
+          }
+        }
+        updateListSub();
+        renderChats();
+        if (data.live) {
+          var fresh = !state.live || state.live.ticket !== data.live.ticket;
+          state.live = data.live;
+          // Lead-only tickets hear one number: another lead needs a new subscription.
+          if (fresh && cable.ws && leadOnly) {
+            var old = cable.ws;
+            old.onclose = null;
+            old.close();
+            cable.ws = null;
+            cable.ever = false;
+          }
+          if (fresh && !cable.ws) liveConnect();
+        } else {
+          state.live = null;
+          setLive('off');
+        }
+      }).catch(function (err) {
+        if (leadOnly) return; // the thread shows its own error
+        if (state.chats && state.chats.length) return; // keep the list on a blip
+        var retry = h('button', { type: 'button', class: 'crm-btn crm-btn--ghost crm-btn--sm', text: 'Try again' });
+        retry.addEventListener('click', function () { state.chats = null; loadChats(); });
+        note(el.list, 'Couldn’t load chats', err.message, retry);
+      });
+    }
+
+    // A lead's chat opened by number, completed from its chat-list entry: the
+    // LID it may also be filed under, its picture and unread count.
+    function mergeLeadChat(lead, found) {
+      if (!found) return;
+      var before = (lead.jids || [lead.jid]).join(',');
+      lead.jids = (lead.jids || [lead.jid]).concat(found.jids || [found.jid])
+        .filter(function (j, i, all) { return j && all.indexOf(j) === i; });
+      if (found.picture && !lead.picture) {
+        lead.picture = found.picture;
+        el.avatar.replaceChildren.apply(el.avatar, Array.prototype.slice.call(avatar(lead).childNodes));
+      }
+      if (lead.jids.join(',') !== before) loadThread(false);
+    }
+
+    function renderChats() {
+      if (!state.linked || !state.chats || el.listView.hidden) return;
+      var term = el.search.value.trim().toLowerCase();
+      var num = digits(term);
+      var shown = state.chats.filter(function (c) {
+        if (!term) return true;
+        return String(c.name || '').toLowerCase().indexOf(term) !== -1 ||
+               (num.length >= 3 && String(c.phone || '').indexOf(num.replace(/^0/, '')) !== -1);
+      });
+      var rows = [];
+      // A typed number with no chat yet: offer to start one.
+      if (num.length >= 7 && num.length === term.replace(/[\s+()-]/g, '').length) {
+        rows.push(chatRow({ start: true, number: num, name: 'Message ' + term, preview: 'Start a new chat' }));
+      }
+      shown.forEach(function (c) { rows.push(chatRow(c)); });
+      if (!rows.length) {
+        note(el.list, term ? 'No chats match' : 'No chats yet',
+             term ? 'Type a full mobile number to start a new chat.' : 'Messages to and from the company’s number appear here. Type a number above to start one.');
+        return;
+      }
+      el.list.replaceChildren.apply(el.list, rows);
+    }
+
+    function chatRow(chat) {
+      var unread = chat.unread > 0;
+      var preview = h('span', { class: 'wa-chat-preview' });
+      if (chat.from_me && chat.preview) preview.appendChild(icon('fas fa-check'));
+      preview.appendChild(document.createTextNode(chat.preview || (chat.phone ? '+' + chat.phone : '')));
+      // On the page the open chat stays marked in the list beside it.
+      var cur = page && !chat.start ? state.current : null;
+      var active = !!cur && (cur === chat || (!!cur.jid && cur.jid === chat.jid) ||
+                             (!!cur.phone && !cur.group && cur.phone === chat.phone));
+      var attrs = { type: 'button', class: 'wa-chat' + (chat.start ? ' wa-chat--start' : '') + (active ? ' is-active' : '') };
+      if (active) attrs['aria-current'] = 'true';
+      var btn = h('button', attrs, [
+        chat.start ? h('span', { class: 'wa-avatar', 'aria-hidden': 'true' }, [icon('fas fa-comment-medical')]) : avatar(chat),
+        h('span', { class: 'wa-chat-main' }, [
+          h('span', { class: 'wa-chat-row' }, [
+            h('span', { class: 'wa-chat-name', text: chat.name }),
+            chat.at ? h('span', { class: 'wa-chat-time' + (unread ? ' is-unread' : ''), text: listTime(chat.at) }) : null
+          ]),
+          h('span', { class: 'wa-chat-row' }, [
+            preview,
+            unread ? h('span', { class: 'wa-chat-unread', text: String(chat.unread), 'aria-label': chat.unread + ' unread' }) : null
+          ])
+        ])
+      ]);
+      btn.addEventListener('click', function () {
+        // Named as typed; the server works out the country code when it sends.
+        openChat(chat.start ? { number: chat.number, name: el.search.value.trim(), group: false } : chat);
+      });
+      return h('li', {}, [btn]);
+    }
+
+    // ── conversation ─────────────────────────────────────────────────────
+    function openChat(chat) {
+      state.current = chat;
+      state.threadSig = '';
+      state.server = [];
+      el.input.value = '';
+      clearAttachment();
+      tplHide(false);
+      // An official number: a brand-new chat can only start with a template;
+      // an existing one is settled when its messages load.
+      cloudWindow(chat.jid ? null : false);
+      showThread();
+      if (chat.jid) {
+        note(el.thread, 'Loading messages…');
+        loadThread(true);
+        if (chat.unread > 0) {
+          chat.unread = 0;
+          api(urls.readUrl + chatQuery(chat), { method: 'POST' }).catch(function () {});
+        }
+      } else {
+        note(el.thread, 'New chat', 'Your first message starts the conversation with ' + chat.name + '.');
+      }
+      if (page) {
+        // The list beside it: this chat marked, its unread badge gone.
+        pageUrl(chat);
+        updateListSub();
+        renderChats();
+      }
+      el.input.focus();
+    }
+    function showThread() {
+      var chat = state.current;
+      if (page) {
+        el.empty.hidden = true;
+        dock.classList.add('is-thread');
+      } else {
+        el.listView.hidden = true;
+      }
+      el.threadView.hidden = false;
+      el.back.hidden = leadOnly; // lead-only users never see the chat list
+      el.error.hidden = true;
+      el.title.textContent = chat.name;
+      el.sub.textContent = chat.group ? 'Group'
+        : !chat.phone ? 'Number hidden by WhatsApp'
+        : chat.name === '+' + chat.phone ? 'Not saved in the CRM' // the title already is the number
+        : '+' + chat.phone;
+      el.avatar.replaceChildren.apply(el.avatar, Array.prototype.slice.call(avatar(chat).childNodes));
+      // Calls: official numbers only, to a chat with a known phone.
+      el.callBtn.hidden = !(state.cloud && chat.phone && !chat.group && window.RTCPeerConnection);
+      renderLeadBar();
+    }
+
+    // ── "Create lead" (Settings → WhatsApp turns it on: data-lead-url) ────
+    // Shown over a chat whose number no lead, customer or supplier has
+    // (chat.crm), and after a lead is made, as a link to it.
+    function renderLeadBar() {
+      var chat = state.current;
+      var show = !!urls.leadUrl && !!chat && !chat.group && !!chat.phone && (!chat.crm || !!chat.leadUrl);
+      el.leadBar.hidden = !show;
+      if (!show) return;
+      var made = !!chat.leadUrl;
+      el.leadText.textContent = made ? 'Lead: ' + chat.leadName : 'This number is not in the CRM yet.';
+      el.makeLead.hidden = made;
+      el.makeLead.disabled = false;
+      el.leadLink.hidden = !made;
+      if (made) el.leadLink.href = chat.leadUrl;
+    }
+    if (urls.leadUrl) {
+      el.makeLead.addEventListener('click', function () {
+        var chat = state.current;
+        if (!chat || !chat.phone) return;
+        el.makeLead.disabled = true;
+        el.error.hidden = true;
+        var bare = chat.unknown || chat.name === '+' + chat.phone;
+        api(urls.leadUrl, { method: 'POST', body: { phone: chat.phone, name: bare ? '' : chat.name } })
+          .then(function (data) {
+            chat.crm = true;
+            chat.leadUrl = data.lead.url;
+            chat.leadName = data.lead.name;
+            if (bare) { chat.name = data.lead.name; chat.unknown = false; }
+            if (window.crmToast) window.crmToast(data.message, 'ok');
+            if (state.current === chat) {
+              el.title.textContent = chat.name;
+              renderLeadBar();
+            }
+            renderChats();
+          })
+          .catch(function (err) {
+            el.makeLead.disabled = false;
+            el.error.classList.remove('is-info');
+            el.error.textContent = err.message;
+            el.error.hidden = false;
+          });
+      });
+    }
+
+    // ?jid= plus the chat's other addresses (a LID and a phone for one person,
+    // see WhatsappInbox.chats), so messages filed under either are shown.
+    function chatQuery(chat) {
+      return '?jid=' + encodeURIComponent(chat.jid) + (chat.jids || []).filter(function (j) { return j !== chat.jid; })
+        .map(function (j) { return '&alt[]=' + encodeURIComponent(j); }).join('');
+    }
+
+    function loadThread(first) {
+      var chat = state.current;
+      if (!chat || !chat.jid) return Promise.resolve();
+      return api(urls.messagesUrl + chatQuery(chat)).then(function (data) {
+        if (state.current !== chat) return; // switched chats meanwhile
+        renderThread(data.messages || [], first);
+        if (data.cloud) cloudWindow(data.cloud.window_open);
+      }).catch(function (err) {
+        if (first) note(el.thread, 'Couldn’t load messages', err.message);
+      });
+    }
+
+    // A message stays in its chat's outbox, shown with a tick, from the moment
+    // the gateway accepts it until the thread's own copy of it comes back (it
+    // can lag, or never come if the gateway keeps no copy); 10 minutes at most.
+    var OUTBOX_MS = 10 * 60 * 1000;
+
+    // The gateway's copy of the thread; live messages that it has caught up
+    // with leave chat.live, and sent ones leave the outbox.
+    function renderThread(messages, forceBottom) {
+      var chat = state.current;
+      var ids = {};
+      messages.forEach(function (m) { if (m.id) ids[m.id] = true; });
+      state.server = messages;
+      if (chat) {
+        chat.live = (chat.live || []).filter(function (m) { return !ids[m.id] && Date.now() - Date.parse(m.at || 0) < OUTBOX_MS; });
+        chat.outbox = (chat.outbox || []).filter(function (o) { return !ids[o.id] && Date.now() - o.sentAt < OUTBOX_MS; });
+        if (!chat.outbox.length && el.error.classList.contains('is-info')) el.error.hidden = true;
+      }
+      draw(forceBottom);
+    }
+
+    // What the thread shows: the gateway's copy, then live arrivals it does not
+    // have yet, then sent messages still in the outbox; one bubble per message
+    // id, with the furthest tick any copy has.
+    function draw(forceBottom) {
+      var chat = state.current;
+      var byId = {}, messages = [];
+      [state.server, (chat && chat.live) || [], (chat && chat.outbox) || []].forEach(function (list) {
+        list.forEach(function (m) {
+          if (m.id && byId[m.id]) { byId[m.id].status = best(byId[m.id].status, m.status); return; }
+          var copy = Object.assign({}, m);
+          if (m.id) byId[m.id] = copy;
+          messages.push(copy);
+        });
+      });
+      messages.sort(function (a, b) { return (a.ts || Date.parse(a.at) / 1000 || 0) - (b.ts || Date.parse(b.at) / 1000 || 0); });
+      var last = messages[messages.length - 1];
+      var sig = messages.length + ':' + (last ? last.id + last.status : '');
+      if (sig === state.threadSig && !forceBottom) return;
+      state.threadSig = sig;
+
+      var box = el.thread;
+      var atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+      if (!messages.length) {
+        note(box, 'No messages yet', 'Older messages show here only if they arrived after WhatsApp was linked.');
+        return;
+      }
+      var rows = [], prevDay = null;
+      messages.forEach(function (m) {
+        var d = m.at ? new Date(m.at) : null;
+        if (d && (!prevDay || !sameDay(prevDay, d))) { rows.push(h('li', { class: 'wa-day', text: dayLabel(d) })); prevDay = d; }
+        rows.push(bubble(m));
+      });
+      box.replaceChildren.apply(box, rows);
+      if (forceBottom || atBottom) box.scrollTop = box.scrollHeight;
+    }
+
+    // WhatsappChatsController#file for a stored message's media.
+    function fileUrl(id) { return withNumber(urls.fileUrl.replace(/ID$/, encodeURIComponent(id))); }
+    var photoState = {}; // full-size photo URL → 'ok' | 'failed'
+    function stored(m) { return m.id && !/^local-/.test(m.id) && m.status !== 'pending'; }
+
+    function bubble(m) {
+      var meta = h('span', { class: 'wa-msg-meta' }, [document.createTextNode(m.at ? clock(new Date(m.at)) + ' ' : '')]);
+      if (m.from_me) meta.appendChild(tick(m.status));
+      // m.image: a photo just sent from this browser (an object URL), until the
+      // thread reloads. m.thumb: WhatsApp's small, blurry preview. The real photo
+      // comes from #file; it replaces the preview once it has loaded.
+      var photo = m.image || m.thumb || m.kind === 'image';
+      var full = m.image || (stored(m) && m.kind ? fileUrl(m.id) : null);
+      var caption = photo ? String(m.text).replace(/^📷 ?/, '').replace(/^Photo$/, '') : m.text;
+
+      var picture = null;
+      var missing = function () { return h('span', { class: 'wa-msg-text wa-msg-missing', text: '📷 Photo (no longer on WhatsApp)' }); };
+      // photoState remembers each photo's outcome, so the thread redrawing on
+      // every live event never asks for a photo twice (a failed one is not
+      // cached by the browser and would be fetched again each time).
+      var known = full && !m.image ? photoState[full] : null;
+      if (photo && known === 'failed' && !m.thumb) {
+        picture = missing();
+      } else if (photo) {
+        var img = h('img', { class: 'wa-msg-img', alt: caption || 'Photo', loading: 'lazy',
+                             src: m.image || (known === 'ok' ? full : (m.thumb || full)) });
+        if (!m.image && full && m.thumb && !known) {
+          var real = new Image();
+          real.onload = function () { photoState[full] = 'ok'; img.src = full; };
+          real.onerror = function () { photoState[full] = 'failed'; };
+          real.src = full;
+        }
+        img.addEventListener('load', function () { if (full && img.src.indexOf(full) !== -1) photoState[full] = 'ok'; });
+        img.addEventListener('error', function () {
+          if (m.thumb && img.src === m.thumb) return;
+          if (full) photoState[full] = 'failed';
+          if (m.thumb) img.src = m.thumb; else img.replaceWith(missing());
+        });
+        picture = img;
+        if (full) {
+          picture = h('button', { type: 'button', class: 'wa-msg-photo', 'aria-label': 'Open photo' }, [img]);
+          picture.addEventListener('click', function () { openLightbox(full, caption, m.file_name); });
+        }
+      }
+
+      // Documents, videos and voice notes open (or download) from #file.
+      var body = null;
+      if (!photo || caption) {
+        body = !photo && full && m.kind
+          ? h('a', { class: 'wa-msg-text wa-msg-file', href: full, target: '_blank', rel: 'noopener', text: caption,
+                     title: m.kind === 'document' ? 'Open the file' : 'Open' })
+          : h('span', { class: 'wa-msg-text', text: caption });
+      }
+      return h('li', { class: 'wa-msg ' + (m.from_me ? 'wa-msg--out' : 'wa-msg--in') + (m.media ? ' wa-msg--media' : '') +
+                       (photo ? ' wa-msg--photo' : '') + (m.status === 'pending' ? ' wa-msg--pending' : '') }, [
+        m.author ? h('span', { class: 'wa-msg-author', text: m.author }) : null,
+        picture,
+        body,
+        meta
+      ]);
+    }
+
+    // ── photo viewer ─────────────────────────────────────────────────────
+    function openLightbox(src, caption, name) {
+      state.lbReturn = document.activeElement;
+      el.lbImg.hidden = true;
+      el.lbImg.removeAttribute('src');
+      el.lbStatus.textContent = 'Loading photo…';
+      el.lbStatus.hidden = false;
+      el.lbCaption.textContent = caption || '';
+      el.lbOpen.href = src;
+      el.lbDownload.href = src;
+      el.lbDownload.setAttribute('download', name || 'whatsapp-photo');
+      el.lbImg.onload = function () { el.lbStatus.hidden = true; el.lbImg.hidden = false; };
+      el.lbImg.onerror = function () { el.lbStatus.textContent = 'This photo could not be loaded from WhatsApp.'; };
+      el.lbImg.src = src;
+      el.lb.hidden = false;
+      el.lbClose.focus();
+    }
+    function closeLightbox() {
+      el.lb.hidden = true;
+      el.lbImg.removeAttribute('src');
+      if (state.lbReturn && document.body.contains(state.lbReturn)) state.lbReturn.focus();
+    }
+
+    // POST with upload progress (fetch cannot report it). onProgress gets the
+    // fraction of the file the server has received, 0 to 1.
+    function upload(url, form, onProgress) {
+      return new Promise(function (resolve, reject) {
+        var xhr = new XMLHttpRequest();
+        state.xhr = xhr;
+        xhr.open('POST', withNumber(url));
+        xhr.setRequestHeader('Accept', 'application/json');
+        xhr.setRequestHeader('X-CSRF-Token', token);
+        xhr.upload.onprogress = function (e) { if (e.lengthComputable) onProgress(e.loaded / e.total, e.loaded, e.total); };
+        xhr.upload.onload = function () { onProgress(1); };
+        xhr.onload = function () {
+          var data = {};
+          try { data = JSON.parse(xhr.responseText || '{}'); } catch (e) { /* not JSON */ }
+          if (xhr.status >= 200 && xhr.status < 300 && !data.error) resolve(data);
+          else reject(new Error(data.error || (xhr.status === 413 ? 'That file is too large for the server.' : 'WhatsApp did not answer (' + xhr.status + ').')));
+        };
+        xhr.onerror = function () { reject(new Error('The upload failed. Check the connection and try again.')); };
+        xhr.onabort = function () { var e = new Error('Cancelled.'); e.cancelled = true; reject(e); };
+        xhr.send(form);
+      });
+    }
+    function size(bytes) {
+      return bytes < 1048576 ? Math.max(1, Math.round(bytes / 1024)) + ' KB' : (bytes / 1048576).toFixed(1) + ' MB';
+    }
+
+    function sendMessage() {
+      var chat = state.current;
+      var text = el.input.value.trim();
+      var file = state.file;
+      if (!chat || (!text && !file) || el.send.disabled || state.busy) return;
+
+      tplHide(false);
+      el.error.hidden = true;
+      el.send.disabled = true;
+      var isImage = file && file.type.indexOf('image/') === 0;
+      var draft = {
+        from_me: true, at: new Date().toISOString(), status: 'pending', media: !!file && !isImage,
+        image: isImage ? state.fileUrl : null,
+        text: file ? (isImage ? (text || '📷 Photo') : ['📄', file.name, text].filter(Boolean).join(' ')) : text
+      };
+      var pending = bubble(draft);
+      // A file shows how much of it has reached the server; nothing else can
+      // be sent until it is through (or cancelled).
+      var progress = null;
+      if (file) {
+        state.busy = true;
+        var bar = h('span', { class: 'wa-progress-bar' });
+        var label = h('span', { class: 'wa-progress-label', text: 'Uploading 0% · 0 of ' + size(file.size) });
+        var cancel = h('button', { type: 'button', class: 'wa-progress-cancel', text: 'Cancel' });
+        cancel.addEventListener('click', function () { if (state.xhr) state.xhr.abort(); });
+        progress = h('span', { class: 'wa-progress', role: 'progressbar', 'aria-label': 'Upload',
+                               'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' },
+                     [h('span', { class: 'wa-progress-track' }, [bar]), label, cancel]);
+        pending.insertBefore(progress, pending.querySelector('.wa-msg-meta'));
+      }
+      if (!el.thread.querySelector('.wa-msg')) el.thread.replaceChildren();
+      el.thread.appendChild(pending);
+      el.thread.scrollTop = el.thread.scrollHeight;
+      el.input.value = '';
+      // Keep the object URL alive for the pending bubble; drop the preview strip.
+      state.file = null;
+      state.fileUrl = null;
+      state.fileReady = false;
+      el.file.value = '';
+      el.preview.hidden = true;
+      el.input.placeholder = 'Type a message';
+      autosize();
+
+      var body;
+      if (file) {
+        body = new FormData();
+        body.append('file', file);
+        body.append('text', text);
+        body.append(chat.jid ? 'jid' : 'number', chat.jid || chat.number);
+      } else {
+        body = chat.jid ? { jid: chat.jid, text: text } : { number: chat.number, text: text };
+      }
+      var request = file
+        ? upload(urls.mediaUrl, body, function (fraction, loaded) {
+            var pct = Math.floor(fraction * 100);
+            bar.style.width = pct + '%';
+            progress.setAttribute('aria-valuenow', String(pct));
+            if (fraction >= 1) {
+              // All of it is on the server; WhatsApp's own upload reports no progress.
+              progress.classList.add('is-sending');
+              label.textContent = 'Sending to WhatsApp…';
+              cancel.remove();
+            } else {
+              label.textContent = 'Uploading ' + pct + '% · ' + size(loaded) + ' of ' + size(file.size);
+            }
+          })
+        : api(urls.messagesUrl, { method: 'POST', body: body });
+      request.then(function (data) {
+        if (!chat.jid && data.jid) { chat.jid = data.jid; chat.phone = data.jid.split('@')[0]; showThread(); pageUrl(chat); }
+        // The gateway files a message under the address it really went to: for a
+        // private LID whose phone it knows, the phone. Read that address too.
+        chat.jids = chat.jids || [chat.jid];
+        if (data.sent_jid && chat.jids.indexOf(data.sent_jid) === -1) {
+          chat.jids.push(data.sent_jid);
+          if (!chat.phone && /@s\.whatsapp\.net$/.test(data.sent_jid)) { chat.phone = data.sent_jid.split('@')[0]; showThread(); }
+        }
+        // Accepted: a tick instead of the clock, kept until the thread's own copy arrives.
+        draft.id = data.id || 'local-' + Date.now();
+        draft.status = 'sent';
+        draft.sentAt = Date.now();
+        chat.outbox = (chat.outbox || []).concat(draft);
+        var shown = bubble(draft);
+        if (pending.parentNode) pending.replaceWith(shown);
+        updateListFor({ jids: chat.jids, phone: chat.phone, message: draft });
+        // Ticks arrive live. One check after 20s that the gateway kept a copy:
+        // if not, it would vanish on a refresh, so say so.
+        setTimeout(function () {
+          if (state.current !== chat) return;
+          loadThread(false).then(function () {
+            if (state.current !== chat || !(chat.outbox || []).some(function (o) { return o.id === draft.id; })) return;
+            el.error.textContent = 'Sent. The WhatsApp gateway has not saved a copy, so it may not show here after a refresh.';
+            el.error.classList.add('is-info');
+            el.error.hidden = false;
+          });
+        }, 20000);
+      }).catch(function (err) {
+        if (err.cancelled) {
+          // Back to how it was before Send: the file attached, the caption typed.
+          pending.remove();
+          state.busy = false;
+          if (!el.input.value) el.input.value = text;
+          setAttachment(file);
+          return;
+        }
+        pending.classList.remove('wa-msg--pending');
+        pending.classList.add('wa-msg--failed');
+        if (progress) progress.remove();
+        if (!el.input.value) { el.input.value = text; }
+        if (file && !state.file) setAttachment(file); // offer it again (this clears the error line, so first)
+        el.error.classList.remove('is-info');
+        el.error.textContent = err.message;
+        el.error.hidden = false;
+        autosize();
+      }).finally(function () {
+        if (file) { state.busy = false; state.xhr = null; }
+        autosize();
+      });
+    }
+
+    function autosize() {
+      el.input.style.height = 'auto';
+      el.input.style.height = Math.min(el.input.scrollHeight + 2, 120) + 'px';
+      // Nothing to send, a file still loading into the preview, or a file
+      // still uploading: Send stays off.
+      el.send.disabled = state.busy || (state.file ? !state.fileReady : !el.input.value.trim());
+      el.attach.disabled = state.busy;
+      el.tplOpen.disabled = state.busy;
+    }
+
+    // ── attachment (one photo or PDF, with the message box as its caption) ──
+    function setAttachment(file) {
+      el.error.hidden = true;
+      el.error.classList.remove('is-info');
+      if (FILE_TYPES.indexOf(file.type) === -1) {
+        el.error.textContent = 'Only photos (JPG, PNG, WebP) and PDFs can be sent.';
+        el.error.hidden = false;
+        return;
+      }
+      if (!file.size) {
+        el.error.textContent = 'That file is empty.';
+        el.error.hidden = false;
+        return;
+      }
+      if (file.size > MAX_FILE) {
+        el.error.textContent = 'Files can be at most 16 MB.';
+        el.error.hidden = false;
+        return;
+      }
+      clearAttachment();
+      state.file = file;
+      var isImage = file.type.indexOf('image/') === 0;
+      var label = file.name + ' · ' + size(file.size);
+      // A photo can be sent once the browser has read it; a PDF straight away.
+      state.fileReady = !isImage;
+      if (isImage) {
+        state.fileUrl = URL.createObjectURL(file);
+        var thumb = h('img', { alt: '' });
+        thumb.onload = function () {
+          if (state.file !== file) return;
+          state.fileReady = true;
+          el.previewName.textContent = label;
+          autosize();
+        };
+        thumb.onerror = function () {
+          if (state.file !== file) return;
+          clearAttachment();
+          el.error.textContent = 'That photo could not be read. Try another file.';
+          el.error.hidden = false;
+        };
+        thumb.src = state.fileUrl;
+        el.previewThumb.replaceChildren(thumb);
+        el.previewName.textContent = 'Loading ' + file.name + '…';
+      } else {
+        el.previewThumb.replaceChildren(icon('fas fa-file-pdf'));
+        el.previewName.textContent = label;
+      }
+      el.preview.hidden = false;
+      el.input.placeholder = 'Add a caption (optional)';
+      autosize();
+      el.input.focus();
+    }
+    function clearAttachment() {
+      if (state.fileUrl) URL.revokeObjectURL(state.fileUrl);
+      state.file = null;
+      state.fileUrl = null;
+      state.fileReady = false;
+      el.file.value = '';
+      el.preview.hidden = true;
+      el.input.placeholder = 'Type a message';
+      autosize();
+    }
+
+    // ── voice calls on an official number (WhatsappCall) ─────────────────
+    // The browser carries the audio over WebRTC; the server only relays the
+    // session descriptions to Meta. Incoming: Meta's offer rings here, Answer
+    // claims the call (first user wins), the browser answers the offer, and
+    // the server sends Meta pre_accept + accept. The microphone stays muted
+    // until Meta has accepted, as Meta asks (no audio before that). Outgoing:
+    // the customer must have allowed calls; the browser makes the offer and
+    // Meta's answer comes back over the live feed (answer_sdp).
+    //
+    // call: { id, direction, status, name, phone, mine, pc, stream, muted,
+    //         over, text, startedAt, pending } -- one at a time per dock.
+    var ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+    // Inbox → WhatsApp?answer=<call id>&wa_number=<id>: Answer was pressed on
+    // another page's call screen; pick that call up as soon as it is seen
+    // ringing (checkRinging, once the chats load). Taken off the address bar
+    // so a reload does not answer again.
+    var autoAnswer = null;
+    if (page) {
+      var landing = new URL(window.location.href);
+      autoAnswer = landing.searchParams.get('answer');
+      if (autoAnswer && window.history.replaceState) {
+        landing.searchParams.delete('answer');
+        landing.searchParams.delete('wa_number');
+        window.history.replaceState(window.history.state, '', landing.pathname + landing.search + landing.hash);
+      }
+    }
+    var call = null;
+    var callTimers = { ring: null, clock: null, close: null };
+    var callBuffer = {}; // events for an outgoing call whose id is not back yet
+
+    function callUrl(id, action) { return urls.callsUrl + '/' + encodeURIComponent(id) + '/' + action; }
+    function clockText(seconds) {
+      seconds = Math.max(0, Math.round(seconds));
+      return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    }
+
+    function initials(name) {
+      var words = String(name || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+      return words.slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join('');
+    }
+
+    // The call screen (a card over the page) or, during a call the user made
+    // smaller, the bar at the bottom (call.compact).
+    function renderCall() {
+      clearTimeout(callTimers.close);
+      if (!call) { el.callPanel.hidden = true; alertStop(); return; }
+      var ringingHere = call.direction === 'inbound' && call.status === 'ringing' && !call.mine && !call.over;
+      var live = call.mine && !call.over && call.status !== 'permission';
+      var talking = live && call.status === 'answered';
+      if (!live) call.compact = false;
+      el.callPanel.hidden = false;
+      el.callPanel.classList.toggle('is-ringing', ringingHere || (live && call.status !== 'answered'));
+      el.callPanel.classList.toggle('is-talking', talking);
+      el.callPanel.classList.toggle('is-over', !!call.over);
+      el.callPanel.classList.toggle('is-compact', !!call.compact);
+
+      var name = call.name || (call.phone ? '+' + call.phone : 'WhatsApp call');
+      el.callName.textContent = name;
+      el.callPhone.textContent = call.name && call.phone ? '+' + call.phone : '';
+      var letters = initials(call.name);
+      el.callAvatar.innerHTML = letters ? '' : '<i class="fas fa-user"></i>';
+      if (letters) el.callAvatar.textContent = letters;
+      // Each caller keeps one colour, as on the every-page ringer.
+      var seed = String(call.phone || call.name || ''), tint = 0;
+      for (var i = 0; i < seed.length; i++) tint = (tint * 31 + seed.charCodeAt(i)) % 360;
+      el.callAvatar.style.setProperty('--wr-hue', tint);
+      el.callState.textContent = call.text || '';
+      el.callBarName.textContent = name;
+      el.callBarState.textContent = call.text || '';
+
+      el.callAnswerWrap.hidden = !ringingHere;
+      el.callDeclineWrap.hidden = !ringingHere;
+      el.callHangupWrap.hidden = !live;
+      el.callMuteWrap.hidden = !talking;
+      [el.callMute, el.callBarMute].forEach(function (btn) {
+        btn.setAttribute('aria-pressed', call.muted ? 'true' : 'false');
+        btn.setAttribute('aria-label', call.muted ? 'Unmute' : 'Mute');
+        btn.querySelector('i').className = call.muted ? 'fas fa-microphone-slash' : 'fas fa-microphone';
+      });
+      el.callMuteLabel.textContent = call.muted ? 'Unmute' : 'Mute';
+      el.callBarMute.hidden = !talking;
+      el.callMin.hidden = !live;
+      el.callAsk.hidden = !(call.status === 'permission' && call.canAsk && !call.over);
+      el.callClose.hidden = !(call.over || call.status === 'permission');
+      if (ringingHere) alertStart(name); else alertStop();
+      if (call.over) {
+        var shown = call;
+        callTimers.close = setTimeout(function () { if (call === shown) { call = null; renderCall(); } }, 6000);
+      }
+    }
+
+    // ── call sounds (Web Audio, nothing to download) ──
+    // Incoming: a ringtone every 2.6s, whether or not new-message sounds are
+    // muted (a call is not a message). Outgoing: a soft ringback while the
+    // customer's phone rings. Browsers allow sound only after the user has
+    // clicked or typed on the page (soundUnlock), so a page nobody touched
+    // since it loaded rings silently; the screen, tab title and notification
+    // still show the call.
+    function tone(freq, start, length, peak, type) {
+      var ctx = sound.ctx;
+      var osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = type || 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(peak, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + length + 0.05);
+    }
+    function ringtone() {
+      var ctx = sound.ctx;
+      if (!ctx || ctx.state !== 'running') return;
+      var t = ctx.currentTime;
+      // Two rising phrases, a marimba-like sine with a soft octave above.
+      [[0, 659.25], [0.16, 830.61], [0.32, 987.77], [0.62, 659.25], [0.78, 830.61], [0.94, 987.77], [1.1, 1318.5]]
+        .forEach(function (n) {
+          tone(n[1], t + n[0], 0.42, 0.2);
+          tone(n[1] * 2, t + n[0], 0.2, 0.035, 'triangle');
+        });
+    }
+    function ringback() {
+      var ctx = sound.ctx;
+      if (!ctx || ctx.state !== 'running') return;
+      var t = ctx.currentTime;
+      [0, 0.6].forEach(function (at) {
+        tone(400, t + at, 0.4, 0.05);
+        tone(450, t + at, 0.4, 0.05);
+      });
+    }
+    function startRing() {
+      stopRing();
+      soundUnlock();
+      ringtone();
+      callTimers.ring = setInterval(ringtone, 2600);
+      if (navigator.vibrate) { try { navigator.vibrate([400, 200, 400]); } catch (e) {} }
+    }
+    function startRingback() {
+      stopRing();
+      ringback();
+      callTimers.ring = setInterval(ringback, 3000);
+    }
+    function stopRing() { clearInterval(callTimers.ring); callTimers.ring = null; }
+
+    // While a call rings: the tab title blinks and, when the browser allows
+    // notifications for this site, one pops up (clicking it comes back here).
+    var callAlert = { title: null, blink: null, note: null };
+    function alertStart(name) {
+      if (callAlert.blink) return;
+      callAlert.title = document.title;
+      var on = false;
+      callAlert.blink = setInterval(function () {
+        on = !on;
+        document.title = on ? '📞 ' + name + ' is calling…' : callAlert.title;
+      }, 1000);
+      if (window.Notification && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
+        try {
+          callAlert.note = new Notification('Incoming WhatsApp call', { body: name, tag: 'wa-call', requireInteraction: true });
+          callAlert.note.onclick = function () { window.focus(); callAlert.note.close(); };
+        } catch (e) {}
+      }
+    }
+    function alertStop() {
+      if (callAlert.blink) { clearInterval(callAlert.blink); document.title = callAlert.title; }
+      callAlert.blink = null;
+      if (callAlert.note) { try { callAlert.note.close(); } catch (e) {} callAlert.note = null; }
+    }
+
+    function startClock(c) {
+      stopRing();
+      c.startedAt = Date.now();
+      clearInterval(callTimers.clock);
+      callTimers.clock = setInterval(function () {
+        if (call !== c || c.over) return clearInterval(callTimers.clock);
+        c.text = (c.muted ? 'Muted · ' : '') + clockText((Date.now() - c.startedAt) / 1000);
+        el.callState.textContent = c.text;
+        el.callBarState.textContent = c.text;
+      }, 1000);
+    }
+
+    // Tears down the audio and shows how the call ended for a few seconds.
+    function endCall(c, text) {
+      if (!c || c.over) return;
+      c.over = true;
+      c.text = text;
+      stopRing();
+      clearInterval(callTimers.clock);
+      if (c.pc) { try { c.pc.close(); } catch (e) {} }
+      if (c.stream) c.stream.getTracks().forEach(function (t) { t.stop(); });
+      el.callAudio.srcObject = null;
+      if (call === c) renderCall();
+    }
+    // Something failed on our side: tell the server (and Meta) it is over.
+    function callFailed(c, message) {
+      if (c && c.id && !c.over) api(callUrl(c.id, 'hangup'), { method: 'POST' }).catch(function () {});
+      endCall(c, message || 'The call could not connect.');
+    }
+    function endedText(info) {
+      if (info.status === 'ended') return 'Call ended' + (info.duration ? ' · ' + clockText(info.duration) : '');
+      if (info.status === 'rejected') return info.direction === 'inbound' ? 'Declined' : 'The customer declined';
+      if (info.status === 'failed') return 'The call failed' + (info.error ? ' (' + info.error + ')' : '');
+      return info.direction === 'inbound' ? 'Missed call' : 'No answer';
+    }
+
+    function media() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        return Promise.reject(new Error('This browser cannot make calls (it needs a secure https page).'));
+      }
+      return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+        .catch(function () { throw new Error('The microphone is blocked. Allow it for this site in the browser, then try again.'); });
+    }
+    function newPeer(c, stream) {
+      var pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      stream.getAudioTracks().forEach(function (track) { track.enabled = false; pc.addTrack(track, stream); });
+      pc.ontrack = function (e) {
+        el.callAudio.srcObject = e.streams[0] || new MediaStream([e.track]);
+        el.callAudio.play().catch(function () {});
+      };
+      pc.onconnectionstatechange = function () {
+        if (pc.connectionState === 'failed' && call === c && !c.over) callFailed(c, 'The call connection dropped.');
+      };
+      c.pc = pc;
+      c.stream = stream;
+      return pc;
+    }
+    // Meta takes the whole session description at once (no trickle ICE), so
+    // wait for the browser to finish gathering its addresses (4s at most).
+    function iceDone(pc) {
+      if (pc.iceGatheringState === 'complete') return Promise.resolve();
+      return new Promise(function (resolve) {
+        var timer = setTimeout(resolve, 4000);
+        pc.addEventListener('icegatheringstatechange', function () {
+          if (pc.iceGatheringState === 'complete') { clearTimeout(timer); resolve(); }
+        });
+      });
+    }
+    function micOn(c) {
+      if (c.stream) c.stream.getAudioTracks().forEach(function (t) { t.enabled = !c.muted; });
+    }
+
+    // ── incoming ──
+    function ringIncoming(info) {
+      if (call && !call.over) return; // already on a call here
+      call = { id: info.id, direction: 'inbound', status: 'ringing', name: info.name, phone: info.phone,
+               mine: false, text: 'Incoming WhatsApp call…' };
+      if (dock.hidden) open();
+      if (dock.classList.contains('is-minimized')) toggleMinimized();
+      // Answer was pressed on another page (layouts/shared/_whatsapp_call_ringer).
+      if (autoAnswer && autoAnswer === info.id) {
+        autoAnswer = null;
+        renderCall();
+        answerCall();
+        return;
+      }
+      startRing();
+      renderCall();
+    }
+    function checkRinging() {
+      if (call && !call.over) return;
+      api(urls.ringingUrl).then(function (data) {
+        var info = (data.calls || [])[0];
+        if (info && (!call || call.over)) ringIncoming(info);
+      }).catch(function () {});
+    }
+    function answerCall() {
+      var c = call;
+      if (!c || c.mine || c.over || c.status !== 'ringing') return;
+      c.mine = true; // set before the claim, so our own "claimed" echo is not read as someone else's
+      c.text = 'Connecting…';
+      stopRing();
+      renderCall();
+      media().then(function (stream) {
+        if (c.over) { stream.getTracks().forEach(function (t) { t.stop(); }); return null; }
+        return api(callUrl(c.id, 'answer'), { method: 'POST' }).then(function (data) {
+          var pc = newPeer(c, stream);
+          return pc.setRemoteDescription({ type: 'offer', sdp: data.sdp })
+            .then(function () { return pc.createAnswer(); })
+            .then(function (answer) { return pc.setLocalDescription(answer); })
+            .then(function () { return iceDone(pc); })
+            .then(function () { return api(callUrl(c.id, 'accept'), { method: 'POST', body: { sdp: pc.localDescription.sdp } }); });
+        });
+      }).then(function (data) {
+        if (!data || c.over) return;
+        c.status = 'answered';
+        micOn(c);
+        startClock(c);
+        c.text = '0:00';
+        renderCall();
+      }).catch(function (err) { callFailed(c, err.message); });
+    }
+    function declineCall() {
+      var c = call;
+      if (!c || c.over) return;
+      stopRing();
+      api(callUrl(c.id, 'reject'), { method: 'POST' }).catch(function () {});
+      endCall(c, 'Declined');
+    }
+
+    // ── outgoing ──
+    function callChat() {
+      var chat = state.current;
+      if (!chat || !chat.phone || (call && !call.over)) return;
+      soundUnlock();
+      var target = chat.jid ? 'jid=' + encodeURIComponent(chat.jid) : 'number=' + encodeURIComponent(chat.phone);
+      el.callBtn.disabled = true;
+      call = { id: null, direction: 'outbound', status: 'checking', name: chat.name, phone: chat.phone, mine: true,
+               text: 'Checking call permission…' };
+      renderCall();
+      var c = call;
+      api(urls.callPermissionUrl + '?' + target).then(function (data) {
+        var p = data.permission || {};
+        if (p.can_call || p.status === 'temporary' || p.status === 'permanent') return placeCall(c, chat);
+        c.status = 'permission';
+        c.canAsk = !!(p.can_request && data.window_open);
+        c.text = !data.window_open
+          ? 'Not allowed to call yet. They must message you first; then you can ask them to allow calls.'
+          : !p.can_request ? 'Not allowed to call yet, and WhatsApp allows only 1 request a day. Try again tomorrow.'
+          : 'This customer has not allowed calls yet.';
+        renderCall();
+      }).catch(function (err) { endCall(c, err.message); })
+        .then(function () { el.callBtn.disabled = false; });
+    }
+    function placeCall(c, chat) {
+      c.status = 'calling';
+      c.pending = true;
+      c.text = 'Calling…';
+      renderCall();
+      return media().then(function (stream) {
+        if (c.over) { stream.getTracks().forEach(function (t) { t.stop(); }); return null; }
+        var pc = newPeer(c, stream);
+        return pc.createOffer({ offerToReceiveAudio: true })
+          .then(function (offer) { return pc.setLocalDescription(offer); })
+          .then(function () { return iceDone(pc); })
+          .then(function () {
+            var body = { sdp: pc.localDescription.sdp, name: chat.name };
+            if (chat.jid) body.jid = chat.jid; else body.number = chat.phone;
+            return api(urls.callsUrl, { method: 'POST', body: body });
+          });
+      }).then(function (data) {
+        if (!data) return;
+        c.id = data.call.id;
+        c.pending = false;
+        if (c.over) { api(callUrl(c.id, 'hangup'), { method: 'POST' }).catch(function () {}); return; }
+        (callBuffer[c.id] || []).forEach(onCallEvent);
+        delete callBuffer[c.id];
+      }).catch(function (err) { callFailed(c, err.message); });
+    }
+    function askCallPermission() {
+      var c = call;
+      var chat = state.current;
+      if (!c || c.status !== 'permission' || !chat) return;
+      el.callAsk.disabled = true;
+      var body = chat.jid ? { jid: chat.jid } : { number: chat.phone };
+      api(urls.callPermissionUrl, { method: 'POST', body: body }).then(function () {
+        c.canAsk = false;
+        c.text = 'Asked. You can call once they tap “Allow” in WhatsApp.';
+        renderCall();
+        if (chat.jid && state.current === chat) loadThread(false);
+      }).catch(function (err) {
+        c.text = err.message;
+        renderCall();
+      }).then(function () { el.callAsk.disabled = false; });
+    }
+    function hangUp() {
+      var c = call;
+      if (!c || c.over) return;
+      if (c.id) api(callUrl(c.id, 'hangup'), { method: 'POST' }).catch(function () {});
+      endCall(c, 'Call ended' + (c.startedAt ? ' · ' + clockText((Date.now() - c.startedAt) / 1000) : ''));
+    }
+
+    // One { type: 'call', event:, call: } from the live feed (WhatsappCall#broadcast).
+    function onCallEvent(ev) {
+      var info = ev.call || {};
+      if (ev.event === 'incoming') { ringIncoming(info); return; }
+      // Our outgoing call's events can beat its own id back from the server.
+      if (call && call.pending && !call.over && call.direction === 'outbound' && info.direction === 'outbound' &&
+          (!call.id || call.id !== info.id)) {
+        (callBuffer[info.id] = callBuffer[info.id] || []).push(ev);
+        return;
+      }
+      var c = call;
+      if (!c || c.id !== info.id || c.over) return;
+      switch (ev.event) {
+        case 'claimed':
+          if (!c.mine) endCall(c, 'Answered by a colleague');
+          break;
+        case 'answer_sdp':
+          if (c.mine && c.pc && ev.sdp) {
+            c.pc.setRemoteDescription({ type: 'answer', sdp: ev.sdp }).catch(function () {
+              callFailed(c, 'The call could not connect.');
+            });
+            // Meta's answer means the call reached their phone; "answered"
+            // follows when they pick up.
+            if (c.status === 'calling') { c.status = 'ringing'; c.text = 'Ringing…'; startRingback(); renderCall(); }
+          }
+          break;
+        case 'ringing':
+          if (c.mine && c.direction === 'outbound' && c.status === 'calling') { c.status = 'ringing'; c.text = 'Ringing…'; startRingback(); renderCall(); }
+          break;
+        case 'answered':
+          if (c.mine && c.direction === 'outbound' && c.status !== 'answered') {
+            c.status = 'answered';
+            micOn(c);
+            startClock(c);
+            c.text = '0:00';
+            renderCall();
+          } else if (!c.mine) {
+            endCall(c, 'Answered by a colleague');
+          }
+          break;
+        case 'ended':
+          endCall(c, endedText(info));
+          break;
+      }
+    }
+
+    el.callBtn.addEventListener('click', callChat);
+    el.callAnswer.addEventListener('click', answerCall);
+    el.callDecline.addEventListener('click', declineCall);
+    el.callHangup.addEventListener('click', hangUp);
+    el.callAsk.addEventListener('click', askCallPermission);
+    el.callClose.addEventListener('click', function () { if (call && (call.over || call.status === 'permission')) { call = null; renderCall(); } });
+    function toggleMute() {
+      if (!call || call.status !== 'answered') return;
+      call.muted = !call.muted;
+      micOn(call);
+      if (call.startedAt) call.text = (call.muted ? 'Muted · ' : '') + clockText((Date.now() - call.startedAt) / 1000);
+      renderCall();
+    }
+    el.callMute.addEventListener('click', toggleMute);
+    el.callBarMute.addEventListener('click', toggleMute);
+    el.callBarHangup.addEventListener('click', hangUp);
+    el.callMin.addEventListener('click', function () { if (call) { call.compact = true; renderCall(); } });
+    el.callExpand.addEventListener('click', function () { if (call) { call.compact = false; renderCall(); } });
+    // Leaving the page mid-call hangs up rather than leaving the customer on a silent line.
+    window.addEventListener('pagehide', function () {
+      if (call && call.id && call.mine && !call.over && navigator.sendBeacon) {
+        var form = new FormData();
+        form.append('authenticity_token', token || '');
+        navigator.sendBeacon(withNumber(callUrl(call.id, 'hangup')), form);
+      }
+    });
+
+    // ── official number: approved Meta templates (WhatsappCloudApi) ───────
+    // Outside the customer's 24-hour window WhatsApp takes nothing but an
+    // approved template, so the composer is switched off and the bar picks,
+    // fills and sends one. open: true / false, or null when not known yet
+    // (treated as open). Does nothing for a QR-linked number.
+    var cloud = { list: null, numberId: null, loading: null };
+    function cloudWindow(open) {
+      var closed = !!state.cloud && open === false;
+      el.cloud.hidden = !closed;
+      [el.input, el.attach, el.tplOpen].forEach(function (n) { if (n) n.disabled = closed; });
+      el.input.placeholder = closed ? 'Send a template above first' : 'Type a message';
+      if (closed) { tplHide(false); cloudLoad(); }
+    }
+    function cloudLoad() {
+      if (cloud.list && cloud.numberId === state.numberId) { cloudRender(); return; }
+      if (cloud.loading) return;
+      el.cloudSelect.replaceChildren(h('option', { value: '', text: 'Loading templates…' }));
+      el.cloudSend.disabled = true;
+      cloud.loading = api(urls.cloudTemplatesUrl).then(function (data) {
+        cloud.list = data.templates || [];
+        cloud.numberId = state.numberId;
+        cloudRender();
+      }).catch(function (err) {
+        el.cloudSelect.replaceChildren(h('option', { value: '', text: 'Couldn’t load templates' }));
+        el.cloudPreview.textContent = err.message;
+      }).then(function () { cloud.loading = null; });
+    }
+    function cloudRender() {
+      var list = cloud.list || [];
+      var options = list.length
+        ? list.map(function (t, i) { return h('option', { value: String(i), text: t.name.replace(/_/g, ' ') + ' · ' + t.language }); })
+        : [h('option', { value: '', text: 'No approved templates on Meta yet' })];
+      el.cloudSelect.replaceChildren.apply(el.cloudSelect, options);
+      cloudFields();
+    }
+    function cloudPicked() {
+      var i = parseInt(el.cloudSelect.value, 10);
+      return isNaN(i) ? null : (cloud.list || [])[i] || null;
+    }
+    // One box per {{n}}. A greeting's {{1}} ("Hi {{1}}") starts as the chat's first name.
+    function cloudFields() {
+      var t = cloudPicked();
+      var chat = state.current || {};
+      el.cloudParams.replaceChildren();
+      for (var n = 1; t && n <= t.params; n++) {
+        var input = h('input', { type: 'text', class: 'crm-input', maxlength: '200',
+                                 placeholder: '{{' + n + '}}', 'aria-label': 'Blank ' + n + ' of the template' });
+        if (n === 1 && chat.name && !chat.unknown && /^\s*(hi|hello|dear|salam|assalam\S*)\s+\{\{\s*1\s*\}\}/i.test(t.body)) {
+          input.value = String(chat.name).split(/\s+/)[0];
+        }
+        el.cloudParams.appendChild(input);
+      }
+      cloudPreview();
+    }
+    function cloudValues() {
+      return Array.prototype.map.call(el.cloudParams.querySelectorAll('input'), function (i) { return i.value.trim(); });
+    }
+    function cloudPreview() {
+      var t = cloudPicked();
+      if (!t) { el.cloudPreview.textContent = ''; el.cloudSend.disabled = true; return; }
+      var values = cloudValues();
+      el.cloudPreview.textContent = t.body.replace(/\{\{\s*(\d+)\s*\}\}/g, function (all, n) { return values[n - 1] || all; });
+      el.cloudSend.disabled = values.some(function (v) { return !v; });
+    }
+    function cloudSend() {
+      var chat = state.current;
+      var t = cloudPicked();
+      if (!chat || !t || el.cloudSend.disabled) return;
+      el.cloudSend.disabled = true;
+      el.error.hidden = true;
+      var body = { name: t.name, language: t.language, params: cloudValues() };
+      if (chat.jid) body.jid = chat.jid; else body.number = chat.number;
+      api(urls.cloudTemplateUrl, { method: 'POST', body: body }).then(function (data) {
+        if (!chat.jid && data.jid) {
+          chat.jid = data.jid;
+          chat.jids = [data.jid];
+          chat.phone = data.jid.split('@')[0];
+          showThread();
+          pageUrl(chat);
+        }
+        cloudFields();
+        if (state.current === chat) return loadThread(true);
+      }).catch(function (err) {
+        el.error.textContent = err.message;
+        el.error.hidden = false;
+        cloudPreview();
+      });
+    }
+    el.cloudSelect.addEventListener('change', cloudFields);
+    el.cloudParams.addEventListener('input', cloudPreview);
+    el.cloudSend.addEventListener('click', cloudSend);
+
+    // ── reply templates (WhatsappTemplate) ───────────────────────────────
+    // tpl.data: the last #templates answer; slash: opened by "/" in the
+    // message box, which is then the filter (the panel's own search hides).
+    var tpl = { data: null, loading: null, slash: false, active: 0, shown: [] };
+    var SLASH = /^\/([^\n]{0,40})$/;
+
+    function tplLoad() {
+      if (!tpl.loading) {
+        tpl.loading = api(urls.templatesUrl).then(function (data) {
+          tpl.data = data;
+          return data;
+        }).finally(function () { tpl.loading = null; });
+      }
+      return tpl.loading;
+    }
+
+    // The chat's own name for {name}: a lead's or a saved contact's, never a
+    // bare number, so "Hi {name}," reads "Hi," rather than "Hi +9230...,".
+    function tplPersonName() {
+      var chat = state.current || {};
+      var name = String(chat.name || '').trim();
+      if (chat.group || chat.unknown || !/\p{L}/u.test(name)) return '';
+      return name;
+    }
+    function tplFill(body) {
+      var name = tplPersonName();
+      var data = tpl.data || {};
+      var values = {
+        name: name, first_name: name.split(/\s+/)[0] || '',
+        my_name: data.me || '', company: data.company || '',
+        date: new Date().toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })
+      };
+      return String(body || '')
+        .replace(/\{(name|first_name|my_name|company|date)\}/g, function (_, key) { return values[key] || ''; })
+        // What a blank placeholder leaves behind: "Hi ," / "Dear  {x}" / a line starting ", ".
+        .replace(/[ \t]+([,!.?])/g, '$1')
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/^[ \t]*,[ \t]*/gm, '')
+        .replace(/^[ \t]+|[ \t]+$/gm, '')
+        .trim();
+    }
+
+    function tplFilter() {
+      var term = (tpl.slash ? (SLASH.exec(el.input.value) || [])[1] || '' : el.tplSearch.value).trim().toLowerCase();
+      var all = (tpl.data && tpl.data.templates) || [];
+      if (!term) return all;
+      var starts = [], contains = [];
+      all.forEach(function (t) {
+        var title = t.title.toLowerCase();
+        if (title.indexOf(term) === 0) starts.push(t);
+        else if (title.indexOf(term) !== -1 || t.body.toLowerCase().indexOf(term) !== -1) contains.push(t);
+      });
+      return starts.concat(contains);
+    }
+
+    function tplRender() {
+      if (!tpl.data) {
+        el.tplList.replaceChildren(h('li', { class: 'wa-tpl-note', text: tpl.error || 'Loading templates…' }));
+        return;
+      }
+      var manage = tpl.data.manage_url;
+      el.tplManage.hidden = !manage;
+      if (manage) el.tplManage.href = manage;
+      tpl.shown = tplFilter();
+      if (tpl.active >= tpl.shown.length) tpl.active = Math.max(0, tpl.shown.length - 1);
+      if (!tpl.shown.length) {
+        var none = (tpl.data.templates || []).length === 0;
+        var children = [h('strong', { text: none ? 'No templates yet' : 'No template matches' })];
+        if (none) {
+          children.push(h('span', { text: manage ? 'Add ready-made replies under Settings → WhatsApp.' : 'Ask an admin to add some under Settings → WhatsApp.' }));
+          if (manage) children.push(h('a', { href: manage, class: 'wa-tpl-add', 'data-turbo': 'false', text: 'Add templates' }));
+        }
+        el.tplList.replaceChildren(h('li', { class: 'wa-tpl-note' }, children));
+        el.tplList.removeAttribute('aria-activedescendant');
+        return;
+      }
+      el.tplList.replaceChildren.apply(el.tplList, tpl.shown.map(function (t, i) {
+        var item = h('li', { class: 'wa-tpl-item' + (i === tpl.active ? ' is-active' : ''), role: 'option',
+                             id: 'wa-tpl-' + t.id, 'aria-selected': i === tpl.active ? 'true' : 'false' }, [
+          h('strong', { class: 'wa-tpl-title', text: t.title }),
+          h('span', { class: 'wa-tpl-body', text: tplFill(t.body).replace(/\s*\n\s*/g, ' ') })
+        ]);
+        // mousedown, so the message box (slash mode) keeps the focus.
+        item.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        item.addEventListener('click', function () { tplPick(t); });
+        item.addEventListener('mousemove', function () { if (tpl.active !== i) { tpl.active = i; tplMark(); } });
+        return item;
+      }));
+      tplMark();
+    }
+    function tplMark() {
+      var items = el.tplList.querySelectorAll('.wa-tpl-item');
+      items.forEach(function (item, i) {
+        item.classList.toggle('is-active', i === tpl.active);
+        item.setAttribute('aria-selected', i === tpl.active ? 'true' : 'false');
+      });
+      var current = items[tpl.active];
+      if (current) {
+        el.tplList.setAttribute('aria-activedescendant', current.id);
+        current.scrollIntoView({ block: 'nearest' });
+      }
+    }
+
+    function tplShow(slash) {
+      if (!state.current || state.busy) return;
+      var opening = el.tpl.hidden || tpl.slash !== !!slash;
+      tpl.slash = !!slash;
+      if (!opening) { tpl.active = 0; tplRender(); return; } // "/" filter typing: just re-filter
+      tpl.error = null;
+      tpl.active = 0;
+      el.tpl.hidden = false;
+      el.tpl.classList.toggle('is-slash', tpl.slash);
+      el.tplSearch.hidden = tpl.slash;
+      el.tplHint.hidden = !tpl.slash;
+      el.tplOpen.setAttribute('aria-expanded', 'true');
+      if (!tpl.slash) { el.tplSearch.value = ''; el.tplSearch.focus(); }
+      tplRender();
+      // Always asked again, so a template an admin just added shows; the last
+      // answer is on screen meanwhile.
+      tplLoad().then(function () { if (!el.tpl.hidden) tplRender(); }, function (err) {
+        if (tpl.data) return;
+        tpl.error = err.message;
+        if (!el.tpl.hidden) tplRender();
+      });
+    }
+    function tplHide(focusInput) {
+      if (el.tpl.hidden) return;
+      el.tpl.hidden = true;
+      tpl.slash = false;
+      el.tplOpen.setAttribute('aria-expanded', 'false');
+      if (focusInput) el.input.focus();
+    }
+    // Into the message box: in place of a "/filter", into an empty box, or at
+    // the cursor among what is already typed.
+    function tplPick(t) {
+      var text = tplFill(t.body);
+      var value = el.input.value;
+      if (tpl.slash || !value.trim()) {
+        el.input.value = text;
+      } else {
+        var start = el.input.selectionStart, end = el.input.selectionEnd;
+        if (typeof start !== 'number') { start = end = value.length; }
+        el.input.value = value.slice(0, start) + text + value.slice(end);
+        end = start + text.length;
+        el.input.setSelectionRange(end, end);
+      }
+      tplHide(true);
+      autosize();
+      el.input.scrollTop = el.input.scrollHeight;
+    }
+    // Arrow keys / Enter / Tab / Escape while the panel is open; true when used.
+    function tplKey(e) {
+      if (el.tpl.hidden) return false;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!tpl.shown.length) return true;
+        tpl.active = (tpl.active + (e.key === 'ArrowDown' ? 1 : -1) + tpl.shown.length) % tpl.shown.length;
+        tplMark();
+        return true;
+      }
+      if ((e.key === 'Enter' && !e.shiftKey && !e.isComposing) || e.key === 'Tab') {
+        if (!tpl.shown.length) return e.key === 'Enter' && !tpl.slash;
+        tplPick(tpl.shown[tpl.active]);
+        return true;
+      }
+      if (e.key === 'Escape') { tplHide(true); return true; }
+      return false;
+    }
+
+    // ── events ───────────────────────────────────────────────────────────
+    document.addEventListener('click', function (event) {
+      if (!event.target.closest || !document.body.contains(dock)) return;
+      // A lead row's WhatsApp icon: that lead's chat, instead of its wa.me link.
+      var lead = event.target.closest('[data-wa-chat-number]');
+      if (lead) {
+        event.preventDefault();
+        state.lastTrigger = lead;
+        openNumber(lead.dataset.waChatNumber, lead.dataset.waChatName);
+        return;
+      }
+      var trigger = event.target.closest('[data-wa-dock-open]');
+      if (!trigger) return;
+      event.preventDefault();
+      state.lastTrigger = trigger;
+      if (dock.hidden) open(); else close();
+    });
+    if (el.close) el.close.addEventListener('click', function (e) { e.stopPropagation(); close(); });
+    if (el.minimize) el.minimize.addEventListener('click', function (e) { e.stopPropagation(); toggleMinimized(); });
+    el.back.addEventListener('click', function (e) { e.stopPropagation(); showList(); loadChats(); el.search.focus(); });
+    if (!page) el.head.addEventListener('click', function (e) { if (!e.target.closest('button, a')) toggleMinimized(); });
+    // To the full inbox, on the chat open here (named as it is here).
+    if (el.expand) {
+      el.expand.addEventListener('click', function (e) {
+        var chat = state.current;
+        if (!chat || !chat.phone || chat.group) return;
+        e.preventDefault();
+        var url = new URL(el.expand.href, window.location.href);
+        url.searchParams.set('number', chat.phone);
+        if (chat.name) url.searchParams.set('name', chat.name);
+        window.location.href = url.pathname + url.search;
+      });
+    }
+    if (el.refresh) {
+      el.refresh.addEventListener('click', function () {
+        el.refresh.classList.add('is-spinning');
+        var done = function () { el.refresh.classList.remove('is-spinning'); };
+        loadChats().then(done, done);
+        if (state.current && state.current.jid) loadThread(false);
+      });
+    }
+    dock.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      if (!el.tpl.hidden) { tplHide(true); return; }
+      // On the page Escape leaves the conversation for the list.
+      if (page) { if (state.current) { showList(); el.search.focus(); } return; }
+      close();
+    });
+    el.search.addEventListener('input', renderChats);
+    el.search.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') return;
+      var first = el.list.querySelector('.wa-chat');
+      if (first) { e.preventDefault(); first.click(); }
+    });
+    el.input.addEventListener('input', function () {
+      autosize();
+      // "/" at the start of an otherwise empty box opens the templates, and
+      // what follows filters them; anything else closes a panel "/" opened.
+      if (SLASH.test(el.input.value) && !state.file) { if (el.tpl.hidden || tpl.slash) tplShow(true); }
+      else if (tpl.slash) tplHide(false);
+    });
+    el.input.addEventListener('keydown', function (e) {
+      if (tpl.slash && tplKey(e)) { e.preventDefault(); e.stopPropagation(); return; }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
+    });
+    el.tplOpen.addEventListener('click', function () {
+      if (!el.tpl.hidden && !tpl.slash) tplHide(true); else tplShow(false);
+    });
+    el.tplClose.addEventListener('click', function () { tplHide(true); });
+    el.tplSearch.addEventListener('input', function () { tpl.active = 0; tplRender(); });
+    el.tplSearch.addEventListener('keydown', function (e) {
+      if (tplKey(e)) { e.preventDefault(); e.stopPropagation(); }
+    });
+    // A click anywhere else in the dock closes the panel.
+    dock.addEventListener('mousedown', function (e) {
+      if (el.tpl.hidden || el.tpl.contains(e.target) || el.tplOpen.contains(e.target) || e.target === el.input) return;
+      tplHide(false);
+    });
+    el.composer.addEventListener('submit', function (e) { e.preventDefault(); sendMessage(); });
+    el.lbClose.addEventListener('click', closeLightbox);
+    el.lbStage.addEventListener('click', function (e) { if (e.target === el.lbStage) closeLightbox(); });
+    el.lb.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeLightbox(); } });
+    el.attach.addEventListener('click', function () { if (!state.busy) el.file.click(); });
+    el.file.addEventListener('change', function () { if (el.file.files[0]) setAttachment(el.file.files[0]); });
+    el.previewRemove.addEventListener('click', function () { clearAttachment(); el.input.focus(); });
+    // A photo pasted into the message box is attached, as in WhatsApp Web.
+    el.input.addEventListener('paste', function (e) {
+      var item = Array.prototype.find.call((e.clipboardData || {}).items || [], function (i) { return i.kind === 'file'; });
+      var file = item && item.getAsFile();
+      if (file) { e.preventDefault(); if (!state.busy) setAttachment(file); }
+    });
+
+    // Opens one number's chat, titled with the caller's name (the lead's) and
+    // keeping the known chat's picture and unread count when it is listed.
+    // number is international digits ("923001234567", WhatsappShare.normalize_phone),
+    // so its jid is known even for a chat older than the loaded list.
+    function openNumber(number, name) {
+      var n = digits(number);
+      if (!n) return;
+      var jid = n + '@s.whatsapp.net';
+      var known = (state.chats || []).find(function (c) { return c.jid === jid || c.phone === n; });
+      var chat = known ? Object.assign({}, known) : { jid: jid, phone: n, group: false, unread: 0 };
+      chat.named = !!(name || '').trim();
+      chat.byNumber = !known;
+      chat.name = (name || '').trim() || chat.name || '+' + n;
+      if (known) known.unread = 0;
+
+      state.current = chat;
+      var wasOpen = !dock.hidden;
+      if (!wasOpen) open(); // shows state.current's thread
+      else if (dock.classList.contains('is-minimized')) toggleMinimized();
+      openChat(chat);
+      if (leadOnly && wasOpen) loadChats(); // this lead's entry and live ticket
+    }
+
+    // For other buttons on the page.
+    window.waDock = { open: open, openNumber: openNumber };
+
+    if (el.sound) {
+      renderSoundToggle();
+      el.sound.addEventListener('click', function (e) {
+        e.stopPropagation();
+        sound.on = !sound.on;
+        try { window.localStorage.setItem('waDockSound', sound.on ? 'on' : 'off'); } catch (err) {}
+        renderSoundToggle();
+        if (sound.on) { soundUnlock(); chime(); } // a sample, so the user hears what it sounds like
+      });
+    }
+
+    // Inbox → WhatsApp: open from the start, on ?number='s chat when given.
+    if (page) {
+      open();
+      if (dock.dataset.openNumber) openNumber(dock.dataset.openNumber, dock.dataset.openName);
+    } else if (!leadOnly) {
+      // The floating dock starts closed, but new messages should still ring:
+      // fetch just the live ticket (not the chat list) and connect the socket.
+      // Delayed so it doesn't compete with the page load. Opening the dock
+      // later keeps this socket (loadChats only connects when there is none).
+      setTimeout(function () {
+        if (state.live || cable.ws) return; // opened meanwhile
+        api(urls.liveUrl).then(function (data) {
+          if (data && data.live && !state.live) { state.live = data.live; liveConnect(); }
+        }).catch(function () {});
+      }, 1500);
+    }
+  })();
+</script>

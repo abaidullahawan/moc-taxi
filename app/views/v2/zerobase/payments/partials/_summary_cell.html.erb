@@ -1,0 +1,85 @@
+<%#
+  The Summary cell for a payment row: its own comment, plus whatever the record
+  it was raised against adds.
+
+  Lifted out of the row partial unchanged in behaviour — it was ~100 lines of
+  branching in the middle of the table, which is most of why the four listing
+  copies drifted apart. One file now, rendered by the one table.
+
+  paymentable is resolved through safe_polymorphic: Payment#paymentable_type
+  carries "Sale" on rows in this data and there is no Sale model, so touching
+  the association directly raises NameError and took the list down with it.
+
+  locals:
+    record: the payment
+%>
+<% source = safe_polymorphic(record) %>
+
+<div><%= record.comment.try(:html_safe) || content_tag(:span, "—", class: "crm-muted") %></div>
+
+<% if source.blank? && record.paymentable_type.present? %>
+  <%# The type is recorded but its model is missing, so there is nothing to
+      read off it. Name it rather than showing nothing. %>
+  <span class="crm-note-line"><%= record.paymentable_type %> #<%= record.paymentable_id %></span>
+<% elsif source.present? %>
+  <% case record.paymentable_type %>
+  <% when "Order", "SaleOrder", "PurchaseOrder" %>
+    <%= source.comment.try(:html_safe) %>
+    <% lines = source.order_items_names_and_quantity %>
+    <% if lines != 0 %>
+      <ul class="crm-typelist">
+        <% lines.each do |name, qty, rate, total| %>
+          <li>
+            <span class="crm-t-strong"><%= name %></span>
+            <span class="crm-muted">Qty <%= qty %> · Rate <%= rate %> · Total <%= total %></span>
+          </li>
+        <% end %>
+      </ul>
+      <span class="crm-note-line">
+        Total <%= source.total_bill %> · Customer <%= source.sys_user&.name %>
+      </span>
+    <% end %>
+
+  <% when "PurchaseSaleDetail", "Sale", "Purchase", "SaleReturn", "PurchaseReturn" %>
+    <%= source.comment %>
+    <% lines = source.purchase_sale_items_names_and_quantity %>
+    <% if lines != 0 %>
+      <ul class="crm-typelist">
+        <% lines.each do |name, qty| %>
+          <li>
+            <span class="crm-t-strong"><%= name %></span>
+            <span class="crm-muted">Qty <%= qty %></span>
+          </li>
+        <% end %>
+      </ul>
+    <% end %>
+    <span class="crm-note-line">
+      Total <%= source.total_bill %> · Customer <%= source.sys_user&.name %>
+    </span>
+
+  <% when "ExpenseEntry" %>
+    <%= source.comment %>
+    <%= source.expense.comment if source.expense.present? %>
+    <% if source.expense_type.present? %>
+      <span class="crm-note-line"><%= source.expense_type.title %></span>
+    <% end %>
+
+  <% when "Salary" %>
+    <%= source.comment %>
+    <% if source.staff.present? %>
+      <span class="crm-note-line"><%= source.staff.full_name %></span>
+    <% end %>
+
+  <% when "LedgerBook" %>
+    <%= source.comment %>
+    <% if source.sys_user.present? %>
+      <span class="crm-note-line"><%= source.sys_user.name %></span>
+    <% end %>
+
+  <% when "StaffLedgerBook", "SalaryDetail" %>
+    <%= source.comment %>
+    <% if source.staff.present? %>
+      <span class="crm-note-line"><%= source.staff.name %></span>
+    <% end %>
+  <% end %>
+<% end %>
