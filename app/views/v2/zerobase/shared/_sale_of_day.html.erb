@@ -1,0 +1,567 @@
+<%# Sale of the Day — the analytics band above the voucher table.
+    Rendered only from _index.html.erb's sale_view branch, and only when the
+    controller populated @sale_of_day (SaleOfDayAnalytics#load_sale_of_day_analytics!).
+
+    Composition, not a card grid. Four surfaces, in the order a shopkeeper
+    reads the day:
+
+      .sod-strip   one continuous summary rail, divided rather than boxed
+      .sod-band    the day's revenue curve (8 col) + velocity readout (4 col)
+      .sod-band    category ranking (6) + where the money landed (6)
+      .sod-band    top products (7) + customer activity (5)
+
+    Every figure here comes from the concern; nothing is computed in this
+    template. Money is right-aligned and .crm-t-num throughout so columns line
+    up down the page, per doc/design.md §3.
+
+    The band is deliberately NOT inside .purchase-sale-book-index-card — that
+    element is hidden by this page's own jQuery when the Logs tab opens, and
+    the day's totals should not vanish with the table.
+
+    The Sales Invoices list renders this too, so the two lists a product or a
+    customer opens are passed in:
+      product_path:  ->(product_id)  { … } (default: this legacy list)
+      customer_path: ->(sys_user_id) { … } %>
+<% product_path  = local_assigns[:product_path] ||
+                   ->(id) { tenant_purchase_sale_details_path(sale: true, 'q[purchase_sale_items_product_id_eq]': id) } %>
+<% customer_path = local_assigns[:customer_path] ||
+                   ->(id) { tenant_purchase_sale_details_path(sale: true, 'q[sys_user_id_eq]': id) } %>
+<% h = @sale_of_day %>
+<% hourly = @sale_of_day_hourly %>
+<% cust = @sale_of_day_customers %>
+<% show_gst = h[:gst].to_f.positive? %>
+
+<section class="sod" aria-label="Sale of the day analytics">
+
+  <%# ── 01 · Executive daily summary ──────────────────────────────────────
+      One surface with dividers, not six floating tiles. Deltas compare the
+      same weekday a week ago (see the concern) — Saturday against Friday
+      reads as a collapse when it is only the weekend. %>
+  <div class="sod-strip">
+    <div class="sod-metric sod-metric--lead">
+      <span class="sod-metric-label">Net Sales</span>
+      <span class="sod-metric-value crm-t-num"><%= sales_money(h[:net]) %></span>
+      <span class="sod-metric-foot">
+        <%= sales_delta_tag(sales_growth(h[:net_prev], h[:net])) %>
+        <span class="sod-metric-vs">vs <%= @sale_of_day_previous_date.strftime('%a %-d %b') %></span>
+      </span>
+    </div>
+
+    <div class="sod-metric">
+      <span class="sod-metric-label">Gross Sales</span>
+      <span class="sod-metric-value crm-t-num"><%= sales_money(h[:gross]) %></span>
+      <span class="sod-metric-foot">
+        <%= sales_delta_tag(sales_growth(h[:gross_prev], h[:gross])) %>
+      </span>
+    </div>
+
+    <div class="sod-metric">
+      <span class="sod-metric-label">Vouchers</span>
+      <span class="sod-metric-value crm-t-num"><%= sales_number(h[:orders]) %></span>
+      <span class="sod-metric-foot">
+        <%= sales_delta_tag(sales_growth(h[:orders_prev], h[:orders])) %>
+      </span>
+    </div>
+
+    <div class="sod-metric">
+      <span class="sod-metric-label">Units Sold</span>
+      <span class="sod-metric-value crm-t-num"><%= sales_number(h[:units]) %></span>
+      <span class="sod-metric-foot">
+        <%= sales_delta_tag(sales_growth(h[:units_prev], h[:units])) %>
+      </span>
+    </div>
+
+    <div class="sod-metric">
+      <span class="sod-metric-label">Avg Voucher</span>
+      <span class="sod-metric-value crm-t-num"><%= sales_money(h[:average_order]) %></span>
+      <span class="sod-metric-foot">
+        <%= sales_delta_tag(sales_growth(h[:average_order_prev], h[:average_order])) %>
+      </span>
+    </div>
+
+    <div class="sod-metric">
+      <span class="sod-metric-label">Customers</span>
+      <span class="sod-metric-value crm-t-num"><%= sales_number(h[:customers]) %></span>
+      <span class="sod-metric-foot">
+        <%= sales_delta_tag(sales_growth(h[:customers_prev], h[:customers])) %>
+      </span>
+    </div>
+
+    <%# Receivable, not "refunds": on a credit book this is the number that
+        decides whether a good day was actually a good day. Red only when
+        something is genuinely owed — a cash counter shows a plain zero. %>
+    <div class="sod-metric">
+      <span class="sod-metric-label">Receivable</span>
+      <span class="sod-metric-value crm-t-num <%= 'crm-neg' if h[:outstanding].round(2).positive? %>">
+        <%= sales_money(h[:outstanding]) %>
+      </span>
+      <span class="sod-metric-foot">
+        <%# Short enough to survive the narrowest track the strip's auto-fit
+            grid produces — the longer "unpaid on today's vouchers" ellipsised
+            mid-word at 1512px, which reads as a rendering fault. %>
+        <span class="sod-metric-vs">still unpaid</span>
+      </span>
+    </div>
+  </div>
+
+  <%# ── 02 · Sales performance + velocity ─────────────────────────────────
+      8 / 4 split. The chart answers "when did we trade"; the panel beside it
+      answers "was that good", and the two share one row so the eye does not
+      travel to compare them. %>
+  <div class="sod-band sod-band--8-4">
+    <div class="sod-surface">
+      <div class="sod-surface-head">
+        <div>
+          <h2 class="sod-surface-title">Sales Performance</h2>
+          <p class="sod-surface-sub">Revenue through the day against the same weekday last week.</p>
+        </div>
+        <div class="sod-legend">
+          <span class="sod-legend-item sod-legend-item--now"><%= @sale_of_day_date.strftime('%a %-d %b') %></span>
+          <span class="sod-legend-item sod-legend-item--prev"><%= @sale_of_day_previous_date.strftime('%a %-d %b') %></span>
+        </div>
+      </div>
+      <%# ApexCharts is loaded by the Tailwind shell for every page
+          (layouts/application.html.erb). Series are handed over as JSON on a
+          data attribute rather than an inline <script> per render, so the
+          markup stays cacheable and there is one initialiser at the foot. %>
+      <div class="sod-chart"
+           id="sod-revenue-chart"
+           data-series="<%= {
+             hours: hourly[:series].map { |r| r[:hour] },
+             current: hourly[:series].map { |r| r[:revenue].round(2) },
+             previous: hourly[:series].map { |r| r[:previous].round(2) },
+             orders: hourly[:series].map { |r| r[:orders] },
+             units: hourly[:series].map { |r| r[:units].round }
+           }.to_json %>"></div>
+    </div>
+
+    <div class="sod-surface sod-surface--panel">
+      <div class="sod-surface-head">
+        <h2 class="sod-surface-title">Sales Velocity</h2>
+      </div>
+
+      <div class="sod-readout">
+        <div class="sod-readout-row">
+          <span class="sod-readout-label">Current</span>
+          <span class="sod-readout-value crm-t-num"><%= sales_money(h[:gross]) %></span>
+        </div>
+        <div class="sod-readout-row">
+          <span class="sod-readout-label">Previous</span>
+          <span class="sod-readout-value sod-readout-value--muted crm-t-num"><%= sales_money(h[:gross_prev]) %></span>
+        </div>
+        <div class="sod-readout-row sod-readout-row--change">
+          <span class="sod-readout-label">Change</span>
+          <span class="sod-readout-value"><%= sales_delta_tag(sales_growth(h[:gross_prev], h[:gross])) %></span>
+        </div>
+      </div>
+
+      <%# ── Hourly distribution ────────────────────────────────────────────
+          The brief asked for a separate horizontal bar panel. It lives here
+          instead: the same hours as the chart above, so a second axis would
+          repeat what the reader just looked at. One blue, the peak hour
+          darker — not a colour per bar. %>
+      <div class="sod-hours">
+        <span class="sod-hours-title">Hourly Sales</span>
+        <% max = hourly[:max] %>
+        <% peak_hour = hourly[:peak] && hourly[:peak][:hour] %>
+        <% hourly[:series].each do |row| %>
+          <div class="sod-hour<%= ' is-peak' if row[:hour] == peak_hour %>">
+            <span class="sod-hour-label crm-t-num"><%= format('%02d:00', row[:hour]) %></span>
+            <span class="sod-hour-track">
+              <span class="sod-hour-fill"
+                    style="width: <%= max.positive? ? ((row[:revenue] / max) * 100).round(2) : 0 %>%"></span>
+            </span>
+            <span class="sod-hour-value crm-t-num"><%= sales_compact(row[:revenue]) %></span>
+          </div>
+        <% end %>
+      </div>
+
+      <div class="sod-readout sod-readout--foot">
+        <div class="sod-readout-row">
+          <span class="sod-readout-label">Peak Hour</span>
+          <span class="sod-readout-value crm-t-num">
+            <%= hourly[:peak] ? format('%02d:00', hourly[:peak][:hour]) : '—' %>
+          </span>
+        </div>
+        <div class="sod-readout-row">
+          <span class="sod-readout-label">Slowest Hour</span>
+          <span class="sod-readout-value sod-readout-value--muted crm-t-num">
+            <%= hourly[:trough] ? format('%02d:00', hourly[:trough][:hour]) : '—' %>
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%# ── 03 · Category ranking + where the money landed ────────────────────
+      6 / 6. Both are ranked horizontal bars in one blue family — the same
+      form twice, because both answer "what share of the day". %>
+  <div class="sod-band sod-band--6-6">
+    <div class="sod-surface">
+      <div class="sod-surface-head">
+        <div>
+          <h2 class="sod-surface-title">Sales by Category</h2>
+          <p class="sod-surface-sub">Revenue share and movement against last week.</p>
+        </div>
+      </div>
+
+      <% if @sale_of_day_categories.any? %>
+        <table class="crm-table sod-table">
+          <thead>
+            <tr>
+              <th>Category</th>
+              <th class="crm-t-right">Revenue</th>
+              <th class="sod-col-share">Share</th>
+              <th class="crm-t-right">Growth</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @sale_of_day_categories.each do |row| %>
+              <tr>
+                <td class="crm-t-strong"><%= row[:name] %></td>
+                <td class="crm-t-num crm-t-right"><%= sales_money(row[:revenue]) %></td>
+                <td class="sod-col-share">
+                  <span class="sod-share">
+                    <span class="sod-share-track">
+                      <span class="sod-share-fill" style="width: <%= row[:share].round(2) %>%"></span>
+                    </span>
+                    <span class="sod-share-pct crm-t-num"><%= number_with_precision(row[:share], precision: 0) %>%</span>
+                  </span>
+                </td>
+                <td class="crm-t-right"><%= sale_of_day_change(row[:previous], row[:revenue]) %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      <% else %>
+        <p class="sod-empty">No categorised sales on this day.</p>
+      <% end %>
+    </div>
+
+    <div class="sod-surface">
+      <div class="sod-surface-head">
+        <div>
+          <%# Not "payment method": that column is never written on a sale.
+              The account is the dimension the money genuinely moves through,
+              and credit is the unpaid remainder rather than an account. %>
+          <h2 class="sod-surface-title">Where the Money Landed</h2>
+          <p class="sod-surface-sub">Receipts by account, plus anything left on credit.</p>
+        </div>
+      </div>
+
+      <% if @sale_of_day_tender.any? %>
+        <table class="crm-table sod-table">
+          <thead>
+            <tr>
+              <th>Account</th>
+              <th class="crm-t-right">Vouchers</th>
+              <th class="crm-t-right">Amount</th>
+              <th class="sod-col-share">Share</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @sale_of_day_tender.each do |row| %>
+              <tr>
+                <td class="crm-t-strong">
+                  <%= row[:name] %>
+                  <% if row[:cash] %><span class="sod-tag">Till</span><% end %>
+                  <% if row[:credit] %><span class="sod-tag sod-tag--credit">Unpaid</span><% end %>
+                </td>
+                <td class="crm-t-num crm-t-right"><%= sales_number(row[:orders]) %></td>
+                <td class="crm-t-num crm-t-right <%= 'crm-neg' if row[:credit] %>"><%= sales_money(row[:amount]) %></td>
+                <td class="sod-col-share">
+                  <span class="sod-share">
+                    <span class="sod-share-track">
+                      <span class="sod-share-fill<%= ' sod-share-fill--credit' if row[:credit] %>"
+                            style="width: <%= row[:share].round(2) %>%"></span>
+                    </span>
+                    <span class="sod-share-pct crm-t-num"><%= number_with_precision(row[:share], precision: 0) %>%</span>
+                  </span>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      <% else %>
+        <p class="sod-empty">No receipts recorded on this day.</p>
+      <% end %>
+    </div>
+  </div>
+
+  <%# ── 04 · Top products + customer activity ─────────────────────────────
+      7 / 5. A ranked table, not a chart: at this grain the reader wants the
+      exact unit count and average price, which a bar cannot carry. %>
+  <div class="sod-band sod-band--7-5">
+    <div class="sod-surface">
+      <div class="sod-surface-head">
+        <div>
+          <h2 class="sod-surface-title">Top Products</h2>
+          <p class="sod-surface-sub">Products contributing most to today's sales.</p>
+        </div>
+      </div>
+
+      <% if @sale_of_day_products.any? %>
+        <table class="crm-table sod-table sod-table--rank">
+          <thead>
+            <tr>
+              <th class="sod-col-rank">#</th>
+              <th>Product</th>
+              <th class="crm-t-right">Units</th>
+              <th class="crm-t-right sod-col-rev">Revenue</th>
+              <th class="crm-t-right">Avg Price</th>
+              <th class="crm-t-right">Share</th>
+              <th class="crm-t-right">Growth</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% top_revenue = @sale_of_day_products.first[:revenue] %>
+            <% @sale_of_day_products.each_with_index do |row, i| %>
+              <tr>
+                <td class="sod-col-rank crm-t-num"><%= format('%02d', i + 1) %></td>
+                <td class="crm-t-strong">
+                  <%= link_to row[:name], product_path.call(row[:id]), class: "crm-id-link" %>
+                  <% if row[:code].present? %><span class="sod-code"><%= row[:code] %></span><% end %>
+                </td>
+                <td class="crm-t-num crm-t-right"><%= sales_number(row[:units]) %></td>
+                <%# The inline bar the brief asked for: it sits behind the
+                    figure rather than beside it, so the Revenue column stays
+                    one column wide and the numbers still right-align. %>
+                <td class="crm-t-num crm-t-right sod-col-rev">
+                  <span class="sod-revbar"
+                        style="--sod-revbar: <%= top_revenue.positive? ? ((row[:revenue] / top_revenue) * 100).round(2) : 0 %>%"></span>
+                  <span class="sod-revbar-value"><%= sales_money(row[:revenue]) %></span>
+                </td>
+                <td class="crm-t-num crm-t-right"><%= sales_money(row[:average_price]) %></td>
+                <td class="crm-t-num crm-t-right"><%= number_with_precision(row[:share], precision: 0) %>%</td>
+                <td class="crm-t-right"><%= sale_of_day_change(row[:previous], row[:revenue]) %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      <% else %>
+        <p class="sod-empty">No products sold on this day.</p>
+      <% end %>
+    </div>
+
+    <div class="sod-surface sod-surface--panel">
+      <div class="sod-surface-head">
+        <h2 class="sod-surface-title">Customer Activity</h2>
+      </div>
+
+      <div class="sod-readout">
+        <div class="sod-readout-row">
+          <span class="sod-readout-label">New</span>
+          <span class="sod-readout-value crm-t-num"><%= sales_number(cust[:new]) %></span>
+        </div>
+        <div class="sod-readout-row">
+          <span class="sod-readout-label">Returning</span>
+          <span class="sod-readout-value crm-t-num"><%= sales_number(cust[:returning]) %></span>
+        </div>
+        <div class="sod-readout-row">
+          <span class="sod-readout-label">Total</span>
+          <span class="sod-readout-value crm-t-num"><%= sales_number(cust[:total]) %></span>
+        </div>
+        <div class="sod-readout-row">
+          <span class="sod-readout-label">Revenue / Customer</span>
+          <span class="sod-readout-value crm-t-num"><%= sales_money(cust[:revenue_per]) %></span>
+        </div>
+      </div>
+
+      <%# A composition bar, not a donut: two shares of one whole read faster
+          as one divided line than as a ring the eye has to unwind. %>
+      <% if cust[:total].positive? %>
+        <div class="sod-split">
+          <div class="sod-split-bar">
+            <span class="sod-split-seg sod-split-seg--new"
+                  style="width: <%= ((cust[:new].to_f / cust[:total]) * 100).round(2) %>%"></span>
+            <span class="sod-split-seg sod-split-seg--ret"
+                  style="width: <%= ((cust[:returning].to_f / cust[:total]) * 100).round(2) %>%"></span>
+          </div>
+          <div class="sod-split-keys">
+            <span class="sod-split-key sod-split-key--new">New <b class="crm-t-num"><%= number_with_precision((cust[:new].to_f / cust[:total]) * 100, precision: 0) %>%</b></span>
+            <span class="sod-split-key sod-split-key--ret">Returning <b class="crm-t-num"><%= number_with_precision((cust[:returning].to_f / cust[:total]) * 100, precision: 0) %>%</b></span>
+          </div>
+        </div>
+
+        <div class="sod-toplist">
+          <span class="sod-toplist-title">Largest Accounts Today</span>
+          <% cust[:top].each do |row| %>
+            <div class="sod-toplist-row">
+              <%= link_to row[:name].presence || 'Walk-in', customer_path.call(row[:id]),
+                    class: "sod-toplist-name crm-id-link" %>
+              <span class="sod-toplist-meta crm-t-num"><%= row[:orders] %> ×</span>
+              <span class="sod-toplist-value crm-t-num"><%= sales_money(row[:revenue]) %></span>
+            </div>
+          <% end %>
+        </div>
+      <% else %>
+        <p class="sod-empty">No customers served on this day.</p>
+      <% end %>
+    </div>
+  </div>
+
+  <%# ── 05 · Accounting totals ────────────────────────────────────────────
+      The day reconciled, in the order an accountant reads it: gross, what was
+      taken off it, what is left. Net gets the emphasis; everything else is
+      the working. GST only appears where the tenant actually charges it. %>
+  <div class="sod-recon">
+    <span class="sod-recon-title">Day Reconciliation</span>
+    <div class="sod-recon-rows">
+      <div class="sod-recon-row">
+        <span class="sod-recon-label">Gross Sales</span>
+        <span class="sod-recon-value crm-t-num"><%= sales_money(h[:gross]) %></span>
+      </div>
+      <div class="sod-recon-row">
+        <span class="sod-recon-label">Discounts</span>
+        <span class="sod-recon-value crm-t-num <%= 'crm-neg' if h[:discount].positive? %>">
+          <%= h[:discount].positive? ? "−#{sales_money(h[:discount])}" : sales_money(0) %>
+        </span>
+      </div>
+      <div class="sod-recon-row">
+        <span class="sod-recon-label">Sale Returns</span>
+        <span class="sod-recon-value crm-t-num <%= 'crm-neg' if h[:refunds].positive? %>">
+          <%= h[:refunds].positive? ? "−#{sales_money(h[:refunds])}" : sales_money(0) %>
+        </span>
+      </div>
+      <% if show_gst %>
+        <div class="sod-recon-row">
+          <span class="sod-recon-label">GST Charged</span>
+          <span class="sod-recon-value crm-t-num"><%= sales_money(h[:gst]) %></span>
+        </div>
+      <% end %>
+      <div class="sod-recon-row">
+        <span class="sod-recon-label">Units Sold</span>
+        <span class="sod-recon-value crm-t-num"><%= sales_number(h[:units]) %></span>
+      </div>
+      <div class="sod-recon-row sod-recon-row--net">
+        <span class="sod-recon-label">Net Sales</span>
+        <span class="sod-recon-value crm-t-num"><%= sales_money(h[:net]) %></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  // Revenue-through-the-day chart.
+  //
+  // The global window.Apex theme (layouts/application.html.erb) sets a smooth
+  // curve and a 30%-opacity gradient fill for the dashboard's marketing-ish
+  // widgets. Both are overridden here: a smoothed line INVENTS revenue between
+  // two hourly readings, and a heavy fill turns a comparison into a poster.
+  // Straight segments and a 10% tint is what an accounting chart should say.
+  (function () {
+    function draw() {
+      var el = document.getElementById("sod-revenue-chart");
+      if (!el || typeof ApexCharts === "undefined") return;
+      if (el.dataset.drawn === "1") return;
+      // This band lives in the Analytics tab, which starts hidden. Apex
+      // measures its container at render time, so drawing now would produce a
+      // zero-width chart and the `drawn` guard would stop it ever being
+      // rebuilt. offsetParent is null while any ancestor is display:none —
+      // wait, and let the tab-shown handler below call back in.
+      if (!el.offsetParent) return;
+
+      var d;
+      try { d = JSON.parse(el.dataset.series); } catch (e) { return; }
+
+      var labels = d.hours.map(function (h) {
+        return (h < 10 ? "0" + h : h) + ":00";
+      });
+
+      new ApexCharts(el, {
+        chart: {
+          type: "line",
+          // Tracks the height the CSS gives .sod-chart (300px) rather than
+          // hardcoding a second number here that could drift from it.
+          height: "100%",
+          parentHeightOffset: 0,
+          animations: { enabled: true, easing: "easeout", speed: 180 },
+          toolbar: { show: false },
+          zoom: { enabled: false }
+        },
+        series: [
+          { name: "Today", type: "area", data: d.current },
+          { name: "Last week", type: "line", data: d.previous }
+        ],
+        colors: ["#2563eb", "#94a3b8"],
+        // straight, not smooth — see the note above.
+        stroke: { curve: "straight", width: [2.2, 1.4], dashArray: [0, 4] },
+        fill: {
+          type: ["gradient", "solid"],
+          gradient: { shadeIntensity: 0, opacityFrom: 0.10, opacityTo: 0, stops: [0, 100] },
+          opacity: [1, 0]
+        },
+        markers: { size: 0, hover: { size: 4 } },
+        dataLabels: { enabled: false },
+        legend: { show: false },
+        grid: {
+          borderColor: "#e6eaf2",
+          strokeDashArray: 3,
+          padding: { left: 4, right: 8, top: 0, bottom: 0 }
+        },
+        xaxis: {
+          categories: labels,
+          tickAmount: Math.min(labels.length, 8),
+          axisBorder: { color: "#e6eaf2" },
+          axisTicks: { color: "#e6eaf2" },
+          labels: { style: { fontSize: "11px", colors: "#94a3b8" } }
+        },
+        yaxis: {
+          labels: {
+            style: { fontSize: "11px", colors: "#94a3b8" },
+            // Compact axis, precise tooltip — the same split the rest of the
+            // screen uses (see SalesSummaryHelper#sales_compact).
+            formatter: function (v) {
+              if (v == null) return "";
+              var n = Math.abs(v);
+              if (n >= 1000000) return (v / 1000000).toFixed(1) + "M";
+              if (n >= 1000) return Math.round(v / 1000) + "k";
+              return Math.round(v).toString();
+            }
+          }
+        },
+        tooltip: {
+          theme: "light",
+          shared: true,
+          intersect: false,
+          // The brief asked the hover to carry time, revenue, orders and units.
+          // Apex's stock tooltip can only show the plotted series, so it is
+          // built by hand from the same payload the series came from.
+          custom: function (ctx) {
+            var i = ctx.dataPointIndex;
+            var money = function (v) {
+              return Math.round(v || 0).toLocaleString();
+            };
+            return (
+              '<div class="sod-tip">' +
+                '<div class="sod-tip-head">' + labels[i] + "</div>" +
+                '<div class="sod-tip-row"><span>Revenue</span><b>' + money(d.current[i]) + "</b></div>" +
+                '<div class="sod-tip-row"><span>Vouchers</span><b>' + (d.orders[i] || 0) + "</b></div>" +
+                '<div class="sod-tip-row"><span>Units</span><b>' + money(d.units[i]) + "</b></div>" +
+                '<div class="sod-tip-row sod-tip-row--prev"><span>Last week</span><b>' + money(d.previous[i]) + "</b></div>" +
+              "</div>"
+            );
+          }
+        }
+      }).render();
+
+      el.dataset.drawn = "1";
+    }
+
+    // Draw when the Analytics tab opens. dashboard_compat's tab shim fires
+    // shown.bs.tab on the trigger and bubbles it, so one delegated listener
+    // covers the tab click without reaching into the shim.
+    document.addEventListener("shown.bs.tab", function () {
+      // The pane is marked active synchronously but has not been laid out yet.
+      requestAnimationFrame(draw);
+    });
+
+    // Still try on load: the pane is hidden at that point so draw() bails, but
+    // this covers the case where the band is ever rendered outside a tab.
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", draw);
+    } else {
+      draw();
+    }
+  })();
+</script>

@@ -1,10 +1,14 @@
 class MaintenancesController < ApplicationController
+  before_action :redirect_html_to_v2_shell, only: %i[index new show edit]
   before_action :set_maintenance, only: %i[ show edit update destroy ]
+  before_action :refresh_maintenance_columns!
+  before_action :load_maintenance_accounts, only: %i[index new edit create update]
   include PdfCsvGeneralMethod
   include MaintenancesHelper
 
   require 'tempfile'
   require 'csv'
+
   # GET /maintenances or /maintenances.json
   def index
 
@@ -89,6 +93,20 @@ class MaintenancesController < ApplicationController
   end
 
   private
+
+    def redirect_html_to_v2_shell
+      return unless request.format.html?
+
+      sys = @pos_setting_sys_type_downcase
+      target = case action_name
+               when 'index' then v2_route("v2_#{sys}_maintenances_path")
+               when 'new' then v2_route("new_v2_#{sys}_maintenance_path")
+               when 'show' then v2_route("v2_#{sys}_maintenance_path", params[:id])
+               when 'edit' then v2_route("edit_v2_#{sys}_maintenance_path", params[:id])
+               end
+      redirect_to target if target.present? && target != '#'
+    end
+
     # Use callbacks to share common setup or constraints between actions.
     def set_maintenance
       @maintenance = Maintenance.find(params[:id])
@@ -96,8 +114,30 @@ class MaintenancesController < ApplicationController
 
     # Only allow a list of trusted parameters through.
     def maintenance_params
-      params.require(:maintenance).permit(:staff_name, :item, :range, :product_change, :comment)
+      params.require(:maintenance).permit(
+        :staff_name, :item, :range, :product_change, :comment, :image,
+        :account_id, :debit, :created_at
+      )
     end
+
+    def load_maintenance_accounts
+      @accounts = Account.all
+    end
+
+    def refresh_maintenance_columns!
+      return if maintenance_table_has_payment_columns?
+
+      Maintenance.reset_column_information
+      @maintenance_payment_schema_missing = true unless maintenance_table_has_payment_columns?
+    end
+
+    def maintenance_table_has_payment_columns?
+      cols = Maintenance.connection.schema_cache.columns_hash('maintenances') ||
+             Maintenance.connection.columns(:maintenances)
+      names = cols.is_a?(Hash) ? cols.keys : cols.map(&:name)
+      names.include?('account_id') && names.include?('debit')
+    end
+    helper_method :maintenance_table_has_payment_columns?
 
     def download_maintenances_pdf_file
       sorted_data

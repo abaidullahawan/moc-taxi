@@ -87,7 +87,8 @@ class V2::Zerobase::StaffLedgerBooksController < ApplicationController
         # Handle downloads and exports
         if request[:csv].present?
             prepare_ledger_list_export!
-            download_csv_file(table_name: @table_name, method_name: 'index', controller_name: "#{@table_name}_controller")
+            download_csv_file(table_name: @table_name, method_name: ledger_csv_export_method_name,
+                              controller_name: "#{@table_name}_controller")
         end
         send_email_file if params[:email].present?
         export_file if params[:export_data].present?  
@@ -419,7 +420,8 @@ class V2::Zerobase::StaffLedgerBooksController < ApplicationController
         
         if request[:csv].present?
             prepare_ledger_list_export!
-            download_csv_file(table_name: @table_name, method_name: 'index', controller_name: "#{@table_name}_controller")
+            download_csv_file(table_name: @table_name, method_name: ledger_csv_export_method_name,
+                              controller_name: "#{@table_name}_controller")
         end
         
         respond_to do |format|
@@ -455,7 +457,8 @@ class V2::Zerobase::StaffLedgerBooksController < ApplicationController
 
         if request[:csv].present?
             prepare_ledger_list_export!
-            download_csv_file(table_name: @table_name, method_name: 'index', controller_name: "#{@table_name}_controller")
+            download_csv_file(table_name: @table_name, method_name: ledger_csv_export_method_name,
+                              controller_name: "#{@table_name}_controller")
         end
 
         respond_to do |format|
@@ -577,14 +580,23 @@ class V2::Zerobase::StaffLedgerBooksController < ApplicationController
 
     def download_staff_ledger_index_pdf!
         prepare_ledger_list_export!
-        record = staff_ledger_index_pdf_template
+        method_name = ledger_pdf_export_method_name
+        record = staff_ledger_index_pdf_template if method_name == 'index'
         @pdf_export_template_record = record
         download_pdf_file(
             table_name: @table_name,
-            method_name: 'index',
+            method_name: method_name,
             controller_name: "#{@table_name}_controller",
             template: record&.content
         )
+    end
+
+    def ledger_pdf_export_method_name
+        params[:pdf].to_s == 'show' ? 'show' : 'index'
+    end
+
+    def ledger_csv_export_method_name
+        params[:csv].to_s == 'show' ? 'show' : 'index'
     end
 
     # :asc / :desc from Report.extra_json["export_order"] (seeded) or params[:export_order] fallback.

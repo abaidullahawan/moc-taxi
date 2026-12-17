@@ -1,0 +1,67 @@
+<%#
+  One receivable / payable party row (taxi namespace).
+
+  locals:
+    row:         the SysUser
+    can_select:  whether the bulk-select checkbox column is rendered
+    receivable:  true when balance is shown as an absolute (due) amount
+%>
+<%
+  last = @last_ledger_at&.[](row.id) || row.created_at
+  stale = last.present? && (DateTime.now.to_datetime - last.to_datetime).to_i > 30 &&
+          !row.balance.to_i.zero?
+  balance_shown = local_assigns[:receivable] ? row.balance.to_f.abs : row.balance.to_f
+%>
+<tr class="<%= 'crm-row--warn' if stale %>"
+    title="<%= 'No ledger movement in over 30 days' if stale %>">
+  <% if can_select %>
+    <td class="crm-col-check">
+      <%= check_box_tag 'object_ids[]', row.id, false,
+            id: "select-#{row.id}",
+            aria: { label: "Select #{row.name}" } %>
+    </td>
+  <% end %>
+
+  <td class="crm-col-id"><%= row.id %></td>
+
+  <td>
+    <span class="crm-code"><%= row.code.presence || '—' %></span>
+  </td>
+
+  <td>
+    <%= link_to taxi_ledger_books_path('q[sys_user_id_eq]': row.id),
+          class: "crm-link urdu-font" do %>
+      <%= row.name.presence || "##{row.id}" %>
+    <% end %>
+  </td>
+
+  <td><%= row.user_type&.title.presence || '—' %></td>
+
+  <td>
+    <% if row.user_group.present? %>
+      <%= link_to row.user_group, user_groups_path, class: "crm-link" %>
+    <% else %>
+      <span class="crm-muted">—</span>
+    <% end %>
+  </td>
+
+  <td>
+    <% status = row.status.to_s %>
+    <span class="crm-pill <%= { 'Active' => 'crm-pill--success',
+                                'Passive' => 'crm-pill--muted',
+                                'Deleted' => 'crm-pill--danger' }[status] %>">
+      <%= status.presence || '—' %>
+    </span>
+  </td>
+
+  <td class="crm-col-num"><%= crm_amount(row.opening_balance) %></td>
+  <td class="crm-col-num"><%= crm_amount(balance_shown) %></td>
+
+  <td class="crm-cell-muted">
+    <%= last.present? ? last.strftime("%d %b %y, %H:%M") : '—' %>
+  </td>
+
+  <td class="crm-col-action">
+    <%= render "taxi/sys_users/ledger_row_menu", row: row %>
+  </td>
+</tr>

@@ -3,21 +3,28 @@
 # Paths for the order screens since the order split. The pos/orders templates
 # serve both Pos::SaleOrdersController and Pos::PurchaseOrdersController, so they
 # name a side (sale: true / false), or pass the order, instead of a route.
+#
+# List routes live under the tenant namespace (/taxi/sale_orders, /pos/..., etc.).
 module OrdersRoutingHelper
   def orders_list_path(sale:, **params)
-    sale ? pos_sale_orders_path(**params) : pos_purchase_orders_path(**params)
+    if orders_route_namespace == 'taxi'
+      flat = sale ? :flattened_sale_orders_path : :flattened_purchase_orders_path
+      return public_send(flat, **params) if respond_to?(flat)
+    end
+
+    public_send(order_route_helper(sale, :index), **params)
   end
 
   def new_order_record_path(sale:, **params)
-    sale ? new_pos_sale_order_path(**params) : new_pos_purchase_order_path(**params)
+    public_send(order_route_helper(sale, :new), **params)
   end
 
   def order_record_path(order, **params)
-    order.is_a?(SaleOrder) ? pos_sale_order_path(order, **params) : pos_purchase_order_path(order, **params)
+    public_send(order_route_helper(order.is_a?(SaleOrder), :show), order, **params)
   end
 
   def edit_order_record_path(order, **params)
-    order.is_a?(SaleOrder) ? edit_pos_sale_order_path(order, **params) : edit_pos_purchase_order_path(order, **params)
+    public_send(order_route_helper(order.is_a?(SaleOrder), :edit), order, **params)
   end
 
   # Duplicate: a new order on the order's side, filled from it
@@ -40,30 +47,62 @@ module OrdersRoutingHelper
     opts[:product]  = true if order.order_items.first&.product_id?
     opts[:with_gst] = true if order.with_gst == 'true'
     side = order.is_a?(SaleOrder) ? 'sales_invoice' : 'purchase'
-    v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{side}_path", **opts)
+    d = v2_route_namespace
+    return '#' if d.blank?
+
+    v2_route("new_v2_#{d}_#{side}_path", **opts)
   end
 
   # Cancel / Restore (Pos::OrdersController#cancel_order): one PATCH toggles it.
   def cancel_order_record_path(order)
-    order.is_a?(SaleOrder) ? cancel_order_pos_sale_order_path(order) : cancel_order_pos_purchase_order_path(order)
+    public_send(order_route_helper(order.is_a?(SaleOrder), :cancel_order), order)
   end
 
   def order_history_path(sale:, **params)
-    sale ? view_history_pos_sale_orders_path(**params) : view_history_pos_purchase_orders_path(**params)
+    public_send(order_route_helper(sale, :view_history), **params)
   end
 
   # An archived order's Restore / Delete permanently.
   def restore_order_record_path(order)
-    order.is_a?(SaleOrder) ? restore_pos_sale_order_path(order) : restore_pos_purchase_order_path(order)
+    public_send(order_route_helper(order.is_a?(SaleOrder), :restore), order)
   end
 
   def really_destroy_order_record_path(order)
-    order.is_a?(SaleOrder) ? really_destroy_pos_sale_order_path(order) : really_destroy_pos_purchase_order_path(order)
+    public_send(order_route_helper(order.is_a?(SaleOrder), :really_destroy), order)
   end
 
   # The list's actions on the ticked rows: bulk_destroy, bulk_restore,
   # bulk_really_destroy.
   def orders_bulk_path(action, sale:, **params)
-    url_for(controller: "/pos/#{sale ? 'sale' : 'purchase'}_orders", action: action, only_path: true, **params)
+    ns = orders_route_namespace
+    url_for(controller: "/#{ns}/#{sale ? 'sale' : 'purchase'}_orders", action: action, only_path: true, **params)
+  end
+
+  # /:namespace/sale_orders — the namespace registered in routes.rb for this install.
+  def orders_route_namespace
+    @orders_route_namespace ||= tenant_route_namespace('sale_orders')
+  end
+
+  private
+
+  def order_route_helper(sale, action)
+    ns = orders_route_namespace
+    base = sale ? 'sale_order' : 'purchase_order'
+    collection = sale ? 'sale_orders' : 'purchase_orders'
+
+    name = case action
+           when :index then "#{ns}_#{collection}_path"
+           when :new then "new_#{ns}_#{base}_path"
+           when :show then "#{ns}_#{base}_path"
+           when :edit then "edit_#{ns}_#{base}_path"
+           when :cancel_order then "cancel_order_#{ns}_#{base}_path"
+           when :view_history then "view_history_#{ns}_#{collection}_path"
+           when :restore then "restore_#{ns}_#{base}_path"
+           when :really_destroy then "really_destroy_#{ns}_#{base}_path"
+           else
+             raise ArgumentError, "unknown order route action: #{action}"
+           end
+
+    name.to_sym
   end
 end

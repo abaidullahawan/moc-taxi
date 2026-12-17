@@ -1,0 +1,467 @@
+  <div class="psd-voucher-book purchase-sale-book-index-card" data-crm-pane>
+    <div data-crm-bulk>
+    <div class="crm-toolbar">
+      <div class="crm-toolbar-actions">
+        <details class="crm-export">
+          <summary class="crm-btn crm-btn--ghost crm-btn--sm file-btn-color">
+            <i class="fas fa-file-pdf" aria-hidden="true"></i>PDF list
+          </summary>
+          <div class="crm-menu" data-psd-export-menu>
+            <button type="button" class="crm-menu-item crm-menu-item--danger files-download-btn file-btn-color"
+                    name="sale_submit" value="Company-Bill" formtarget="_blank" data-require-psd-select="true">
+              <i class="fas fa-file-pdf" aria-hidden="true"></i>Company Bill
+            </button>
+            <button type="button" class="crm-menu-item files-download-btn file-btn-color"
+                    name="sale_submit" value="Total Sale PDF A4" formtarget="_blank">
+              <i class="fas fa-file-alt" aria-hidden="true"></i>Quantity details A4
+            </button>
+            <button type="button" class="crm-menu-item files-download-btn file-btn-color"
+                    name="sale_submit" value="Simple-Sale-Details" formtarget="_blank">
+              <i class="fas fa-list" aria-hidden="true"></i>Quantity details
+            </button>
+          </div>
+        </details>
+        <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm csv-date-download-btn" title="Download CSV">
+          <i class="fas fa-file-excel" aria-hidden="true"></i>CSV
+        </button>
+        <label class="psd-sar-pkr-field crm-filters-limit" title="Manual SAR to PKR rate for CSV / Company Bill">
+          <span class="crm-label">SAR → PKR</span>
+          <input type="number" step="0.001" min="0" class="crm-input crm-input--sm" id="sar_to_pkr_rate_input"
+                 placeholder="Rate" value="<%= params[:sar_to_pkr_rate] %>" aria-label="SAR to PKR rate">
+        </label>
+      </div>
+      <div class="crm-toolbar-filter">
+        <label class="crm-filter">
+          <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+          <input type="search" data-crm-filter placeholder="Filter these results"
+                 aria-label="Filter the rows shown below">
+        </label>
+      </div>
+    </div>
+    <%# chevron, bill select, deposit, id, company, customer, cell, ref, routes,
+        bill, discount, paid, other pay, remaining, time, action = 16 %>
+    <% book_cols = 16 %>
+    <div class="crm-table-wrap">
+    <table class="crm-table crm-table--wide psd-book" data-crm-table>
+      <thead>
+        <tr>
+          <th class="crm-col-expand" scope="col"><span class="crm-sr">Expand</span></th>
+          <th class="crm-t-center" scope="col" style="width: 36px;">
+            <input type="checkbox" id="master-company-bill" class="select-all-company-bill" title="Select rows for Company Bill only">
+          </th>
+          <th scope="col">Add deposit</th>
+          <th scope="col">#</th>
+          <th scope="col">Company</th>
+          <th scope="col">Customer</th>
+          <th scope="col">Cell no</th>
+          <th scope="col">Reference</th>
+          <th class="crm-t-right psd-col-num" scope="col">Routes</th>
+          <th class="crm-t-right psd-col-num" scope="col">Total bill</th>
+          <th class="crm-t-right psd-col-num" scope="col">Discount</th>
+          <th class="crm-t-right psd-col-num" scope="col">Paid</th>
+          <th class="crm-t-right psd-col-num" scope="col">Sale other pay</th>
+          <th class="crm-t-right psd-col-num" scope="col">Remaining</th>
+          <th scope="col">Time</th>
+          <th class="crm-col-action" scope="col">Action</th>
+        </tr>
+      </thead>
+
+      <tbody>
+        <% @purchase_sale_details.each_with_index do |purchase_sale_detail, index| %>
+        <% demo_id = "demo#{index}"%>
+          <% sale_other_pay_row = (@sale_other_payment_credit_sum_by_psd_id[purchase_sale_detail.id] || 0).to_f %>
+          <% row_tb = purchase_sale_detail.total_bill.to_f.round(2) %>
+          <% row_dis = purchase_sale_detail.discount_price.to_f.round(2) %>
+          <% row_paid = purchase_sale_detail.amount.to_f.round(2) %>
+          <% row_rem = (row_tb - row_dis - row_paid - sale_other_pay_row).round(2) %>
+        <tr>
+            <td class="accordion-toggle acc-pointer" style='position: relative;' data-bs-toggle="collapse" data-bs-target="#<%= demo_id %>">
+              <i class="fas fa-chevron-down" aria-hidden="true"></i>
+              <% alert = false%>
+              <% purchase_sale_detail.purchase_sale_items.each do |item| %>
+                <% alert = true if item&.expiry_date && item.expiry_date < DateTime.now + 4.hours && item.size_9 != 'true' %>
+              <% end %>
+              <% if alert %>
+                <span class = "notification-dot-alert my_blinker mt-2 ml-3" ></span>
+              <% end %>
+            </td>
+            <td class="align-middle text-center company-bill-select-cell">
+              <%= check_box_tag 'purchase_sale_detail_ids[]', purchase_sale_detail.id, false,
+                    class: 'company-bill-select',
+                    id: "company_bill_#{purchase_sale_detail.id}" %>
+            </td>
+            <td class="align-middle text-nowrap">
+              <% if check_can_create(@module_permission) && purchase_sale_detail.sys_user_id.present? %>
+                <% ledger_deposit_params = {
+                  sys_user_id: purchase_sale_detail.sys_user_id,
+                  purchase_sale_detail_id: purchase_sale_detail.id,
+                  sale_other_payment: purchase_sale_detail.id,
+                  Sjama: true
+                } %>
+                <%= link_to 'Add Deposit',
+                      send("new_v2_#{@pos_setting_sys_type_downcase}_ledger_book_path", ledger_deposit_params),
+                      class: 'crm-btn crm-btn--sm psd-add-deposit-btn' %>
+              <% end %>
+            </td>
+            <td><b><%= purchase_sale_detail.voucher_id.to_s+'#'+purchase_sale_detail.id.to_s %></b></td>
+            <td class="crm-cell-urdu">
+              <%= link_to purchase_sale_detail&.sys_user&.name,
+                    taxi_sys_users_path('q[id_eq]': purchase_sale_detail.sys_user),
+                    class: "crm-link crm-cell-strong" %>
+            </td>
+            <td class="crm-cell-strong"><%= purchase_sale_detail.l_c %></td>
+            <td><%= purchase_sale_detail.job_no %></td>
+            <td><%= purchase_sale_detail.reference_no %></td>
+            <td class="crm-t-num crm-t-right psd-col-num"><b><%= number_with_delimiter purchase_sale_detail.purchase_sale_items.count rescue 0 %></b></td>
+            <td class="crm-t-num crm-t-right psd-col-num"><b><%= number_with_delimiter purchase_sale_detail.total_bill.to_f.round(2) rescue 0 %></b></td>
+            <td class="crm-t-num crm-t-right psd-col-num"><b><%= number_with_delimiter purchase_sale_detail.discount_price.to_f.round(2) rescue 0%></b></td>
+            <td class="crm-t-num crm-t-right psd-col-num"><b><%= number_with_delimiter purchase_sale_detail.amount.to_f.round(2) rescue 0%></b></td>
+            <td class="crm-t-num crm-t-right psd-col-num"><b><%= number_with_delimiter sale_other_pay_row.round(2) %></b></td>
+            <td class="crm-t-num crm-t-right psd-col-num taxi-psd-pay-cell">
+              <div class="taxi-pay-row">
+                <b class="taxi-pay-amount"><%= number_with_delimiter(row_rem.round(2)) rescue 0 %></b>
+                <% rem_val = row_rem.round(2) %>
+                <% if rem_val > 0 %>
+                  <span class="taxi-pay-flag taxi-pay-flag--pending" tabindex="0" aria-label="<%= rem_val %> pending">
+                    <span class="taxi-pay-flag-icon" aria-hidden="true"><i class="fa fa-arrow-down"></i></span>
+                    <span class="taxi-pay-popover" role="tooltip">
+                      <span class="taxi-pay-popover-title">Pending</span>
+                      <span class="taxi-pay-popover-amount"><%= number_with_delimiter(rem_val) %></span>
+                    </span>
+                  </span>
+                <% elsif rem_val < 0 %>
+                  <span class="taxi-pay-flag taxi-pay-flag--over" tabindex="0" aria-label="Over payment <%= rem_val %>">
+                    <span class="taxi-pay-flag-icon" aria-hidden="true"><i class="fa fa-arrow-up"></i></span>
+                    <span class="taxi-pay-popover" role="tooltip">
+                      <span class="taxi-pay-popover-title">Over / credit</span>
+                      <span class="taxi-pay-popover-amount"><%= number_with_delimiter(rem_val) %></span>
+                    </span>
+                  </span>
+                <% else %>
+                  <span class="taxi-pay-flag taxi-pay-flag--settled" tabindex="0" aria-label="<%= purchase_sale_detail.status %>">
+                    <span class="taxi-pay-flag-icon" aria-hidden="true"><i class="fa fa-check"></i></span>
+                    <span class="taxi-pay-popover" role="tooltip">
+                      <span class="taxi-pay-popover-title"><%= purchase_sale_detail.status %></span>
+                    </span>
+                  </span>
+                <% end %>
+              </div>
+            </td>
+            <td>
+              <%if purchase_sale_detail.created_at.strftime("%d%b%y")!=purchase_sale_detail.updated_at.strftime("%d%b%y")%>
+                <%= purchase_sale_detail.created_at.present? ? purchase_sale_detail.created_at.strftime("%d%b%y, %I:%M") : '' %> <hr> <%= purchase_sale_detail.updated_at.present? ? purchase_sale_detail.updated_at.strftime("%d%b%y, %I:%M") : '' %>
+              <%else%>
+                <%= purchase_sale_detail.created_at.present? ? purchase_sale_detail.created_at.strftime("%d%b%y, %I:%M") : '' %>
+              <%end%>
+            </td>
+            <td class="taxi-psd-actions-cell">
+              <div class="taxi-row-actions">
+              <div class="hoverable-item">
+                <button type="button" class="taxi-detail-btn crm-btn crm-btn--ghost crm-btn--sm" tabindex="0">Detail</button>
+                <div class="hover-link taxi-detail-panel" role="tooltip">
+                  <%= render partial: "taxi/purchase_sale_details/taxi_psd_item_details",
+                             locals: { purchase_sale_detail: purchase_sale_detail } %>
+                </div>
+              </div>
+              <div class="icon-container-1">
+                <div class="my-icon-1 my-view-1">
+                  <div class="my-tooltip-1">
+                    <div class="icon-container">
+                      <div class="my-icon my-view">
+                        <div class="my-tooltip">
+                          WhatsApp
+                        </div>
+                        <% message = purchase_sale_tour_copy_text(purchase_sale_detail) %>
+                        <%= link_to "https://wa.me/#{purchase_sale_detail.job_no}?text=#{CGI.escape(message)}", class:"icon-div", target: '_blank' do %>
+                          <svg xmlns="http://www.w3.org/2000/svg" class='mt-2' viewBox="0 0 448 512" height='20px' width='20px' fill='#3B5999'><path d="M92.1 254.6c0 24.9 7 49.2 20.2 70.1l3.1 5-13.3 48.6L152 365.2l4.8 2.9c20.2 12 43.4 18.4 67.1 18.4h.1c72.6 0 133.3-59.1 133.3-131.8c0-35.2-15.2-68.3-40.1-93.2c-25-25-58-38.7-93.2-38.7c-72.7 0-131.8 59.1-131.9 131.8zM274.8 330c-12.6 1.9-22.4 .9-47.5-9.9c-36.8-15.9-61.8-51.5-66.9-58.7c-.4-.6-.7-.9-.8-1.1c-2-2.6-16.2-21.5-16.2-41c0-18.4 9-27.9 13.2-32.3c.3-.3 .5-.5 .7-.8c3.6-4 7.9-5 10.6-5c2.6 0 5.3 0 7.6 .1c.3 0 .5 0 .8 0c2.3 0 5.2 0 8.1 6.8c1.2 2.9 3 7.3 4.9 11.8c3.3 8 6.7 16.3 7.3 17.6c1 2 1.7 4.3 .3 6.9c-3.4 6.8-6.9 10.4-9.3 13c-3.1 3.2-4.5 4.7-2.3 8.6c15.3 26.3 30.6 35.4 53.9 47.1c4 2 6.3 1.7 8.6-1c2.3-2.6 9.9-11.6 12.5-15.5c2.6-4 5.3-3.3 8.9-2s23.1 10.9 27.1 12.9c.8 .4 1.5 .7 2.1 1c2.8 1.4 4.7 2.3 5.5 3.6c.9 1.9 .9 9.9-2.4 19.1c-3.3 9.3-19.1 17.7-26.7 18.8zM448 96c0-35.3-28.7-64-64-64H64C28.7 32 0 60.7 0 96V416c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V96zM148.1 393.9L64 416l22.5-82.2c-13.9-24-21.2-51.3-21.2-79.3C65.4 167.1 136.5 96 223.9 96c42.4 0 82.2 16.5 112.2 46.5c29.9 30 47.9 69.8 47.9 112.2c0 87.4-72.7 158.5-160.1 158.5c-26.6 0-52.7-6.7-75.8-19.3z"/></svg>
+                        <% end %>
+                      </div>
+                      <div class="my-icon my-view">
+                        <div class="my-tooltip">
+                          Copy
+                        </div>
+                        <button type="button" class="icon-div copyDataBtn" aria-label="Copy tour details">
+                          <i class="fa fa-copy mt-2" aria-hidden="true"></i>
+                        </button>
+                      </div>
+                      <%if (check_can_update(@module_permission))%>
+                        <div class="my-icon my-view">
+                          <div class="my-tooltip">
+                            Edit
+                          </div>
+                          <%= link_to edit_taxi_purchase_sale_detail_path(purchase_sale_detail,product: true), class:"icon-div" do %>
+                            <i class="fa fa-edit mt-2" aria-hidden="true"></i>
+                          <% end %>
+                        </div>
+                      <% end %>
+                      <%if (check_can_delete(@module_permission))%>
+                        <div class="my-icon my-view">
+                          <div class="my-tooltip">
+                            Delete
+                          </div>
+                          <%= link_to taxi_purchase_sale_detail_path(purchase_sale_detail), method: :delete, data: {title: 'Confirmation' ,confirm: 'Are you sure?', commit: 'Sure!'}, :remote => true, :class => 'delete icon-div' do %>
+                            <i class="fa fa-trash mt-2" aria-hidden="true"></i>
+                          <% end %>
+                        </div>
+                      <% end %>
+                      <div class="my-icon my-view">
+                        <div class="my-tooltip">
+                          UTS
+                        </div>
+                        <%if (check_can_read(@module_permission))%>
+                          <%= link_to taxi_purchase_sale_detail_path(purchase_sale_detail,pdf: true),target: "_blank", class:"icon-div"  do %>
+                            <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                          <% end %>
+                        <%end%>
+                      </div>
+                      <div class="my-icon my-view">
+                        <div class="my-tooltip">
+                          Rawahel
+                        </div>
+                        <%if (check_can_read(@module_permission))%>
+                          <%= link_to taxi_purchase_sale_detail_path(purchase_sale_detail,pdf: true, rawahel: true),target: "_blank", class:"icon-div"  do %>
+                            <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                          <% end %>
+                        <%end%>
+                      </div>
+                      <div class="my-icon my-view">
+                        <div class="my-tooltip">
+                          Medinah
+                        </div>
+                        <%if (check_can_read(@module_permission))%>
+                          <%= link_to taxi_purchase_sale_detail_path(purchase_sale_detail,pdf: true, medinah: true),target: "_blank", class:"icon-div"  do %>
+                            <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                          <% end %>
+                        <%end%>
+                      </div>
+                      <div class="my-icon my-view">
+                        <div class="my-tooltip">
+                          UTS (No Price)
+                        </div>
+                        <%if (check_can_read(@module_permission))%>
+                          <%= link_to taxi_purchase_sale_detail_path(purchase_sale_detail,pdf: true, no_price: true),target: "_blank", class:"icon-div"  do %>
+                            <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                          <% end %>
+                        <%end%>
+                      </div>
+                      <div class="my-icon my-view">
+                        <div class="my-tooltip">
+                          Rawahel (No Price)
+                        </div>
+                        <%if (check_can_read(@module_permission))%>
+                          <%= link_to taxi_purchase_sale_detail_path(purchase_sale_detail,pdf: true, rawahel: true, no_price: true),target: "_blank", class:"icon-div"  do %>
+                            <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                          <% end %>
+                        <%end%>
+                      </div>
+                      <div class="my-icon my-view">
+                        <div class="my-tooltip">
+                          Medinah (No Price)
+                        </div>
+                        <%if (check_can_read(@module_permission))%>
+                          <%= link_to taxi_purchase_sale_detail_path(purchase_sale_detail,pdf: true, medinah: true, no_price: true),target: "_blank", class:"icon-div"  do %>
+                            <i class="fa fa-print mt-2" aria-hidden="true"></i>
+                          <% end %>
+                        <%end%>
+                      </div>
+                    </div>
+                  </div>
+                  <button type="button" class="icon-div-1 crm-row-menu-btn psd-actions-trigger" aria-label="More actions">
+                    <svg class="psd-kebab-icon" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+                      <circle cx="8" cy="3.25" r="1.5"/>
+                      <circle cx="8" cy="8" r="1.5"/>
+                      <circle cx="8" cy="12.75" r="1.5"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              </div>
+              <%= render partial: 'copy_text', locals: {purchase_sale_detail: purchase_sale_detail} %>
+            </td>
+
+          </tr>
+          <tr data-crm-row-detail>
+          <td colspan="<%= book_cols %>" class="hiddenRow">
+            <div class="accordian-body collapse crm-subcard taxi-psd-expand-panel" id="<%= demo_id %>">
+              <div class="taxi-psd-expand-summary">
+                <%= render partial: "taxi/purchase_sale_details/taxi_psd_item_details",
+                           locals: { purchase_sale_detail: purchase_sale_detail } %>
+              </div>
+              <%if purchase_sale_detail.purchase_sale_items_names_and_quantity!=0%>
+                <table class="crm-table taxi-psd-expand-routes">
+                <%if purchase_sale_detail.transaction_type=="Sale"%>
+                  <thead>
+                    <tr>
+                      <th class="taxi-psd-expand-col-route">Route</th>
+                      <th class="crm-t-nowrap taxi-psd-expand-col-tight">DateTime</th>
+                      <th class="crm-t-nowrap taxi-psd-expand-col-tight">Vehicle</th>
+                      <th class="crm-t-right crm-t-nowrap taxi-psd-expand-col-tight">Amount</th>
+                      <th class="crm-t-nowrap taxi-psd-expand-col-action">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                  <%total_amount=0%>
+                  <%purchase_sale_detail.purchase_sale_items.each do |item|%>
+                    <tr id="psd_item_<%=item.id%>" class="highlight-route <%= item.size_9.eql?('true') ? 'assigned-route-active' : (item.expiry_date && item.expiry_date < DateTime.now + 4.hours ? 'alert-route' : '') %>">
+                      <td class="taxi-psd-expand-col-route"><%=item.product&.title%></td>
+                      <td class="crm-t-nowrap taxi-psd-expand-col-tight"><%=item.expiry_date&.strftime("%d/%m/%Y, %I:%M %p")%></td>
+                      <td class="crm-t-nowrap taxi-psd-expand-col-tight"><%=item&.size_13%></td>
+                      <td class="crm-t-num crm-t-right crm-t-nowrap taxi-psd-expand-col-tight"><%=item.total_sale_price%></td>
+                      <td class="taxi-psd-expand-action-cell taxi-psd-expand-col-action">
+                        <div class="icon-container-1">
+                          <div class="my-icon-1 my-view-1">
+                            <div class="my-tooltip-1">
+                              <div class="icon-container">
+                                <div class="my-icon tick-icon">
+                                  <div class="my-tooltip">
+                                    Route Assigned
+                                  </div>
+                                  <div class="icon-div routeAssignBtn" data-item-id="<%= item.id %>">
+                                    <i class="fa fa-check mt-2" aria-hidden="true"></i>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                            <button type="button" class="icon-div-1 crm-row-menu-btn psd-actions-trigger" aria-label="Route actions">
+                              <svg class="psd-kebab-icon" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+                                <circle cx="8" cy="3.25" r="1.5"/>
+                                <circle cx="8" cy="8" r="1.5"/>
+                                <circle cx="8" cy="12.75" r="1.5"/>
+                              </svg>
+                            </button>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  <%end%>
+                  <tr class="crm-row--total">
+                    <td colspan="3" class="crm-t-right crm-t-strong">Route total</td>
+                    <td class="crm-t-num crm-t-right crm-t-strong"><%= purchase_sale_detail.purchase_sale_items.sum(:total_sale_price) %></td>
+                    <td></td>
+                  </tr>
+                  <% deposit_rows = (@add_deposit_ledgers_by_psd_id || {})[purchase_sale_detail.id] %>
+                  <% if deposit_rows.present? %>
+                    <tr>
+                      <td colspan="5" class="taxi-psd-expand-nested-cell">
+                        <div class="taxi-psd-expand-deposits">
+                          <div class="taxi-psd-expand-deposits-head">New payments (Add Deposit)</div>
+                          <table class="crm-table taxi-psd-expand-deposits-table">
+                            <thead>
+                              <tr>
+                                <th>Date</th>
+                                <th class="crm-t-right">Payment</th>
+                                <th class="crm-t-right">Debit</th>
+                                <th class="crm-t-right">Credit</th>
+                                <th>Received by</th>
+                                <th>Note</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              <% deposit_rows.each do |lb| %>
+                                <% pay = if purchase_sale_detail.sys_user&.user_group.to_s == 'Supplier'
+                                      lb.debit.to_f.positive? ? lb.debit.to_f : lb.credit.to_f
+                                    else
+                                      lb.credit.to_f.positive? ? lb.credit.to_f : lb.debit.to_f
+                                    end %>
+                                <tr>
+                                  <td class="crm-t-nowrap"><%= lb.created_at.strftime("%d/%m/%Y, %I:%M %p") %></td>
+                                  <td class="crm-t-num crm-t-right crm-t-strong"><%= number_with_delimiter(pay) %></td>
+                                  <td class="crm-t-num crm-t-right"><%= number_with_delimiter(lb.debit.to_f) %></td>
+                                  <td class="crm-t-num crm-t-right"><%= number_with_delimiter(lb.credit.to_f) %></td>
+                                  <td><%= lb.try(:received_by).presence || "—" %></td>
+                                  <td class="taxi-psd-expand-note"><%= lb.comment.to_s.truncate(160) %></td>
+                                </tr>
+                              <% end %>
+                            </tbody>
+                          </table>
+                        </div>
+                      </td>
+                    </tr>
+                  <% end %>
+                  <% if purchase_sale_detail.transaction_type == "Sale" %>
+                    <% _sale_other_pay = (@sale_other_payment_credit_sum_by_psd_id[purchase_sale_detail.id] || 0).to_f.round(2) %>
+                    <% _tb = purchase_sale_detail.total_bill.to_f.round(2) %>
+                    <% _dis = purchase_sale_detail.discount_price.to_f.round(2) %>
+                    <% _paid = purchase_sale_detail.amount.to_f.round(2) %>
+                    <tr class="taxi-psd-expand-settlement">
+                      <td colspan="5">
+                        Paid on voucher: <b><%= number_with_delimiter(_paid) %></b>
+                        · Other payments: <b><%= number_with_delimiter(_sale_other_pay) %></b>
+                        · Remaining: <b><%= number_with_delimiter((_tb - _dis - _paid - _sale_other_pay).round(2)) %></b>
+                      </td>
+                    </tr>
+                  <% end %>
+                  </tbody>
+                <%else%>
+                  <thead>
+                    <tr>
+                      <th>Title</th>
+                      <th class="crm-t-right">Quantity</th>
+                      <th class="crm-t-right">Rate</th>
+                      <th class="crm-t-right">Amount</th>
+                      <th class="crm-t-nowrap">Date</th>
+                      <th>Truck Number</th>
+                      <th>Buility Number</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                  <%purchase_sale_detail.purchase_sale_items.each do |item|%>
+                    <tr>
+                      <td><%=item.product&.title%></td>
+                      <td class="crm-t-num crm-t-right"><%=item.quantity%><% @total_pro += item.quantity %></td>
+                      <td class="crm-t-num crm-t-right"><%=item.cost_price%></td>
+                      <td class="crm-t-num crm-t-right"><%=item.total_cost_price%><% @total_discont += item.total_cost_price if item.total_cost_price.present? %></td>
+                      <td class="crm-t-nowrap"><%=item.expiry_date.strftime("%d%b%y") if item.expiry_date.present?%></td>
+                      <td><%= item.size_13%></td>
+                      <td><%= item.size_12%></td>
+                    </tr>
+                  <%end%>
+                  </tbody>
+                <%end%>
+                </table>
+              <%end%>
+            </div>
+          </td>
+          </tr>
+        <% end %>
+      </tbody>
+      <% pending_total = (@total_bil.to_f - @total_am.to_f - @total_dis.to_f - @total_sale_other_pay.to_f).round(2) %>
+      <tfoot>
+        <tr class="psd-totals psd-book-summary-head">
+          <td colspan="9"></td>
+          <td class="crm-t-right psd-col-num"><span class="psd-totals-key">Total Bill</span></td>
+          <td class="crm-t-right psd-col-num"><span class="psd-totals-key">Total Discount</span></td>
+          <td class="crm-t-right psd-col-num"><span class="psd-totals-key">Total Paid</span></td>
+          <td class="crm-t-right psd-col-num"><span class="psd-totals-key">Sale other pay</span></td>
+          <td class="crm-t-right psd-col-num"><span class="psd-totals-key">Pending</span></td>
+          <td></td>
+          <td class="crm-t-right psd-col-num"><span class="psd-totals-key">Profit</span></td>
+        </tr>
+        <tr class="psd-totals psd-book-summary-values">
+          <td></td>
+          <td colspan="2" class="psd-totals-label">
+            Totals
+            <span class="psd-totals-scope">all matching vouchers</span>
+          </td>
+          <td colspan="6"></td>
+          <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter @total_bil.to_f.round(2) %></td>
+          <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter @total_dis.to_f.round(2) %></td>
+          <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter @total_am.to_f.round(2) %></td>
+          <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter @total_sale_other_pay.to_f.round(2) %></td>
+          <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter pending_total %></td>
+          <td></td>
+          <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter @total_profit.to_f.round(2) %></td>
+        </tr>
+      </tfoot>
+    </table>
+    </div>
+    </div>
+    <div class="crm-pagefoot digg_pagination">
+      <div class="crm-pagefoot-info page_info">
+        <%= page_entries_info @purchase_sale_details %>
+      </div>
+      <div class="crm-pagefoot-nav">
+        <%= paginate @purchase_sale_details, :container => false %>
+      </div>
+    </div>
+  </div>

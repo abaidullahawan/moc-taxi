@@ -153,7 +153,7 @@ class User < ApplicationRecord
                        'product_stock_exchanges', 'product_stocks', 'product_sub_categories', 'product_warranties',
                        'production_block_types', 'production_blocks', 'production_cycles', 'productions', 'daily_productions', 'products',
                        'profit_reports', 'property_installments', 'property_plans', 'purchase_sale_details',
-                       'purchase_sale_items', 'raw_products', 'remarks', 'salaries', 'salary_detail_product_quantities',
+                       'purchase_sale_items', 'raw_products', 'remarks', 'maintenances', 'salaries', 'salary_detail_product_quantities',
                        'salary_details', 'schema_migrations', 'sms_logs', 'staff_deals', 'staff_ledger_books',
                        'staff_raw_products', 'staffs', 'sticky_notes', 'sys_users', 'user_abilities', 'user_groups',
                        'user_permissions', 'user_types', 'users', 'versions', 'warranties', 'sms', 'sys_users/customer',

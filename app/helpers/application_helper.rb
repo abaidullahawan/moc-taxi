@@ -268,10 +268,99 @@ module ApplicationHelper
     v2_crm_on_leads_index_path? && v2_crm_my_leads_filter_active?
   end
 
+  def v2_route_namespace
+    down = @pos_setting_sys_type_downcase.presence ||
+           controller&.instance_variable_get(:@pos_setting_sys_type_downcase).presence
+    ps = pos_setting_record
+
+    resolved = V2Route::Namespace.from(down).presence ||
+               V2Route::Namespace.from(ps&.sys_type).presence
+    return resolved if resolved.present?
+
+    registered_v2_route_namespace
+  end
+
+  # When sys_type is unset, use whichever v2 module this install actually routes (e.g. taxi-only).
+  def registered_v2_route_namespace
+    %w[taxi pos housingscheme mobileshop industry batamega].find do |ns|
+      respond_to?(:"v2_#{ns}_products_path") || respond_to?(:"v2_#{ns}_sales_path")
+    end
+  end
+
+  # Legacy v1 screens under /:namespace/<resource> (products, sys_users, …).
+  def tenant_route_namespace(resource_segment)
+    candidates = [
+      v2_route_namespace,
+      V2Route::Namespace.from(pos_setting_record&.sys_type),
+      'taxi',
+      'pos'
+    ].filter_map { |ns| ns.to_s.presence }.uniq
+
+    candidates.find { |ns| respond_to?(:"#{ns}_#{resource_segment}_path") } || candidates.first || 'pos'
+  end
+
+  def tenant_products_path(**options)
+    public_send(:"#{tenant_route_namespace('products')}_products_path", **options)
+  end
+
+  def tenant_purchase_sale_details_path(**options)
+    ns = tenant_route_namespace('purchase_sale_details')
+    public_send(:"#{ns}_purchase_sale_details_path", **options)
+  end
+
+  # Taxi "Sales → List" (Sale of the Day book) at /purchase_sale_details?sale=true.
+  def taxi_sale_invoices_index_path(options = {}, **kwargs)
+    options = options.to_h.merge(kwargs)
+    flattened_purchase_sale_details_path({ sale: true }.merge(options))
+  end
+
+  # Collection list links only — POST/create and member routes stay on /taxi/...
+  def taxi_purchase_sale_details_path(options = {}, **kwargs)
+    options = options.to_h.merge(kwargs)
+    if taxi_psd_flat_index_link?(options)
+      return flattened_purchase_sale_details_path(options)
+    end
+
+    Rails.application.routes.url_helpers.taxi_purchase_sale_details_path(options)
+  end
+
+  # Sales → Add Invoice (legacy PurchaseSaleDetail#new for taxi).
+  def new_taxi_sale_invoice_path(options = {}, **kwargs)
+    options = options.to_h.merge(kwargs)
+    new_flattened_purchase_sale_detail_path({ transaction_type: :sale, product: true }.merge(options))
+  end
+
+  def taxi_psd_flat_index_link?(options)
+    options = options.stringify_keys
+    return false if options['id'].present?
+
+    options['sale'].present?
+  end
+  private :taxi_psd_flat_index_link?
+
+  def tenant_sys_users_collection_path(action, **options)
+    ns = tenant_route_namespace('sys_users')
+    public_send(:"#{action}_#{ns}_sys_users_path", **options)
+  end
+
+  # PosSetting for links (sidebar may render before @pos_setting is assigned).
+  def pos_setting_record
+    @pos_setting ||
+      controller&.instance_variable_get(:@pos_setting) ||
+      PosSetting.first
+  end
+
+  def edit_pos_setting_nav_path(**options)
+    ps = pos_setting_record
+    return if ps.blank?
+
+    edit_pos_setting_path(ps, **options)
+  end
+
   def v2_namespaced_sales_path(**options)
     # Flattened: /sales is canonical.
 
-    d = @pos_setting_sys_type_downcase
+    d = v2_route_namespace
     return '#' if d.blank?
 
     v2_route("v2_#{d}_sales_path", **options)
@@ -692,7 +781,7 @@ module ApplicationHelper
   def v2_sidebar_sale_open?
     return true if v2_sidebar_path_active?(v2_route("v2_#{@pos_setting_sys_type_downcase}_sales_path"))
     return true if v2_sidebar_path_active?(sale_deals_path)
-    return true if v2_sidebar_path_active?(pos_sale_orders_path)
+    return true if respond_to?(:orders_list_path) && v2_sidebar_path_active?(orders_list_path(sale: true))
     # Damage / Settlement: /sale_settlements and /v2/<type>/sale_settlements/...
     return true if controller_name == 'sale_settlements'
     return false if @pos_setting_sys_type_downcase.blank?
@@ -705,7 +794,7 @@ module ApplicationHelper
 
   def v2_sidebar_purchase_open?
     return true if v2_sidebar_path_active?(v2_namespaced_purchase_summaries_path)
-    return true if v2_sidebar_path_active?(pos_purchase_orders_path)
+    return true if respond_to?(:orders_list_path) && v2_sidebar_path_active?(orders_list_path(sale: false))
     return true if controller_name == 'purchase_settlements'
     return false if @pos_setting_sys_type_downcase.blank?
 
@@ -717,6 +806,16 @@ module ApplicationHelper
 
   def v2_sidebar_path_active?(*paths)
     request.path.start_with?(*paths.compact)
+  end
+
+  # Fragment-cache busting for menu visibility. Prefer the permissions already
+  # loaded in default_accees; fall back to SQL only when that set is missing.
+  def user_permissions_cache_version
+    return @user_permissions_cache_version if instance_variable_defined?(:@user_permissions_cache_version)
+
+    return unless current_user
+
+    current_user.user_permissions.maximum(:updated_at)&.to_i
   end
 
   def v2_sidebar_templates_paths

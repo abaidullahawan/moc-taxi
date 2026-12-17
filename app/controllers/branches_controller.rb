@@ -42,12 +42,12 @@ class BranchesController < ApplicationController
   # The documents the page counts, as [label, model, list]: list is the route
   # of their list, which filters by q[branch_key_eq].
   BRANCH_DOCUMENTS = [
-    ['Sales', 'Sale', :flattened_sales_invoices_path],
+    ['Sales', 'Sale', :taxi_sale_invoices_index_path],
     ['Sale returns', 'SaleReturn', :flattened_sale_returns_path],
     ['Purchases', 'Purchase', :flattened_purchases_path],
     ['Purchase returns', 'PurchaseReturn', :flattened_purchase_returns_path],
-    ['Sale orders', 'SaleOrder', :pos_sale_orders_path],
-    ['Purchase orders', 'PurchaseOrder', :pos_purchase_orders_path]
+    ['Sale orders', 'SaleOrder', :orders_sale_list],
+    ['Purchase orders', 'PurchaseOrder', :orders_purchase_list]
   ].freeze
   BRANCH_PRODUCTS_PER_PAGE = 50
   BRANCH_RECENT_TRANSFERS = 10
@@ -191,7 +191,12 @@ class BranchesController < ApplicationController
   def branch_document_path(row, branch)
     return unless allowed_branch_ids.include?(branch.id)
 
-    public_send(row[:list], q: { branch_key_eq: branch.id })
+    opts = { q: { branch_key_eq: branch.id } }
+    case row[:list]
+    when :orders_sale_list then helpers.orders_list_path(sale: true, **opts)
+    when :orders_purchase_list then helpers.orders_list_path(sale: false, **opts)
+    else public_send(row[:list], **opts)
+    end
   end
   helper_method :branch_document_path
 

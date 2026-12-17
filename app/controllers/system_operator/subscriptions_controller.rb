@@ -7,8 +7,11 @@
 # (or letting the window lapse) blocks that company's users from logging in via
 # ApplicationController#check_subscription.
 class SystemOperator::SubscriptionsController < ApplicationController
+  include TenantCompanyDatabase
+
   before_action :require_system_operator
   before_action :set_subscription, only: %i[show edit update activate deactivate renew]
+  before_action :load_yearly_hosting_expiry, only: %i[show edit update]
 
   # GET /system_operator/subscriptions
   def index
@@ -76,11 +79,16 @@ class SystemOperator::SubscriptionsController < ApplicationController
 
   # PATCH/PUT /system_operator/subscriptions/:id
   def update
-    if @subscription.update(subscription_params)
-      redirect_to system_operator_subscriptions_path, notice: "Subscription for #{@subscription.company_type} updated."
-    else
-      render :edit, status: :unprocessable_entity
+    unless @subscription.update(subscription_params)
+      return render :edit, status: :unprocessable_entity
     end
+
+    unless persist_yearly_hosting_expiry!
+      return render :edit, status: :unprocessable_entity
+    end
+
+    redirect_to system_operator_subscriptions_path,
+                notice: "Subscription and hosting expiry for #{@subscription.company_type} updated."
   end
 
   # PATCH /system_operator/subscriptions/:id/activate
@@ -148,5 +156,63 @@ class SystemOperator::SubscriptionsController < ApplicationController
 
   def subscription_params
     params.require(:subscription).permit(:plan, :amount, :started_on, :expires_on, :notes, :status)
+  end
+
+  # Legacy yearly licence (pos_settings.expiry_date in the tenant DB).
+  def load_yearly_hosting_expiry
+    @yearly_expires_on = nil
+    @yearly_load_error = nil
+    company = @subscription.company_type.to_s
+    return unless tenant_database_configured?(company)
+
+    with_company_database(company) do
+      dates = PosSetting.where.not(expiry_date: nil).pluck(:expiry_date).map(&:to_date).uniq
+      @yearly_expires_on = dates.max
+    end
+  rescue StandardError => e
+    @yearly_load_error = e.message
+  end
+
+  def persist_yearly_hosting_expiry!
+    @yearly_save_error = nil
+    return true unless params.key?(:yearly_expires_on)
+
+    company = @subscription.company_type.to_s
+    unless tenant_database_configured?(company)
+      @yearly_save_error = "No database configured for company \"#{company}\"."
+      return false
+    end
+
+    expiry = parse_yearly_expires_on(params[:yearly_expires_on])
+    saved = false
+    with_company_database(company) do
+      settings = PosSetting.all.to_a
+      if settings.empty?
+        @yearly_save_error = 'No POS settings record exists in this company database.'
+      else
+        settings.each { |ps| ps.update!(expiry_date: expiry) }
+        saved = true
+      end
+    end
+    return false unless saved
+
+    @yearly_expires_on = expiry&.to_date
+    true
+  rescue ArgumentError
+    @yearly_save_error = 'Yearly expires on is not a valid date.'
+    false
+  rescue StandardError => e
+    @yearly_save_error = e.message
+    false
+  end
+
+  def tenant_database_configured?(company)
+    Rails.configuration.database_configuration.key?("#{Rails.env}_#{company}")
+  end
+
+  def parse_yearly_expires_on(value)
+    return nil if value.blank?
+
+    Date.parse(value.to_s).in_time_zone.end_of_day
   end
 end

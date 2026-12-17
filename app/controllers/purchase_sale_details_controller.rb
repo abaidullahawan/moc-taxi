@@ -1,6 +1,9 @@
 class PurchaseSaleDetailsController < ApplicationController
   # Retired: invoices live in the split tables (see RetiredLegacyScreen).
+  # Taxi tenants still book on purchase_sale_details under /taxi/... instead.
   include RetiredLegacyScreen::Invoices
+  skip_before_action :leave_retired_screen, if: :taxi_legacy_purchase_sale_get?
+  before_action :redirect_taxi_legacy_purchase_sale_details, if: :taxi_legacy_purchase_sale_get?
 
   include PrefillsTransactionDate
   include SaleOtherPaymentsForPurchaseSale
@@ -8,6 +11,21 @@ class PurchaseSaleDetailsController < ApplicationController
   before_action :check_access, except: [:show]
   before_action :set_user, only: %i[new edit]
   skip_before_action :verify_authenticity_token, only: [:create, :update]
+
+  def taxi_legacy_purchase_sale_get?
+    pos_setting_sys_type == 'Taxi' && (request.get? || request.head?)
+  end
+
+  def redirect_taxi_legacy_purchase_sale_details
+    target = url_for(
+      only_path: true,
+      controller: '/taxi/purchase_sale_details',
+      action: action_name,
+      params: request.query_parameters
+    )
+    redirect_to target, status: :moved_permanently
+  end
+
   # GET /purchase_sale_details
   # GET /purchase_sale_details.json
   def index

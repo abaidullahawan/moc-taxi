@@ -1,4 +1,4 @@
-class Taxi:: StaffLedgerBooksController < ApplicationController
+class Taxi::StaffLedgerBooksController < ApplicationController
     before_action :check_access
     before_action :set_staff_ledger_book, only: %i[show edit update destroy]
     skip_before_action :authenticate_user!, only: [:index]

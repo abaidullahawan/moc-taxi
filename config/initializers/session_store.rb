@@ -11,10 +11,17 @@
 # force_ssl off; unless nginx passes X-Forwarded-Proto: https through, turning
 # this on would silently stop every login from sticking. Check that header
 # reaches the app (request.ssl? is true) before setting the variable.
-Rails.application.config.session_store :cookie_store,
+#
+# Cookie store is limited to ~4KB. The taxi sale book stashes long filter URLs
+# in session[:referrer]; PDF export + Ransack blew past that so the browser
+# stopped sending _pos_session and every PDF tab looked like a logout.
+# Only the session id lives in the cookie; payload is in the `sessions` table
+# (activerecord-session_store is already in the Gemfile).
+require 'active_record/session_store'
+
+Rails.application.config.session_store :active_record_store,
                                        key: '_pos_session',
                                        httponly: true,
                                        same_site: :lax,
-                                       secure: ENV['SESSION_COOKIE_SECURE'] == '1'
-
-# Rails.application.config.session_store :active_record_store, key: '_pos_session', domain: :all, expire_after: 10.hours
+                                       secure: ENV['SESSION_COOKIE_SECURE'] == '1',
+                                       expire_after: 10.hours

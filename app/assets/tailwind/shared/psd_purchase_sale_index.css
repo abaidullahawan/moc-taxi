@@ -1,0 +1,1313 @@
+/* Purchase / sale voucher list (pos + taxi): Search tab, active filters, book table.
+   Imported by dashboard.tailwind.css and application.tailwind.css — taxi Sale of
+   the Day stays on the Bootstrap shell (see ApplicationController#tailwind_shell?). */
+
+/* =========================================================================
+   Search tab — pos/purchase_sale_details#index
+   =========================================================================
+   The filter pane was a flat ten-field grid: every control the same weight,
+   the two identifier fields last, the Search button stranded mid-row, no way
+   to see or clear what was applied.
+
+   Restructured into a lookup row (find one voucher) above grouped filters
+   (narrow the book), with an active-filter summary underneath. Every ransack
+   field name and JS hook is unchanged — this is arrangement and chrome. */
+
+.crm-page .crm-toolbar-actions .psd-sar-pkr-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+}
+.crm-page .crm-toolbar-actions .psd-sar-pkr-field .crm-input {
+  width: 7.25rem;
+  min-width: 7.25rem;
+}
+
+/* PDF list menu: panel overflow:hidden clips the popover; pin with JS + stay above sidebar. */
+.crm-page .purchase-sale-book-index-card:has(.crm-export[open]) {
+  overflow: visible;
+  z-index: 4;
+}
+.crm-page .crm-toolbar .crm-export > .crm-menu {
+  z-index: 130;
+}
+.crm-page .crm-toolbar .crm-menu.taxi-flyout-pinned {
+  z-index: 140;
+}
+
+/* Filter fields on the Bootstrap shell: beat common.scss's global input/select
+   rules (1px border + drop shadow stacks and looks 2–3px thick). */
+.crm-page .crm-filters :is(input, select, textarea).crm-input,
+.crm-page .crm-filters .crm-cs-field,
+.crm-page .crm-filters .crm-ms-field {
+  border-width: 1px !important;
+  border-style: solid !important;
+  border-color: var(--color-line) !important;
+  box-shadow: none !important;
+}
+.crm-page .crm-filters :is(input, select, textarea).crm-input:focus,
+.crm-page .crm-filters .crm-cs-field[aria-expanded="true"],
+.crm-page .crm-filters .crm-cs-field:focus-visible,
+.crm-page .crm-filters .crm-ms-field:focus-within {
+  border-color: var(--color-accent-400) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 12%, transparent) !important;
+  outline: none !important;
+}
+.crm-page .crm-filters .crm-cs .crm-input,
+.crm-page .crm-filters .crm-cs select {
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+/* Taxi/pos sale list still uses Bootstrap tabs (.tab-content / .tab-pane).
+   common.scss paints every .tab-pane with a lightgrey border, which stacks
+   inside .crm-panel and reads as extra top/side inset vs leads' flat panes. */
+.crm-page .crm-panel > .tab-content {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.crm-page .crm-panel > .tab-content > .tab-pane {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+/* Voucher list continues the same panel as the leads-style filter grid. */
+.crm-page .psd-voucher-book {
+  border-top: 1px solid var(--color-line);
+  display: flex;
+  flex-direction: column;
+}
+/* common.scss still styles .purchase-sale-book-index-card with its own 1px
+   border + 12px radius; inside .crm-panel that stacks with the panel edge and
+   reads as a thick/double line (especially bottom-right). One border only. */
+.crm-page .crm-panel .purchase-sale-book-index-card.psd-voucher-book {
+  border: 0;
+  border-top: 1px solid var(--color-line);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.crm-page .crm-panel .psd-voucher-book .crm-table-wrap.sod-table-scroll--fill {
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+.crm-page .psd-voucher-book > [data-crm-bulk] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* Sale list on Tailwind shell: same flow as leads — table grows with rows, page
+   scrolls; no viewport-height JS cage (see _index_scripts). */
+#purchase_sale_detail_list .psd-voucher-book .crm-table-wrap {
+  overflow-x: auto;
+  max-height: none;
+  min-height: 0;
+}
+/* Legacy inner scroll (pos shell / pending list) — keep when sod-table-scroll is present. */
+.crm-page .purchase-sale-book-index-card .sod-table-scroll--fill {
+  flex: 1 1 auto;
+  min-height: 32.5rem;
+  max-height: none;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+.crm-page .purchase-sale-book-index-card .sod-table-scroll--fill::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.crm-page .purchase-sale-book-index-card .sod-table-scroll--fill::-webkit-scrollbar-thumb {
+  background: var(--color-line-strong);
+  border-radius: 9999px;
+}
+.crm-page .purchase-sale-book-index-card .sod-table-scroll--fill::-webkit-scrollbar-track {
+  background: transparent;
+}
+.crm-page .sod-table-scroll--fill > .crm-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--color-canvas);
+  box-shadow: inset 0 -1px 0 var(--color-line);
+}
+
+/* ---- Lookup row --------------------------------------------------------- */
+/* The "I know the number" path, given its own band and a tinted ground so it
+   reads as a different kind of action from the filters below it. */
+.crm-page .psd-lookup {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: .9rem 1.1rem;
+  background: var(--color-canvas);
+  border-bottom: 1px solid var(--color-line);
+}
+.crm-page .psd-lookup-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(11rem, 16rem));
+  gap: .75rem;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.crm-page .psd-lookup-fields--taxi {
+  grid-template-columns: repeat(3, minmax(10rem, 14rem));
+}
+.crm-page .psd-lookup-actions {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  flex-shrink: 0;
+}
+
+/* ---- Filter groups ------------------------------------------------------ */
+/* Three labelled bands rather than one undifferentiated grid. The rule above
+   each title is what separates them — no card, no shadow, so the pane stays a
+   single surface. */
+.crm-page .psd-groups {
+  display: grid;
+  gap: 0;
+  padding: 0 1.1rem .65rem;
+}
+.crm-page .psd-search-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .5rem;
+  padding: .5rem 1.1rem 1rem;
+  border-top: 1px solid var(--color-line);
+  background: var(--color-card);
+}
+.crm-page .psd-group { padding-top: .9rem; }
+.crm-page .psd-group-title {
+  margin: 0 0 .6rem;
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+.crm-page .psd-group-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr));
+  gap: .75rem;
+}
+/* auto-fit stretches a two-field group across the whole row, so "What was
+   sold" rendered two 600px selects while "When" sat cramped beside empty
+   space. Every group uses the same fixed track width instead: the fields line
+   up down the pane regardless of how many each group holds, which is what
+   makes the three bands read as one form rather than three layouts. */
+.crm-page .psd-group-grid {
+  grid-template-columns: repeat(auto-fill, minmax(13.5rem, 15.5rem));
+  justify-content: start;
+}
+@media (max-width: 900px) {
+  .crm-page .psd-lookup-fields--taxi {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .crm-page .psd-lookup-fields,
+  .crm-page .psd-lookup-fields--taxi,
+  .crm-page .psd-group-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Taxi sale list — fixed three-row filter layout (four columns on rows 1–2). */
+.crm-page .psd-filter-rows--taxi {
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+  padding: .9rem 1.1rem .65rem;
+  background: var(--color-card);
+}
+.crm-page .psd-filter-rows--taxi .psd-filter-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .75rem;
+  align-items: end;
+}
+@media (max-width: 1100px) {
+  .crm-page .psd-filter-rows--taxi .psd-filter-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .crm-page .psd-filter-rows--taxi .psd-filter-row,
+  .crm-page .psd-filter-rows--taxi .psd-filter-row--short {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- Taxi Sale of the Day — compact search grid -------------------------
+   Fixed track widths + left alignment (same idea as .psd-group-grid above).
+   Full-width 1fr columns stretched three dropdowns across the pane and left
+   a dead band before Search; these modifiers only apply on taxi PSD#index. */
+.crm-page .psd-lookup--taxi {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(8.25rem, 1fr));
+  align-items: end;
+  justify-content: start;
+  gap: .65rem;
+}
+.crm-page .psd-groups--taxi { padding-bottom: 1.1rem; }
+.crm-page .psd-groups--taxi .psd-group { padding-top: .35rem; }
+.crm-page .psd-group-grid--taxi-dates {
+  display: grid;
+  width: 100%;
+  max-width: 100%;
+  grid-template-columns: repeat(4, minmax(10rem, 14rem)) auto;
+  align-items: end;
+  justify-content: start;
+  gap: .65rem;
+}
+.crm-page .psd-lookup-actions--taxi-end {
+  flex-shrink: 0;
+  align-self: end;
+}
+@media (max-width: 1280px) {
+  .crm-page .psd-lookup--taxi {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .crm-page .psd-lookup--taxi {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .crm-page .psd-group-grid--taxi-dates {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .crm-page .psd-lookup-actions--taxi-end {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
+@media (max-width: 640px) {
+  .crm-page .psd-lookup--taxi {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .crm-page .psd-group-grid--taxi-dates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .crm-page .psd-lookup-actions--taxi-end {
+    width: 100%;
+  }
+  .crm-page .psd-lookup-actions--taxi-end .crm-btn--primary {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* Taxi sale book — Detail + row actions (common.scss not on Tailwind shell). */
+.crm-page .taxi-psd-actions-cell {
+  position: relative;
+  vertical-align: middle;
+  white-space: nowrap;
+  overflow: visible;
+}
+.crm-page .taxi-psd-actions-cell .informationForCopy {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.crm-page .taxi-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  position: relative;
+}
+/* Bootstrap common.scss still loads on this shell; beat its .icon-container-1 rules. */
+.crm-page .icon-container-1 .my-icon-1 {
+  flex-direction: row;
+  margin: 0;
+  text-align: left;
+  transition: none;
+}
+.crm-page .hoverable-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  z-index: 2;
+}
+.crm-page button.taxi-detail-btn.crm-btn {
+  min-height: 30px;
+  padding: .35rem .65rem;
+  font-size: .78rem;
+  font-weight: 600;
+  border: 1px solid var(--color-line-strong);
+}
+.crm-page .hoverable-item .hover-link.taxi-detail-panel {
+  display: none;
+  position: absolute;
+  top: calc(100% + .35rem);
+  bottom: auto;
+  right: 0;
+  left: auto;
+  width: min(30rem, calc(100vw - 1rem));
+  min-width: 22rem;
+  max-height: none;
+  overflow: visible;
+  padding: .65rem .85rem;
+  background: var(--color-card);
+  color: var(--color-ink);
+  border: 1px solid var(--color-line);
+  border-radius: .5rem;
+  box-shadow: 0 14px 36px rgb(15 23 42 / .18);
+  z-index: 80;
+  font-size: .72rem;
+  font-weight: 400;
+  line-height: 1.35;
+  text-align: left;
+}
+.crm-page .taxi-detail-panel,
+.crm-page .taxi-detail-panel li,
+.crm-page .taxi-detail-panel span {
+  color: var(--color-ink);
+}
+.crm-page .taxi-detail-block + .taxi-detail-block {
+  margin-top: .5rem;
+  padding-top: .5rem;
+  border-top: 1px solid var(--color-line);
+}
+.crm-page .taxi-detail-route {
+  font-size: .65rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+  margin-bottom: .35rem;
+}
+.crm-page .taxi-detail-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.crm-page .taxi-detail-list li {
+  display: grid;
+  grid-template-columns: 7.25rem minmax(0, 1fr);
+  gap: .35rem .65rem;
+  margin: 0 0 .32rem;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.crm-page .taxi-detail-list li span {
+  font-size: .62rem;
+  font-weight: 700;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+.crm-page .hoverable-item:hover .hover-link.taxi-detail-panel,
+.crm-page .hoverable-item:focus-within .hover-link.taxi-detail-panel,
+.crm-page .hoverable-item .hover-link.taxi-detail-panel:hover,
+.crm-page .hoverable-item.taxi-flyout-open .hover-link.taxi-detail-panel {
+  display: block;
+}
+.crm-page .icon-container-1 {
+  display: inline-flex;
+  align-items: center;
+}
+.crm-page .icon-container-1 .my-icon-1 {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.crm-page .icon-container-1 .my-icon-1 button.icon-div-1.psd-actions-trigger {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none !important;
+  cursor: pointer;
+  color: var(--color-muted);
+  line-height: 1;
+}
+.crm-page .icon-container-1 .my-icon-1:hover button.icon-div-1.psd-actions-trigger,
+.crm-page .icon-container-1 .my-icon-1:focus-within button.icon-div-1.psd-actions-trigger,
+.crm-page .icon-container-1 .my-icon-1.taxi-flyout-open button.icon-div-1.psd-actions-trigger {
+  background: var(--color-canvas);
+  border-color: var(--color-line);
+  color: var(--color-ink);
+}
+.crm-page .icon-container-1 .my-icon-1 .icon-div-1 i {
+  font-size: .95rem;
+  line-height: 1 !important;
+}
+.crm-page .icon-container-1 .my-icon-1 .icon-div-1 .psd-kebab-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  color: currentColor;
+  pointer-events: none;
+}
+.crm-page .icon-container-1 .my-icon-1 .my-tooltip-1 {
+  display: none;
+  position: absolute;
+  top: 50%;
+  right: calc(100% + .35rem);
+  bottom: auto;
+  left: auto;
+  transform: translateY(-50%);
+  z-index: 75;
+  min-width: 0;
+  max-width: none;
+  padding: .35rem .45rem;
+  background: var(--color-card);
+  border: 1px solid var(--color-line-strong);
+  border-radius: 10px;
+  box-shadow: 0 14px 32px rgba(15, 29, 89, .15);
+  opacity: 1 !important;
+  pointer-events: auto;
+  text-shadow: none !important;
+  white-space: nowrap;
+}
+.crm-page .icon-container-1 .my-icon-1 .my-tooltip-1::-webkit-scrollbar {
+  display: none;
+}
+.crm-page .icon-container-1 .my-icon-1:hover .my-tooltip-1,
+.crm-page .icon-container-1 .my-icon-1:focus-within .my-tooltip-1,
+.crm-page .icon-container-1 .my-icon-1.taxi-flyout-open .my-tooltip-1 {
+  display: block;
+}
+.crm-page .icon-container-1 .my-tooltip-1 > .icon-container {
+  display: inline-flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: .25rem;
+  width: auto;
+  max-width: none;
+}
+.crm-page .icon-container-1 .my-tooltip-1 .my-icon.my-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  transition: none;
+}
+.crm-page .icon-container-1 .my-tooltip-1 .my-icon.my-view:hover {
+  background: transparent;
+}
+.crm-page .icon-container-1 .my-tooltip-1 .my-icon .my-tooltip {
+  display: block !important;
+  position: absolute;
+  bottom: calc(100% + .35rem);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: .25rem .45rem;
+  margin: 0;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--color-card);
+  color: var(--color-text);
+  font-size: .72rem;
+  font-weight: 600;
+  line-height: 1.2;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  box-shadow: 0 6px 16px rgb(15 23 42 / .12);
+  z-index: 2;
+  opacity: 0;
+  pointer-events: none;
+}
+.crm-page .icon-container-1 .my-tooltip-1 .my-icon .icon-div,
+.crm-page .icon-container-1 .my-tooltip-1 .my-icon a.icon-div,
+.crm-page .icon-container-1 .my-tooltip-1 .my-icon button.icon-div {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  box-shadow: 0 4px 12px rgb(15 23 42 / .08);
+  color: var(--color-accent);
+  text-decoration: none;
+  cursor: pointer;
+  font: inherit;
+  line-height: 1;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.crm-page .icon-container-1 .my-tooltip-1 .my-icon:hover .my-tooltip,
+.crm-page .icon-container-1 .my-tooltip-1 .my-icon:has(.icon-div:focus-visible) .my-tooltip {
+  opacity: 1;
+}
+.crm-page .icon-container-1 .my-tooltip-1 .my-icon .icon-div i,
+.crm-page .icon-container-1 .my-tooltip-1 .my-icon .icon-div svg {
+  margin: 0 !important;
+  font-size: .95rem;
+  line-height: 1 !important;
+}
+.crm-page .icon-container-1 .my-tooltip-1 .my-icon .icon-div svg {
+  width: 1.05rem !important;
+  height: 1.05rem !important;
+}
+.crm-page .icon-container-1 .my-tooltip-1 .my-icon:hover .icon-div,
+.crm-page .icon-container-1 .my-tooltip-1 .my-icon a.icon-div:hover,
+.crm-page .icon-container-1 .my-tooltip-1 .my-icon button.icon-div:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+.crm-page .psd-book tbody tr:has(.icon-container-1 .my-icon-1:hover),
+.crm-page .psd-book tbody tr:has(.hoverable-item:hover) {
+  z-index: 8;
+  position: relative;
+}
+.crm-page .psd-book .taxi-psd-actions-cell {
+  overflow: visible;
+}
+/* Remaining / pending column — amount + status icon; label on icon hover only. */
+.crm-page .taxi-psd-pay-cell {
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.crm-page .taxi-pay-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .35rem;
+  width: 100%;
+}
+.crm-page .taxi-pay-amount {
+  font-size: inherit;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.crm-page .taxi-pay-flag {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  z-index: 2;
+  cursor: help;
+}
+.crm-page .taxi-pay-flag-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 999px;
+  font-size: .7rem;
+  line-height: 1;
+}
+.crm-page .taxi-pay-flag--pending .taxi-pay-flag-icon {
+  color: var(--color-danger, #dc2626);
+  background: rgb(220 38 38 / .08);
+}
+.crm-page .taxi-pay-flag--over .taxi-pay-flag-icon {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+.crm-page .taxi-pay-flag--settled .taxi-pay-flag-icon {
+  color: #16a34a;
+  background: rgb(22 163 74 / .1);
+}
+.crm-page .taxi-pay-popover {
+  display: none;
+  position: absolute;
+  top: calc(100% + .3rem);
+  right: 0;
+  min-width: 6.5rem;
+  padding: .4rem .55rem;
+  text-align: center;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: .4rem;
+  box-shadow: 0 10px 24px rgb(15 23 42 / .14);
+  z-index: 70;
+  pointer-events: none;
+}
+.crm-page .taxi-pay-popover-title {
+  display: block;
+  font-size: .65rem;
+  font-weight: 700;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+}
+.crm-page .taxi-pay-flag--pending .taxi-pay-popover-title,
+.crm-page .taxi-pay-flag--pending .taxi-pay-popover-amount {
+  color: var(--color-danger, #dc2626);
+}
+.crm-page .taxi-pay-flag--over .taxi-pay-popover-title,
+.crm-page .taxi-pay-flag--over .taxi-pay-popover-amount {
+  color: var(--color-accent);
+}
+.crm-page .taxi-pay-flag--settled .taxi-pay-popover-title {
+  color: #16a34a;
+}
+.crm-page .taxi-pay-popover-amount {
+  display: block;
+  margin-top: .15rem;
+  font-size: .85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.crm-page .taxi-pay-flag:hover .taxi-pay-popover,
+.crm-page .taxi-pay-flag:focus-within .taxi-pay-popover,
+.crm-page .taxi-pay-flag .taxi-pay-popover:hover,
+.crm-page .taxi-pay-flag.taxi-flyout-open .taxi-pay-popover {
+  display: block;
+  pointer-events: auto;
+}
+/* Pinned by taxi flyout JS — escapes .sod-table-scroll without toggling overflow. */
+.crm-page .taxi-flyout-pinned {
+  position: fixed !important;
+  right: auto !important;
+  bottom: auto !important;
+  margin: 0;
+  z-index: 120;
+  max-height: none !important;
+  overflow: visible !important;
+  pointer-events: auto !important;
+  transform: none !important;
+}
+.crm-page .hover-link.taxi-detail-panel.taxi-flyout-pinned {
+  width: min(30rem, calc(100vw - 1rem)) !important;
+  min-width: 22rem;
+  max-height: min(85vh, calc(100vh - 1rem)) !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+}
+.crm-page .psd-book tbody tr:has(.taxi-pay-flag:hover),
+.crm-page .psd-book tbody tr:has(.taxi-pay-flag:focus-within) {
+  z-index: 8;
+  position: relative;
+}
+
+/* ---- Active filter summary ---------------------------------------------- */
+/* States what is narrowing the table and how many rows survived. Sits on the
+   accent tint so it reads as a live condition rather than another filter row,
+   and is absent entirely when nothing is applied. */
+.crm-page .psd-active {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  flex-wrap: wrap;
+  padding: .6rem 1.1rem;
+  background: var(--color-accent-soft);
+  border-top: 1px solid var(--color-line);
+}
+.crm-page .psd-active-label {
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+.crm-page .psd-active-chips {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.crm-page .psd-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: .35rem;
+  max-width: 20rem;
+  padding: .2rem .45rem .2rem .55rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 6px;
+  background: var(--color-card);
+  font-size: .75rem;
+  color: var(--color-text);
+  text-decoration: none;
+  transition: border-color .15s ease, background .15s ease;
+}
+.crm-page .psd-chip:hover {
+  border-color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+.crm-page .psd-chip-key {
+  font-size: .66rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+  flex-shrink: 0;
+}
+.crm-page .psd-chip-val {
+  font-weight: 600;
+  color: var(--color-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crm-page .psd-chip-x {
+  margin-left: .1rem;
+  font-size: .95rem;
+  line-height: 1;
+  color: var(--color-faint);
+  flex-shrink: 0;
+}
+.crm-page .psd-chip:hover .psd-chip-x { color: var(--color-danger); }
+/* Pushed to the far end: the count is the result of the chips, not one more
+   of them. */
+.crm-page .psd-active-count {
+  margin-left: auto;
+  font-size: .78rem;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+.crm-page .psd-active-count b { color: var(--color-ink); font-weight: 700; }
+.crm-page .psd-active-clear {
+  font-size: .75rem;
+  font-weight: 600;
+  color: var(--color-accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.crm-page .psd-active-clear:hover { text-decoration: underline; }
+
+/* =========================================================================
+   The voucher book — pos/purchase_sale_details#index
+   =========================================================================
+   Rebuilt from thirteen equally-weighted columns into eight with a hierarchy.
+   The governing idea: a row is ONE voucher, and its identity (number,
+   customer, amount, state) should be readable in a single sweep, with the
+   supporting detail present but quiet.
+
+   Density is deliberate. ~40px rows against the old ~64px means roughly 22
+   vouchers per screen instead of 13 — a day's book in four screens rather
+   than eight. */
+
+/* common.scss draws vertical rules on every `table tbody td`; CRM tables keep
+   horizontal row dividers only (Leads-style), no cell grid. */
+.crm-page .psd-book.crm-table thead th,
+.crm-page .psd-book.crm-table tbody td {
+  border-right: none !important;
+  border-left: none !important;
+}
+/* Bootstrap common.scss adds a right rule on every cell; beat it on the edge. */
+.crm-page .psd-book.crm-table thead th:last-child,
+.crm-page .psd-book.crm-table tbody td:last-child {
+  border-right: none !important;
+}
+.crm-page .psd-book.crm-table thead th {
+  border-top: none;
+}
+
+.crm-page .psd-book { font-size: .8rem; }
+
+.crm-page .psd-book .fa-chevron-circle-down,
+.crm-page .psd-book .icon-div-1 .fa,
+.crm-page .psd-book .icon-div .fa {
+  font-size: .95rem;
+  line-height: 1;
+  color: var(--color-muted);
+}
+.crm-page .psd-book .icon-div-1:hover .fa,
+.crm-page .psd-book .my-icon-1:hover .icon-div-1 {
+  color: var(--color-accent);
+}
+.crm-page .crm-head-icon .fa,
+.crm-page .crm-head-icon .fas {
+  font-size: 1.05rem;
+  line-height: 1;
+}
+.crm-page .psd-book .psd-add-deposit-btn {
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-accent);
+  color: var(--color-accent);
+  font-weight: 700;
+  box-shadow: 0 0 0 1px rgb(37 99 235 / .08);
+}
+.crm-page .psd-book .psd-add-deposit-btn:hover {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #fff;
+}
+.crm-page .psd-book thead th {
+  padding: .5rem .6rem;
+  font-size: .66rem;
+  white-space: nowrap;
+}
+.crm-page .psd-book tbody td {
+  padding: .42rem .6rem;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--color-line);
+}
+/* Numeric money columns: th was crm-t-right but tbody td had no alignment,
+   so figures sat left while headers sat right. */
+.crm-page .psd-book .psd-col-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.crm-page .psd-book thead th.psd-col-num {
+  text-align: right;
+}
+.crm-page .psd-book td.taxi-psd-pay-cell.psd-col-num .taxi-pay-row {
+  justify-content: flex-end;
+}
+.crm-page .psd-book tbody tr:hover { background: var(--color-canvas); }
+
+/* Taxi sale book — expandable voucher detail (routes + urgency highlights). */
+.crm-page .psd-book td.hiddenRow {
+  border-bottom: 1px solid var(--color-line);
+}
+.crm-page .psd-book .taxi-psd-expand-panel {
+  margin: .55rem .35rem .65rem;
+}
+.crm-page .psd-book .taxi-psd-expand-summary {
+  margin-bottom: .75rem;
+  padding-bottom: .65rem;
+  border-bottom: 1px solid var(--color-line);
+}
+.crm-page .psd-book .taxi-psd-expand-summary .taxi-detail-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .6rem .85rem;
+}
+.crm-page .psd-book .taxi-psd-expand-summary .taxi-detail-list li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .12rem;
+  margin: 0;
+  min-width: 0;
+}
+.crm-page .psd-book .taxi-psd-expand-summary .taxi-detail-list li span {
+  line-height: 1.25;
+}
+@media (max-width: 1280px) {
+  .crm-page .psd-book .taxi-psd-expand-summary .taxi-detail-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 960px) {
+  .crm-page .psd-book .taxi-psd-expand-summary .taxi-detail-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .crm-page .psd-book .taxi-psd-expand-summary .taxi-detail-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.crm-page .psd-book .taxi-psd-expand-deposits-table {
+  min-width: 0;
+  width: 100%;
+  font-size: .78rem;
+}
+.crm-page .psd-book .taxi-psd-expand-routes {
+  table-layout: auto;
+  width: max-content;
+  max-width: 100%;
+  font-size: .78rem;
+  margin-top: .35rem;
+}
+/* Shrink-wrap compact columns; route cell grows with text only as needed. */
+.crm-page .psd-book .taxi-psd-expand-col-tight {
+  width: 1%;
+  white-space: nowrap;
+}
+.crm-page .psd-book .taxi-psd-expand-col-action {
+  width: 1%;
+  white-space: nowrap;
+  padding-right: .45rem;
+}
+.crm-page .psd-book .taxi-psd-expand-col-route {
+  width: auto;
+  min-width: 8rem;
+  max-width: min(36rem, 55vw);
+  white-space: normal;
+  word-break: break-word;
+}
+.crm-page .psd-book .taxi-psd-expand-routes tbody tr.highlight-route td {
+  vertical-align: middle;
+}
+.crm-page .psd-book .taxi-psd-expand-action-cell {
+  overflow: visible;
+  white-space: nowrap;
+}
+.crm-page .psd-book tr.assigned-route-active {
+  background: var(--color-success-soft) !important;
+}
+.crm-page .psd-book tr.assigned-route-active td {
+  box-shadow: inset 3px 0 0 var(--color-success);
+}
+.crm-page .psd-book tr.alert-route {
+  background: var(--color-danger-soft) !important;
+}
+.crm-page .psd-book tr.alert-route td {
+  box-shadow: inset 3px 0 0 var(--color-danger);
+  color: var(--color-ink);
+}
+.crm-page .psd-book tr.taxi-psd-expand-settlement td {
+  padding-top: .65rem;
+  font-size: .74rem;
+  color: var(--color-muted);
+  border-bottom: 0;
+}
+.crm-page .psd-book .taxi-psd-expand-nested-cell {
+  padding: .5rem 0 0;
+  border-bottom: 0;
+  vertical-align: top;
+}
+.crm-page .psd-book .taxi-psd-expand-deposits-head {
+  margin-bottom: .45rem;
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+.crm-page .psd-book .taxi-psd-expand-note {
+  font-size: .74rem;
+  word-break: break-word;
+}
+
+/* ---- Voucher number ----------------------------------------------------- */
+/* The number a shopkeeper reads down the phone, so it leads the row rather
+   than sitting in a grey chip. The database id trails it at half weight —
+   present for support, not competing with the voucher number. */
+.crm-page .psd-book .crm-col-id { width: 5.5rem; white-space: nowrap; }
+.crm-page .psd-voucher {
+  font-weight: 700;
+  color: var(--color-ink);
+}
+.crm-page .psd-voucher-id {
+  margin-left: .2rem;
+  font-size: .68rem;
+  color: var(--color-faint);
+}
+
+/* ---- Customer ----------------------------------------------------------- */
+/* Customer is the only free-text column in the book, and it had no width rule
+   at all. Under `table-layout: auto` that means it absorbs whatever the fixed
+   columns leave over — which was 110px, so "Coca-Cola Beverages Pak" wrapped
+   onto THREE lines and drove the row to 134px against the ~40px this file is
+   designed around. A 100-row page became eight screens instead of four.
+
+   It is given the widest fixed budget in the table and told not to wrap: the
+   name is the thing a shopkeeper scans down, so it gets the room, and a name
+   too long for the column truncates like the note rather than reflowing the
+   row. min-width keeps it honest if a future column is added. */
+.crm-page .psd-col-customer {
+  width: 16rem;
+  min-width: 12rem;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crm-page .psd-customer {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--color-ink);
+  text-decoration: none;
+}
+.crm-page .psd-customer:hover { color: var(--color-accent); text-decoration: underline; }
+
+.crm-page .psd-col-items { width: 3.5rem; color: var(--color-muted); }
+
+/* ---- Amount ------------------------------------------------------------- */
+/* One column doing the work of four. The bill is the figure; the deductions
+   sit under it in a quiet second line that only exists when there is
+   something to say. Both lines are right-aligned and tabular, so the primary
+   figures form a clean column regardless of which rows carry a sub-line. */
+.crm-page .psd-col-amount { width: 9.5rem; white-space: nowrap; }
+.crm-page .psd-amount {
+  display: block;
+  font-weight: 700;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+.crm-page .psd-amount-sub {
+  display: block;
+  margin-top: .05rem;
+  font-size: .68rem;
+  color: var(--color-faint);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+.crm-page .psd-amount-sub span + span::before {
+  content: "·";
+  margin: 0 .3rem;
+  color: var(--color-line-strong);
+}
+
+/* ---- Settlement --------------------------------------------------------- */
+/* Pill plus figure. A settled voucher shows the pill alone — zero outstanding
+   is what "Paid" already means, and printing 0.00 beside it is noise. */
+/* 8rem, not 9.5: a settled voucher is just the pill, and an unsettled one is
+   the pill plus a short figure. The 1.5rem released here pays for part of the
+   Customer column's budget — see .psd-col-customer above. */
+.crm-page .psd-col-status { width: 8rem; white-space: nowrap; }
+.crm-page .psd-settle {
+  margin-left: .35rem;
+  font-size: .75rem;
+  font-weight: 600;
+}
+
+/* ---- Time --------------------------------------------------------------- */
+/* Within one day's book the clock time is what separates rows, so it leads
+   and the date sits behind it at lower contrast. */
+.crm-page .psd-col-time { width: 6.5rem; }
+.crm-page .psd-time {
+  font-weight: 600;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+.crm-page .psd-date {
+  margin-left: .3rem;
+  font-size: .7rem;
+  color: var(--color-faint);
+}
+.crm-page .psd-edited {
+  margin-left: .3rem;
+  padding: .02rem .25rem;
+  border-radius: 3px;
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-size: .6rem;
+  font-weight: 700;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+}
+
+/* ---- Reference and note ------------------------------------------------- */
+.crm-page .psd-col-ref { width: 8rem; }
+.crm-page .psd-ref {
+  font-size: .72rem;
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+.crm-page .psd-blank { color: var(--color-line-strong); }
+/* The note column is the one that can run long, so it is the one that
+   truncates — everything else is fixed-width and stays legible. */
+/* The note is secondary text and was the WIDEST column in the book at 14rem,
+   against 110px for the customer name. It keeps enough room to be useful and
+   truncates past that; the released width goes to Customer. */
+.crm-page .psd-col-note {
+  width: 12rem;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crm-page .psd-staff {
+  font-weight: 600;
+  color: var(--color-text);
+}
+.crm-page .psd-staff + .psd-note::before {
+  content: "·";
+  margin: 0 .3rem;
+  color: var(--color-line-strong);
+}
+.crm-page .psd-note { color: var(--color-muted); }
+/* `.crm-cell-comment span { display: block }` (crm_components.css) turns EVERY
+   span in this cell into a block, which stretched the GST badge into a
+   full-width bar sitting under the note instead of a chip beside it. The note
+   cell already truncates as a whole, so its parts stay inline here. */
+.crm-page .psd-col-note .psd-staff,
+.crm-page .psd-col-note .psd-note { display: inline; }
+/* The note line: text truncates, badge does not. The badge is a flex item with
+   flex-shrink:0, so it keeps its width and the text gives way instead — left in
+   the text flow it was pushed past the cell edge and clipped by the ellipsis. */
+/* A negative figure in the expanded voucher detail — a return line, or a
+   voucher whose discount exceeds its margin. Printed in the same ink as a
+   profit it reads as a gain, and the leading minus is easy to miss in a column
+   of right-aligned numerals. */
+.crm-page .psd-neg { color: var(--color-danger); }
+
+.crm-page .psd-note-line { display: flex; align-items: center; gap: .3rem; min-width: 0; }
+.crm-page .psd-note-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* inline-block, not inline: the badge carries padding and a radius, which an
+   inline box renders without reserving vertical space for. */
+.crm-page .psd-col-note .psd-gst { display: inline-block; flex: 0 0 auto; margin-left: 0; }
+.crm-page .psd-gst {
+  display: inline-block;
+  margin-left: .3rem;
+  padding: .02rem .25rem;
+  border-radius: 3px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: .6rem;
+  font-weight: 700;
+  letter-spacing: .03em;
+}
+
+/* ---- Totals ------------------------------------------------------------- */
+/* One row, each figure under the column it totals, on a heavier ground so it
+   reads as the book's bottom line rather than one more voucher. */
+.crm-page .psd-totals td {
+  padding: .6rem;
+  background: var(--color-canvas);
+  border-top: 2px solid var(--color-line-strong);
+  vertical-align: middle;
+}
+.crm-page .psd-totals-label {
+  font-weight: 700;
+  color: var(--color-ink);
+}
+.crm-page .psd-totals-scope {
+  margin-left: .4rem;
+  font-size: .68rem;
+  font-weight: 400;
+  color: var(--color-faint);
+}
+.crm-page .psd-totals-key {
+  display: block;
+  font-size: .6rem;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+.crm-page .psd-totals-profit { white-space: nowrap; }
+.crm-page .psd-totals .psd-amount { font-size: .9rem; }
+
+/* Taxi sale book — footer totals (wide money columns) */
+.crm-page .psd-book tfoot .psd-book-summary-head td {
+  padding-top: .75rem;
+  background: var(--color-canvas);
+  border-top: 2px solid var(--color-line-strong);
+}
+.crm-page .psd-book tfoot .psd-book-summary-head .psd-totals-key {
+  font-size: .72rem;
+  font-weight: 700;
+}
+.crm-page .psd-book tfoot .psd-book-total-value {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+.crm-page .psd-book tfoot .psd-book-summary-values td,
+.crm-page .psd-book tfoot .psd-book-summary-qty td {
+  padding: .55rem .6rem;
+  background: #fff;
+  border-bottom: 1px solid var(--color-line);
+  vertical-align: middle;
+}
+
+/* =========================================================================
+   Taxi sale list (#purchase_sale_detail_list) — typography matches leads
+   =========================================================================
+   psd-book defaults are denser (0.8rem / 0.66rem headers) for POS. On the
+   Tailwind-shell sale list, use the same scale as .crm-table on leads. */
+#purchase_sale_detail_list {
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+#purchase_sale_detail_list .psd-active-label {
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+}
+#purchase_sale_detail_list .psd-chip {
+  font-size: 0.82rem;
+  padding: 0.35rem 0.55rem;
+}
+#purchase_sale_detail_list .psd-chip-key {
+  font-size: 0.72rem;
+}
+#purchase_sale_detail_list .psd-active-count {
+  font-size: 0.82rem;
+}
+#purchase_sale_detail_list .psd-active-clear {
+  font-size: 0.85rem;
+}
+
+#purchase_sale_detail_list .psd-book,
+#purchase_sale_detail_list .psd-book.crm-table {
+  font-size: 0.85rem;
+}
+#purchase_sale_detail_list .psd-book thead th {
+  padding: 0.65rem 0.85rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+#purchase_sale_detail_list .psd-book tbody td {
+  padding: 0.7rem 0.85rem;
+}
+#purchase_sale_detail_list .psd-book .psd-add-deposit-btn {
+  font-size: 0.8rem;
+}
+#purchase_sale_detail_list .psd-book .fa-chevron-circle-down,
+#purchase_sale_detail_list .psd-book .icon-div-1 .fa,
+#purchase_sale_detail_list .psd-book .icon-div .fa {
+  font-size: 0.85rem;
+}
+
+#purchase_sale_detail_list .psd-book .taxi-psd-expand-deposits-head,
+#purchase_sale_detail_list .psd-book .taxi-psd-expand-summary,
+#purchase_sale_detail_list .psd-book .taxi-psd-expand-routes {
+  font-size: 0.85rem;
+}
+#purchase_sale_detail_list .psd-book .taxi-psd-expand-deposits-table {
+  font-size: 0.85rem;
+}
+
+#purchase_sale_detail_list .psd-totals-scope {
+  font-size: 0.78rem;
+}
+#purchase_sale_detail_list .psd-totals-key,
+#purchase_sale_detail_list .psd-book tfoot .psd-book-summary-head .psd-totals-key {
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+}
+#purchase_sale_detail_list .psd-book tfoot .psd-book-total-value {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+#purchase_sale_detail_list .psd-book tfoot .psd-book-summary-values td,
+#purchase_sale_detail_list .psd-book tfoot .psd-book-summary-head td {
+  padding: 0.7rem 0.85rem;
+}
+#purchase_sale_detail_list .psd-gst {
+  font-size: 0.72rem;
+}
+
+#purchase_sale_detail_list .taxi-pay-popover,
+#purchase_sale_detail_list .taxi-detail-panel,
+#purchase_sale_detail_list .my-tooltip-1 {
+  font-size: 0.82rem;
+}

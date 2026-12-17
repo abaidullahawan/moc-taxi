@@ -90,6 +90,7 @@ $(document).ready(function() {
   setTimeout(function(){
     $(".chosen-select").each(function() {
       var $select = $(this);
+      if ($select.closest('[data-crm-scaffold]').length) return;
       // Only initialize if element exists, is a select element, and not already initialized
       if ($select.length && $select.is('select') && !$select.next('.chosen-container').length) {
         try {
@@ -1364,7 +1365,9 @@ $(document).on('click', '.tabs-container .tab-btn', function () {
 });
 
 document.addEventListener("turbolinks:load", function() {
-  FontAwesome.dom.i2svg();
+  if (window.FontAwesome && FontAwesome.config && FontAwesome.config.autoReplaceSvg !== false) {
+    FontAwesome.dom.i2svg();
+  }
 
   runPageSetup();
   setTimeout(runPageSetup, 0);
@@ -1400,6 +1403,7 @@ document.addEventListener("turbolinks:load", function() {
   setTimeout(function(){
     $(".chosen-select").each(function() {
       var $select = $(this);
+      if ($select.closest('[data-crm-scaffold]').length) return;
       // Only initialize if element exists, is a select element, and not already initialized
       if ($select.length && $select.is('select') && !$select.next('.chosen-container').length) {
         try {

@@ -1,0 +1,93 @@
+<%= bootstrap_form_for(
+      maintenance,
+      url: maintenance.new_record? ?
+        local_assigns[:create_path] :
+        local_assigns[:update_path],
+      method: maintenance.new_record? ? :post : :patch,
+      html: { multipart: true, class: "crm-form" },
+      layout: :vertical
+    ) do |f| %>
+
+  <% if maintenance.errors.any? %>
+    <div class="crm-form-errors" id="error_explanation">
+      <h2><%= pluralize(maintenance.errors.count, "error") %> prohibited this record from being saved:</h2>
+      <ul>
+        <% maintenance.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="crm-form-grid">
+    <%= f.select :staff_name,
+          @pos_staff.map { |key, _value| [key.humanize, key] },
+          { include_blank: "Select staff", label: "Staff name" },
+          { class: "form-select", required: true } %>
+
+    <%= f.select :item,
+          @pos_item.map { |key, _value| [key.humanize, key] },
+          { include_blank: "Select vehicle", label: "Vehicle" },
+          { class: "form-select", required: true } %>
+
+    <%= f.select :product_change,
+          @pos_product.map { |key, _value| [key.humanize, key] },
+          { include_blank: "Select product", label: "Product change" },
+          { class: "form-select", required: true } %>
+
+    <%= f.text_field :range, placeholder: "Odometer / kilometer", label: "Kilometer" %>
+
+    <div data-crm-datetime>
+      <%= f.date_select :created_at, { label: "Maintenance date", include_blank: false }, {} %>
+    </div>
+
+    <% if maintenance_table_has_payment_columns? %>
+      <% selected_account_id = maintenance.attributes['account_id'] %>
+      <%= f.select :account_id,
+            options_from_collection_for_select(@accounts, 'id', 'title', selected_account_id),
+            { include_blank: "Select account (optional)", label: "Paid from account" },
+            { class: "form-select", data: { crm_single: true } } %>
+
+      <div class="crm-amount-field">
+        <%= f.number_field :debit, step: :any, label: "Payment amount",
+              placeholder: "Enter amount (optional)", autocomplete: "off" %>
+        <%= render "v2/zerobase/shared/crm_amount_words", f: f, attr: :debit, label: "Amount" %>
+      </div>
+    <% elsif @maintenance_payment_schema_missing %>
+      <div class="crm-form-full">
+        <div class="crm-form-callout" role="alert">
+          <p class="crm-form-callout-title">Payment fields need a database update on this company.</p>
+          <p class="crm-form-callout-note">
+            Run <code>bin/rails db:migrate_tenants</code> (Ruby 3.2.2), then restart the server.
+          </p>
+        </div>
+      </div>
+    <% end %>
+
+    <div class="crm-form-full">
+      <%= f.text_area :comment, rows: 4, label: "Comment" %>
+    </div>
+
+    <div class="crm-form-full crm-upload">
+      <%= f.file_field :image, label: "Photo", class: "form-control" %>
+      <% if maintenance.image.attached? %>
+        <div style="margin-top: 0.75rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem;">
+          <%= image_tag maintenance.image, class: "crm-file-preview", alt: "Current photo" %>
+          <%= link_to "Remove photo",
+                delete_image_attachment_application_path(maintenance.image.signed_id),
+                method: :delete,
+                class: "crm-btn crm-btn--danger-ghost crm-btn--sm",
+                data: { confirm: "Are you sure?" } %>
+        </div>
+      <% end %>
+    </div>
+  </div>
+
+  <div class="crm-form-foot">
+    <%= link_to "Cancel", local_assigns[:index_path], class: "crm-btn crm-btn--ghost" %>
+    <%= f.submit(
+          maintenance.new_record? ? "Save" : "Update",
+          class: maintenance.new_record? ? "create-btn" : "update-btn"
+        ) %>
+  </div>
+<% end %>

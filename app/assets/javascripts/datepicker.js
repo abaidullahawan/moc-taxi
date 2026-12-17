@@ -9,6 +9,7 @@ function initializeDatepicker() {
   setTimeout(function(){
     $(".chosen-select").each(function() {
       var $select = $(this);
+      if ($select.closest('[data-crm-scaffold]').length) return;
       // Only initialize if element exists, is a select element, and not already initialized
       if ($select.length && $select.is('select') && !$select.next('.chosen-container').length) {
         try {

@@ -1,0 +1,128 @@
+<% index_path = local_assigns[:index_path] %>
+<% sys = local_assigns[:sys] %>
+
+<%= search_form_for @q, url: index_path, class: "crm-filters", id: "search-form", method: "get" do |f| %>
+  <div class="crm-filter-grid">
+    <div class="crm-field">
+      <label class="crm-label" for="q_staff_name_cont">Staff</label>
+      <%= f.search_field :staff_name_cont, placeholder: "Staff name", class: "crm-input" %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="q_item_cont">Vehicle</label>
+      <%= f.search_field :item_cont, placeholder: "Vehicle", class: "crm-input" %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="q_product_change_cont">Product</label>
+      <%= f.search_field :product_change_cont, placeholder: "Product change", class: "crm-input" %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="q_comment_cont">Comment</label>
+      <%= f.search_field :comment_cont, placeholder: "Comment", class: "crm-input" %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="q_created_at_gteq">From</label>
+      <%= f.search_field :created_at_gteq, class: "crm-input", placeholder: "YYYY-MM-DD" %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="q_created_at_lteq">To</label>
+      <%= f.search_field :created_at_lteq, class: "crm-input", placeholder: "YYYY-MM-DD" %>
+    </div>
+    <div class="crm-field crm-field--narrow">
+      <label class="crm-label" for="pagination-limit">Per page</label>
+      <%= select_tag :limit, options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+            class: "crm-input crm-input--select", id: "pagination-limit" %>
+    </div>
+    <div class="crm-field crm-field--action">
+      <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>Search
+      </button>
+    </div>
+  </div>
+<% end %>
+
+<% if @model_listing.any? %>
+  <%= render "v2/zerobase/shared/crm_toolbar",
+        archived: false,
+        reports: @reports,
+        export_route: "v2_#{sys}_maintenances_path" %>
+
+  <div class="crm-table-wrap">
+    <table class="crm-table" data-crm-table>
+      <thead>
+        <tr>
+          <th class="crm-col-id" scope="col"><%= sort_link(@q, :id, '#', {}, { class: 'crm-sort' }) %></th>
+          <th scope="col"><%= sort_link(@q, :staff_name, 'Staff', {}, { class: 'crm-sort' }) %></th>
+          <th scope="col"><%= sort_link(@q, :item, 'Vehicle', {}, { class: 'crm-sort' }) %></th>
+          <th scope="col"><%= sort_link(@q, :range, 'Kilometer', {}, { class: 'crm-sort' }) %></th>
+          <th scope="col"><%= sort_link(@q, :product_change, 'Product change', {}, { class: 'crm-sort' }) %></th>
+          <th scope="col"><%= sort_link(@q, :comment, 'Comment', {}, { class: 'crm-sort' }) %></th>
+          <th scope="col"><%= sort_link(@q, :debit, 'Payment', {}, { class: 'crm-sort' }) %></th>
+          <th scope="col"><%= sort_link(@q, :created_at, 'Date', {}, { class: 'crm-sort' }) %></th>
+          <th class="crm-col-action" scope="col"><span class="crm-sr">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% @model_listing.each do |maintenance| %>
+          <tr id="row_<%= maintenance.id %>">
+            <td class="crm-col-id"><span class="crm-id"><%= maintenance.id %></span></td>
+            <td class="crm-cell-strong"><%= maintenance.staff_name %></td>
+            <td><%= maintenance.item %></td>
+            <td><%= maintenance.range %></td>
+            <td><%= maintenance.product_change %></td>
+            <td><%= maintenance.comment %></td>
+            <td class="crm-t-nowrap"><%= maintenance.debit.to_f.positive? ? crm_amount(maintenance.debit) : "—" %></td>
+            <td class="crm-t-nowrap"><%= maintenance.created_at.strftime("%d/%m/%Y") %></td>
+            <td class="crm-col-action">
+              <details class="crm-row-menu dash-row-menu">
+                <summary class="crm-row-menu-btn" aria-label="Actions for maintenance <%= maintenance.id %>">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path fill-rule="evenodd" clip-rule="evenodd"
+                      d="M6 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S4.25 12.972 4.25 12v-.01c0-.967.783-1.745 1.75-1.745Zm12 0c.967 0 1.75.783 1.75 1.75v.01c0 .967-.783 1.75-1.75 1.75S16.25 12.972 16.25 12v-.01c0-.967.783-1.745 1.75-1.745ZM12 10.245c.966 0 1.75.783 1.75 1.75v.01c0 .967-.784 1.75-1.75 1.75S10.25 12.972 10.25 12v-.01c0-.967.783-1.745 1.75-1.745Z"
+                      fill="currentColor"/>
+                  </svg>
+                </summary>
+                <div class="crm-menu crm-menu--right">
+                  <%= link_to v2_route("v2_#{sys}_maintenance_path", maintenance), class: "crm-menu-item" do %>
+                    <i class="fas fa-eye" aria-hidden="true"></i>View
+                  <% end %>
+                  <% if check_can_download_pdf(@module_permission) %>
+                    <%= link_to v2_route("v2_#{sys}_maintenances_path", params.to_unsafe_h.except('controller', 'action').merge(q: { id_eq: maintenance.id }, pdf: true)),
+                          target: "_blank", rel: "noopener", class: "crm-menu-item" do %>
+                      <i class="fas fa-file-pdf" aria-hidden="true"></i>Download PDF
+                    <% end %>
+                    <%= link_to v2_route("v2_#{sys}_maintenances_path", params.to_unsafe_h.except('controller', 'action').merge(q: { id_eq: maintenance.id }, csv: true)),
+                          class: "crm-menu-item" do %>
+                      <i class="fas fa-file-csv" aria-hidden="true"></i>Download CSV
+                    <% end %>
+                  <% end %>
+                  <% if check_can_update(@module_permission) %>
+                    <%= link_to v2_route("edit_v2_#{sys}_maintenance_path", maintenance), class: "crm-menu-item" do %>
+                      <i class="fas fa-pen" aria-hidden="true"></i>Edit
+                    <% end %>
+                  <% end %>
+                  <% if check_can_delete(@module_permission) %>
+                    <%= link_to v2_route("v2_#{sys}_maintenance_path", maintenance),
+                          method: :delete,
+                          data: { title: 'Confirmation', confirm: 'Are you sure?', commit: 'Sure!', turbo: false },
+                          class: "crm-menu-item crm-menu-item--danger delete", remote: true do %>
+                      <i class="fas fa-trash" aria-hidden="true"></i>Delete
+                    <% end %>
+                  <% end %>
+                </div>
+              </details>
+            </td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+
+  <%= render "v2/zerobase/shared/crm_pagination", collection: @model_listing, entry_name: "Maintenance" %>
+<% else %>
+  <%= render "v2/zerobase/shared/crm_empty",
+        icon: "fa-wrench",
+        title: "No maintenance records",
+        subtitle: "Nothing matches these filters.",
+        new_path: (@module_permission.present? && check_can_create(@module_permission) ? v2_route("new_v2_#{sys}_maintenance_path") : nil),
+        new_label: "Create" %>
+<% end %>

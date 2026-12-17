@@ -67,11 +67,7 @@ class Taxi::SysUsersController < ApplicationController
     end
   
     def payable
-      @q = SysUser.where('balance > 0 ').ransack(params[:q])
-      @q.sorts = 'name asc' if @q.result.count > 0 && @q.sorts.empty?
-      @sys_users = @q.result(distinct: true)
-      @all_user = SysUser.all
-      @user_types = UserType.all
+      load_sys_user_ledger_screen(:payable)
       if params[:submit_pdf_staff_with].present?
         @q.sorts = 'name desc' if @q.result.count > 0 && @q.sorts.empty?
         print_pdf('index_staff_wise', 'pdf.html', 'A4')
@@ -81,8 +77,7 @@ class Taxi::SysUsersController < ApplicationController
     end
   
     def receiveable
-      @q = SysUser.where('balance < 0 ').ransack(params[:q])
-      @q.sorts = 'name asc' if @q.result.count > 0 && @q.sorts.empty?
+      load_sys_user_ledger_screen(:receiveable)
       if params[:q].present?
         @code = params[:q][:code]
         @cnic = params[:q][:cnic]
@@ -96,10 +91,6 @@ class Taxi::SysUsersController < ApplicationController
         @credit_limit = params[:q][:credit_limit]
         @opening_balance = params[:q][:opening_balance]
       end
-      @sys_users = @q.result(distinct: true)
-  
-      @all_user = SysUser.all
-      @user_types = UserType.all
       if params[:submit_pdf_staff_with].present?
         @q.sorts = 'name desc' if @q.result.count > 0 && @q.sorts.empty?
         print_pdf('index_staff_wise', 'pdf.html', 'A4')
@@ -465,5 +456,40 @@ class Taxi::SysUsersController < ApplicationController
           format.html { redirect_to dashboard_path, alert: 'you are not authorized.' }
         end
       end
+    end
+
+    # Payable / receivable on the Tailwind CRM shell: pagination, KPI totals and
+    # last-ledger dates for the converted _ledger partials (taxi and pos views).
+    def load_sys_user_ledger_screen(scope)
+      @module_permission ||= module_permission_for('sys_users')
+
+      base = case scope
+             when :payable then SysUser.where('balance > 0')
+             when :receiveable then SysUser.where('balance < 0')
+             else SysUser.none
+             end
+
+      @q = base.ransack(params[:q])
+      @q.sorts = 'name asc' if @q.result.exists? && @q.sorts.empty?
+
+      per = @custom_pagination.presence || 25
+      @sys_users = @q.result(distinct: true).page(params[:page]).per(per)
+
+      ids = @q.result(distinct: true).reselect(:id)
+      totals_scope = SysUser.where(id: ids)
+      @ledger_total_count = totals_scope.count
+      balance_sum = totals_scope.sum(:balance).to_f
+      @ledger_total_balance = scope == :receiveable ? balance_sum.abs : balance_sum
+      @ledger_active = totals_scope.where(status: :Active).count
+
+      page_ids = @sys_users.map(&:id)
+      @last_ledger_at = if page_ids.any?
+                          LedgerBook.where(sys_user_id: page_ids).group(:sys_user_id).maximum(:created_at)
+                        else
+                          {}
+                        end
+
+      @all_user = SysUser.all
+      @user_types = UserType.all
     end
   end

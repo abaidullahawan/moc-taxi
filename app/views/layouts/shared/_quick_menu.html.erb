@@ -8,7 +8,7 @@
      "quick_menu/v2",
      RequestStore.store[:company_type],
      current_user&.id,
-     current_user&.user_permissions&.maximum(:updated_at)&.to_i
+     user_permissions_cache_version
    ], expires_in: 12.hours) do %>
 <%
   visible_items = []
@@ -62,7 +62,7 @@
     sale_subs = []
     sale_subs << { name: "Summary", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_sales_path"), icon: "fas fa-chart-line" }
     if check_is_hidden_by_module('orders') && pos_setting_sys_type == "POS"
-      sale_subs << { name: "Orders", path: pos_sale_orders_path, icon: "fas fa-file-invoice" }
+      sale_subs << { name: "Orders", path: orders_list_path(sale: true), icon: "fas fa-file-invoice" }
     end
     sale_subs << { name: "List", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_sales_invoices_path"), icon: "fas fa-list" }
     sale_subs << { name: "Sales Return", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_sale_returns_path"), icon: "fas fa-undo" }
@@ -77,7 +77,7 @@
     
     purchase_subs = []
     purchase_subs << { name: "Summary", path: purchase_summaries_path, icon: "fas fa-chart-line" }
-    purchase_subs << { name: "Orders", path: pos_purchase_orders_path, icon: "fas fa-file-invoice" }
+    purchase_subs << { name: "Orders", path: orders_list_path(sale: false), icon: "fas fa-file-invoice" }
     purchase_subs << { name: "List", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_purchases_path"), icon: "fas fa-list" }
     purchase_subs << { name: "Purchase Return", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_purchase_returns_path"), icon: "fas fa-undo" }
     purchase_subs << { name: "Damage / Settlement", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_purchase_settlements_path"), icon: "fas fa-house-damage" } if check_is_hidden_by_module('purchase_settlements')
@@ -188,7 +188,7 @@
 
     visible_items << { name: "Accounts", path: accounts_path, icon: "fas fa-university", sub_items: acc_subs }
     prod_subs = []
-    prod_subs << { name: "Detail", path: pos_products_path, icon: "fas fa-info" }
+    prod_subs << { name: "Detail", path: tenant_products_path, icon: "fas fa-info" }
     prod_subs << { name: "Category", path: product_categories_path, icon: "fas fa-layer-group" }
     prod_subs << { name: "Sub Categories", path: product_sub_categories_path, icon: "fas fa-boxes" }
     prod_subs << { name: "Line Items", path: item_types_path, icon: "fas fa-tags" }
@@ -202,7 +202,7 @@
     prod_subs << { name: "Stock", path: product_stocks_path, icon: "fas fa-cubes" }
     prod_subs << { name: "Stock Logs", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_product_stock_logs_path"), icon: "fas fa-clipboard-list" }
     prod_subs << { name: "Production Block", path: production_block_types_path, icon: "fas fa-tasks" }    
-    visible_items << { name: "Products", path: pos_products_path, icon: "fas fa-cube", sub_items: prod_subs }
+    visible_items << { name: "Products", path: tenant_products_path, icon: "fas fa-cube", sub_items: prod_subs }
  
     accounting_subs = []
     accounting_subs << { name: "Chart", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_keepr_accounts_path"), icon: "fas fa-map" }
@@ -218,7 +218,7 @@
     usr_set_subs = []
     # Staff pass :view, :all but not PosSettingsController's :edit check.
     settings_allowed = @pos_setting.present? && can?(:edit, PosSetting)
-    usr_set_subs << { name: "System Settings", path: edit_pos_setting_path(@pos_setting), icon: "fas fa-cogs" } if settings_allowed
+    usr_set_subs << { name: "System Settings", path: edit_pos_setting_nav_path, icon: "fas fa-cogs" } if settings_allowed && edit_pos_setting_nav_path
     usr_set_subs << { name: "Reports Settings", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_reports_path"), icon: "fas fa-chart-pie" }
     
     temp_set_subs = []
@@ -227,7 +227,7 @@
     temp_set_subs << { name: "PDF Template Elements", path: v2_route("v2_#{@pos_setting_sys_type_downcase}_pdf_template_elements_path"), icon: "fas fa-th-large" }
     
     usr_set_subs << { name: "Template Settings", path: "#", icon: "fas fa-file-alt", sub_items: temp_set_subs }
-    visible_items << { name: "Settings", path: (settings_allowed ? edit_pos_setting_path(@pos_setting) : v2_route("v2_#{@pos_setting_sys_type_downcase}_reports_path")), icon: "fas fa-cogs", sub_items: usr_set_subs }
+    visible_items << { name: "Settings", path: (settings_allowed && edit_pos_setting_nav_path ? edit_pos_setting_nav_path : v2_route("v2_#{v2_route_namespace}_reports_path")), icon: "fas fa-cogs", sub_items: usr_set_subs }
   end
 
   if check_is_hidden_by_module('helps')

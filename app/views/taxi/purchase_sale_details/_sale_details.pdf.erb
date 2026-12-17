@@ -41,10 +41,33 @@
   <% @date = Date.today  %>
   <% @time = DateTime.now %>
   <% @time = Time.zone.now %>
+  <% tour_from = params.dig(:q, :purchase_sale_items_expiry_date_gteq).presence %>
+  <% tour_to = params.dig(:q, :purchase_sale_items_expiry_date_lteq).presence %>
+  <% tour_filtered = tour_from.present? || tour_to.present? %>
+  <% tour_from_time = tour_from.present? ? tour_from.to_time : nil %>
+  <% tour_to_time = tour_to.present? ? tour_to.to_time : nil %>
+  <% details_for_pdf = @purchase_sale_details %>
+  <% if tour_filtered && @purchase_sale_detail_k.present? %>
+    <% details_for_pdf = PurchaseSaleDetail.includes(:purchase_sale_items, :sys_user).where(id: @purchase_sale_detail_k).order(:created_at) %>
+  <% end %>
+  <% ride_rows = details_for_pdf.filter_map do |purchase_sale_detail|
+       items = purchase_sale_detail.purchase_sale_items.to_a
+       if tour_filtered
+         items = items.select do |item|
+           next false if item.expiry_date.blank?
+           (tour_from_time.nil? || item.expiry_date >= tour_from_time) &&
+             (tour_to_time.nil? || item.expiry_date <= tour_to_time)
+         end
+       end
+       items = items.sort_by { |item| item.expiry_date || Time.zone.at(0) }
+       next if tour_filtered && items.blank?
+       [purchase_sale_detail, items]
+     end %>
+  <% header_sale_total = tour_filtered ? ride_rows.sum { |_detail, items| items.sum { |item| item.total_sale_price.to_f } } : @products_sale_total.to_f %>
   <p style="border-bottom: double 4px;  margin: 0;"></p>
-  <h1 style="text-align: center; margin: 0;" class="t_bg"><%=params[:sale].present? ? "Total Sale" : "Total Purchase"%> => <%= number_with_delimiter(@products_sale_total.to_f.round(2))%></h1>
+  <h1 style="text-align: center; margin: 0;" class="t_bg"><%=params[:sale].present? ? "Total Sale" : "Total Purchase"%> => <%= number_with_delimiter(header_sale_total.to_f.round(2))%></h1>
   <% if params.dig(:q, :sys_user_id_eq).present?%>
-    <h1 style="text-align: center; margin: 0;" class="t_bg"><%=  "Company - #{@purchase_sale_details.first&.sys_user&.name}" %></h1>
+    <h1 style="text-align: center; margin: 0;" class="t_bg"><%=  "Company - #{ride_rows.first&.first&.sys_user&.name || details_for_pdf.first&.sys_user&.name}" %></h1>
   <% end %>
   <p style="border-bottom: double 4px;  margin: 0;"></p>
   <p style="text-align: center;marginy: 1px;">Report by: <%=current_user.name%></p>
@@ -54,7 +77,7 @@
       <th></th>
       <tr>
         <td style="width:67vw;">Printing On: <span><%=Time.zone.now.strftime("%d %b %y")%></span> </td>
-        <td style="">From: <%=@created_at_gteq%> To: <%=@created_at_lteq%></td>
+        <td style="">From: <%= tour_filtered ? tour_from&.to_date&.strftime('%Y/%m/%d') : @created_at_gteq %> To: <%= tour_filtered ? tour_to&.to_date&.strftime('%Y/%m/%d') : @created_at_lteq %></td>
       </tr>
     </table>
   </div>
@@ -70,7 +93,7 @@
       </thead>
 
       <tbody>
-        <% @purchase_sale_details.each_with_index do |purchase_sale_detail, index| %>
+        <% ride_rows.each_with_index do |(purchase_sale_detail, items), index| %>
         <% demo_id = "demo#{index}"%>
           <tr style="font-size: 1.2em;" >
             <td style="padding: 10px 0; text-align: left;"><b><%= purchase_sale_detail.voucher_id.to_s+'#'+purchase_sale_detail.id.to_s %></b></td>
@@ -79,17 +102,15 @@
           </tr>
           <td colspan="4" class="hiddenRow" style="margin: 10px 0;">
             <div class="accordian-body collapse p-3 card border-radius-1 shadow m-4"  id="<%= demo_id %>">
-              <%if purchase_sale_detail.purchase_sale_items_names_and_quantity!=0%>
+              <% if purchase_sale_detail.transaction_type == "Sale" && items.present? %>
                 <table>
-                <%if purchase_sale_detail.transaction_type=="Sale"%>
                   <tr class = "table-warning danger_color" style="font-size: 1.2em;">
                     <th style="text-align: left;">Route</th>
                     <th style="text-align: left;">DateTime</th>
                     <th style="text-align: left;">Vehicle</th>
                     <th style="text-align: left;">Amount</th>
                   </tr>
-                  <% total_amount = 0 %>
-                  <% purchase_sale_detail.purchase_sale_items.each do |item|%>
+                  <% items.each do |item| %>
                     <tr style="font-size: 1em;" >
                       <td><%=item.product&.title%></td>
                       <td><%=item.expiry_date&.strftime("%d/%m/%Y, %I:%M %p")%></td>
@@ -101,9 +122,8 @@
                     <td></td>
                     <td></td>
                     <td></td>
-                    <td><%= purchase_sale_detail.purchase_sale_items.sum(:total_sale_price) %></td>
+                    <td><%= items.sum { |item| item.total_sale_price.to_f } %></td>
                   </tr>
-                <% end %>
                 </table>
               <% end %>
             </div>

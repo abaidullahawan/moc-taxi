@@ -9,7 +9,7 @@
 #
 begin
   Rails.application.config.to_prepare do
-    modules = %w[housingscheme pos batamega batha industry mobileshop fastfood draw customclear factory coldstorage dealer saleman tower taxi phoneshop oilstation]
+    modules = %w[pos taxi]
 
     modules.each do |mod|
       mod_camel = mod.camelize
@@ -346,8 +346,7 @@ begin
       # Sales invoices have no v2/pos view directory: V2::Pos::SalesInvoices
       # inherits the zerobase controller and its views come from _prefixes.
       voucher_extras = {
-        "Taxi" => %w[SalesInvoices SaleReturns].to_h { |d| [d, [TaxiVoucherExtras]] },
-        "Tower" => %w[SalesInvoices SaleReturns].to_h { |d| [d, [TowerVoucherExtras]] }
+        "Taxi" => %w[SalesInvoices SaleReturns].to_h { |d| [d, [TaxiVoucherExtras]] }
       }
       %w[Purchases SalesInvoices SaleReturns PurchaseReturns SaleSettlements PurchaseSettlements].each do |document|
         next if mod_camel == "Pos" # the real one; do not shadow it

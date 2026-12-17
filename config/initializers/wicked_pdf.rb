@@ -13,11 +13,21 @@ WickedPdf.config ||= {}
 # the path it expected.
 WKHTMLTOPDF_CANDIDATES = %w[/usr/local/bin/wkhtmltopdf /usr/bin/wkhtmltopdf].freeze
 
+WKHTMLTOPDF_LOAD_POLICY = %w[
+  --load-error-handling ignore
+  --load-media-error-handling ignore
+].freeze
+
 WickedPdf.config.merge!(
   exe_path: ENV["WKHTMLTOPDF_PATH"].presence ||
             WKHTMLTOPDF_CANDIDATES.find { |path| File.executable?(path) } ||
             WKHTMLTOPDF_CANDIDATES.first,
-  enable_local_file_access: true
+  enable_local_file_access: true,
+  # PDF HTML often carries dev asset URLs, link_to hrefs and logos that are not
+  # reachable when wkhtmltopdf runs in Sidekiq; without this, exit 1 /
+  # ContentNotFoundError fails the whole export after pages are printed.
+  extra: WKHTMLTOPDF_LOAD_POLICY,
+  disable_external_links: true
 )
 
 

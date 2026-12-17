@@ -40,25 +40,40 @@ module SaleOfDayHelper
     'created_at_lteq'                  => 'To'
   }.freeze
 
+  # Taxi Search exposes phone, name-on-voucher, and tour-date bounds on top of
+  # the POS keys; chip labels match that form (Company vs Customer, etc.).
+  TAXI_SEARCH_FILTERS = SEARCH_FILTERS.merge(
+    'sys_user_id_eq' => 'Company',
+    'job_no_cont' => 'Phone',
+    'l_c_cont' => 'Customer',
+    'purchase_sale_items_expiry_date_gteq' => 'Tour from',
+    'purchase_sale_items_expiry_date_lteq' => 'Tour to'
+  ).freeze
+
   # Describes every filter currently applied, so the Search tab can show what
   # is narrowing the table without the reader re-reading ten controls.
   #
   # Returns [{key:, label:, value:, remove_params:}] — remove_params is the
   # full params hash minus that one key, ready for url_for, so a chip's × drops
   # exactly one filter and preserves the rest (including `sale` and `date`).
-  def sale_of_day_active_filters(query_params)
+  def sale_of_day_taxi_active_filters(query_params)
+    sale_of_day_active_filters(query_params, filters: TAXI_SEARCH_FILTERS)
+  end
+
+  def sale_of_day_active_filters(query_params, filters: SEARCH_FILTERS)
     # params[:q] arrives as unpermitted ActionController::Parameters, whose
     # #to_h raises. Permit exactly the keys this summary knows how to describe,
     # which also means an unexpected ransack key can never be reflected back
     # into a chip's URL.
+    filter_keys = filters.keys
     q =
       if query_params.respond_to?(:permit)
-        query_params.permit(*SEARCH_FILTERS.keys).to_h
+        query_params.permit(*filter_keys).to_h
       else
-        (query_params || {}).to_h.stringify_keys
+        (query_params || {}).to_h.stringify_keys.slice(*filter_keys)
       end
 
-    SEARCH_FILTERS.filter_map do |key, label|
+    filters.filter_map do |key, label|
       raw = q[key]
       next if raw.blank?
 
@@ -74,7 +89,10 @@ module SaleOfDayHelper
   # time params[:q] holds "2026-08-31 23:59:59 +0500". Carrying that into a
   # chip's remove-link works but produces an ugly URL that looks wrong when
   # bookmarked or shared. Narrow the date bounds back to plain dates.
-  DATE_BOUNDS = %w[created_at_gteq created_at_lteq].freeze
+  DATE_BOUNDS = %w[
+    created_at_gteq created_at_lteq
+    purchase_sale_items_expiry_date_gteq purchase_sale_items_expiry_date_lteq
+  ].freeze
 
   # Renders a ransack date bound back into the field it came from as a plain
   # date, undoing the controller's beginning_of_day / end_of_day widening.
@@ -105,7 +123,8 @@ module SaleOfDayHelper
     when 'sys_user_id_eq'                    then SysUser.find_by(id: raw)&.name
     when 'account_id_eq'                     then Account.find_by(id: raw)&.title
     when 'staff_id_eq'                       then Staff.find_by(id: raw)&.name
-    when 'created_at_gteq', 'created_at_lteq'
+    when 'created_at_gteq', 'created_at_lteq',
+         'purchase_sale_items_expiry_date_gteq', 'purchase_sale_items_expiry_date_lteq'
       # The controller rewrites created_at_lteq to end_of_day before the view
       # renders, so the raw value reaches us as "2026-08-31 23:59:59 +0500".
       # The chip states the day the user chose, not the timestamp we widened it

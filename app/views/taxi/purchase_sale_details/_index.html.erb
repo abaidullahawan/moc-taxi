@@ -1,0 +1,205 @@
+<%@total_pro=0%>
+<%@total_discont=0%>
+<% sale_view = params[:sale].present? %>
+<%# Ruby treats `sale_index_path(...)` as a method call, not a string local, so
+    chip links need a callable — not the bare path string the search form uses. %>
+<% sale_index_path_for = ->(opts = {}) {
+     query = opts.respond_to?(:to_unsafe_h) ? opts.to_unsafe_h : opts.to_h
+     sale_view ? taxi_sale_invoices_index_path(query) : taxi_purchase_sale_details_path(query.except('sale', :sale))
+   } %>
+<% page_title = sale_view ? "List" : "Purchases" %>
+<div class="crm-page crm-index-page" id="purchase_sale_detail_list" data-crm-scaffold
+     data-psd-export-stash-url="<%= flattened_purchase_sale_details_export_stash_path %>">
+  <% head_actions = capture do %>
+    <% if check_can_create(@module_permission) && sale_view %>
+      <%= link_to taxi_sale_invoices_index_path(
+            alert: true,
+            q: {
+              purchase_sale_items_expiry_date_gteq: (Time.now - 4.hours).strftime("%Y-%m-%d %H:%M:%S"),
+              purchase_sale_items_expiry_date_lteq: Time.now.strftime("%Y-%m-%d %H:%M:%S")
+            }), class: "crm-btn crm-btn--ghost crm-btn--danger" do %>
+        <i class="fa fa-bell" aria-hidden="true"></i>Alert
+      <% end %>
+      <%= link_to new_taxi_sale_invoice_path, class: "crm-btn crm-btn--primary" do %>
+        <i class="fa fa-plus" aria-hidden="true"></i>Make Voucher / Delivery
+      <% end %>
+    <% elsif check_can_create(@module_permission) %>
+      <%= link_to new_taxi_purchase_sale_detail_path(product: true), class: "crm-btn crm-btn--primary" do %>
+        <i class="fa fa-plus" aria-hidden="true"></i>Product Purchase
+      <% end %>
+    <% end %>
+  <% end %>
+
+  <%= render "v2/zerobase/shared/crm_page_header",
+        icon: sale_view ? "fa-list" : "fa-shopping-cart",
+        title: page_title,
+        crumb: page_title,
+        new_path: nil,
+        actions: head_actions %>
+
+  <div class="crm-panel">
+    <div class="crm-tabbar">
+      <nav class="crm-tabs" role="tablist" aria-label="<%= page_title %> views">
+        <a class="crm-tab is-active tab-label purchase-sale-search-exp-tab" data-bs-toggle="tab" href="#search" role="tab">
+          <i class="fa fa-search" aria-hidden="true"></i>Search
+        </a>
+        <a class="crm-tab tab-label purchase-sale-logs-tab" data-bs-toggle="tab" href="#logs" role="tab">
+          <i class="fa fa-history" aria-hidden="true"></i>Logs
+        </a>
+        <a class="crm-tab tab-label analytics-tab" data-bs-toggle="tab" href="#analytics" role="tab">
+          <svg class="crm-tab-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M3 3v18h18"/><path d="M7 16l4-6 4 3 5-8"/>
+          </svg>Analytics
+        </a>
+        <a class="crm-tab tab-label purchase-sale-pending-tab" data-bs-toggle="tab" href="#pendings" role="tab">
+          <svg class="crm-tab-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="10"/><path d="M12 6v6l3.5 2"/>
+          </svg><%= sale_view ? "Pending Purchases" : "Pending Sales" %>
+        </a>
+      </nav>
+    </div>
+
+    <% if sale_view %>
+      <%= link_to '', analytics_taxi_purchase_sale_details_path(transaction_type: 'Sale'), id: 'analytics-path', class: 'd-none', remote: true %>
+    <% else %>
+      <%= link_to '', analytics_taxi_purchase_sale_details_path(transaction_type: 'Purchase'), id: 'analytics-path', class: 'd-none', remote: true %>
+    <% end %>
+
+    <div class="tab-content">
+      <div class="tab-pane active" id="search" role="tabpanel">
+        <%= search_form_for @q, url: sale_index_path_for.call,
+              class: "admin-controls crm-filters", id: "taxi-sale-search-form", method: "get" do |f| %>
+          <% if params[:sale].present? %>
+            <%= hidden_field_tag 'sale', 'true' %>
+          <% elsif params[:return].present? %>
+            <%= hidden_field_tag 'return', 'true' %>
+          <% end %>
+          <%= hidden_field_tag :sar_to_pkr_rate, params[:sar_to_pkr_rate], id: 'sar_to_pkr_rate_hidden' %>
+          <button type="submit" class="dynamic-submit-btn d-none" formtarget="_blank"></button>
+
+          <div class="crm-filter-grid">
+            <div class="crm-field">
+              <label class="crm-label">Product / route</label>
+              <%= f.select :purchase_sale_items_product_id_eq,
+                    options_from_collection_for_select(@products, 'id', 'title', f.object.purchase_sale_items_product_id_eq),
+                    { include_blank: "Any product" },
+                    class: "crm-input crm-input--select", data: { crm_select: true } %>
+            </div>
+            <div class="crm-field">
+              <label class="crm-label">Company</label>
+              <%= f.select :sys_user_id_eq,
+                    options_from_collection_for_select(@customers, 'id', 'name', f.object.sys_user_id_eq),
+                    { include_blank: "Any company" },
+                    class: "crm-input crm-input--select", data: { crm_select: true } %>
+            </div>
+            <div class="crm-field">
+              <label class="crm-label">Account</label>
+              <%= f.select :account_id_eq,
+                    options_from_collection_for_select(@accounts, 'id', 'title', f.object.account_id_eq),
+                    { include_blank: "Any account" },
+                    class: "crm-input crm-input--select", data: { crm_select: true } %>
+            </div>
+            <div class="crm-field">
+              <label class="crm-label">Customer phone</label>
+              <%= f.text_field :job_no_cont, class: "crm-input", placeholder: "Search phone" %>
+            </div>
+            <div class="crm-field">
+              <label class="crm-label">Customer name</label>
+              <%= f.text_field :l_c_cont, class: "crm-input", placeholder: "Search name" %>
+            </div>
+            <div class="crm-field">
+              <label class="crm-label">Voucher #</label>
+              <%= f.text_field :id_eq, class: "crm-input", placeholder: "e.g. 9281" %>
+            </div>
+            <div class="crm-field">
+              <label class="crm-label">Voucher from</label>
+              <%= f.date_field :created_at_gteq,
+                    value: sale_of_day_date_bound(f.object.created_at_gteq),
+                    class: "crm-input" %>
+            </div>
+            <div class="crm-field">
+              <label class="crm-label">Voucher to</label>
+              <%= f.date_field :created_at_lteq,
+                    value: sale_of_day_date_bound(f.object.created_at_lteq),
+                    class: "crm-input" %>
+            </div>
+            <div class="crm-field">
+              <label class="crm-label">Tour from</label>
+              <%= f.date_field :purchase_sale_items_expiry_date_gteq, class: "crm-input" %>
+            </div>
+            <div class="crm-field">
+              <label class="crm-label">Tour to</label>
+              <%= f.date_field :purchase_sale_items_expiry_date_lteq, class: "crm-input" %>
+            </div>
+            <div class="crm-field crm-field--narrow">
+              <label class="crm-label" for="pagination-limit">Per page</label>
+              <%= select_tag :limit, options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
+                    class: "crm-input crm-input--select", id: "pagination-limit" %>
+            </div>
+            <div class="crm-field crm-field--action">
+              <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+                <i class="fa fa-search" aria-hidden="true"></i>Search
+              </button>
+            </div>
+          </div>
+        <% end %>
+
+        <% active = sale_of_day_taxi_active_filters(params[:q]) %>
+        <% if active.any? %>
+          <% view_params = params.permit(:sale, :return, :date, :limit, :alert).to_h.compact_blank %>
+          <div class="psd-active">
+            <span class="psd-active-label">Filtering by</span>
+            <div class="psd-active-chips">
+              <% active.each do |chip| %>
+                <%= link_to sale_index_path_for.call(view_params.merge('q' => chip[:remove_params])),
+                      class: "psd-chip", title: "Remove #{chip[:label]} filter" do %>
+                  <span class="psd-chip-key"><%= chip[:label] %></span>
+                  <span class="psd-chip-val"><%= chip[:value] %></span>
+                  <span class="psd-chip-x" aria-hidden="true">&times;</span>
+                <% end %>
+              <% end %>
+            </div>
+            <span class="psd-active-count">
+              <b class="crm-t-num"><%= number_with_delimiter(@purchase_sale_details.total_count) %></b>
+              <%= 'voucher'.pluralize(@purchase_sale_details.total_count) %>
+            </span>
+            <%= link_to "Clear all", sale_index_path_for.call(view_params), class: "psd-active-clear" %>
+          </div>
+        <% end %>
+
+        <%= render "voucher_book" %>
+      </div>
+
+      <div class="tab-pane" id="logs" role="tabpanel">
+        <div class="crm-panel-body">
+          <%= link_to view_history_taxi_purchase_sale_details_path(type: @transaction_type_logs),
+                class: "btn btn-success d-none", id: "purchase-sale-logs", remote: true do %>
+            show logs
+          <% end %>
+          <div id="show-logs"></div>
+          <div class="my-loader mx-auto"></div>
+        </div>
+      </div>
+
+      <div class="tab-pane" id="analytics" role="tabpanel">
+        <div class="crm-panel-body">
+          <div id="show-analytics"></div>
+        </div>
+      </div>
+
+      <div class="tab-pane" id="pendings" role="tabpanel">
+        <div class="crm-panel-body">
+          <% if params[:sale].present? %>
+            <%= render partial: "taxi/purchase_sale_details/sale_man/pending_purchase",
+                  locals: { purchase_sale_details: @purchase_sale_details } %>
+          <% else %>
+            <%= render partial: "taxi/purchase_sale_details/sale_man/pending_sale",
+                  locals: { purchase_sale_details: @purchase_sale_details } %>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%= render "index_scripts" %>
+</div>

@@ -1,8 +1,87 @@
+<%# Edit voucher / trip (taxi/purchase_sale_details#edit). Same chrome as the
+    Tailwind index (.crm-page, live totals, .crm-legacy-form). Stays on the
+    Bootstrap shell so common.js (saleCostUpdateReturn) keeps working — same
+    tradeoff as pos/purchase_sale_details#edit. %>
 <input class="hidden" value=<%=pos_setting_sys_type%> id="pos_setting_sys_type">
 <input class="hidden" value=<%=@purchase_sale_detail.id%> id="purchase_sale_detail_id">
-<%= bootstrap_form_for(@purchase_sale_detail, url: taxi_purchase_sale_detail_path) do |f| %>
-  <%= render 'taxi/purchase_sale_details/sale_man/sale_form_taxi', purchase_sale_detail: @purchase_sale_detail, f: f %>
-<% end %>
+
+<% record     = @purchase_sale_detail %>
+<% sale_view  = record.transaction_type == 'Sale' %>
+<% list_path  = sale_view ? taxi_sale_invoices_index_path : taxi_purchase_sale_details_path %>
+<% party      = record.sys_user&.name %>
+<% sub_line   = [party, record.l_c.presence, record.created_at&.strftime("%d %b %Y")].compact.join(" · ") %>
+<% page_title = sale_view ? "Edit sale" : "Edit purchase" %>
+
+<div class="crm-page crm-form-page">
+  <%= render "v2/zerobase/shared/crm_record_header",
+        icon: sale_view ? "fa-list" : "fa-shopping-cart",
+        title: page_title,
+        badge: "##{record.id}",
+        sub: sub_line.presence,
+        crumbs: [
+          { label: sale_view ? "List" : "Purchases", path: list_path },
+          { label: "Edit ##{record.id}" }
+        ],
+        actions: [
+          ({ label: "Voucher PDF", icon: "fa-file-pdf", style: "ghost", target: "_blank",
+             path: taxi_purchase_sale_detail_path(record, pdf: true) } if check_can_read(@module_permission)),
+          { label: "Back to list", icon: "fa-arrow-left", style: "ghost", path: list_path }
+        ].compact %>
+
+  <div class="crm-stats crm-live-totals">
+    <div class="crm-stat crm-stat--static crm-stat--accent">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-wallet"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">New balance</span>
+        <span class="crm-stat-hint"><%= sale_view ? "Company" : "Supplier" %> after this voucher</span>
+      </div>
+      <span class="crm-stat-count crm-t-num newBalance1" data-format="money">0.00</span>
+    </div>
+    <div class="crm-stat crm-stat--static">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-file-invoice-dollar"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Total bill</span>
+        <span class="crm-stat-hint">Sum of routes / items</span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_detail_total_bill totalBill" data-format="money">0.00</span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--amber">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-tag"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Total</span>
+        <span class="crm-stat-hint">Payable after discount</span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_discount_amount" data-format="money">0.00</span>
+    </div>
+    <div class="crm-stat crm-stat--static crm-stat--teal">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-scale-balanced"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Remaining</span>
+        <span class="crm-stat-hint">Balance after paid</span>
+      </div>
+      <span class="crm-stat-count crm-t-num purchase_sale_detail_amount" data-format="money">0.00</span>
+    </div>
+    <% if @show_sale_other_payments_editor %>
+      <div class="crm-stat crm-stat--static crm-stat--violet">
+        <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-money-bill-transfer"></i></span>
+        <div class="crm-stat-body">
+          <span class="crm-stat-label">Other payments</span>
+          <span class="crm-stat-hint">Deposits on this voucher</span>
+        </div>
+        <span class="crm-stat-count crm-t-num sale_other_payments_total_display taxi_sale_other_payments_total_display" data-format="money">
+          <%= sprintf('%.2f', @sale_other_payment_credits_sum.to_f) %>
+        </span>
+      </div>
+    <% end %>
+  </div>
+
+  <div class="crm-legacy-form">
+    <%= bootstrap_form_for(@purchase_sale_detail, url: taxi_purchase_sale_detail_path) do |f| %>
+      <%= render 'taxi/purchase_sale_details/sale_man/sale_form_taxi', purchase_sale_detail: @purchase_sale_detail, f: f %>
+    <% end %>
+  </div>
+</div>
+
 <%if current_user.superAdmin.company_type=="batamega" or current_user.superAdmin.company_type=="upsi" or current_user.superAdmin.company_type=="atom"%>
   <script>
     document.addEventListener("turbolinks:load", function() {
@@ -21,15 +100,15 @@
 <%else%>
   <script>
     document.addEventListener("turbolinks:load", function() {
-      costUpdateReturn();
+      saleCostUpdateReturn();
       $('#return_links').on("cocoon:after-remove", function() {
-        costUpdateReturn();
+        saleCostUpdateReturn();
       });
       $('#new_links').on("cocoon:after-remove", function() {
-        costUpdateReturn();
+        saleCostUpdateReturn();
       });
       $('#data_list').on("cocoon:after-remove", function() {
-        costUpdateReturn();
+        saleCostUpdateReturn();
       });
     });
   </script>

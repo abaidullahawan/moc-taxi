@@ -7,9 +7,10 @@ module MaintenancesHelper
 			third = maintenance.range
 			fourth = maintenance.product_change
 			fifth = maintenance.comment
-			sixth = maintenance.created_at.strftime('%d-%m-%y')
+			sixth = maintenance.debit.to_f.positive? ? maintenance.debit.to_f : ''
+			seventh = maintenance.created_at.strftime('%d-%m-%y')
 
-			temp.push([first, second, third, fourth, fifth, sixith])
+			temp.push([first, second, third, fourth, fifth, sixth, seventh])
 		end
 		return temp
 	end
@@ -23,6 +24,7 @@ module MaintenancesHelper
                         range: d.range,
                         product_change: d.product_change,
                         comment: d.comment,
+                        payment: d.debit.to_f.positive? ? d.debit.to_f : '',
                         date: d.created_at.strftime("%d-%m-%y")
                        }
     end

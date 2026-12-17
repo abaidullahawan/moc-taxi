@@ -5,6 +5,7 @@ class ApplicationController < ActionController::Base
   before_action :set_company_type
   before_action :set_pos_setting
   before_action :default_accees
+  before_action :shrink_session_stored_urls
   after_action :set_request_referrer
   before_action :get_request_referrer
   before_action :set_current_user
@@ -50,6 +51,7 @@ class ApplicationController < ActionController::Base
   helper_method :check_is_hidden
   helper_method :check_can_import_export
   helper_method :check_can_send_email
+  helper_method :module_permission_for
   helper_method :check_is_hidden_by_module
   helper_method :pos_type_batha
   helper_method :navigation_counts
@@ -133,11 +135,75 @@ class ApplicationController < ActionController::Base
       DEFAULT_PER_PAGE
   end
 
+  # Cookie session store is capped at 4KB; Ransack filter URLs on the sale book
+  # list were being stored whole in session[:referrer] / [:redirect_url] and blew
+  # past that after PDF export or heavy search.
+  SESSION_STORED_URL_MAX_BYTES = 900
+
+  def shrink_session_stored_urls
+    %i[referrer redirect_url].each do |key|
+      val = session[key]
+      next if val.blank?
+
+      compacted = compact_url_for_session(val)
+      session[key] = compacted if compacted != val
+    end
+  end
+
   def set_request_referrer
-    # session[:fourth_referrer] = session[:third_referrer]
-    # session[:third_referrer] = session[:second_referrer]
-    # session[:second_referrer] = session[:referrer]
-    session[:referrer] = request.referrer
+    return if skip_request_referrer_storage?
+
+    ref = request.referrer
+    return if ref.blank?
+
+    session[:referrer] = compact_url_for_session(ref)
+  end
+
+  def skip_request_referrer_storage?
+    request.format.pdf? || request.format.csv? ||
+      params[:sale_submit].present? || params[:purchase_submit].present? ||
+      params[:csv].present? || params[:export_token].present?
+  end
+
+  def store_session_redirect_url!(url)
+    return if url.blank?
+
+    session[:redirect_url] = url.to_s.match?(/[?&]print=/) ? nil : compact_url_for_session(url)
+  end
+
+  def compact_url_for_session(url)
+    str = url.to_s
+    return str if str.blank?
+
+    uri = URI.parse(str)
+  rescue URI::InvalidURIError, ArgumentError
+    return str.byteslice(0, SESSION_STORED_URL_MAX_BYTES)
+  else
+    path = uri.path.presence || '/'
+    if uri.query.present?
+      qs = Rack::Utils.parse_query(uri.query)
+      qs.except!('q')
+      qs.reject! { |k, _| k.start_with?('q[') }
+      qs.reject! { |k, _| k.match?(/purchase_sale_detail_ids/) }
+      qs.reject! { |k, _| k.match?(/\Acommit\z|\Alimit\z/) }
+      qs.reject! { |k, _| k.match?(/\Asale_submit\z|\Apurchase_submit\z|\Acsv\z/) }
+
+      # Sale/purchase book: never keep filter params in session — only flags.
+      if path.include?('purchase_sale_details')
+        qs = qs.slice('sale', 'return', 'date', 'alert')
+      end
+
+      query = qs.to_query
+      str = query.present? ? "#{path}?#{query}" : path
+      str = "#{uri.scheme}://#{uri.host}#{str}" if uri.host.present?
+    end
+
+    if str.bytesize > SESSION_STORED_URL_MAX_BYTES
+      path_only = path
+      str = uri.host.present? ? "#{uri.scheme}://#{uri.host}#{path_only}" : path_only
+    end
+
+    str.bytesize > SESSION_STORED_URL_MAX_BYTES ? str.byteslice(0, SESSION_STORED_URL_MAX_BYTES) : str
   end
 
   def get_request_referrer
@@ -293,14 +359,14 @@ class ApplicationController < ActionController::Base
   #
   # Off this list, and therefore on the Tailwind shell (dashboard_tailwind.css):
   # POS, plus batha, ColdStorage and Dealer (kiln, cold-storage and CRM
-  # dashboards) and HousingScheme and Tower. Those last two render the same
-  # frame as POS — summary cards, analytics and the financial calendar — so
-  # they need the dza-*, fc-* and ss-menu rules that live only in that build.
-  # Leaving them here loaded the new markup against application.css and the
-  # sections below the KPI cards came out unstyled.
+  # dashboards), HousingScheme, Tower and Taxi. Those render the same frame as
+  # POS — summary cards, analytics and the financial calendar — so they need the
+  # dza-*, fc-* and ss-menu rules that live only in that build. Leaving them
+  # here loaded the new markup against application.css and the sections below
+  # the KPI cards came out unstyled.
   SPECIALISED_DASHBOARD_SYS_TYPES = %w[
     batamega Draw FastFood CustomClear industry MobileShop CameraShop Factory
-    SaleMan Taxi PhoneShop
+    SaleMan PhoneShop
     OilStation
   ].freeze
 
@@ -380,9 +446,13 @@ class ApplicationController < ActionController::Base
     # The order screens since the order split (pos/orders renders them).
     'pos/sale_orders' => %w[index show],
     'pos/purchase_orders' => %w[index show],
+    'taxi/sale_orders' => %w[index show],
+    'taxi/purchase_orders' => %w[index show],
     # Customer / Supplier directories and the contact page. #new stays on
     # Bootstrap: its template was not converted.
     'pos/sys_users' => %w[customer supplier show edit payable receiveable],
+    'taxi/sys_users' => %w[customer supplier show edit payable receiveable],
+    'taxi/purchase_sale_details' => %w[index new edit],
     # Production Block Types: :index plus the .js.erb dialogs it opens and the
     # lazily-fetched analytics pane (listed for the HTML case only).
     'production_block_types' => %w[index show new edit analytics],
@@ -391,6 +461,10 @@ class ApplicationController < ActionController::Base
     'v2/pos/purchases' => %w[index],
     'v2/pos/sale_returns' => %w[index],
     'v2/pos/purchase_returns' => %w[index new],
+    'v2/taxi/purchases' => %w[index],
+    'v2/taxi/sale_returns' => %w[index],
+    'v2/taxi/purchase_returns' => %w[index new],
+    'v2/taxi/sales_invoices' => %w[index],
     # Sales / Purchase / Products Summary: the routes name the zerobase
     # controllers directly, so the key is the zerobase path.
     'v2/zerobase/sales' => %w[index],
@@ -486,6 +560,8 @@ class ApplicationController < ActionController::Base
     V2::Zerobase::ClientStatusesController
     V2::Zerobase::TeamMembersController
     V2::Zerobase::FollowUpsController
+    V2::Zerobase::RemarksController
+    V2::Zerobase::MaintenancesController
     V2::Zerobase::NotesController
     V2::Zerobase::LeadsController
     V2::Zerobase::PoolsController
@@ -737,6 +813,16 @@ class ApplicationController < ActionController::Base
     end
   end
 
+  # crm_scaffold.js (tabs, selects, table filter, bulk) loads on the Tailwind shell.
+  # A few .crm-page screens stay on Bootstrap — taxi Sale of the Day is one — and
+  # need the same JS so bootstrap-table does not replace the CRM table chrome.
+  helper_method :crm_scaffold_shell?
+  def crm_scaffold_shell?
+    return true if tailwind_shell?
+
+    controller_path == 'taxi/purchase_sale_details' && action_name == 'index'
+  end
+
   # True when this action is one of TAILWIND_CRM_EXTRA_ACTIONS for this
   # controller or the converted controller it inherits from.
   def tailwind_crm_extra_action?
@@ -760,7 +846,7 @@ class ApplicationController < ActionController::Base
   def set_pos_setting
     @pos_setting = PosSetting.first
     @pos_setting_sys_type = @pos_setting&.sys_type
-    @pos_setting_sys_type_downcase = @pos_setting.sys_type&.downcase if @pos_setting.present?
+    @pos_setting_sys_type_downcase = V2Route::Namespace.from(@pos_setting&.sys_type)
 
   end
 
@@ -1030,7 +1116,7 @@ class ApplicationController < ActionController::Base
 
     @pos_setting = PosSetting.last
     @pos_setting_sys_type = @pos_setting.sys_type if @pos_setting.present?
-    @pos_setting_sys_type_downcase = @pos_setting.sys_type&.downcase if @pos_setting.present?
+    @pos_setting_sys_type_downcase = V2Route::Namespace.from(@pos_setting&.sys_type)
     @total_cash = @pos_setting&.cash_in_hand
     # The navbar's account figures and follow-up bell are read when the navbar
     # renders (navigation_counts), not here.
@@ -1202,11 +1288,11 @@ class ApplicationController < ActionController::Base
   end
 
   def check_can_download_csv(temp_module)
-    temp_module.can_download_csv
+    temp_module&.can_download_csv
   end
 
   def check_can_download_pdf(temp_module)
-    temp_module.can_download_pdf
+    temp_module&.can_download_pdf
   end
 
   def check_can_accessed(temp_module)
@@ -1231,6 +1317,9 @@ class ApplicationController < ActionController::Base
     if current_user.present?
       @all_permissions = User.eager_load(:user_permissions).find(current_user&.id).user_permissions
       grant_restaurant_permission
+      # Same value as user_permissions.maximum(:updated_at) for fragment-cache
+      # keys (sidebar, quick menu, dashboard module search) without a second query.
+      @user_permissions_cache_version = @all_permissions.map { |perm| perm.updated_at&.to_i }.max
     end
   end
 
@@ -1286,7 +1375,7 @@ class ApplicationController < ActionController::Base
                         else
                           controller_name
                         end
-    @module_permission = @all_permissions.select(:id, :can_create, :can_update, :can_read, :can_delete, :can_accessed,:is_hidden, :can_download_pdf, :can_download_csv, :can_send_email, :can_import_export).find_by(module: permission_module)
+    @module_permission = module_permission_for(permission_module)
 
     # A user with no permission row for this module previously reached
     # check_is_hidden(nil) and raised NoMethodError. Treat a missing row the same
@@ -1309,6 +1398,27 @@ class ApplicationController < ActionController::Base
     end
   end
 
+  # Legacy taxi screens (Kashaff, Maintenance) never ran check_access; v2 listings
+  # use the same open access when the user has no permission row yet.
+  OPEN_MODULE_PERMISSION = Struct.new(
+    :id, :can_create, :can_update, :can_read, :can_delete, :can_accessed,
+    :is_hidden, :can_download_pdf, :can_download_csv, :can_send_email, :can_import_export
+  ).new(nil, true, true, true, true, true, false, true, true, true, true).freeze
+
+  def check_access_allow_missing_module(permission_module = controller_name)
+    return authenticate_user! if current_user.blank? || @all_permissions.nil?
+
+    @module_permission = module_permission_for(permission_module) || OPEN_MODULE_PERMISSION
+
+    if check_is_hidden(@module_permission)
+      respond_to do |format|
+        format.html { redirect_to dashboard_path, alert: 'Your system does not have this module' }
+      end
+    elsif check_can_accessed(@module_permission)
+      respond_to { |format| format.html { redirect_to dashboard_path, alert: 'You are not authorized.' } }
+    end
+  end
+
   PERMISSION_COLUMNS = %i[id can_create can_update can_read can_delete can_accessed is_hidden can_download_pdf
                           can_download_csv can_send_email can_import_export].freeze
 
@@ -1322,6 +1432,9 @@ class ApplicationController < ActionController::Base
     @all_permissions.select(*PERMISSION_COLUMNS).order(updated_at: :desc, id: :desc).find_by(module: name)
   end
 
+  # Taxi exposed these without a Users → Permissions row; treat no row as visible.
+  MENU_VISIBLE_WITHOUT_PERMISSION_ROW = %w[remarks maintenances].freeze
+
   def check_is_hidden_by_module(temp_module)
 
     return unless current_user.present?
@@ -1330,6 +1443,8 @@ class ApplicationController < ActionController::Base
     # which put links on the menu that the page then refused.
     latest = @all_permissions.select { |perm| perm.module == temp_module }
                              .max_by { |perm| [perm.updated_at || Time.at(0), perm.id] }
+    return true if latest.nil? && MENU_VISIBLE_WITHOUT_PERMISSION_ROW.include?(temp_module)
+
     latest.present? && latest.is_hidden == false
   end
 
@@ -1352,13 +1467,23 @@ class ApplicationController < ActionController::Base
     when 'SysUser'
       redirect_to crm_path(follow_up.followable.id)
     when 'Order', 'SaleOrder'
-      redirect_to pos_sale_orders_path
+      redirect_to helpers.orders_list_path(sale: true)
     when 'PurchaseOrder'
-      redirect_to pos_purchase_orders_path
+      redirect_to helpers.orders_list_path(sale: false)
     when 'ExpenseVoucher'
       redirect_to expense_vouchers_path
     when 'Sale', 'Purchase', 'SaleReturn', 'PurchaseReturn'
       redirect_to helpers.voucher_record_path(follow_up.followable)
+    when 'PurchaseSaleDetail'
+      if pos_setting_sys_type == 'Taxi'
+        if follow_up.followable.transaction_type == 'Sale'
+          redirect_to helpers.taxi_sale_invoices_index_path
+        else
+          redirect_to taxi_purchase_sale_details_path
+        end
+      else
+        redirect_to purchase_sale_details_path
+      end
     else
       redirect_to purchase_sale_details_path
     end

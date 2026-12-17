@@ -31,6 +31,22 @@ class WhatsappSetting < ApplicationRecord
 
   LEAD_MODES = %w[off manual auto].freeze
 
+  # Central tables may be absent when schema_migrations is ahead of the DB.
+  def self.schema_ready?
+    connection.table_exists?(:whatsapp_settings)
+  rescue Mysql2::Error, ActiveRecord::StatementInvalid
+    false
+  end
+
+  # Safe for views and webhooks when the table has not been created yet.
+  def self.leads_on_for?(company)
+    return false unless schema_ready?
+
+    find_or_initialize_by(company: company.to_s).leads_on?
+  rescue Mysql2::Error, ActiveRecord::StatementInvalid
+    false
+  end
+
   validates :company, presence: true, uniqueness: true
   # The chat dock's limit for a message too (WhatsappChatsController::MAX_TEXT).
   MAX_WELCOME = 4000

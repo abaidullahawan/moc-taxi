@@ -26,7 +26,7 @@ module WhatsappPdfDelivery
   # Whether this company makes leads from WhatsApp chats (Settings → WhatsApp,
   # WhatsappSetting#leads_on?): the chat dock's "Create lead" bar.
   def whatsapp_leads_on?
-    WhatsappSetting.for(whatsapp_delivery_company).leads_on?
+    WhatsappSetting.leads_on_for?(whatsapp_delivery_company)
   end
 
   # The delivery this request is building the PDF for, or nil for an ordinary

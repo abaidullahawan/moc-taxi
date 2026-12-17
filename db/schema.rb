@@ -1306,6 +1306,9 @@ ActiveRecord::Schema[7.1].define(version: 202511291154151111) do
     t.datetime "updated_at", null: false
     t.string "new_column_name"
     t.string "code"
+    t.bigint "account_id"
+    t.decimal "debit", precision: 15, scale: 2
+    t.index ["account_id"], name: "index_maintenances_on_account_id"
   end
 
   create_table "map_columns", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
@@ -3729,6 +3732,101 @@ ActiveRecord::Schema[7.1].define(version: 202511291154151111) do
     t.index ["sys_user_id"], name: "index_warranties_out_on_sys_user_id"
     t.index ["title", "product_id"], name: "index_warranties_out_on_title_and_product_id"
     t.index ["voucher_date"], name: "index_warranties_out_on_voucher_date"
+  end
+
+  create_table "whatsapp_calls", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.string "company", null: false
+    t.integer "whatsapp_number_id"
+    t.string "instance", null: false
+    t.string "call_id", limit: 128, null: false
+    t.string "direction", limit: 10, null: false
+    t.string "phone", limit: 20
+    t.string "push_name"
+    t.string "status", limit: 12, default: "ringing", null: false
+    t.text "offer_sdp"
+    t.integer "started_by_user_id"
+    t.integer "answered_by_user_id"
+    t.datetime "answered_at"
+    t.datetime "ended_at"
+    t.integer "duration"
+    t.string "error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["call_id"], name: "index_whatsapp_calls_on_call_id", unique: true
+    t.index ["company", "phone", "created_at"], name: "index_whatsapp_calls_on_company_and_phone_and_created_at"
+    t.index ["instance", "status"], name: "index_whatsapp_calls_on_instance_and_status"
+  end
+
+  create_table "whatsapp_messages", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.string "company", null: false
+    t.integer "whatsapp_number_id"
+    t.string "instance", null: false
+    t.string "message_id", limit: 100, null: false
+    t.string "remote_jid", limit: 80
+    t.string "phone", limit: 20
+    t.boolean "from_me", default: false, null: false
+    t.string "push_name"
+    t.string "kind", limit: 20
+    t.boolean "media", default: false, null: false
+    t.text "body"
+    t.string "file_name"
+    t.text "thumb", size: :medium
+    t.string "status", limit: 12
+    t.integer "sent_by_user_id"
+    t.datetime "sent_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.string "media_ref", limit: 64
+    t.index ["company", "phone", "sent_at"], name: "index_whatsapp_messages_on_company_and_phone_and_sent_at"
+    t.index ["instance", "message_id"], name: "index_whatsapp_messages_on_instance_and_message_id", unique: true
+    t.index ["instance", "remote_jid", "sent_at"], name: "index_whatsapp_messages_on_instance_and_remote_jid_and_sent_at"
+  end
+
+  create_table "whatsapp_numbers", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.string "company", null: false
+    t.string "label", limit: 60, null: false
+    t.string "instance", null: false
+    t.boolean "is_default", default: false, null: false
+    t.json "user_ids"
+    t.string "phone", limit: 20
+    t.string "profile_name"
+    t.integer "created_by_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.string "provider", limit: 10, default: "evolution", null: false
+    t.string "phone_number_id", limit: 32
+    t.string "waba_id", limit: 32
+    t.text "access_token_ciphertext"
+    t.text "pin_ciphertext"
+    t.datetime "token_expires_at"
+    t.string "registration_error"
+    t.index ["company"], name: "index_whatsapp_numbers_on_company"
+    t.index ["instance"], name: "index_whatsapp_numbers_on_instance", unique: true
+    t.index ["phone_number_id"], name: "index_whatsapp_numbers_on_phone_number_id", unique: true
+  end
+
+  create_table "whatsapp_settings", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.string "company", null: false
+    t.string "lead_mode", limit: 10, default: "off", null: false
+    t.integer "lead_source_id"
+    t.integer "updated_by_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.boolean "welcome_enabled", default: false, null: false
+    t.text "welcome_message"
+    t.boolean "cloud_api_enabled", default: false, null: false
+    t.index ["company"], name: "index_whatsapp_settings_on_company", unique: true
+  end
+
+  create_table "whatsapp_templates", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.string "company", null: false
+    t.string "title", limit: 60, null: false
+    t.text "body", null: false
+    t.integer "created_by_id"
+    t.integer "updated_by_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company", "title"], name: "index_whatsapp_templates_on_company_and_title", unique: true
   end
 
   add_foreign_key "accounts", "account_types"

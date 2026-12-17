@@ -26,7 +26,7 @@ module DashboardRole
   extend ActiveSupport::Concern
 
   included do
-    helper_method :dashboard_role, :dashboard_shows_profit? if respond_to?(:helper_method)
+    helper_method :dashboard_role, :dashboard_shows_profit?, :dashboard_shows_money_cards? if respond_to?(:helper_method)
   end
 
   # Most-privileged first. roles_mask can hold several roles, and a user who is
@@ -62,6 +62,15 @@ module DashboardRole
 
   def dashboard_shows_profit?
     dashboard_role == :owner
+  end
+
+  # Today KPI / paid–received strips. Staff and other roles still respect the
+  # per-user "Show accounts" flag; owners and admins always see them on the
+  # money dashboard — the financial overview already shows amounts for them.
+  def dashboard_shows_money_cards?
+    return false unless current_user
+
+    %i[owner admin].include?(dashboard_role) || current_user.show_accounts?
   end
 
   def role_dashboard?

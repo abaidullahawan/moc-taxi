@@ -513,10 +513,18 @@ class DashboardController < ApplicationController
     # which is why only the sale/purchase cards were affected.
     @boot_d      = Date.yesterday
     @boot_today  = Date.today
-    sale_today   = Sale.where(created_at: @boot_today.all_day, kind: 'Sale')
-    sale_prev    = Sale.where(created_at: @boot_d.all_day,     kind: 'Sale')
-    purch_today  = Purchase.where(created_at: @boot_today.all_day, kind: 'Purchase')
-    purch_prev   = Purchase.where(created_at: @boot_d.all_day,     kind: 'Purchase')
+    # Taxi still books on purchase_sale_details; POS uses the split Sale table.
+    if pos_setting_sys_type == 'Taxi'
+      sale_today  = PurchaseSaleDetail.where(created_at: @boot_today.all_day, transaction_type: 'Sale')
+      sale_prev   = PurchaseSaleDetail.where(created_at: @boot_d.all_day, transaction_type: 'Sale')
+      purch_today = PurchaseSaleDetail.where(created_at: @boot_today.all_day, transaction_type: 'Purchase')
+      purch_prev  = PurchaseSaleDetail.where(created_at: @boot_d.all_day, transaction_type: 'Purchase')
+    else
+      sale_today  = Sale.where(created_at: @boot_today.all_day, kind: 'Sale')
+      sale_prev   = Sale.where(created_at: @boot_d.all_day, kind: 'Sale')
+      purch_today = Purchase.where(created_at: @boot_today.all_day, kind: 'Purchase')
+      purch_prev  = Purchase.where(created_at: @boot_d.all_day, kind: 'Purchase')
+    end
 
     @total_sale                   = sale_prev.sum(:total_bill)
     @total_installment            = sale_prev.sum(:amount)

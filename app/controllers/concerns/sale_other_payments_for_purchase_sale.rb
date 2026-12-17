@@ -49,8 +49,19 @@ module SaleOtherPaymentsForPurchaseSale
   def populate_sale_other_payment_index_vars_if_sale_list!(page_records, filter_psd_ids)
     return unless sale_purchase_sale_details_index?
 
-    page_psd_ids = page_records.respond_to?(:map) ? page_records.map(&:id).uniq : []
+    page_psd_ids = purchase_sale_detail_ids_from(page_records)
     populate_sale_other_payment_index_vars!(page_psd_ids, filter_psd_ids)
+  end
+
+  # ActiveRecord::Relation has #ids; Kaminari array pages and plain Arrays do not.
+  def purchase_sale_detail_ids_from(collection)
+    return [] if collection.blank?
+
+    if collection.is_a?(ActiveRecord::Relation)
+      collection.ids
+    else
+      Array(collection).map(&:id).uniq
+    end
   end
 
   def populate_sale_other_payment_index_vars!(page_psd_ids, filter_psd_ids)

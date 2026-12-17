@@ -59,6 +59,6 @@ module VoucherRoutingHelper
   end
 
   def voucher_route_namespace
-    @pos_setting_sys_type_downcase.presence || PosSetting.first&.sys_type.to_s.downcase
+    v2_route_namespace
   end
 end

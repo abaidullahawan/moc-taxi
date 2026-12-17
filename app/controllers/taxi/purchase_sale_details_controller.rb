@@ -1,6 +1,6 @@
 class Taxi::PurchaseSaleDetailsController < ApplicationController
-  # Retired: invoices live in the split tables (see RetiredLegacyScreen).
-  include RetiredLegacyScreen::Invoices
+  # Taxi still books and lists on purchase_sale_details (legacy table), unlike
+  # POS tenants that moved to Sale / v2 sales_invoices (RetiredLegacyScreen).
 
   include PrefillsTransactionDate
   include SaleOtherPaymentsForPurchaseSale
@@ -9,9 +9,12 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
   before_action :set_user, only: %i[new edit]
   skip_before_action :authenticate_user!, only: [:show]
   skip_before_action :verify_authenticity_token, only: %i[create update]
+  skip_after_action :set_request_referrer, only: :index
   # GET /purchase_sale_details
   # GET /purchase_sale_details.json
   def index
+    merge_stashed_export_params! if params[:export_token].present?
+
     @users = PurchaseSaleDetail.pluck(:user_name).uniq
     @products = Product.all
     @items = Item.all
@@ -19,7 +22,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
     @accounts = Account.all
     @created_at_gteq = DateTime.now-2000
     @created_at_lteq = DateTime.now
-    @transaction_type_logs = 'Sale'
+    @transaction_type_logs = params[:sale].present? ? 'Sale' : 'Purchase'
     if params[:q].present?
       split_combined_created_at_range!(params[:q])
       @created_at_gteq = params[:q][:created_at_gteq] if params[:q][:created_at_gteq].present?
@@ -28,19 +31,27 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       params[:q][:purchase_sale_items_expiry_date_gteq] = params[:q][:purchase_sale_items_expiry_date_gteq].to_date.beginning_of_day if params[:q][:purchase_sale_items_expiry_date_gteq].present? && !params[:alert].present?
       params[:q][:purchase_sale_items_expiry_date_lteq] = params[:q][:purchase_sale_items_expiry_date_lteq].to_date.end_of_day if params[:q][:purchase_sale_items_expiry_date_lteq].present? && !params[:alert].present?
     end
-    if params[:q].present?
-      @q = PurchaseSaleDetail.includes(:purchase_sale_items).joins(:purchase_sale_items).where(transaction_type: 'Sale').order('purchase_sale_items.expiry_date asc').ransack(params[:q]) 
-    else
-      @q = PurchaseSaleDetail.includes(:purchase_sale_items).joins(:purchase_sale_items).where(transaction_type: 'Sale').ransack(params[:q]) 
-      if @q.result.count > 0
-        @q.sorts = 'id desc' if @q.sorts.empty?
+    # Join items for ransack line filters (product, tour date, etc.).
+    transaction_type =
+      if params[:sale].present?
+        'Sale'
+      elsif params[:return].present?
+        'SaleReturn'
+      else
+        'Purchase'
       end
+    sale_index_scope = PurchaseSaleDetail.includes(:purchase_sale_items).joins(:purchase_sale_items).where(transaction_type: transaction_type)
+    @q = sale_index_scope.ransack(params[:q])
+    if @q.result.count > 0 && params[:q].blank?
+      @q.sorts = 'id desc' if @q.sorts.empty?
     end
 
-    @k = PurchaseSaleDetail.includes(:purchase_sale_items).joins(:purchase_sale_items).where(transaction_type: 'Sale').ransack(params[:q])
-    purchase_sale_detail = @q.result
-    purchase_sale_detail_k = @k.result.distinct('purchase_sale_details.id').pluck(:id)
-    @purchase_sale_details = purchase_sale_detail.page(params[:page]).per(100)
+    @k = sale_index_scope.ransack(params[:q])
+    # Full filtered voucher id list (CSV, Company Bill, footer totals).
+    purchase_sale_detail_k = @k.result.reorder(nil).distinct.pluck('purchase_sale_details.id')
+    @purchase_sale_detail_k = purchase_sale_detail_k
+    # Paginate vouchers, not join rows — multi-route sales no longer hide invoices on later pages.
+    @purchase_sale_details = paginated_taxi_sale_index_details(purchase_sale_detail_k)
     populate_sale_other_payment_index_vars_if_sale_list!(@purchase_sale_details, purchase_sale_detail_k)
     @suppliers = SysUser.where(user_group: %i[Supplier Both Own])
     @customers = SysUser.where(user_group: %i[Customer Supplier Both Salesman])
@@ -48,15 +59,17 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
     @total_bil = PurchaseSaleDetail.where(id: purchase_sale_detail_k).sum(:total_bill)
     @total_am = PurchaseSaleDetail.where(id: purchase_sale_detail_k).sum(:amount)
     @total_dis =PurchaseSaleDetail.where(id: purchase_sale_detail_k).sum(:discount_price)
-    @total_profit = PurchaseSaleItem.where(purchase_sale_detail_id: purchase_sale_detail ).sum('total_sale_price-total_cost_price')
+    # Use filtered voucher ids (not a joined relation that duplicated rows).
+    @total_profit = PurchaseSaleItem.where(purchase_sale_detail_id: purchase_sale_detail_k).sum('total_sale_price-total_cost_price')
 
     if params[:purchase_submit].present? or params[:sale_submit].present?
-      product_id= params[:q][:purchase_sale_items_product_product_id].present? ? params[:q][:purchase_sale_items_product_product_id] : @products
-      item_id= params[:q][:purchase_sale_items_item_item_id].present? ? params[:q][:purchase_sale_items_item_item_id] : @items
+      q = params[:q].presence || {}
+      product_id= q[:purchase_sale_items_product_product_id].present? ? q[:purchase_sale_items_product_product_id] : @products
+      item_id= q[:purchase_sale_items_item_item_id].present? ? q[:purchase_sale_items_item_item_id] : @items
       @sys_users = SysUser.all
-      sys_user_id = params[:q][:sys_user_id_eq].present? ? params[:q][:sys_user_id_eq] : @sys_users
-      staff =  params[:q][:staff_id_eq] if params[:q][:staff_id_eq].present?
-      user_name =  params[:q][:user_name_eq] if params[:q][:user_name_eq].present?
+      sys_user_id = q[:sys_user_id_eq].present? ? q[:sys_user_id_eq] : @sys_users
+      staff =  q[:staff_id_eq] if q[:staff_id_eq].present?
+      user_name =  q[:user_name_eq] if q[:user_name_eq].present?
       if params[:sale_submit].present?
         if staff
           if user_name
@@ -102,7 +115,14 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
           format.html
           format.pdf do
             @pos_setting=PosSetting.first
-            render pdf: '['+(PurchaseSaleDetail.where(id:@purchase_sale_details.ids).joins(:sys_user).pluck('name').uniq.join(' '))+']'+@created_at_gteq.to_s+'-'+@created_at_lteq.to_s,
+            if params[:sale_submit].eql?("Company-Bill")
+              psd_ids = company_bill_psd_ids(purchase_sale_detail_k)
+              @purchase_sale_details = PurchaseSaleDetail.includes(:purchase_sale_items, :sys_user).where(id: psd_ids).order(:created_at)
+              populate_sale_other_payment_index_vars!(psd_ids, psd_ids)
+              assign_psd_index_totals!(psd_ids)
+              @sar_to_pkr_rate = fetch_sar_to_pkr_rate
+            end
+            render pdf: '['+(PurchaseSaleDetail.where(id:purchase_sale_detail_ids_from(@purchase_sale_details)).joins(:sys_user).pluck('name').uniq.join(' '))+']'+@created_at_gteq.to_s+'-'+@created_at_lteq.to_s,
             layout: 'pdf.html',
             page_size: 'A4',
             margin_top: '0',
@@ -121,7 +141,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
           format.html
           format.pdf do
             @pos_setting=PosSetting.first
-            render pdf: '['+(PurchaseSaleDetail.where(id:@purchase_sale_details.ids).joins(:sys_user).pluck('name').uniq.join(' '))+']'+@created_at_gteq.to_s+'-'+@created_at_lteq.to_s,
+            render pdf: '['+(PurchaseSaleDetail.where(id:purchase_sale_detail_ids_from(@purchase_sale_details)).joins(:sys_user).pluck('name').uniq.join(' '))+']'+@created_at_gteq.to_s+'-'+@created_at_lteq.to_s,
             layout: 'pdf.html',
             page_size: 'A8',
             margin_top: '0',
@@ -133,10 +153,12 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
           end
         end
       end
+      return
     end
     return unless params[:csv].present?
 
     csv_file_of_sale_day
+    return
   end
 
   def purchase_sale_details_return
@@ -171,7 +193,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
     end
     purchase_sale_detail = @q.result
     purchase_sale_detail_k = @k.result.distinct("purchase_sale_details.id").pluck(:id)
-    @purchase_sale_details = purchase_sale_detail.page(params[:page]).per(100)
+    @purchase_sale_details = purchase_sale_detail.page(params[:page]).per(50)
     @suppliers=SysUser.where(:user_group=>['Supplier','Both', 'Own'])
     @customers=SysUser.where(:user_group=>['Customer','Supplier','Both','Salesman'])
     @staffs=Staff.loader_active_staff
@@ -231,7 +253,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
             format.html
             format.pdf do
               @pos_setting=PosSetting.first
-              render pdf: '['+(PurchaseSaleDetail.where(id:@purchase_sale_details.ids).joins(:sys_user).pluck('name').uniq.join(' '))+']'+@created_at_gteq.to_s+'-'+@created_at_lteq.to_s,
+              render pdf: '['+(PurchaseSaleDetail.where(id:purchase_sale_detail_ids_from(@purchase_sale_details)).joins(:sys_user).pluck('name').uniq.join(' '))+']'+@created_at_gteq.to_s+'-'+@created_at_lteq.to_s,
               layout: 'pdf.html',
               page_size: 'A4',
               margin_top: '0',
@@ -250,7 +272,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
             format.html
             format.pdf do
               @pos_setting=PosSetting.first
-              render pdf: '['+(PurchaseSaleDetail.where(id:@purchase_sale_details.ids).joins(:sys_user).pluck('name').uniq.join(' '))+']'+@created_at_gteq.to_s+'-'+@created_at_lteq.to_s,
+              render pdf: '['+(PurchaseSaleDetail.where(id:purchase_sale_detail_ids_from(@purchase_sale_details)).joins(:sys_user).pluck('name').uniq.join(' '))+']'+@created_at_gteq.to_s+'-'+@created_at_lteq.to_s,
               layout: 'pdf.html',
               page_size: 'A8',
               margin_top: '0',
@@ -338,7 +360,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
               format.pdf do
                 @pos_setting=PosSetting.first
                 @purchase_sale_details_pdf = @q.result
-                render pdf: '['+(PurchaseSaleDetail.where(id:@purchase_sale_details_pdf.ids).joins(:sys_user).pluck('name').uniq.join(' '))+']'+@created_at_gteq.to_s+'-'+@created_at_lteq.to_s,
+                render pdf: '['+(PurchaseSaleDetail.where(id:purchase_sale_detail_ids_from(@purchase_sale_details_pdf)).joins(:sys_user).pluck('name').uniq.join(' '))+']'+@created_at_gteq.to_s+'-'+@created_at_lteq.to_s,
                 layout: 'invoice_bulk.pdf',
                 page_size: 'A4',
                 margin_top: '0',
@@ -357,7 +379,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
               format.pdf do
                 @pos_setting=PosSetting.first
                 @purchase_sale_details_pdf = @q.result
-                render pdf: '['+(PurchaseSaleDetail.where(id:@purchase_sale_details_pdf.ids).joins(:sys_user).pluck('name').uniq.join(' '))+']'+@created_at_gteq.to_s+'-'+@created_at_lteq.to_s,
+                render pdf: '['+(PurchaseSaleDetail.where(id:purchase_sale_detail_ids_from(@purchase_sale_details_pdf)).joins(:sys_user).pluck('name').uniq.join(' '))+']'+@created_at_gteq.to_s+'-'+@created_at_lteq.to_s,
                 layout: 'index_batha.pdf',
                 page_size: 'A4',
                 margin_top: '0',
@@ -382,7 +404,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
         pdf=[[@pdf_sale,'Sale_Detail'],[@pdf_index,"Sale"]]
         body=@products_sale
         ReportMailer.new_report_email(pdf,subject,email,"").deliver
-        return redirect_to taxi_purchase_sale_details_path(sale: true)
+        return redirect_to taxi_sale_invoices_index_path
       end
   end
   # GET /purchase_sale_details/1
@@ -432,7 +454,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
   end
   # GET /purchase_sale_details/new
   def new
-    session[:redirect_url] = request.referrer
+    store_session_redirect_url!(request.referrer)
     @purchase_sale_details=PurchaseSaleDetail.all
     @account=current_user.user_account
     @pos_setting=PosSetting.first
@@ -486,7 +508,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
   end
   # GET /purchase_sale_details/1/edit
   def edit
-    session[:redirect_url] = request.referrer
+    store_session_redirect_url!(request.referrer)
     @account=@purchase_sale_detail.account_id
     @pos_setting=PosSetting.first
     @pos_type_batha=pos_type_batha
@@ -539,7 +561,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
     assign_taxi_trip_dates_from_products!(@purchase_sale_detail) if taxi_product_sale?
     @id=PurchaseSaleDetail.where(created_at: Time.zone.now.beginning_of_day..Time.zone.now.end_of_day).count+1
     @purchase_sale_detail.voucher_id=@id
-    @purchase_sale_detail.user_name=current_user.name
+    @purchase_sale_detail.user_name = current_user.name&.strip
     respond_to do |format|
       if @purchase_sale_detail.save!
         persist_taxi_trip_dates_from_products!(@purchase_sale_detail) if taxi_product_sale?
@@ -572,12 +594,12 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
             end
           end
         end
-        if (params[:commit]=="Save" || params[:commit]=="Save with Print") && @purchase_sale_detail.transaction_type=='Sale'
+        if voucher_form_save? && @purchase_sale_detail.transaction_type=='Sale'
           if user_type(@sysuser.id)!='Supplier'
-            @ledger_book = LedgerBook.new(sys_user_id: @sysuser.id,debit:(bill),credit:purchase_sale_detail_params[:amount].to_f,balance:fullbalance,comment:"Voucher #"+@purchase_sale_detail.id.to_s+"  ||  "+(purchase_sale_detail_params["created_at(3i)"])+"/"+(purchase_sale_detail_params["created_at(2i)"])+"/"+(purchase_sale_detail_params["created_at(1i)"])+" "+@time.strftime("at %I:%M%p"),purchase_sale_detail_id: @purchase_sale_detail.id)
+            @ledger_book = LedgerBook.new(sys_user_id: @sysuser.id,debit:(bill),credit:purchase_sale_detail_params[:amount].to_f,balance:fullbalance,comment: ledger_voucher_comment_for(@purchase_sale_detail),purchase_sale_detail_id: @purchase_sale_detail.id)
             @ledger_book.save!
           else
-            @ledger_book = LedgerBook.new(sys_user_id: @sysuser.id,debit:purchase_sale_detail_params[:amount].to_f,credit:(bill),balance:fullbalance,comment:"Voucher #"+@purchase_sale_detail.id.to_s+"  ||  "+(purchase_sale_detail_params["created_at(3i)"])+"/"+(purchase_sale_detail_params["created_at(2i)"])+"/"+(purchase_sale_detail_params["created_at(1i)"])+" "+@time.strftime("at %I:%M%p"),purchase_sale_detail_id: @purchase_sale_detail.id)
+            @ledger_book = LedgerBook.new(sys_user_id: @sysuser.id,debit:purchase_sale_detail_params[:amount].to_f,credit:(bill),balance:fullbalance,comment: ledger_voucher_comment_for(@purchase_sale_detail),purchase_sale_detail_id: @purchase_sale_detail.id)
             @ledger_book.save!
           end
           if @purchase_sale_detail.salary_details&.first&.staff.present? || @purchase_sale_detail.staff.present?
@@ -607,35 +629,18 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
                   print_pdf('installment_payment', nil,'A4',false)
                 end
             else
-              if params[:commit]=="Save with Print"
-                request.format = 'pdf'
-                format.pdf do
-                  name = @purchase_sale_detail.sys_user.name+' Invoice #'+@purchase_sale_detail.id.to_s
-                  print_pdf(name,'pdf.html','A4')
-                end
-              end
+              render_voucher_create_pdf!(format) if save_with_print?
               if @pos_setting.sms_templates.present?
                 send_sms(@purchase_sale_detail.sys_user&.contact&.phone_with_comma,@pos_setting.sms_templates["new_invoice"],'','') if @pos_setting.sms_templates["new_invoice"].present? && @purchase_sale_detail.amount.to_f > 0
                 send_sms(@purchase_sale_detail.sys_user&.contact&.phone_with_comma,@pos_setting.sms_templates["new_fine"],'','') if @pos_setting.sms_templates["new_fine"].present? && @purchase_sale_detail.order.present? && @purchase_sale_detail.order.purchase_sale_details.count > 1 && @purchase_sale_detail.purchase_sale_items.count > 0
               end
             end
           else
-            if params[:commit]=="Save with Print"
+            if save_with_print?
               if @pos_setting.sys_type=="FastFood"
                 format.html {render :partial => "/purchase_sale_details/fast_food/create"}
               else
-                request.format = 'pdf'
-                if current_user.company_type == 'bcfm'
-                  format.pdf do
-                    name = @purchase_sale_detail.sys_user.name+' Invoice #'+@purchase_sale_detail.id.to_s
-                    print_pdf(name,'pdf_bcfm.html','A4',true)
-                  end
-                else
-                  format.pdf do
-                    name = @purchase_sale_detail.sys_user.name+' Invoice #'+@purchase_sale_detail.id.to_s
-                    print_pdf(name,'pdf.html','A4',true)
-                  end
-                end
+                render_voucher_create_pdf!(format)
               end
             end
           end
@@ -669,8 +674,9 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
               end
             end
           end
-          @ledger_book = LedgerBook.new(sys_user_id: @sysuser.id,debit:purchase_sale_detail_params[:amount].to_f,credit:(bill),balance:fullbalance,comment:"Voucher #"+@purchase_sale_detail.id.to_s+"  ||  "+(purchase_sale_detail_params["created_at(3i)"])+"/"+(purchase_sale_detail_params["created_at(2i)"])+"/"+(purchase_sale_detail_params["created_at(1i)"])+" "+@time.strftime("at %I:%M%p"),purchase_sale_detail_id: @purchase_sale_detail.id,account_id: @purchase_sale_detail.account_id)
+          @ledger_book = LedgerBook.new(sys_user_id: @sysuser.id,debit:purchase_sale_detail_params[:amount].to_f,credit:(bill),balance:fullbalance,comment: ledger_voucher_comment_for(@purchase_sale_detail),purchase_sale_detail_id: @purchase_sale_detail.id,account_id: @purchase_sale_detail.account_id)
           @ledger_book.save!
+          render_voucher_create_pdf!(format) if save_with_print?
           format.html { redirect_to taxi_purchase_sale_details_path, notice: 'Purchase was successfully created.' }
         end
         format.json { render :show, status: :created, location: @purchase_sale_detail }
@@ -836,10 +842,10 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
           AccountPaymentJob.perform_later(current_user.superAdmin.company_type,@purchase_sale_detail.account_id)
           SalaryDetailJob.perform_later(current_user.superAdmin.company_type,@purchase_sale_detail.staff_id)
 
-          if params[:commit]=="Save with Print" and @purchase_sale_detail.with_gst.present?
-            return redirect_to taxi_purchase_sale_detail_path(@purchase_sale_detail,with_gst:true)
-          elsif params[:commit]=="Save with Print"
-            return redirect_to taxi_purchase_sale_detail_path(@purchase_sale_detail)
+          if save_with_print? && @purchase_sale_detail.with_gst.present?
+            return redirect_to taxi_purchase_sale_detail_path(@purchase_sale_detail, with_gst: true, format: :pdf)
+          elsif save_with_print?
+            return redirect_to taxi_purchase_sale_detail_path(@purchase_sale_detail, format: :pdf)
           end
           if @pos_setting.sys_type!="FastFood"
             format.html { redirect_to session.delete(:redirect_url) || request.referer, notice: 'Sale was successfully created.' }
@@ -888,7 +894,13 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
           UserLedgerBookJob.perform_later(current_user.superAdmin.company_type,@purchase_sale_detail.sys_user_id)
           AccountPaymentJob.perform_later(current_user.superAdmin.company_type,@purchase_sale_detail.account_id)
           SalaryDetailJob.perform_later(current_user.superAdmin.company_type,@purchase_sale_detail.staff_id)
-          
+
+          if save_with_print? && @purchase_sale_detail.with_gst.present?
+            return redirect_to taxi_purchase_sale_detail_path(@purchase_sale_detail, with_gst: true, format: :pdf)
+          elsif save_with_print?
+            return redirect_to taxi_purchase_sale_detail_path(@purchase_sale_detail, format: :pdf)
+          end
+
           format.html { redirect_to taxi_purchase_sale_details_path, notice: 'Purchase detail was successfully updated.' }
         end
         format.json { render :show, status: :ok, location: @purchase_sale_detail }
@@ -954,7 +966,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       end
     else
       respond_to do |format|
-        format.html { redirect_to taxi_purchase_sale_details_path(sale: :true), notice: 'Purchase sale detail was successfully destroyed.' }
+        format.html { redirect_to taxi_sale_invoices_index_path, notice: 'Purchase sale detail was successfully destroyed.' }
         format.json { head :no_content }
         # format.js   { render :layout => false }
       end
@@ -1061,47 +1073,291 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
   end
 
   def csv_file_of_sale_day
-    if @pos_setting.sys_type == 'HousingScheme'
-      headers = ['#', 'Customer', 'Items', 'Plot', 'Total Bill', 'Discount', 'Paid', 'Remaining', 'Status', 'Created_at', 'Updated_at', 'EDate/Bill/PO', 'Comment']
-    else
-      headers = ['#', 'Customer', 'Items', 'Quantity', 'Total Bill', 'Discount', 'Paid', 'Remaining', 'Created_at', 'Updated_at', 'EDate/Bill/PO', 'Comment']
+    require 'csv'
+
+    tour_from = params.dig(:q, :purchase_sale_items_expiry_date_gteq).presence
+    tour_to = params.dig(:q, :purchase_sale_items_expiry_date_lteq).presence
+    if tour_from.present? || tour_to.present?
+      send_data csv_sale_day_by_tour_date(tour_from, tour_to),
+                filename: "sale-invoices-tour-#{Date.today}.csv",
+                disposition: :attachment
+      return
     end
-    rows = @q.result.map do |psd|
-      id = psd.voucher_id.to_s+'#'+psd.id.to_s
-      client_name = psd.sys_user.name
-      items = psd.purchase_sale_items.count
-      quantity = psd.purchase_sale_items_quantities.to_f.round(2)
-      total_bill = psd.total_bill.to_f.round(2)
-      discount = psd.discount_price.to_f.round(2)
-      paid = psd.amount.to_f.round(2)
-      created_at = psd.created_at.strftime("%d%b%y, %I:%M")
-      updated_at = psd.updated_at.strftime("%d%b%y, %I:%M")
-      edate_bill = psd.bill_no
-      comment = psd.staff_full_name.to_s+" | "+psd.comment.to_s+(psd.with_gst.present? ? "GST" : "")
-      @total_quantity = (@total_quantity.to_f + psd.purchase_sale_items_quantities.to_f.round(2))
-      if @pos_setting.sys_type == 'HousingScheme'
-        plot = psd.order&.order_items&.first&.product&.title
-        remaining = psd.ledger_book&.balance.to_f.round(2)
-        status = psd.ledger_book&.balance.to_f.round(2) != 0 ? "Pending: #{remaining}" : psd.status
-        [id, client_name, items, plot, total_bill, discount, paid, remaining, status, created_at, updated_at, edate_bill, comment]
-      else
-        remaining = psd.total_bill.to_f.round(2) - psd.discount_price.to_f.round(2) - psd.amount.to_f.round(2)
-        [id, client_name, items, quantity, total_bill, discount, paid, remaining, created_at, updated_at, edate_bill, comment]
-      end
+
+    headers = [
+      'Sr#', 'Date', "Customer's Name", 'Phone number', 'No. of Trips',
+      'Invoice #', 'Vehicle', 'Amount in Pkr', 'Amount in SAR', 'Paid / Unpaid'
+    ]
+
+    sar_to_pkr_rate = fetch_sar_to_pkr_rate
+    psd_ids = @purchase_sale_detail_k || @k.result.distinct.pluck('purchase_sale_details.id')
+    records = taxi_sale_index_ordered_records(psd_ids, includes: :purchase_sale_items)
+    populate_sale_other_payment_index_vars!(psd_ids, psd_ids)
+
+    total_sar = 0.0
+    total_pkr = 0.0
+    rows = records.each_with_index.map do |psd, index|
+      sar = psd.total_bill.to_f.round(2)
+      pkr = sar_to_pkr_rate ? (sar * sar_to_pkr_rate).round(2) : nil
+      total_sar += sar
+      total_pkr += pkr if pkr
+      sale_other = (@sale_other_payment_credit_sum_by_psd_id || {})[psd.id].to_f
+      remaining = (psd.total_bill.to_f - psd.discount_price.to_f - psd.amount.to_f - sale_other).round(2)
+      status = remaining.positive? ? 'Unpaid' : 'Paid'
+      vehicles = psd.purchase_sale_items.map(&:size_13).reject(&:blank?).uniq.join(' + ')
+
+      [
+        index + 1,
+        psd.created_at&.strftime('%-d-%b-%y'),
+        psd.l_c,
+        psd.job_no,
+        psd.purchase_sale_items.size,
+        "#{psd.voucher_id}##{psd.id}",
+        vehicles,
+        pkr,
+        sar,
+        status
+      ]
     end
+
+    from_label = @created_at_gteq.respond_to?(:to_date) ? @created_at_gteq.to_date.strftime('%d %B %Y') : @created_at_gteq
+    to_label = @created_at_lteq.respond_to?(:to_date) ? @created_at_lteq.to_date.strftime('%d %B %Y') : @created_at_lteq
 
     csv_data = CSV.generate(headers: true) do |csv|
+      csv << ["From #{from_label} to #{to_label}"]
+      csv << ["SAR to PKR rate: #{sar_to_pkr_rate || '—'}"]
       csv << headers
       rows.each { |row| csv << row }
-      csv << ['', '', '', 'Total Quantity', 'Total Bill', 'Total Paid', 'Total Discount', 'Pending', '', '', 'Profit', '']
-      csv << ['', '', '', @total_quantity, @total_bil.to_f.round(2), @total_am.to_f.round(2), @total_dis.to_f.round(2), (@total_bil.to_f-(@total_am+@total_dis).to_f).round(2), '',  '', @total_profit.to_f.round(2), '']
+      csv << ['', '', '', '', '', '', 'Total', (sar_to_pkr_rate ? total_pkr.round(2) : ''), total_sar.round(2), '']
+      csv << ["Report by: #{current_user.name}"]
     end
 
-    filename = "sale-fo-the-day-#{Date.today}.csv"
+    filename = "sale-invoices-#{Date.today}.csv"
     send_data csv_data, filename: filename, disposition: :attachment
   end
 
+  # Tour-date CSV: one row per route (matches shared CVS Format.xlsx layout).
+  def csv_sale_day_by_tour_date(tour_from, tour_to)
+    tour_from_time = tour_from.present? ? tour_from.to_time : nil
+    tour_to_time = tour_to.present? ? tour_to.to_time : nil
+    psd_ids = @purchase_sale_detail_k || @k.result.distinct.pluck('purchase_sale_details.id')
+    records = taxi_sale_index_ordered_records(psd_ids, includes: { purchase_sale_items: :product })
+    # Same voucher order as the index table; routes within each voucher by tour time.
+    line_items = records.flat_map do |psd|
+      items = psd.purchase_sale_items.select do |item|
+        next false if item.expiry_date.blank?
+
+        (tour_from_time.nil? || item.expiry_date >= tour_from_time) &&
+          (tour_to_time.nil? || item.expiry_date <= tour_to_time)
+      end
+      items.sort_by(&:expiry_date).map { |item| [psd, item] }
+    end
+
+    daily_sr_by_date = Hash.new(0)
+    total_sar = 0.0
+
+    headers = [
+      'Date', 'Day', 'Daily SR#', 'Invoice No#', 'Booking Reference', 'Customer Name',
+      'Customer Contact', 'Route', 'Time', 'Vehicle', 'Total Price (SAR)'
+    ]
+
+    rows = line_items.map do |psd, item|
+      tour_on = item.expiry_date.in_time_zone.to_date
+      daily_sr_by_date[tour_on] += 1
+      sar = item.total_sale_price.to_f.round(2)
+      total_sar += sar
+
+      [
+        tour_on.strftime('%-d-%b-%y'),
+        item.expiry_date.in_time_zone.strftime('%a'),
+        daily_sr_by_date[tour_on],
+        psd.id,
+        psd.reference_no,
+        psd.l_c,
+        psd.job_no,
+        item.product&.title,
+        item.expiry_date.in_time_zone.strftime('%I:%M %p'),
+        item.size_13,
+        sar
+      ]
+    end
+
+    CSV.generate(headers: true) do |csv|
+      csv << headers
+      rows.each { |row| csv << row }
+      csv << ['', '', '', '', '', '', '', '', '', 'Total', total_sar.round(2)]
+    end
+  end
+
+  def change_background_color
+    item = PurchaseSaleItem.find_by(id: params[:id])
+    item&.update(size_9: 'true')
+    render json: { success: item.present?, id: item&.id }
+  end
+
+  # POST /purchase_sale_details/export_stash
+  # Holds Ransack filters + Company Bill ids server-side; PDF opens via short GET.
+  def stash_index_export
+    token = SecureRandom.urlsafe_base64(16)
+    payload = {
+      'q' => params[:q].present? ? params[:q].to_unsafe_h : {},
+      'sale' => params[:sale],
+      'return' => params[:return],
+      'sar_to_pkr_rate' => params[:sar_to_pkr_rate],
+      'purchase_sale_detail_ids' => Array(params[:purchase_sale_detail_ids]).map(&:to_s)
+    }
+    write_export_stash_file(token, payload)
+
+    url_params = { export_token: token }
+    url_params[:sale] = params[:sale] if params[:sale].present?
+    url_params[:return] = params[:return] if params[:return]
+    url_params[:sale_submit] = params[:sale_submit] if params[:sale_submit].present?
+    url_params[:purchase_submit] = params[:purchase_submit] if params[:purchase_submit].present?
+    url_params[:csv] = params[:csv] if params[:csv].present?
+
+    render json: { url: flattened_purchase_sale_details_path(url_params) }
+  end
+
   private
+
+    def voucher_form_save?
+      %w[save save\ with\ print].include?(params[:commit].to_s.downcase)
+    end
+
+    def save_with_print?
+      params[:commit].to_s.downcase == 'save with print'
+    end
+
+    def render_voucher_create_pdf!(format)
+      request.format = 'pdf'
+      format.pdf do
+        name = "#{@purchase_sale_detail.sys_user&.name} Invoice ##{@purchase_sale_detail.id}"
+        if current_user.company_type == 'bcfm'
+          print_pdf(name, 'pdf_bcfm.html', 'A4', true)
+        else
+          print_pdf(name, 'pdf.html', 'A4', true)
+        end
+      end
+    end
+
+    def ledger_voucher_comment_for(purchase_sale_detail)
+      day = purchase_sale_detail_params["created_at(3i)"]
+      month = purchase_sale_detail_params["created_at(2i)"]
+      year = purchase_sale_detail_params["created_at(1i)"]
+      date_str =
+        if day.present? && month.present? && year.present?
+          "#{day}/#{month}/#{year}"
+        else
+          created = purchase_sale_detail.created_at.presence || @time
+          "#{created.day}/#{created.month}/#{created.year}"
+        end
+      "Voucher ##{purchase_sale_detail.id}  ||  #{date_str} #{@time.strftime('at %I:%M%p')}"
+    end
+
+    def merge_stashed_export_params!
+      token = params[:export_token].to_s
+      return if token.blank? || current_user.blank?
+
+      payload = read_export_stash_file(token)
+      return unless payload
+      stash = payload.with_indifferent_access
+
+      params[:q] = stash[:q].presence || {}
+      params[:sale] ||= stash[:sale] if stash[:sale].present?
+      params[:return] ||= stash[:return] if stash[:return].present?
+      params[:sar_to_pkr_rate] ||= stash[:sar_to_pkr_rate] if stash[:sar_to_pkr_rate].present?
+      if stash[:purchase_sale_detail_ids].present?
+        params[:purchase_sale_detail_ids] = stash[:purchase_sale_detail_ids]
+      end
+    end
+
+    def export_stash_dir
+      Rails.root.join('storage', 'psd_export_stash')
+    end
+
+    def export_stash_file(token)
+      export_stash_dir.join("#{current_user.id}_#{token}.json")
+    end
+
+    def write_export_stash_file(token, payload)
+      FileUtils.mkdir_p(export_stash_dir)
+      atomic_write = payload.merge('stashed_at' => Time.current.to_i).to_json
+      path = export_stash_file(token)
+      File.write(path, atomic_write)
+      path
+    end
+
+    def read_export_stash_file(token)
+      path = export_stash_file(token)
+      return nil unless File.file?(path)
+
+      data = JSON.parse(File.read(path))
+      FileUtils.rm_f(path)
+      return nil if data['stashed_at'].to_i < 10.minutes.ago.to_i
+
+      data.except('stashed_at')
+    rescue JSON::ParserError, Errno::ENOENT
+      nil
+    end
+
+    # Company Bill only: row checkboxes may narrow the export; never used for Quantity details PDF.
+    def company_bill_psd_ids(allowed_ids)
+      Array(params[:purchase_sale_detail_ids]).map(&:to_i) & Array(allowed_ids)
+    end
+
+    def assign_psd_index_totals!(psd_ids)
+      scope = PurchaseSaleDetail.where(id: psd_ids)
+      @total_bil = scope.sum(:total_bill)
+      @total_am = scope.sum(:amount)
+      @total_dis = scope.sum(:discount_price)
+      @total_profit = PurchaseSaleItem.where(purchase_sale_detail_id: psd_ids)
+        .sum('total_sale_price - total_cost_price')
+    end
+
+    # Only uses manual params[:sar_to_pkr_rate]; no API / default fallback.
+    def fetch_sar_to_pkr_rate
+      manual = params[:sar_to_pkr_rate].presence&.to_f
+      return manual.round(3) if manual.present? && manual.positive?
+
+      nil
+    end
+
+    # With active search, sort by earliest tour date on each voucher; else newest id.
+    def taxi_sale_index_ordered_psd_ids(psd_ids)
+      return [] if psd_ids.blank?
+
+      if params[:q].present?
+        PurchaseSaleItem
+          .where(purchase_sale_detail_id: psd_ids)
+          .group(:purchase_sale_detail_id)
+          .order(Arel.sql('MIN(expiry_date) IS NULL, MIN(expiry_date) ASC'))
+          .pluck(:purchase_sale_detail_id)
+      else
+        psd_ids.sort.reverse
+      end
+    end
+
+    def taxi_sale_index_ordered_records(psd_ids, includes:)
+      ordered_ids = taxi_sale_index_ordered_psd_ids(psd_ids)
+      return [] if ordered_ids.blank?
+
+      records_by_id = PurchaseSaleDetail.includes(includes).where(id: ordered_ids).index_by(&:id)
+      ordered_ids.filter_map { |id| records_by_id[id] }
+    end
+
+    # Sale index: 50 vouchers per page. Joins would emit one row per route and
+    # break Kaminari (same invoice looked "missing" when filters filled the first page).
+    def paginated_taxi_sale_index_details(psd_ids)
+      per = 50
+      empty_page = PurchaseSaleDetail.none.page(params[:page]).per(per)
+      return empty_page if psd_ids.blank?
+
+      ordered_ids = taxi_sale_index_ordered_psd_ids(psd_ids)
+      ordered_records = taxi_sale_index_ordered_records(psd_ids, includes: [:purchase_sale_items, :sys_user])
+
+      Kaminari.paginate_array(ordered_records, total_count: ordered_ids.size).page(params[:page]).per(per)
+    end
+
     # Splits the daterangepicker's combined "YYYY/MM/DD - YYYY/MM/DD" value
     # (submitted as q[created_at]) into created_at_gteq / created_at_lteq, then
     # removes the raw created_at key so it is never forwarded to ransack.
@@ -1150,16 +1406,10 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       items_attrs = params.dig(:purchase_sale_detail, :purchase_sale_items_attributes)
       return false if items_attrs.blank?
 
-      attrs_list =
-        if items_attrs.respond_to?(:to_unsafe_h)
-          items_attrs.to_unsafe_h.values
-        elsif items_attrs.is_a?(Hash)
-          items_attrs.values
-        else
-          items_attrs
-        end
+      items_hash = items_attrs.respond_to?(:to_unsafe_h) ? items_attrs.to_unsafe_h : items_attrs
+      return false unless items_hash.is_a?(Hash)
 
-      attrs_list.any? do |attrs|
+      items_hash.any? do |_, attrs|
         raw = attrs.respond_to?(:to_unsafe_h) ? attrs.to_unsafe_h : attrs
         raw = raw.stringify_keys
         next false if ActiveModel::Type::Boolean.new.cast(raw['_destroy'])

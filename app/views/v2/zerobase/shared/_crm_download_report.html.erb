@@ -1,0 +1,77 @@
+<%#
+  “Download Report” control — full filtered list (or ticked rows via
+  data-crm-with-selection on the table toolbar’s sibling export links).
+
+  Shown in the filter action row (next to Search) and inside crm_toolbar so it
+  is hard to miss; same menu in both places.
+
+  locals:
+    export_route:  route helper name string, e.g. "v2_taxi_sys_users_path", or
+                   payable_v2_taxi_sys_users_path for ledger tabs
+    report_params: optional hash merged into export links (current filters)
+    reports:       optional Report collection for named report rows
+    in_place:      optional; queue export without leaving the page
+    archived:      skip on archived listings
+%>
+<% return if local_assigns[:archived] %>
+<% export_route = local_assigns.fetch(:export_route) %>
+<% report_params = (local_assigns[:report_params] || params.to_unsafe_h.except('controller', 'action', 'ids')) %>
+<% in_place = local_assigns[:in_place] || false %>
+<% export_href = v2_route(export_route) %>
+<% return if export_href.blank? || export_href == '#' %>
+
+<% perm = module_permission_for(@table_name.presence || controller_name) || @module_permission %>
+<% can_read = !!perm&.can_read %>
+<% can_pdf = !!(perm&.can_download_pdf) || can_read %>
+<% can_csv = !!(perm&.can_download_csv) || can_read %>
+<% return unless can_pdf || can_csv %>
+
+<% variants = local_assigns[:report_variants].presence || [{ label: nil, params: {} }] %>
+<% once_variants, per_report = variants.partition { |variant| variant[:once] } %>
+<% per_report = [{ label: nil, params: {} }] if per_report.empty? %>
+<% menu_reports = Array(local_assigns[:reports]).compact %>
+<% if menu_reports.any? %>
+  <% menu_rows = menu_reports.flat_map do |report|
+       per_report.map do |variant|
+         label = variant[:label] ? (menu_reports.size > 1 ? "#{report.title} — #{variant[:label]}" : variant[:label]) : report.title
+         { label: label, params: variant[:params].merge(report: report.id), csv: !variant[:pdf_only] }
+       end
+     end
+     once_variants.each do |variant|
+       menu_rows << { label: variant[:label], params: variant[:params].merge(report: menu_reports.first.id), csv: !variant[:pdf_only] }
+     end %>
+<% else %>
+  <% list_label = t("system_type.#{@pos_setting_sys_type_downcase}.#{@model_name.downcase}.title",
+                    default: @model_name.to_s.underscore.humanize) %>
+  <% menu_rows = [{ label: "All #{list_label}", params: {}, csv: true }] %>
+<% end %>
+
+<details class="crm-export dash-row-menu">
+  <summary class="crm-btn crm-btn--ghost" aria-haspopup="menu">
+    <i class="fas fa-download" aria-hidden="true"></i>Download Report
+  </summary>
+  <div class="crm-menu crm-menu--right">
+    <% menu_rows.each do |row| %>
+      <% link_params = report_params.merge(row[:params]) %>
+      <div class="crm-menu-row">
+        <span class="crm-menu-label"><%= row[:label] %></span>
+        <span class="crm-menu-tags">
+          <% if can_pdf %>
+            <%= link_to "PDF",
+                  v2_route(export_route, link_params.merge(pdf: 'index')),
+                  title: "Download PDF",
+                  class: "crm-chip crm-chip--pdf",
+                  data: { crm_with_selection: true, crm_export_in_place: (in_place || nil) } %>
+          <% end %>
+          <% if row[:csv] && can_csv %>
+            <%= link_to "CSV",
+                  v2_route(export_route, link_params.merge(csv: 'index')),
+                  title: "Download CSV",
+                  class: "crm-chip crm-chip--csv",
+                  data: { crm_with_selection: true, crm_export_in_place: (in_place || nil) } %>
+          <% end %>
+        </span>
+      </div>
+    <% end %>
+  </div>
+</details>

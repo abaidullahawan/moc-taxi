@@ -519,6 +519,14 @@ class Pos::OrdersController < ApplicationController
 
   private
 
+  # Pos::SaleOrdersController, Taxi::SaleOrdersController, etc. render the
+  # shared app/views/pos/orders/* templates (sale_view? picks the side).
+  def _prefixes
+    return super if instance_of?(Pos::OrdersController)
+
+    (['pos/orders'] + super).uniq
+  end
+
   # What Duplicate copies: the fields the order form shows, and on each line
   # the ones its row shows.
   ORDER_COPY_ATTRIBUTES = %w[sys_user_id branch_id transaction_type total_bill discount_price account_id

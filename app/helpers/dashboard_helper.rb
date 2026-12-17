@@ -55,7 +55,11 @@ module DashboardHelper
   # The view directory under dashboard/. Catalogue wins over sys_type: a
   # Dealer tenant resolves to 'crm', not 'dealer'.
   def dashboard_view_scope
-    dashboard_catalogue || DASHBOARD_SCOPE_BY_SYS_TYPE[pos_setting_sys_type] || 'pos'
+    return dashboard_catalogue if dashboard_catalogue
+
+    DASHBOARD_SCOPE_BY_SYS_TYPE[pos_setting_sys_type] ||
+      (v2_route_namespace == 'taxi' ? 'taxi' : nil) ||
+      'pos'
   end
 
   # --- role dashboards (DashboardRole) --------------------------------------
@@ -131,6 +135,17 @@ module DashboardHelper
     return tag.div(capture(&block), **options) if path.blank?
 
     link_to(path, **options, &block)
+  end
+
+  # Namespaced sys_users collection routes (payable / receiveable) differ per
+  # business type and some trims of routes.rb only register one namespace (e.g.
+  # taxi). Fall back to the top-level sys_users routes when needed.
+  def dashboard_payable_sys_users_path(**options)
+    dashboard_namespaced_sys_users_path(:payable, **options)
+  end
+
+  def dashboard_receiveable_sys_users_path(**options)
+    dashboard_namespaced_sys_users_path(:receiveable, **options)
   end
 
   def dashboard_partial_exists?(partial_name, scope = nil)
@@ -298,10 +313,10 @@ module DashboardHelper
   def dashboard_module_index
     Rails.cache.fetch(
       [
-        'dashboard/module-search/v16',
+        'dashboard/module-search/v20',
         RequestStore.store[:company_type],
         current_user&.id,
-        current_user&.user_permissions&.maximum(:updated_at)&.to_i
+        user_permissions_cache_version
       ],
       expires_in: 12.hours
     ) do
@@ -311,8 +326,35 @@ module DashboardHelper
 
   private
 
+  def dashboard_namespaced_sys_users_path(kind, **options)
+    namespace_candidates = [
+      v2_route_namespace,
+      V2Route::Namespace.from(controller.instance_variable_get(:@pos_setting)&.sys_type),
+      'taxi',
+      'pos'
+    ].filter_map { |ns| ns.to_s.presence }.uniq
+
+    namespace_candidates.each do |ns|
+      helper = kind == :receiveable ? :"receiveable_#{ns}_sys_users_path" : :"payable_sys_users_#{ns}_sys_users_path"
+      next unless respond_to?(helper)
+
+      return public_send(helper, **options)
+    end
+
+    kind == :receiveable ? receiveable_sys_users_path(**options) : payable_sys_users_sys_users_path(**options)
+  rescue ActionController::UrlGenerationError, NoMethodError
+    kind == :receiveable ? receiveable_sys_users_path(**options) : payable_sys_users_sys_users_path(**options)
+  end
+
   def build_dashboard_module_index
     require 'nokogiri'
+
+    # Sidebar links need v2_route_namespace; set on the controller so the nested
+    # render sees the same assigns as the layout.
+    ps = controller.instance_variable_get(:@pos_setting) || PosSetting.first
+    controller.instance_variable_set(:@pos_setting, ps)
+    down = V2Route::Namespace.from(ps&.sys_type)
+    controller.instance_variable_set(:@pos_setting_sys_type_downcase, down) if down.present?
 
     frag = Nokogiri::HTML::DocumentFragment.parse(render('layouts/shared/v2_sidebar'))
 

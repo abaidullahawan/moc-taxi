@@ -1399,6 +1399,31 @@
     });
   }
 
+  // Taxi sale list: Company Bill row checkboxes (not object_ids[] bulk).
+  function initCompanyBillSelect(root) {
+    var scope = root && root.querySelector ? root : document;
+    var master = scope.querySelector('#master-company-bill');
+    if (!master || master.dataset.crmCompanyBillInit === 'true') return;
+    master.dataset.crmCompanyBillInit = 'true';
+
+    function rowBoxes() {
+      var table = master.closest('table');
+      if (!table || !table.tBodies[0]) return [];
+      return Array.prototype.filter.call(
+        table.tBodies[0].querySelectorAll('input.company-bill-select'),
+        function (cb) {
+          var row = cb.closest('tr');
+          return row && !row.hidden && !row.hasAttribute('data-crm-row-detail');
+        }
+      );
+    }
+
+    master.addEventListener('change', function () {
+      var checked = master.checked;
+      rowBoxes().forEach(function (cb) { cb.checked = checked; });
+    });
+  }
+
   // --- Date range -----------------------------------------------------------
   // Replaces the jQuery daterangepicker on the leads filters. That widget was
   // purely a front-end for two hidden Ransack fields (*_gteq / *_lteq, format
@@ -3740,7 +3765,7 @@
     var forms = (root || document).querySelectorAll('form.crm-filters:not([data-crm-filters-ready])');
 
     Array.prototype.forEach.call(forms, function (form) {
-      var grid = form.querySelector('.crm-filter-grid');
+      var grid = form.querySelector('.crm-filter-grid') || form.querySelector('.psd-filter-rows');
       if (!grid) return;
       form.setAttribute('data-crm-filters-ready', '1');
 
@@ -3789,8 +3814,15 @@
       try { stored = window.sessionStorage.getItem(key); } catch (e) { stored = null; }
 
       // Active filters win over a stored "closed": the panel must explain the
-      // filtered list. Otherwise honour the remembered choice, else collapse.
-      var open = count > 0 ? true : stored === 'open';
+      // filtered list. Otherwise honour sessionStorage; optional
+      // [data-crm-filters-default-open] opens on first visit (default: collapsed,
+      // same as leads).
+      var defaultOpen = form.hasAttribute('data-crm-filters-default-open');
+      var open;
+      if (count > 0) open = true;
+      else if (stored === 'open') open = true;
+      else if (stored === 'closed') open = false;
+      else open = defaultOpen;
 
       var btn = document.createElement('button');
       btn.type = 'button';
@@ -3879,6 +3911,7 @@
     initDateRange(root);
     initTables(root);
     initBulk(root);
+    initCompanyBillSelect(root);
     initFileField(root);
     initLineTotals(root);
     initAmountWords(root);
@@ -4113,21 +4146,160 @@
     });
   }
 
-  // --- Export buttons (/crms) ----------------------------------------------
+  // --- Export buttons (/crms, taxi sale list PDF menu) ---------------------
   // The PDF/CSV buttons sit outside the search form; the old jQuery copied
   // their name/value onto a hidden submit inside the form and clicked it, so
   // the export carried the current filters. Same trick, no jQuery.
+  // Taxi sale list (_index_scripts) used to bind the same class — that doubled
+  // proxy.click() and opened two tabs; all export behaviour lives here only.
+  function clearCompanyBillIds(form) {
+    Array.prototype.forEach.call(
+      form.querySelectorAll('input.dynamic-company-bill-id'),
+      function (el) { el.remove(); }
+    );
+  }
+
+  function appendCompanyBillIds(form) {
+    clearCompanyBillIds(form);
+    var ids = Array.prototype.map.call(
+      document.querySelectorAll('.company-bill-select:checked'),
+      function (cb) { return cb.value; }
+    );
+    if (ids.length === 0) {
+      window.alert('Company Bill ke liye pehle table se kam az kam aik row select karein.');
+      return false;
+    }
+    ids.forEach(function (id) {
+      var inp = document.createElement('input');
+      inp.type = 'hidden';
+      inp.name = 'purchase_sale_detail_ids[]';
+      inp.value = id;
+      inp.className = 'dynamic-company-bill-id';
+      form.appendChild(inp);
+    });
+    return true;
+  }
+
+  function syncSarToPkrRateForExport() {
+    var hidden = document.getElementById('sar_to_pkr_rate_hidden');
+    var input = document.getElementById('sar_to_pkr_rate_input');
+    if (hidden && input) hidden.value = input.value || '';
+  }
+
+  function submitExportProxy(form, proxy, opts) {
+    opts = opts || {};
+    if (opts.formtarget) proxy.setAttribute('formtarget', opts.formtarget);
+    else proxy.removeAttribute('formtarget');
+    proxy.removeAttribute('formmethod');
+    if (typeof form.requestSubmit === 'function') {
+      form.requestSubmit(proxy);
+    } else {
+      proxy.click();
+    }
+  }
+
+  function initPsdCsvDownload() {
+    document.addEventListener('click', function (e) {
+      var btn = e.target.closest('.csv-date-download-btn');
+      if (!btn) return;
+      var saleList = document.getElementById('purchase_sale_detail_list');
+      if (!saleList || !saleList.contains(btn)) return;
+      e.preventDefault();
+
+      var form = saleList.querySelector('form.admin-controls');
+      var proxy = form && form.querySelector('.dynamic-submit-btn');
+      if (!form || !proxy) return;
+
+      syncSarToPkrRateForExport();
+      clearCompanyBillIds(form);
+
+      var stashUrl = saleList.getAttribute('data-psd-export-stash-url');
+      if (stashUrl) {
+        var fd = new FormData(form);
+        fd.set('csv', 'csv');
+        var csrfMeta = document.querySelector('meta[name="csrf-token"]');
+        var headers = { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
+        if (csrfMeta && csrfMeta.content) headers['X-CSRF-Token'] = csrfMeta.content;
+
+        fetch(stashUrl, { method: 'POST', body: fd, credentials: 'same-origin', headers: headers })
+          .then(function (res) {
+            if (!res.ok) {
+              window.alert('CSV download shuru nahi ho saki. Page refresh karke dubara sign in karein.');
+              return null;
+            }
+            return res.json();
+          })
+          .then(function (data) {
+            if (data && data.url) window.location.assign(data.url);
+          })
+          .catch(function () {
+            window.alert('CSV download request fail ho gayi. Internet ya sign-in check karein.');
+          });
+        return;
+      }
+
+      proxy.setAttribute('name', 'csv');
+      proxy.value = 'csv';
+      submitExportProxy(form, proxy);
+    });
+  }
+
   function initDownloadButtons() {
     document.addEventListener('click', function (e) {
       var btn = e.target.closest('.files-download-btn');
       if (!btn || !btn.closest('.crm-index-page')) return;
       e.preventDefault();
 
-      var proxy = document.querySelector('.dynamic-submit-btn');
+      var saleList = document.getElementById('purchase_sale_detail_list');
+      var form = saleList && saleList.querySelector('form.admin-controls');
+      var proxy = form
+        ? form.querySelector('.dynamic-submit-btn')
+        : document.querySelector('.dynamic-submit-btn');
       if (!proxy) return;
+
+      if (saleList && form) {
+        syncSarToPkrRateForExport();
+        if (btn.getAttribute('data-require-psd-select') === 'true') {
+          if (!appendCompanyBillIds(form)) return;
+        } else {
+          clearCompanyBillIds(form);
+        }
+
+        var stashUrl = saleList.getAttribute('data-psd-export-stash-url');
+        if (stashUrl) {
+          var fd = new FormData(form);
+          var submitName = btn.getAttribute('name') || 'sale_submit';
+          fd.set(submitName, btn.value || '');
+          var csrfMeta = document.querySelector('meta[name="csrf-token"]');
+          var headers = { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
+          if (csrfMeta && csrfMeta.content) headers['X-CSRF-Token'] = csrfMeta.content;
+
+          fetch(stashUrl, { method: 'POST', body: fd, credentials: 'same-origin', headers: headers })
+            .then(function (res) {
+              if (!res.ok) {
+                window.alert('PDF export shuru nahi ho saki. Page refresh karke dubara sign in karein.');
+                return null;
+              }
+              return res.json();
+            })
+            .then(function (data) {
+              if (data && data.url) window.open(data.url, '_blank', 'noopener,noreferrer');
+            })
+            .catch(function () {
+              window.alert('PDF export request fail ho gayi. Internet ya sign-in check karein.');
+            });
+          return;
+        }
+      }
+
       proxy.setAttribute('name', btn.getAttribute('name') || '');
       proxy.value = btn.value || '';
-      proxy.click();
+      if (!form) {
+        proxy.click();
+        return;
+      }
+      var formtarget = btn.getAttribute('formtarget') || '_blank';
+      submitExportProxy(form, proxy, { formtarget: formtarget });
     });
   }
 
@@ -4188,6 +4360,7 @@
   initBulkActions();
   initBulkExport();
   initDownloadButtons();
+  initPsdCsvDownload();
   initLeadAssign();
   initBulkStatus();
   initDataLinks();

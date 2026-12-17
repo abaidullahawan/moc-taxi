@@ -1,0 +1,330 @@
+<script>
+  $(document).ready(function() {
+    $('.purchase-sale-logs-tab').on('click', function(){
+      $('#purchase-sale-logs').click();
+    });
+
+    $('.accordion-toggle').on('click', function(){
+      $(this).find('.fa-chevron-down').toggleClass('rotate-icon');
+    });
+
+    $('.analytics-tab').on('click', function(){
+      $('#analytics-path').click();
+    });
+
+    document.addEventListener('click', function (ev) {
+      var tab = ev.target.closest &&
+                ev.target.closest('.analytics-tab, .purchase-sale-logs-tab, .purchase-sale-pending-tab, .purchase-sale-search-exp-tab');
+      if (!tab) return;
+      var hide = !tab.classList.contains('purchase-sale-search-exp-tab');
+      document.querySelectorAll('.purchase-sale-book-index-card').forEach(function (card) {
+        card.classList.toggle('d-none', hide);
+      });
+    });
+  });
+
+  $(document).on('click', '.routeAssignBtn', function() {
+    $.ajax({
+      url: change_background_color_taxi_purchase_sale_details_path,
+      method: 'POST',
+      data: { id: $(this).data('item-id') },
+      dataType: 'json',
+      success: function(response) {
+        if (response.success) {
+          $('#psd_item_'+response.id).addClass('assigned-route-active');
+        }
+      },
+      error: function(error) {
+        console.error("Error:", error);
+      }
+    });
+  });
+
+  function syncSarToPkrRate() {
+    $('#sar_to_pkr_rate_hidden').val($('#sar_to_pkr_rate_input').val() || '');
+  }
+
+  function syncFilterDates() {}
+
+  function clearCompanyBillIdsFromSearchForm() {
+    $('.admin-controls').find('input.dynamic-company-bill-id').remove();
+  }
+
+  function appendCompanyBillIdsToSearchForm() {
+    var $form = $('.admin-controls');
+    clearCompanyBillIdsFromSearchForm();
+    var ids = $('.company-bill-select:checked').map(function () { return $(this).val(); }).get();
+    if (ids.length === 0) {
+      alert('Company Bill ke liye pehle table se kam az kam aik row select karein.');
+      return false;
+    }
+    ids.forEach(function (id) {
+      $('<input>', { type: 'hidden', name: 'purchase_sale_detail_ids[]', value: id, class: 'dynamic-company-bill-id' }).appendTo($form);
+    });
+    return true;
+  }
+
+  document.addEventListener('click', function (e) {
+    if (e.target.closest('.company-bill-select-cell')) e.stopPropagation();
+  });
+
+  $(function() {
+    setTimeout(function() { $(".my-loader").fadeOut(1500); }, 5000);
+  });
+
+  (function () {
+    var HOST_SEL = '.hoverable-item, .my-icon-1.my-view-1, .taxi-pay-flag';
+    var pinned = null;
+    var hideTimer = null;
+
+    function panelFor(host) {
+      if (host.classList.contains('taxi-pay-flag')) return host.querySelector('.taxi-pay-popover');
+      if (host.classList.contains('hoverable-item')) return host.querySelector('.hover-link.taxi-detail-panel');
+      return host.querySelector(':scope > .my-tooltip-1');
+    }
+
+    function anchorEl(host) {
+      if (host.classList.contains('taxi-pay-flag')) return host.querySelector('.taxi-pay-flag-icon') || host;
+      if (host.classList.contains('hoverable-item')) return host.querySelector('.taxi-detail-btn') || host;
+      return host.querySelector('.icon-div-1') || host;
+    }
+
+    function release() {
+      if (hideTimer) {
+        clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+      if (!pinned) return;
+      pinned.host.classList.remove('taxi-flyout-open');
+      pinned.panel.classList.remove('taxi-flyout-pinned');
+      pinned.panel.style.left = '';
+      pinned.panel.style.top = '';
+      pinned = null;
+    }
+
+    function scheduleRelease() {
+      if (hideTimer) clearTimeout(hideTimer);
+      hideTimer = setTimeout(release, 220);
+    }
+
+    function cancelHide() {
+      if (hideTimer) {
+        clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+    }
+
+    function reposition() {
+      if (!pinned) return;
+      var host = pinned.host;
+      var panel = pinned.panel;
+      var box = anchorEl(host).getBoundingClientRect();
+      var vw = document.documentElement.clientWidth || window.innerWidth;
+      var vh = document.documentElement.clientHeight || window.innerHeight;
+      var w = panel.offsetWidth;
+      var h = panel.offsetHeight;
+      var gap = 6;
+      var left;
+      var top;
+
+      if (host.classList.contains('my-icon-1')) {
+        top = box.top + (box.height - h) / 2;
+        left = box.left - w - gap;
+        if (left < 8) left = box.right + gap;
+        top = Math.min(Math.max(8, top), vh - h - 8);
+        left = Math.min(Math.max(8, left), vw - w - 8);
+      } else {
+        left = Math.min(Math.max(8, box.right - w), vw - w - 8);
+        top = box.bottom + gap;
+        if (top + h > vh - 8 && box.top - h - gap >= 8) top = box.top - h - gap;
+      }
+      panel.style.left = left + 'px';
+      panel.style.top = top + 'px';
+    }
+
+    function place(host) {
+      var panel = panelFor(host);
+      if (!panel) return;
+      cancelHide();
+      if (pinned && pinned.host !== host) release();
+      if (!pinned) {
+        host.classList.add('taxi-flyout-open');
+        panel.classList.add('taxi-flyout-pinned');
+        pinned = { host: host, panel: panel };
+      }
+      reposition();
+    }
+
+    function hostFrom(node) {
+      return node && node.closest ? node.closest(HOST_SEL) : null;
+    }
+
+    function inActiveFlyout(node) {
+      if (!pinned || !node) return false;
+      return pinned.host.contains(node) || pinned.panel.contains(node);
+    }
+
+    document.addEventListener('mouseover', function (e) {
+      var host = hostFrom(e.target);
+      if (host) {
+        place(host);
+        return;
+      }
+      if (pinned && pinned.panel.contains(e.target)) cancelHide();
+    });
+    document.addEventListener('mouseout', function (e) {
+      if (!pinned) return;
+      var rt = e.relatedTarget;
+      if (inActiveFlyout(rt)) return;
+      if (hostFrom(e.target) === pinned.host || pinned.panel.contains(e.target)) {
+        scheduleRelease();
+      }
+    });
+    document.addEventListener('focusin', function (e) {
+      var host = hostFrom(e.target);
+      if (host) place(host);
+      else if (!inActiveFlyout(e.target)) release();
+    });
+    document.addEventListener('focusout', function (e) {
+      if (!pinned) return;
+      var rt = e.relatedTarget;
+      if (inActiveFlyout(rt)) return;
+      scheduleRelease();
+    });
+    window.addEventListener('scroll', function () { release(); }, true);
+    window.addEventListener('resize', function () { release(); });
+
+    document.addEventListener('click', function (e) {
+      var list = document.getElementById('purchase_sale_detail_list');
+      if (!list || !list.contains(e.target)) return;
+      var control = e.target.closest('.icon-container-1 .my-tooltip-1 a.icon-div, .icon-container-1 .my-tooltip-1 button.icon-div');
+      if (!control) return;
+      requestAnimationFrame(function () {
+        if (document.activeElement === control) control.blur();
+      });
+    }, true);
+  })();
+
+  (function () {
+    var page = document.getElementById('purchase_sale_detail_list');
+    if (!page) return;
+    var pinned = null;
+
+    function release() {
+      if (!pinned) return;
+      pinned.menu.classList.remove('taxi-flyout-pinned');
+      pinned.menu.style.left = '';
+      pinned.menu.style.top = '';
+      pinned = null;
+    }
+
+    function reposition() {
+      if (!pinned) return;
+      var summary = pinned.details.querySelector('summary');
+      var menu = pinned.menu;
+      if (!summary || !menu) return;
+      var box = summary.getBoundingClientRect();
+      var vw = document.documentElement.clientWidth || window.innerWidth;
+      var vh = document.documentElement.clientHeight || window.innerHeight;
+      var w = menu.offsetWidth;
+      var h = menu.offsetHeight;
+      var gap = 6;
+      var left = box.left;
+      var top = box.bottom + gap;
+      left = Math.min(Math.max(8, left), vw - w - 8);
+      if (top + h > vh - 8 && box.top - h - gap >= 8) top = box.top - h - gap;
+      top = Math.min(Math.max(8, top), vh - h - 8);
+      menu.style.left = left + 'px';
+      menu.style.top = top + 'px';
+    }
+
+    page.addEventListener('toggle', function (e) {
+      var details = e.target;
+      if (!details.classList || !details.classList.contains('crm-export')) return;
+      if (!details.closest('.crm-toolbar')) return;
+      if (details.open) {
+        release();
+        var menu = details.querySelector('.crm-menu');
+        if (!menu) return;
+        menu.classList.add('taxi-flyout-pinned');
+        pinned = { details: details, menu: menu };
+        requestAnimationFrame(reposition);
+      } else if (pinned && pinned.details === details) {
+        release();
+      }
+    }, true);
+
+    window.addEventListener('resize', reposition);
+    window.addEventListener('scroll', function () {
+      if (pinned) reposition();
+    }, true);
+  })();
+
+  (function () {
+    function execCopy(text) {
+      var area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+      document.body.removeChild(area);
+      return ok;
+    }
+
+    function writeClipboard(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        return navigator.clipboard.writeText(text).catch(function () {
+          return execCopy(text) ? Promise.resolve() : Promise.reject();
+        });
+      }
+      return execCopy(text) ? Promise.resolve() : Promise.reject();
+    }
+
+    function flashCopyError() {
+      if (typeof window.crmToast === 'function') {
+        window.crmToast('Copy nahi ho saki.', 'bad');
+      } else {
+        window.alert('Copy nahi ho saki.');
+      }
+    }
+
+    document.addEventListener('click', function (e) {
+      var button = e.target.closest('.copyDataBtn');
+      if (!button) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      var cell = button.closest('.taxi-psd-actions-cell') || button.closest('td');
+      var source = cell && cell.querySelector('.informationForCopy');
+      var textToCopy = source ? source.textContent.trim() : '';
+      if (!textToCopy) {
+        flashCopyError();
+        return;
+      }
+
+      writeClipboard(textToCopy)
+        .then(function () {
+          button.style.color = '#66BB6A';
+          var label = button.closest('.my-icon') && button.closest('.my-icon').querySelector('.my-tooltip');
+          if (label) label.textContent = 'Copied';
+          setTimeout(function () {
+            button.style.color = '';
+            if (label) label.textContent = 'Copy';
+          }, 1000);
+        })
+        .catch(flashCopyError);
+    });
+  })();
+</script>
+<script>
+  $('.accordian-body').on('show.bs.collapse', function () {
+    $(this).closest("table")
+      .find(".collapse.in")
+      .not(this)
+      .collapse('toggle');
+  });
+</script>

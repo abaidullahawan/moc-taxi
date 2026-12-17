@@ -57,7 +57,7 @@ class V2::Zerobase::SysUsersController < ApplicationController
 
         # Handle downloads and exports
         download_csv_file(table_name: @table_name, method_name: 'index', controller_name: "#{@table_name}_controller") if request[:csv].present?
-        download_pdf_file(table_name: @table_name, method_name: 'index', controller_name: "#{@table_name}_controller") if params[:pdf].present?
+        download_pdf_file(table_name: @table_name, method_name: sys_users_pdf_export_method('index'), controller_name: "#{@table_name}_controller") if params[:pdf].present?
         send_email_file if params[:email].present?
         export_file if params[:export_data].present?  
 
@@ -158,7 +158,7 @@ class V2::Zerobase::SysUsersController < ApplicationController
 
         # unified download/export
         download_csv_file(table_name: @table_name, method_name: 'payable', controller_name: "#{@table_name}_controller") if request[:csv].present?
-        download_pdf_file(table_name: @table_name, method_name: 'payable', controller_name: "#{@table_name}_controller") if params[:pdf].present?
+        download_pdf_file(table_name: @table_name, method_name: sys_users_pdf_export_method('payable'), controller_name: "#{@table_name}_controller") if params[:pdf].present?
         # The export redirected back to the page; rendering too raised DoubleRenderError.
         return if performed?
 
@@ -196,7 +196,7 @@ class V2::Zerobase::SysUsersController < ApplicationController
 
         # unified download/export
         download_csv_file(table_name: @table_name, method_name: 'receiveable', controller_name: "#{@table_name}_controller") if request[:csv].present?
-        download_pdf_file(table_name: @table_name, method_name: 'receiveable', controller_name: "#{@table_name}_controller") if params[:pdf].present?
+        download_pdf_file(table_name: @table_name, method_name: sys_users_pdf_export_method('receiveable'), controller_name: "#{@table_name}_controller") if params[:pdf].present?
         # The export redirected back to the page; rendering too raised DoubleRenderError.
         return if performed?
 
@@ -217,7 +217,7 @@ class V2::Zerobase::SysUsersController < ApplicationController
 
         # unified download/export
         download_csv_file(table_name: @table_name, method_name: 'customer', controller_name: "#{@table_name}_controller") if request[:csv].present?
-        download_pdf_file(table_name: @table_name, method_name: 'customer', controller_name: "#{@table_name}_controller") if params[:pdf].present?
+        download_pdf_file(table_name: @table_name, method_name: sys_users_pdf_export_method('customer'), controller_name: "#{@table_name}_controller") if params[:pdf].present?
     end
 
     def supplier
@@ -232,7 +232,7 @@ class V2::Zerobase::SysUsersController < ApplicationController
 
         # unified download/export
         download_csv_file(table_name: @table_name, method_name: 'supplier', controller_name: "#{@table_name}_controller") if request[:csv].present?
-        download_pdf_file(table_name: @table_name, method_name: 'supplier', controller_name: "#{@table_name}_controller") if params[:pdf].present?
+        download_pdf_file(table_name: @table_name, method_name: sys_users_pdf_export_method('supplier'), controller_name: "#{@table_name}_controller") if params[:pdf].present?
     end
 
     def own
@@ -247,7 +247,7 @@ class V2::Zerobase::SysUsersController < ApplicationController
 
         # unified download/export
         download_csv_file(table_name: @table_name, method_name: 'own', controller_name: "#{@table_name}_controller") if request[:csv].present?
-        download_pdf_file(table_name: @table_name, method_name: 'own', controller_name: "#{@table_name}_controller") if params[:pdf].present?
+        download_pdf_file(table_name: @table_name, method_name: sys_users_pdf_export_method('own'), controller_name: "#{@table_name}_controller") if params[:pdf].present?
     end
 
     def new
@@ -759,5 +759,11 @@ class V2::Zerobase::SysUsersController < ApplicationController
 
     def export_file
         export_data("#{@model_name}")
+    end
+
+    # Row-menu ?pdf=show (and POS/taxi-style single-user export) uses the show
+    # template; list/report exports keep each action's template (index, payable, …).
+    def sys_users_pdf_export_method(list_method)
+        params[:pdf].to_s == 'show' ? 'show' : list_method
     end
 end

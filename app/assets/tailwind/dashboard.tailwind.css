@@ -294,10 +294,25 @@
 @source "../../views/pos/sys_users/_ledger.html.erb";
 @source "../../views/pos/sys_users/_ledger_row.html.erb";
 @source "../../views/pos/sys_users/_form.html.erb";
+/* Taxi sys_users receivable / payable (same CRM shell as pos/sys_users _ledger). */
+@source "../../views/taxi/sys_users/receiveable.html.erb";
+@source "../../views/taxi/sys_users/payable.html.erb";
+@source "../../views/taxi/sys_users/_ledger.html.erb";
+@source "../../views/taxi/sys_users/_ledger_row.html.erb";
+@source "../../views/taxi/sys_users/_ledger_row_menu.html.erb";
 /* Deliveries index (pos/purchase_sale_details#index). index.html.erb is a
    one-line wrapper around _index.html.erb, so it is the partial that has to be
    sourced — pointing at index.html.erb alone would compile nothing. */
 @source "../../views/pos/purchase_sale_details/_index.html.erb";
+@source "../../views/taxi/purchase_sale_details/_index.html.erb";
+@source "../../views/taxi/purchase_sale_details/_purchase_sale_history.html.erb";
+@source "../../views/taxi/purchase_sale_details/_analytics.html.erb";
+@source "../../views/taxi/purchase_sale_details/sale_man/_pending_list.html.erb";
+@source "../../views/taxi/purchase_sale_details/_voucher_book.html.erb";
+@source "../../views/taxi/purchase_sale_details/new.html.erb";
+@source "../../views/taxi/purchase_sale_details/edit.html.erb";
+@source "../../views/taxi/purchase_sale_details/sale_man/_sale_form_taxi.html.erb";
+@source "../../views/v2/zerobase/shared/_crm_record_header.html.erb";
 /* The voucher form (pos/purchase_sale_details#new). new.html.erb carries the
    .crm-* chrome — record header, the four live-total tiles, the
    .crm-legacy-form wrapper — so it is sourced directly rather than through a
@@ -3290,6 +3305,17 @@
   flex-wrap: wrap;
   padding: .95rem 1.1rem .2rem;
 }
+/* Toolbar SAR→PKR rate (placeholder only, no separate label). */
+.crm-page .crm-toolbar-actions .psd-sar-pkr-field {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+}
+.crm-page .crm-toolbar-actions .psd-sar-pkr-field .crm-input {
+  width: 7.25rem;
+  min-width: 7.25rem;
+}
+
 .crm-page .sod-tablesearch {
   position: relative;
   display: inline-flex;
@@ -3320,8 +3346,36 @@
    z-index sits above cells but below .crm-menu (which opens over the header)
    and below the expandable subcard rows. */
 .crm-page .sod-table-scroll {
-  max-height: calc(100vh - 12rem);
+  max-height: calc(100vh - 7.5rem);
+  min-height: 28rem;
   overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+.crm-page .sod-table-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.crm-page .sod-table-scroll::-webkit-scrollbar-thumb {
+  background: var(--color-line-strong);
+  border-radius: 9999px;
+}
+.crm-page .sod-table-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+/* Sale book: height is set from viewport (see _index_scripts) so the scroll
+   box fills the space below filters, not a blind 100vh cap. */
+.crm-page .purchase-sale-book-index-card {
+  display: flex;
+  flex-direction: column;
+}
+.crm-page .purchase-sale-book-index-card .sod-table-scroll--fill {
+  flex: 1 1 auto;
+  min-height: 32.5rem;
+  max-height: none;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
 }
 .crm-page .sod-table-scroll > .crm-table thead th {
   position: sticky;
@@ -3349,6 +3403,20 @@
    The class names are jQuery/markup hooks shared with ~40 Bootstrap views —
    they are matched, never renamed (doc/design.md §6). */
 .crm-page .my-dropdown { position: relative; display: inline-block; }
+/* Invisible bridge under the trigger — without it, the margin between the
+   button and the panel is outside the parent's box (abs children don't count),
+   so :hover drops while the pointer crosses the gap and the menu closes. */
+.crm-page .my-dropdown::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: .45rem;
+  display: none;
+}
+.crm-page .my-dropdown:hover::after,
+.crm-page .my-dropdown:focus-within::after { display: block; }
 .crm-page .my-dropdown-content {
   display: none;
   position: absolute;
@@ -3356,7 +3424,7 @@
   left: 0;
   z-index: 30;
   min-width: 12.5rem;
-  padding: .3rem;
+  padding: .4rem;
   background: var(--color-card);
   border: 1px solid var(--color-line);
   border-radius: 10px;
@@ -3366,7 +3434,13 @@
 .crm-page .my-dropdown:focus-within .my-dropdown-content {
   display: flex;
   flex-direction: column;
-  gap: .15rem;
+  gap: .2rem;
+}
+/* Chevron on the toolbar trigger — menu items stay plain list buttons */
+.crm-page .my-dropdown > .crm-btn .fa-caret-down {
+  margin-left: .1rem;
+  font-size: .72rem;
+  opacity: .75;
 }
 /* The buttons inside are .crm-btn--danger-ghost, which is a pill sized for a
    toolbar. In a menu they read as a list, so they lose the border and fill the
@@ -3380,405 +3454,12 @@
 }
 .crm-page .my-dropdown-content .crm-btn:hover { border-color: transparent; }
 
-/* =========================================================================
-   Search tab — pos/purchase_sale_details#index
-   =========================================================================
-   The filter pane was a flat ten-field grid: every control the same weight,
-   the two identifier fields last, the Search button stranded mid-row, no way
-   to see or clear what was applied.
+/* Sale-of-the-Day / Purchases list — search tab, voucher book, taxi row chrome.
+   Loaded on BOTH shells: dashboard_tailwind (POS list on Tailwind shell) and
+   application.tailwind (POS + taxi lists that stay on the Bootstrap shell).
+   See ApplicationController#tailwind_shell? — taxi sale index is excluded. */
+@import "./shared/psd_purchase_sale_index.css";
 
-   Restructured into a lookup row (find one voucher) above grouped filters
-   (narrow the book), with an active-filter summary underneath. Every ransack
-   field name and JS hook is unchanged — this is arrangement and chrome. */
-
-.crm-page .psd-search { padding: 0; }
-
-/* ---- Lookup row --------------------------------------------------------- */
-/* The "I know the number" path, given its own band and a tinted ground so it
-   reads as a different kind of action from the filters below it. */
-.crm-page .psd-lookup {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 1rem;
-  flex-wrap: wrap;
-  padding: .9rem 1.1rem;
-  background: var(--color-canvas);
-  border-bottom: 1px solid var(--color-line);
-}
-.crm-page .psd-lookup-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(11rem, 16rem));
-  gap: .75rem;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.crm-page .psd-lookup-actions {
-  display: flex;
-  align-items: center;
-  gap: .5rem;
-  flex-shrink: 0;
-}
-
-/* ---- Filter groups ------------------------------------------------------ */
-/* Three labelled bands rather than one undifferentiated grid. The rule above
-   each title is what separates them — no card, no shadow, so the pane stays a
-   single surface. */
-.crm-page .psd-groups {
-  display: grid;
-  gap: 0;
-  padding: 0 1.1rem 1rem;
-}
-.crm-page .psd-group { padding-top: .9rem; }
-.crm-page .psd-group-title {
-  margin: 0 0 .6rem;
-  font-size: .68rem;
-  font-weight: 700;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  color: var(--color-muted);
-}
-.crm-page .psd-group-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr));
-  gap: .75rem;
-}
-/* auto-fit stretches a two-field group across the whole row, so "What was
-   sold" rendered two 600px selects while "When" sat cramped beside empty
-   space. Every group uses the same fixed track width instead: the fields line
-   up down the pane regardless of how many each group holds, which is what
-   makes the three bands read as one form rather than three layouts. */
-.crm-page .psd-group-grid {
-  grid-template-columns: repeat(auto-fill, minmax(13.5rem, 15.5rem));
-  justify-content: start;
-}
-@media (max-width: 640px) {
-  .crm-page .psd-lookup-fields,
-  .crm-page .psd-group-grid { grid-template-columns: minmax(0, 1fr); }
-}
-
-/* ---- Active filter summary ---------------------------------------------- */
-/* States what is narrowing the table and how many rows survived. Sits on the
-   accent tint so it reads as a live condition rather than another filter row,
-   and is absent entirely when nothing is applied. */
-.crm-page .psd-active {
-  display: flex;
-  align-items: center;
-  gap: .6rem;
-  flex-wrap: wrap;
-  padding: .6rem 1.1rem;
-  background: var(--color-accent-soft);
-  border-top: 1px solid var(--color-line);
-}
-.crm-page .psd-active-label {
-  font-size: .68rem;
-  font-weight: 700;
-  letter-spacing: .05em;
-  text-transform: uppercase;
-  color: var(--color-muted);
-}
-.crm-page .psd-active-chips {
-  display: flex;
-  align-items: center;
-  gap: .4rem;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-.crm-page .psd-chip {
-  display: inline-flex;
-  align-items: baseline;
-  gap: .35rem;
-  max-width: 20rem;
-  padding: .2rem .45rem .2rem .55rem;
-  border: 1px solid var(--color-line-strong);
-  border-radius: 6px;
-  background: var(--color-card);
-  font-size: .75rem;
-  color: var(--color-text);
-  text-decoration: none;
-  transition: border-color .15s ease, background .15s ease;
-}
-.crm-page .psd-chip:hover {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
-.crm-page .psd-chip-key {
-  font-size: .66rem;
-  font-weight: 700;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  color: var(--color-muted);
-  flex-shrink: 0;
-}
-.crm-page .psd-chip-val {
-  font-weight: 600;
-  color: var(--color-ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.crm-page .psd-chip-x {
-  margin-left: .1rem;
-  font-size: .95rem;
-  line-height: 1;
-  color: var(--color-faint);
-  flex-shrink: 0;
-}
-.crm-page .psd-chip:hover .psd-chip-x { color: var(--color-danger); }
-/* Pushed to the far end: the count is the result of the chips, not one more
-   of them. */
-.crm-page .psd-active-count {
-  margin-left: auto;
-  font-size: .78rem;
-  color: var(--color-muted);
-  white-space: nowrap;
-}
-.crm-page .psd-active-count b { color: var(--color-ink); font-weight: 700; }
-.crm-page .psd-active-clear {
-  font-size: .75rem;
-  font-weight: 600;
-  color: var(--color-accent);
-  text-decoration: none;
-  white-space: nowrap;
-}
-.crm-page .psd-active-clear:hover { text-decoration: underline; }
-
-/* =========================================================================
-   The voucher book — pos/purchase_sale_details#index
-   =========================================================================
-   Rebuilt from thirteen equally-weighted columns into eight with a hierarchy.
-   The governing idea: a row is ONE voucher, and its identity (number,
-   customer, amount, state) should be readable in a single sweep, with the
-   supporting detail present but quiet.
-
-   Density is deliberate. ~40px rows against the old ~64px means roughly 22
-   vouchers per screen instead of 13 — a day's book in four screens rather
-   than eight. */
-
-.crm-page .psd-book { font-size: .8rem; }
-.crm-page .psd-book thead th {
-  padding: .5rem .6rem;
-  font-size: .66rem;
-  white-space: nowrap;
-}
-.crm-page .psd-book tbody td {
-  padding: .42rem .6rem;
-  vertical-align: middle;
-  border-bottom: 1px solid var(--color-line);
-}
-.crm-page .psd-book tbody tr:hover { background: var(--color-canvas); }
-
-/* ---- Voucher number ----------------------------------------------------- */
-/* The number a shopkeeper reads down the phone, so it leads the row rather
-   than sitting in a grey chip. The database id trails it at half weight —
-   present for support, not competing with the voucher number. */
-.crm-page .psd-book .crm-col-id { width: 5.5rem; white-space: nowrap; }
-.crm-page .psd-voucher {
-  font-weight: 700;
-  color: var(--color-ink);
-}
-.crm-page .psd-voucher-id {
-  margin-left: .2rem;
-  font-size: .68rem;
-  color: var(--color-faint);
-}
-
-/* ---- Customer ----------------------------------------------------------- */
-/* Customer is the only free-text column in the book, and it had no width rule
-   at all. Under `table-layout: auto` that means it absorbs whatever the fixed
-   columns leave over — which was 110px, so "Coca-Cola Beverages Pak" wrapped
-   onto THREE lines and drove the row to 134px against the ~40px this file is
-   designed around. A 100-row page became eight screens instead of four.
-
-   It is given the widest fixed budget in the table and told not to wrap: the
-   name is the thing a shopkeeper scans down, so it gets the room, and a name
-   too long for the column truncates like the note rather than reflowing the
-   row. min-width keeps it honest if a future column is added. */
-.crm-page .psd-col-customer {
-  width: 16rem;
-  min-width: 12rem;
-  max-width: 16rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.crm-page .psd-customer {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-  color: var(--color-ink);
-  text-decoration: none;
-}
-.crm-page .psd-customer:hover { color: var(--color-accent); text-decoration: underline; }
-
-.crm-page .psd-col-items { width: 3.5rem; color: var(--color-muted); }
-
-/* ---- Amount ------------------------------------------------------------- */
-/* One column doing the work of four. The bill is the figure; the deductions
-   sit under it in a quiet second line that only exists when there is
-   something to say. Both lines are right-aligned and tabular, so the primary
-   figures form a clean column regardless of which rows carry a sub-line. */
-.crm-page .psd-col-amount { width: 9.5rem; white-space: nowrap; }
-.crm-page .psd-amount {
-  display: block;
-  font-weight: 700;
-  color: var(--color-ink);
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1;
-}
-.crm-page .psd-amount-sub {
-  display: block;
-  margin-top: .05rem;
-  font-size: .68rem;
-  color: var(--color-faint);
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1;
-}
-.crm-page .psd-amount-sub span + span::before {
-  content: "·";
-  margin: 0 .3rem;
-  color: var(--color-line-strong);
-}
-
-/* ---- Settlement --------------------------------------------------------- */
-/* Pill plus figure. A settled voucher shows the pill alone — zero outstanding
-   is what "Paid" already means, and printing 0.00 beside it is noise. */
-/* 8rem, not 9.5: a settled voucher is just the pill, and an unsettled one is
-   the pill plus a short figure. The 1.5rem released here pays for part of the
-   Customer column's budget — see .psd-col-customer above. */
-.crm-page .psd-col-status { width: 8rem; white-space: nowrap; }
-.crm-page .psd-settle {
-  margin-left: .35rem;
-  font-size: .75rem;
-  font-weight: 600;
-}
-
-/* ---- Time --------------------------------------------------------------- */
-/* Within one day's book the clock time is what separates rows, so it leads
-   and the date sits behind it at lower contrast. */
-.crm-page .psd-col-time { width: 6.5rem; }
-.crm-page .psd-time {
-  font-weight: 600;
-  color: var(--color-text);
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1;
-}
-.crm-page .psd-date {
-  margin-left: .3rem;
-  font-size: .7rem;
-  color: var(--color-faint);
-}
-.crm-page .psd-edited {
-  margin-left: .3rem;
-  padding: .02rem .25rem;
-  border-radius: 3px;
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-  font-size: .6rem;
-  font-weight: 700;
-  letter-spacing: .03em;
-  text-transform: uppercase;
-}
-
-/* ---- Reference and note ------------------------------------------------- */
-.crm-page .psd-col-ref { width: 8rem; }
-.crm-page .psd-ref {
-  font-size: .72rem;
-  color: var(--color-muted);
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1;
-}
-.crm-page .psd-blank { color: var(--color-line-strong); }
-/* The note column is the one that can run long, so it is the one that
-   truncates — everything else is fixed-width and stays legible. */
-/* The note is secondary text and was the WIDEST column in the book at 14rem,
-   against 110px for the customer name. It keeps enough room to be useful and
-   truncates past that; the released width goes to Customer. */
-.crm-page .psd-col-note {
-  width: 12rem;
-  max-width: 12rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.crm-page .psd-staff {
-  font-weight: 600;
-  color: var(--color-text);
-}
-.crm-page .psd-staff + .psd-note::before {
-  content: "·";
-  margin: 0 .3rem;
-  color: var(--color-line-strong);
-}
-.crm-page .psd-note { color: var(--color-muted); }
-/* `.crm-cell-comment span { display: block }` (crm_components.css) turns EVERY
-   span in this cell into a block, which stretched the GST badge into a
-   full-width bar sitting under the note instead of a chip beside it. The note
-   cell already truncates as a whole, so its parts stay inline here. */
-.crm-page .psd-col-note .psd-staff,
-.crm-page .psd-col-note .psd-note { display: inline; }
-/* The note line: text truncates, badge does not. The badge is a flex item with
-   flex-shrink:0, so it keeps its width and the text gives way instead — left in
-   the text flow it was pushed past the cell edge and clipped by the ellipsis. */
-/* A negative figure in the expanded voucher detail — a return line, or a
-   voucher whose discount exceeds its margin. Printed in the same ink as a
-   profit it reads as a gain, and the leading minus is easy to miss in a column
-   of right-aligned numerals. */
-.crm-page .psd-neg { color: var(--color-danger); }
-
-.crm-page .psd-note-line { display: flex; align-items: center; gap: .3rem; min-width: 0; }
-.crm-page .psd-note-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* inline-block, not inline: the badge carries padding and a radius, which an
-   inline box renders without reserving vertical space for. */
-.crm-page .psd-col-note .psd-gst { display: inline-block; flex: 0 0 auto; margin-left: 0; }
-.crm-page .psd-gst {
-  display: inline-block;
-  margin-left: .3rem;
-  padding: .02rem .25rem;
-  border-radius: 3px;
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-  font-size: .6rem;
-  font-weight: 700;
-  letter-spacing: .03em;
-}
-
-/* ---- Totals ------------------------------------------------------------- */
-/* One row, each figure under the column it totals, on a heavier ground so it
-   reads as the book's bottom line rather than one more voucher. */
-.crm-page .psd-totals td {
-  padding: .6rem;
-  background: var(--color-canvas);
-  border-top: 2px solid var(--color-line-strong);
-  vertical-align: middle;
-}
-.crm-page .psd-totals-label {
-  font-weight: 700;
-  color: var(--color-ink);
-}
-.crm-page .psd-totals-scope {
-  margin-left: .4rem;
-  font-size: .68rem;
-  font-weight: 400;
-  color: var(--color-faint);
-}
-.crm-page .psd-totals-key {
-  display: block;
-  font-size: .6rem;
-  font-weight: 700;
-  letter-spacing: .05em;
-  text-transform: uppercase;
-  color: var(--color-muted);
-}
-.crm-page .psd-totals-profit { white-space: nowrap; }
-.crm-page .psd-totals .psd-amount { font-size: .9rem; }
 
 /* --- Week-on-week cell overflow -------------------------------------------
    The two figures and the delta between them are all `white-space: nowrap`,

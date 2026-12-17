@@ -46,10 +46,6 @@ class V2::Zerobase::ProductsController < ApplicationController
     # GET /cities
     # GET /cities.json
     def index
-        if params[:stats_period].present? && request.xhr?
-          return render_product_stats_partial
-        end
-
         @options_for_select = @model_name.constantize.all
         @options_for_archive_select = @model_name.constantize.only_deleted
 
@@ -124,7 +120,10 @@ class V2::Zerobase::ProductsController < ApplicationController
 
         @deleted_total=@deleted.result.count
         @model_listing_total=all_records.count
-        assign_product_stats_cards
+
+        if params[:submit_pdf_staff_barcode].present?
+          return render_product_barcode_index(listing)
+        end
 
         # Handle downloads and exports
         stock_option = params[:stock].presence_in(EXPORT_STOCK_OPTIONS)
@@ -177,6 +176,8 @@ class V2::Zerobase::ProductsController < ApplicationController
     # GET /cities/1.json
     # GET /cities/1
     def show
+        return render_product_barcode_show(@model_object) if params[:barcode].present?
+
         @versions = PaperTrail::Version
             .where(item_type: @model_name, item_id: @model_object.id)
             .order(created_at: :desc)
@@ -548,95 +549,6 @@ class V2::Zerobase::ProductsController < ApplicationController
         end.join(" ")
     end
 
-    def render_product_stats_partial
-      @q = @model_name.constantize.ransack(params[:q])
-      assign_product_stats_cards
-      render 'product_stats_update'
-    end
-
-    # The strip above the products list: four figures for the selected period,
-    # then two that describe the catalogue as it stands right now.
-    #
-    # The period used to filter PRODUCTS by created_at, so the four figures were
-    # "products whose row was created in this window, and what they are worth".
-    # Any catalogue loaded in one go — a seed, an import, a migration — then gave
-    # the same answer for every period, which read as a dead control. The window
-    # now applies to the movement those products have seen (their invoice lines),
-    # which is the thing a week/month/year question is actually about.
-    def assign_product_stats_cards
-      @stats_period = params[:stats_period].presence || 'full'
-      start_date, end_date = product_stats_period_range(@stats_period)
-
-      # Subquery avoids duplicate sums when ransack adds joins. This follows the
-      # filter bar, so narrowing the list narrows the figures with it.
-      scoped_products = Product.where(id: @q.result.unscope(:order).select(:id))
-
-      # Every invoice line of these products, one relation per line table.
-      movement = lambda do |*types|
-        VoucherQuery.lines(*types).map do |lines|
-          lines = lines.where(product_id: scoped_products.select(:id))
-          lines = lines.where(created_at: start_date.beginning_of_day..end_date.end_of_day) if start_date.present? && end_date.present?
-          lines
-        end
-      end
-
-      # Returns come back off the totals rather than adding to them.
-      purchase_value = VoucherQuery.sum(movement.call('Purchase'), :total_cost_price) -
-                       VoucherQuery.sum(movement.call('PurchaseReturn'), :total_cost_price)
-      sale_value     = VoucherQuery.sum(movement.call('Sale'), :total_sale_price) -
-                       VoucherQuery.sum(movement.call('SaleReturn'), :total_sale_price)
-
-      period_hint = product_stats_period_label(@stats_period)
-
-      # The rows' Total cost added up. A SQL SUM(stock * cost) multiplies the
-      # float column's binary value (5208.33 is 5208.330078...), so it came
-      # out a paisa or two off the list.
-      # In the branches the page reads, with two or more.
-      read_ids = product_read_branch_ids
-      stock_column = read_ids ? Arel.sql(BranchStock.stock_sql(Product, read_ids)) : :stock
-      stock_value = scoped_products.pluck(stock_column, :cost).sum { |stock, cost| Product.stock_value(stock, cost) }
-
-      @product_stats_cards = [
-        { title: 'Products moved', hint: period_hint, tone: 'accent',
-          value: movement.call.flat_map { |lines| lines.distinct.pluck(:product_id) }.uniq.size, icon: 'fa-arrow-right-arrow-left' },
-        { title: 'Quantity moved', hint: period_hint, tone: 'teal',
-          value: VoucherQuery.sum(movement.call, :quantity).round(2), icon: 'fa-cubes' },
-        { title: 'Purchase value', hint: period_hint, tone: 'amber',
-          value: purchase_value.round(2), icon: 'fa-money-bill-wave' },
-        { title: 'Sale value', hint: period_hint, tone: 'rose',
-          value: sale_value.round(2), icon: 'fa-hand-holding-usd' },
-        { title: 'Stock on hand', hint: 'Now', tone: 'teal',
-          value: scoped_products.sum(stock_column).to_f.round(2), icon: 'fa-warehouse' },
-        { title: 'Stock value', hint: 'At cost, now', tone: 'amber',
-          value: stock_value.round(2), icon: 'fa-coins' }
-      ]
-    end
-
-    def product_stats_period_range(period)
-      today = Date.current
-      case period.to_s
-      when 'week'
-        [today.beginning_of_week, today]
-      when 'month'
-        [today.beginning_of_month, today]
-      when 'year'
-        [today.beginning_of_year, today]
-      else
-        [nil, nil]
-      end
-    end
-
-    # What the period-scoped tiles say underneath their label, so a reader can
-    # tell them from the two that always describe right now.
-    def product_stats_period_label(period)
-      case period.to_s
-      when 'week'  then 'This week'
-      when 'month' then 'This month'
-      when 'year'  then 'This year'
-      else 'All time'
-      end
-    end
-
     # Use callbacks to share common setup or constraints between actions.
     def set_model_object
         # with_deleted: acts_as_paranoid hides soft-deleted rows, so re-issuing a
@@ -721,5 +633,63 @@ class V2::Zerobase::ProductsController < ApplicationController
 
     def export_file
         export_data("#{@model_name}")
+    end
+
+    # Barcode PDFs use the legacy layout (index_bar.pdf.erb); keep wicked_pdf's
+    # template off the v2 index table so only the labels render.
+    def print_pdf_template
+      'v2/zerobase/products/barcode_index' if @product_barcode_export
+    end
+
+    def render_product_barcode_index(listing)
+      scope = listing.unscope(:limit, :offset)
+      @q.sorts = 'item_type_title desc' if scope.exists? && @q.sorts.empty?
+      scope = scope.reorder(@q.result.order_values) if @q.result.order_values.present?
+      build_product_barcode_str(scope)
+      @product_barcode_export = true
+      print_pdf('index_bar', 'index_bar.pdf', 'A4')
+    end
+
+    def render_product_barcode_show(product)
+      code = product.code.to_s
+      require 'barby'
+      require 'barby/barcode/code_128'
+      require 'barby/outputter/svg_outputter'
+      @svg = Barby::Code128B.new(code).to_svg
+      File.open('public/barcode.svg', 'wb') { |f| f.write @svg }
+      files_content = File.read('public/barcode.svg')
+      @str = Base64.encode64(files_content).gsub("\n", '')
+
+      # V2::Taxi::ProductsController (and V2::Pos::…) resolve views under
+      # v2/<type>/products, but the barcode template lives with zerobase.
+      request.format = 'pdf'
+      respond_to do |format|
+        format.html
+        format.pdf do
+          render pdf: 'BarCode',
+                 template: 'v2/zerobase/products/show',
+                 formats: [:pdf],
+                 page_height: '1.2in',
+                 page_width: '1.6in',
+                 encoding: 'UTF-8',
+                 show_as_html: (params[:debug].present? || false)
+        end
+      end
+    end
+
+    def build_product_barcode_str(products)
+      require 'barby'
+      require 'barby/barcode/code_128'
+      require 'barby/outputter/svg_outputter'
+      @str = []
+      products.find_each do |product|
+        code = product.code.to_s
+        name = product.title.to_s
+        svg = Barby::Code128B.new(code).to_svg
+        path = "public/barcode#{code}.svg'"
+        File.open(path, 'wb') { |f| f.write svg }
+        files_content = File.read(path)
+        @str << [code, name, Base64.encode64(files_content).gsub("\n", '')]
+      end
     end
 end

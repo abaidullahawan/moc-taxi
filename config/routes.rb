@@ -15,10 +15,55 @@ Rails.application.routes.draw do
   # call the send("v2_#{type}_..._path") helpers directly); the GET pages among
   # them 301 here instead, see the block above `namespace :v2`.
   #
-  # Not flattened: purchases, sales_invoices, sale/purchase returns and
-  # settlements. Each type has its own voucher controller in base
-  # (dynamic_controllers.rb: Taxi's list adds deposit totals, Tower and the
-  # verticals change the forms), and a plain URL can only reach one of them.
+  # Split voucher lists and taxi orders use plain URLs on this install (moc-taxi);
+  # v2_route and the redirects below keep /v2/taxi/... bookmarks working. Create
+  # / update / member actions stay on their /v2 or /taxi paths.
+
+  # Purchase list. v2_route("v2_<type>_purchases_path") resolves to this helper.
+  # Create stays on /v2/<type>/purchases (the form passes via: :post).
+  get '/purchases', to: 'v2/taxi/purchases#index', as: :flattened_purchases
+
+  # Taxi legacy sale/purchase book index (no /taxi prefix).
+  # GET for search/bookmarks; POST so PDF/CSV export carries filters in the body
+  # (long Ransack query strings were overflowing the 4KB session cookie via referrer).
+  get '/purchase_sale_details',
+      to: 'taxi/purchase_sale_details#index',
+      as: :flattened_purchase_sale_details
+  # PDF export: stash filters in cache, then open a short GET (session cookie stays small).
+  post '/purchase_sale_details/export_stash',
+       to: 'taxi/purchase_sale_details#stash_index_export',
+       as: :flattened_purchase_sale_details_export_stash
+
+  get '/purchase_sale_details/new',
+      to: 'taxi/purchase_sale_details#new',
+      as: :new_flattened_purchase_sale_detail
+
+  # Bookmarks to /sales_invoices land on the flat sale book.
+  flattened_sales_invoices_redirect = lambda do |_params, req|
+    qs = Rack::Utils.parse_query(req.query_string)
+    qs['sale'] = 'true'
+    target = '/purchase_sale_details'
+    rest = qs.to_query
+    rest.present? ? "#{target}?#{rest}" : "#{target}?sale=true"
+  end
+  get '/sales_invoices', to: redirect(flattened_sales_invoices_redirect), as: :flattened_sales_invoices
+
+  new_flattened_sales_invoice_redirect = lambda do |_params, req|
+    qs = Rack::Utils.parse_query(req.query_string)
+    qs['transaction_type'] = 'sale'
+    qs['product'] = 'true' unless qs.key?('product')
+    target = '/purchase_sale_details/new'
+    rest = qs.to_query
+    rest.present? ? "#{target}?#{rest}" : "#{target}?transaction_type=sale&product=true"
+  end
+  get '/sales_invoices/new', to: redirect(new_flattened_sales_invoice_redirect), as: :new_flattened_sales_invoice
+
+  %w[sale_returns sale_settlements purchase_returns purchase_settlements].each do |slug|
+    get "/#{slug}", to: "v2/taxi/#{slug}#index", as: :"flattened_#{slug}"
+  end
+
+  get '/sale_orders', to: 'taxi/sale_orders#index', as: :flattened_sale_orders
+  get '/purchase_orders', to: 'taxi/purchase_orders#index', as: :flattened_purchase_orders
 
   # GET /<slug> -> v2/zerobase/<slug>#index
   flat_zerobase_slugs = %w[
@@ -33,7 +78,7 @@ Rails.application.routes.draw do
     notes analytics records product_summaries accounts_summaries
     staff_summaries user_summaries expense_voucher_summaries
     sales expense_summaries purchase_summaries team_members logs
-    product_stock_logs
+    product_stock_logs remarks maintenances
   ]
   flat_zerobase_slugs.each do |slug|
     get "/#{slug}", to: "v2/zerobase/#{slug}#index", as: :"flattened_#{slug}"
@@ -79,7 +124,8 @@ Rails.application.routes.draw do
     cities client_statuses csv_templates deal_types keepr_accounts
     keepr_journals lead_projects lead_sources lead_statuses leads
     account_types call_logs complaints contract_types contracts pools
-    task_types analytics records
+    task_types analytics records remarks maintenances
+    ledger_books staff_ledger_books
   ]
   scope constraints: { id: /\d+/ } do
     flat_member_slugs.each do |slug|
@@ -159,9 +205,6 @@ Rails.application.routes.draw do
     get 'users/options', to: 'users_api#options'
     post 'users', to: 'users_api#create'
   end
-  draw :tower
-  draw :pos
-  draw :factory
   resources :compaigns do
     collection do
       resources :analytics
@@ -517,50 +560,6 @@ Rails.application.routes.draw do
   # Daily production: runs of a production formula, each booked as a
   # Production settlement whose lines move the stock (DailyProduction).
   resources :daily_productions
-  # Restaurant: the floor, orders, bills, kitchen and settings.
-  namespace :restaurant do
-    root 'floor#show'
-    get 'menu', to: 'floor#menu', as: :menu
-    get 'tables/:table_id/order', to: 'orders#new', as: :new_table_order
-    resources :orders, only: %i[new create show update] do
-      get :customers, on: :collection
-      member do
-        post :items
-        post :send_to_kitchen
-        post :transfer
-        post :cancel
-        get :bill, to: 'bills#new'
-        get :receipt, to: 'bills#show'
-        get :slip, to: 'bills#slip'
-      end
-    end
-    resources :order_items, only: [] do
-      member do
-        post :void, to: 'orders#void_item'
-        post :advance, to: 'kitchen#advance'
-      end
-    end
-    resources :kitchen_tickets, only: :show do
-      member { post :advance, to: 'kitchen#advance_ticket' }
-    end
-    get 'kitchen', to: 'kitchen#index', as: :kitchen
-    resource :settings, only: %i[show update]
-    resource :opening, only: :show do
-      post :open
-      post :close
-      post :reopen
-    end
-    resource :attendance, only: :show, controller: 'attendance' do
-      post :check_in
-      post :check_out
-      post :undo
-    end
-    resource :report, only: :show do
-      get :sales, :bills, :dishes, :waiters, :payments, :tables, :losses, :staff_hours
-    end
-    resources :dining_areas, except: %i[index show]
-    resources :tables, except: %i[index show]
-  end
   # Raw Material Stock Log (StockLogsController), under Production. Products'
   # stock changes are the Stock Logs page under Products.
   get 'stock_logs/raw_materials', to: 'stock_logs#raw_materials', as: :raw_materials_stock_logs
@@ -598,12 +597,6 @@ Rails.application.routes.draw do
     end
   end
 
-  namespace :tower do
-    resources :purchase_sale_details do
-      post 'update_received_amount', on: :collection
-      get 'bulk_ds_pdf', on: :collection
-    end
-  end
 
   resources :mobile_shop_product_purchases do
     collection do
@@ -1145,25 +1138,46 @@ Rails.application.routes.draw do
     end
   end
 
-  namespace :mobileshop do
-    resources :products do
-      collection do
-        get :purchase_serial_numbers
-        get :sale_serial_numbers
-        get :sale_return_serial_numbers
-      end
-    end
-  end
 
   resources :dashboard, only: :index
   root to: 'home#index'
 
-  namespaces = %w[
-    hscheme pos batamega batha industry mobileshop fastfood draw customclear
-    factory coldstorage dealer saleman tower taxi phoneshop oilstation
-  ]
-  namespaces.each do |namespace|
-    namespace namespace.to_sym do
+  # Taxi still uses purchase_sale_details; there is no v2 twin. Old bookmarks and
+  # views that pointed at /v2/<tenant>/purchase_sale_details land on the flat list.
+  tenant_psd_redirect = lambda do |_params, req|
+    target = '/purchase_sale_details'
+    req.query_string.present? ? "#{target}?#{req.query_string}" : target
+  end
+  get '/v2/:tenant/purchase_sale_details', to: redirect(tenant_psd_redirect),
+      constraints: { tenant: /taxi|pos/ }
+
+  legacy_taxi_psd_index_redirect = lambda do |_params, req|
+    target = '/purchase_sale_details'
+    req.query_string.present? ? "#{target}?#{req.query_string}" : target
+  end
+  get '/taxi/purchase_sale_details',
+      to: redirect(legacy_taxi_psd_index_redirect),
+      constraints: ->(req) { req.path == '/taxi/purchase_sale_details' }
+
+  legacy_taxi_psd_new_redirect = lambda do |_params, req|
+    target = '/purchase_sale_details/new'
+    req.query_string.present? ? "#{target}?#{req.query_string}" : target
+  end
+  get '/taxi/purchase_sale_details/new',
+      to: redirect(legacy_taxi_psd_new_redirect),
+      constraints: ->(req) { req.path == '/taxi/purchase_sale_details/new' }
+
+  tenant_orders_flat_redirect = lambda do |target|
+    lambda do |_params, req|
+      req.query_string.present? ? "#{target}?#{req.query_string}" : target
+    end
+  end
+  get '/taxi/sale_orders', to: redirect(tenant_orders_flat_redirect.call('/sale_orders'))
+  get '/taxi/purchase_orders', to: redirect(tenant_orders_flat_redirect.call('/purchase_orders'))
+
+  # Shared tenant routes: /taxi/... is canonical; /pos/... serves the same
+  # Taxi:: controllers for moc-pos views and path helpers (pos_products_path).
+  tenant_namespace = proc do
       resources :remarks
       resources :products do
         collection do
@@ -1298,6 +1312,7 @@ Rails.application.routes.draw do
           get :view_history, to: 'purchase_sale_details#view_history'
           get :analytics
           get :dynamic_pdf, to: 'purchase_sale_details#dynamic_pdf'
+          post :change_background_color
         end
       end
 
@@ -1416,18 +1431,16 @@ Rails.application.routes.draw do
       post :salary_detail_update_salaries, to: 'salary_details#update_bulk', as: :salary_detail_update_bulk
       
 
-    end
   end
+  namespace :taxi, &tenant_namespace
+  namespace :pos, module: 'taxi', &tenant_namespace
   # -----------------------------------------------------------------------------------------------
   # Namespaced routes for different business types
   # -----------------------------------------------------------------------------------------------
   # This block creates similar sets of routes under different namespaces
   # to cater to various business types like 'hscheme', 'pos', 'batamega', etc.
   # -----------------------------------------------------------------------------------------------
-  namespaces = %w[
-    housingscheme pos batamega batha industry mobileshop fastfood draw customclear
-    factory coldstorage dealer saleman tower taxi oilstation
-  ]
+  namespaces = %w[taxi pos]
 
   # Old /v2/<type>/<slug> addresses of the flat pages (the flattened_* block at
   # the top) 301 to the plain /<slug>, keeping the format and the query string.
@@ -1450,6 +1463,12 @@ Rails.application.routes.draw do
   end
   flat_zerobase_slugs.each do |slug|
     get "/v2/:type/#{slug}", to: to_flat.call("/#{slug}"), constraints: old_v2_type
+  end
+  get '/v2/:type/purchases', to: to_flat.call('/purchases'), constraints: old_v2_type
+  get '/v2/taxi/sales_invoices', to: redirect(flattened_sales_invoices_redirect)
+  get '/v2/taxi/sales_invoices/new', to: redirect(new_flattened_sales_invoice_redirect)
+  %w[sale_returns sale_settlements purchase_returns purchase_settlements].each do |slug|
+    get "/v2/taxi/#{slug}", to: to_flat.call("/#{slug}")
   end
   flat_collection_actions.each do |slug, actions|
     actions.each do |action|
@@ -1628,7 +1647,15 @@ Rails.application.routes.draw do
             delete :really_destroy
           end
         end
-        
+
+        resources :remarks do
+          collection do
+            get 'download_file', to: 'remarks#download_file'
+            delete :delete_file
+          end
+        end
+
+        resources :maintenances
 
         # batamega does not use the split purchase/sale vouchers, so it ships
         # no v2/batamega/{purchases,sales_invoices,*_returns} controllers or views.
@@ -1648,6 +1675,18 @@ Rails.application.routes.draw do
               patch :restore
               delete :really_destroy
             end
+          end
+
+          if namespace == 'taxi'
+            # Bookmarks to v2/taxi/sales_invoices open the legacy sale book.
+            get 'sales_invoices',
+                to: redirect { |_params, req|
+                  qs = Rack::Utils.parse_query(req.query_string)
+                  qs['sale'] = 'true'
+                  target = '/purchase_sale_details'
+                  rest = qs.to_query
+                  rest.present? ? "#{target}?#{rest}" : "#{target}?sale=true"
+                }
           end
 
           resources :sales_invoices, controller: 'sales_invoices' do

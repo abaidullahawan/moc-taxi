@@ -80,8 +80,7 @@ module VoucherPersistence
   # it is the referrer, and remembering it sent the next plain Create back to
   # reprint the previous voucher. Update never reads this (it goes to the list).
   def remember_voucher_return_url
-    referrer = request.referrer
-    session[:redirect_url] = referrer.to_s.match?(/[?&]print=/) ? nil : referrer
+    store_session_redirect_url!(request.referrer)
   end
 
   LINE_COPY_ATTRIBUTES = %w[

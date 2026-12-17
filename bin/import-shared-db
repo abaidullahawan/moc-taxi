@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Load a MySQL dump from shared/db_backup/imports/ into the configured database.
+#
+#   1. Put your file here (any name):
+#        shared/db_backup/imports/your_dump.sql.gz
+#   2. Import the main development DB (config/database.yml → development:):
+#        bin/import-shared-db
+#   3. Or pass a filename / path under imports/:
+#        bin/import-shared-db my_dump.sql.gz
+#   4. Tenant DB (needs development_<company>: in database.yml):
+#        COMPANY=taxi bin/import-shared-db taxi_dump.sql.gz
+#
+# Does not commit anything; only reads shared/ (gitignored).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+IMPORT_DIR="$(pwd)/shared/db_backup/imports"
+mkdir -p "$IMPORT_DIR" shared/tenant_provisioning shared/db_backup
+
+FILE_ARG="${1:-}"
+COMPANY="${COMPANY:-}"
+
+if [[ -z "$FILE_ARG" ]]; then
+  shopt -s nullglob
+  candidates=( "$IMPORT_DIR"/*.sql.gz "$IMPORT_DIR"/*.sql "$IMPORT_DIR"/*.gz )
+  shopt -u nullglob
+  if (( ${#candidates[@]} == 0 )); then
+    echo "No dump in shared/db_backup/imports/"
+    echo "Copy your .sql or .sql.gz there, then run: bin/import-shared-db"
+    exit 1
+  fi
+  FILE="${candidates[0]}"
+  for f in "${candidates[@]}"; do
+    [[ "$f" -nt "$FILE" ]] && FILE="$f"
+  done
+else
+  if [[ -f "$FILE_ARG" ]]; then
+    FILE="$(realpath "$FILE_ARG")"
+  elif [[ -f "$IMPORT_DIR/$FILE_ARG" ]]; then
+    FILE="$(realpath "$IMPORT_DIR/$FILE_ARG")"
+  else
+    echo "File not found: $FILE_ARG"
+    exit 1
+  fi
+fi
+
+ROOT="$(realpath "$IMPORT_DIR")"
+if [[ "$FILE" != "$ROOT"/* ]]; then
+  echo "Refusing to import outside shared/db_backup/imports/: $FILE"
+  exit 1
+fi
+
+echo "==> Importing: $FILE"
+
+export FILE COMPANY
+bundle exec rails runner '
+  require "shellwords"
+
+  file = ENV.fetch("FILE")
+  company = ENV["COMPANY"].to_s.strip
+
+  cfg = if company.empty?
+          Rails.application.config.database_configuration.fetch(Rails.env)
+        else
+          key = "#{Rails.env}_#{company}"
+          Rails.application.config.database_configuration[key] or
+            abort("No database.yml entry for #{key}")
+        end
+
+  db = cfg["database"].to_s
+  abort("No database name in config") if db.empty?
+
+  host = (cfg["host"] || "127.0.0.1").to_s
+  port = (cfg["port"] || 3306).to_s
+  user = cfg["username"].to_s
+  pass = cfg["password"].to_s
+
+  conn = [
+    "-h #{Shellwords.escape(host)}",
+    "-P #{Shellwords.escape(port)}",
+    "-u#{Shellwords.escape(user)}"
+  ].join(" ")
+  target = Shellwords.escape(db)
+  quoted = Shellwords.escape(file)
+
+  gzip = file =~ /\.(gz|gzip)$/i
+  cmd = if gzip
+          "set -o pipefail; gunzip < #{quoted} | mysql #{conn} #{target}"
+        else
+          "mysql #{conn} #{target} < #{quoted}"
+        end
+
+  env_key = company.empty? ? Rails.env.to_sym : :"#{Rails.env}_#{company}"
+  puts "==> Target database: #{db} (#{env_key})"
+  system({ "MYSQL_PWD" => pass }, "bash", "-c", "#{cmd} 2>&1") or abort("mysql import failed")
+
+  previous = [ActiveRecord::Base, ApplicationRecord].to_h do |klass|
+    [klass, (klass.connection_db_config rescue nil)]
+  end
+  ActiveRecord::Base.establish_connection(env_key)
+  ApplicationRecord.establish_connection(env_key)
+  ctx = ActiveRecord::Base.connection.migration_context
+  pending = ctx.migrations.map(&:version) - ctx.get_all_versions
+  if pending.any?
+    puts "==> Running #{pending.size} pending migration(s) on #{env_key}..."
+    verbose = ActiveRecord::Migration.verbose
+    ActiveRecord::Migration.verbose = false
+    ctx.migrate
+    ActiveRecord::Migration.verbose = verbose
+  else
+    puts "==> Schema up to date on #{env_key}"
+  end
+  previous.each { |klass, config| klass.establish_connection(config) if config }
+  Thread.current[:ar_connection_key] = nil
+
+  puts "==> Done."
+'

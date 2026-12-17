@@ -19,18 +19,51 @@
 module V2Route
   extend ActiveSupport::Concern
 
+  # PosSetting#sys_type → /v2/:namespace segment (and flattened v2_route targets).
+  module Namespace
+    module_function
+
+    def from(sys_type)
+      down = sys_type.to_s.strip.downcase.presence
+      return if down.blank?
+      # pos_setting_sys_type returns this when PosSetting#sys_type is unset — not a /v2/:type segment.
+      return if down == 'munshionclick'
+
+      down = 'mobileshop' if down == 'phoneshop'
+      down = 'housingscheme' if down == 'hscheme'
+      down
+    end
+  end
+
   included do
     helper_method :v2_route if respond_to?(:helper_method)
   end
 
   CACHE = Concurrent::Map.new
 
+  # GET helpers that hit Taxi:: controllers but are still the canonical address.
+  FLAT_TAXI_GET_ROUTES = %w[
+    flattened_purchase_sale_details
+    new_flattened_purchase_sale_detail
+    flattened_sale_orders
+    flattened_purchase_orders
+  ].freeze
+
   def v2_route(name, *args, via: :get, **options)
     name  = name.to_s
     plain = name.sub(/(\A|_)v2_[a-z]+_/, '\1flattened_')
 
-    target = plain != name && V2Route.plain_serves_v2?(plain, via) ? plain : name
+    target = name
+    if plain != name && V2Route.plain_serves_v2?(plain, via)
+      target = plain
+    end
+  unless respond_to?(target)
+    return '#'
+  end
+
     public_send(target, *args, **options)
+  rescue ActionController::UrlGenerationError, NoMethodError
+    '#'
   end
 
   # true when the named plain route exists and `via` on its path is dispatched
@@ -44,6 +77,9 @@ module V2Route
   end
 
   def self.compute(route_name, verb)
+    return false unless verb == 'GET'
+    return true if FLAT_TAXI_GET_ROUTES.include?(route_name)
+
     route = Rails.application.routes.named_routes[route_name]
     return false unless route
 

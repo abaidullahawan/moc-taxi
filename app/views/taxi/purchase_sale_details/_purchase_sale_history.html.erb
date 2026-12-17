@@ -1,87 +1,122 @@
-<div class="p-3">
-  <div class="row mb-2 mt-2">
-    <div class="col-lg-12 col-sm-12">
-      <h2>Purchase Sale History</h2>
+<%# Logs tab on taxi/purchase_sale_details#index (injected by view_history.js.erb).
+    Twin of pos/purchase_sale_details/_purchase_sale_history — crm-* chrome and
+    log_changeset for PaperTrail/Psych 4. %>
+
+<div class="crm-history">
+  <div class="crm-card">
+    <div class="crm-card-head">
+      <h2 class="crm-card-title">Purchase sale history</h2>
     </div>
+
+    <%= search_form_for @q, url: view_history_taxi_purchase_sale_details_path(type: params[:type]), class: "crm-filters crm-filter-grid", remote: true, method: "get" do |f| %>
+      <div class="crm-field">
+        <label class="crm-label" for="q_item_id_eq">Voucher ID</label>
+        <%= f.search_field :item_id_eq, value: @item_id, placeholder: "Search by ID", title: "Search by ID", class: "crm-input" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="q_created_at_gteq">From</label>
+        <%= f.date_field :created_at_gteq, value: @start_date, class: "crm-input", title: "Select date from" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="q_created_at_lteq">To</label>
+        <%= f.date_field :created_at_lteq, value: @end_date, class: "crm-input", title: "Select date to" %>
+      </div>
+
+      <div class="crm-field">
+        <label class="crm-label" for="q_event_eq">Event</label>
+        <%= f.select :event_eq, options_for_select(@event, f.object.event_eq), { include_blank: "All events" }, class: "crm-input chosen-select" %>
+      </div>
+
+      <div class="crm-field crm-field--action crm-form-full">
+        <button class="crm-btn crm-btn--primary" name="search_submit" type="submit" value="Search">
+          <i class="fa fa-search" aria-hidden="true"></i> Search
+        </button>
+        <button class="crm-btn crm-btn--ghost" name="submit_pdf" type="submit" value="Logs PDF A4" formtarget="_blank">
+          <i class="fa fa-file-pdf" aria-hidden="true"></i> Logs PDF
+        </button>
+      </div>
+    <% end %>
   </div>
 
-  <div class="row px-3">
-    <div class="col-lg-12 col-sm-12 card shadow border-radius-1">
-      <%= search_form_for @q, url:view_history_taxi_purchase_sale_details_path(type: params[:type]), class: "admin-controls mt-3", remote: true, method: "get" do |f| %>
-        <div class="col-lg-2 form-group float-left">
-          <%= f.search_field :item_id_eq, value: @item_id, placeholder: "search by id", title: "search by id" ,:class=>"form-control" %>
-        </div>
-        <div class="col-lg-2 form-group float-left">
-          <%= f.date_field :created_at_gteq, value:@start_date, class: 'form-control input-sm',title: "Select date from",  placeholder: "YYYY-MM-DD" %>
-        </div>
-        <div class="col-lg-2 form-group float-left">
-          <%= f.date_field :created_at_lteq, value:@end_date,class: 'form-control input-sm' ,title: "Select date to", placeholder: "YYYY-MM-DD"%>
-        </div>
-        <div class="col-lg-2 form-group float-left">
-          <%= f.select :event_eq, options_for_select(@event, f.object.event_eq), {:include_blank => "Select Event"},:class=>"form-control chosen-select" %>
-        </div>
-        <div class="col-lg-2 form-group float-left">
-          <button class="form-control btn btn-primary" name="search_submit" type="submit" value="Search" style="width:100px">Search</button>
-        </div>
-        <div class="col-lg-1.5 form-group float-right mr-3">
-          <button class="form-control btn btn-danger" style="width: 100px;" name="submit_pdf" type="submit" value="Logs PDF A4" formtarget="_blank"><i class="fa fa-file-pdf mr-2"></i>Logs &nbsp;</button>
-        </div>
-      <% end %>
-    </div>
-  </div>
-  <div class="card shadow border-radius-1 mt-3">
-    <table data-toggle="table" data-search="true" class="log-table border-radius-1">
-      <thead class="bg-dark text-light border-radius-1">
-        <tr>
-          <th height="50">Event</th>
-          <th height="50">Who Done it</th>
-          <th height="50">Date</th>
-          <th height="50">ID/P</th>
-          <th height="50">Customers</th>
-          <th height="50" colspan="2" class="make-center">Total Bill</th>
-          <th height="50" colspan="2" class="make-center">
-            <%= (pos_setting_sys_type.present? && pos_setting_sys_type.eql?('HousingScheme')) ? 'Received' : 'Paid'%>
-          </th>
-          <th height="50" colspan="2" class="make-center">Discount</th>
-          <% if pos_setting_sys_type.present? && pos_setting_sys_type != 'HousingScheme' %>
-            <th height="50" colspan="2" class="make-center">Status</th>
-          <% end %>
-          <th height="50">Comment</th>
-        </tr>
-      </thead>
+  <% show_status = pos_setting_sys_type.present? && pos_setting_sys_type != 'HousingScheme' %>
+  <% paid_label  = pos_setting_sys_type.present? && pos_setting_sys_type.eql?('HousingScheme') ? 'Received' : 'Paid' %>
 
-      <tbody>
-        <% @purchase_sale_logs.each do |log| %>
-          <tr class=<%= (log.event == 'destroy') ? 'follow_up_color' :  (log.event == 'update') ? 'cms-table-row1' : 'bg-light' %>>
-            <td class="urdu-font"><%= log&.event  %></td>
-            <td class="urdu-font"><%=User.find_by(id:log&.whodunnit)&.name %></td>
-            <td class="urdu-font" ><%=log&.created_at.strftime("%d%b%y at %I:%M %p")%></td>
-            <td class="urdu-font"><%= link_to " (" + log&.item_id.to_s  + ")", taxi_purchase_sale_details_path('q[id_eq]':log&.item_id,)%></td>
-            <td class="urdu-font"><%=PurchaseSaleDetail.find_by(id:log&.item_id)&.sys_user&.name %></td>
-            <td class="urdu-font"><%= number_with_delimiter(log&.changeset&.try(:[], 'total_bill')&.first.to_i) %></td>
-            <td class="urdu-font"><%= number_with_delimiter(log&.changeset&.try(:[], 'total_bill')&.last.to_i)  %></td>
-            <td class="urdu-font"><%= number_with_delimiter(log&.changeset&.try(:[], 'amount')&.first.to_i) %></td>
-            <td class="urdu-font"><%= number_with_delimiter(log&.changeset&.try(:[], 'amount')&.last.to_i)  %></td>
-            <td class="urdu-font"><%= number_with_delimiter(log&.changeset&.try(:[], 'discount_price')&.first.to_i) %></td>
-            <td class="urdu-font"><%= number_with_delimiter(log&.changeset&.try(:[], 'discount_price')&.last.to_i)  %></td>
-            <% if pos_setting_sys_type.present? && pos_setting_sys_type != 'HousingScheme' %>
-              <td class="urdu-font"><%= log&.changeset&.try(:[], 'status')&.first %></td>
-              <td class="urdu-font"><%= log&.changeset&.try(:[], 'status')&.last  %></td>
+  <div class="crm-card">
+    <div class="crm-table-wrap">
+      <table class="crm-table crm-table--logs log-table">
+        <thead>
+          <tr>
+            <th>Event</th>
+            <th>Who done it</th>
+            <th>Date</th>
+            <th>ID/P</th>
+            <th>Customer</th>
+            <th colspan="2" class="crm-t-num">Total bill</th>
+            <th colspan="2" class="crm-t-num"><%= paid_label %></th>
+            <th colspan="2" class="crm-t-num">Discount</th>
+            <% if show_status %>
+              <th colspan="2">Status</th>
             <% end %>
-            <td class="urdu-font"><%=log&.changeset&.try(:[], 'comment')&.first %><%=log&.changeset&.try(:[], 'comment')&.last %></td>
+            <th>Comment</th>
           </tr>
-        <% end %>
-      </tbody>
-    </table>
-    
-    <div class="col-lg-12 digg_pagination my-2">
-      <div class="float-left page_info">
-        <%= page_entries_info @purchase_sale_logs %>
-      </div>
-      <div class="float-right">
-        <%= paginate @purchase_sale_logs, :container => false , remote: true %>
-      </div>
-    </div>
-  </div>
+        </thead>
 
+        <tbody>
+          <% if @purchase_sale_logs.blank? %>
+            <tr>
+              <td colspan="<%= show_status ? 14 : 12 %>">
+                <div class="crm-empty-state">
+                  <span class="crm-empty-icon" aria-hidden="true"><i class="fa fa-clock-rotate-left"></i></span>
+                  <p class="crm-empty-title">No history for this filter</p>
+                </div>
+              </td>
+            </tr>
+          <% else %>
+            <% @purchase_sale_logs.each do |log| %>
+              <% changes = log_changeset(log) %>
+              <% pair    = ->(key) { Array(changes[key]) } %>
+              <% variant = case log.event
+                           when 'destroy' then 'danger'
+                           when 'update'  then 'warn'
+                           else                'success'
+                           end %>
+              <tr class="<%= 'crm-row--warn' if log.event == 'update' %>">
+                <td>
+                  <span class="crm-pill crm-pill--<%= variant %>"><%= log&.event %></span>
+                </td>
+                <td class="urdu-font"><%= User.find_by(id: log&.whodunnit)&.name %></td>
+                <td><%= log&.created_at&.strftime("%d %b %y at %I:%M %p") %></td>
+                <td><%= link_to "(#{log&.item_id})", taxi_purchase_sale_details_path('q[id_eq]': log&.item_id) %></td>
+                <td class="urdu-font"><%= PurchaseSaleDetail.find_by(id: log&.item_id)&.sys_user&.name %></td>
+                <td class="crm-t-num"><%= number_with_delimiter(pair.call('total_bill').first.to_i) %></td>
+                <td class="crm-t-num"><%= number_with_delimiter(pair.call('total_bill').last.to_i) %></td>
+                <td class="crm-t-num"><%= number_with_delimiter(pair.call('amount').first.to_i) %></td>
+                <td class="crm-t-num"><%= number_with_delimiter(pair.call('amount').last.to_i) %></td>
+                <td class="crm-t-num"><%= number_with_delimiter(pair.call('discount_price').first.to_i) %></td>
+                <td class="crm-t-num"><%= number_with_delimiter(pair.call('discount_price').last.to_i) %></td>
+                <% if show_status %>
+                  <td><%= pair.call('status').first %></td>
+                  <td><%= pair.call('status').last %></td>
+                <% end %>
+                <td class="urdu-font"><%= pair.call('comment').first %><%= pair.call('comment').last %></td>
+              </tr>
+            <% end %>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+
+    <% if @purchase_sale_logs.present? %>
+      <div class="crm-pagefoot digg_pagination">
+        <div class="crm-pagefoot-info page_info">
+          <%= page_entries_info @purchase_sale_logs %>
+        </div>
+        <div class="crm-pagefoot-nav">
+          <%= paginate @purchase_sale_logs, container: false, remote: true %>
+        </div>
+      </div>
+    <% end %>
+  </div>
 </div>

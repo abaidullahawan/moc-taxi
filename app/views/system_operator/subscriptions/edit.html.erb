@@ -16,16 +16,22 @@
                ['Edit', nil]] %>
 
 <div class="mx-auto max-w-3xl">
-  <% if @subscription.errors.any? %>
+  <% if @subscription.errors.any? || @yearly_save_error.present? || @yearly_load_error.present? %>
     <div class="mb-4 rounded-[14px] border border-red-200 bg-danger-soft px-4 py-3.5" role="alert">
       <p class="flex items-center gap-2 text-[0.88rem] font-bold text-danger">
         <%= dz_icon(:alert, size: 16) %>
-        <%= pluralize(@subscription.errors.count, "error") %> prohibited this subscription from being saved
+        <% if @subscription.errors.any? %>
+          <%= pluralize(@subscription.errors.count, "error") %> prohibited this subscription from being saved
+        <% else %>
+          Could not save hosting expiry
+        <% end %>
       </p>
       <ul class="mt-2 list-disc space-y-0.5 pl-9 text-[0.84rem] text-danger">
         <% @subscription.errors.full_messages.each do |message| %>
           <li><%= message %></li>
         <% end %>
+        <% if @yearly_save_error.present? %><li><%= @yearly_save_error %></li><% end %>
+        <% if @yearly_load_error.present? %><li><%= @yearly_load_error %></li><% end %>
       </ul>
     </div>
   <% end %>
@@ -53,21 +59,30 @@
       </div>
 
       <div>
-        <%= f.label :amount, "Monthly amount", class: dz_label %>
+        <%= f.label :amount, "Amount", class: dz_label %>
         <%= f.number_field :amount, step: "0.01", placeholder: "0.00", class: "#{dz_input} dash-nums" %>
       </div>
 
       <div>
         <%= f.label :started_on, "Started on", class: dz_label %>
-        <%= f.date_field :started_on, class: dz_input %>
+        <%= f.date_field :started_on, class: dz_input, id: "subscription_started_on" %>
       </div>
 
       <div class="sm:col-span-2">
-        <%= f.label :expires_on, "Expires on", class: dz_label %>
-        <%= f.date_field :expires_on, class: dz_input %>
+        <%= label_tag :yearly_expires_on, "Yearly expires on", class: dz_label %>
+        <%= date_field_tag :yearly_expires_on, @yearly_expires_on&.strftime("%Y-%m-%d"),
+              class: dz_input, id: "yearly_expires_on" %>
+        <p class="mt-1.5 text-[0.78rem] text-muted">
+          Year-end hosting licence. A past date blocks this company&rsquo;s login when the monthly plan below is not in control.
+        </p>
+      </div>
+
+      <div class="sm:col-span-2">
+        <%= f.label :expires_on, "Monthly expires on", class: dz_label %>
+        <%= f.date_field :expires_on, class: dz_input, id: "subscription_expires_on" %>
         <p class="mt-1.5 flex items-center gap-1.5 text-[0.78rem] text-muted">
           <span class="text-warning"><%= dz_icon(:alert, size: 13) %></span>
-          A past date — or an Inactive status — blocks this company's login.
+          Monthly plan end date. When set (or status is Inactive), login follows this date — not yearly.
         </p>
       </div>
 
