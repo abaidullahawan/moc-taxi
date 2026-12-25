@@ -76,31 +76,21 @@ every :day, at: '4:00 am' do
   rake 'db:logs_files_save_daily'
 end
 
-# Runs after the nightly dump (03:00) and both report tasks (04:00, 04:30), so
-# it never deletes something generated minutes earlier. Without this, shared/
-# grows without bound -- it reached 66 GB on the previous server.
-every :day, at: '5:00 am' do
-  puts 'Prune old dumps and reports'
-  rake 'db:prune_artifacts'
-end
-
 # The 09:00 daily report email is scheduled in Sidekiq (sidekiq-cron, see
 # config/initializers/sidekiq.rb), not here. Don't add it here too: both would run.
 
 # PDF/CSV exports are kept for a week (ExportStore::RETENTION), then deleted --
 # the private store, its job files, and anything left in the old public/pdfs
-# and public/csvs. A separate entry from the one above: db:prune_artifacts is
-# not defined in lib/tasks, so that cron line fails every night, and it must
-# not take this down with it.
+# and public/csvs.
 every :day, at: '5:15 am' do
   rake 'exports:prune'
 end
 
 # Empties log/production.log every two days, keeping the previous one as
-# production.log.1.gz (lib/tasks/logs.rake). 21:00 server time (UTC) is 2 am in
-# Pakistan, when nobody is using the app. A looping request once grew the log
+# production.log.1.gz (lib/tasks/logs.rake). 2 am server time
+# (Asia/Karachi), when nobody is using the app. A looping request once grew the log
 # to 19 GB in a day.
-every '0 21 */2 * *' do
+every '0 2 */2 * *' do
   rake 'logs:rotate'
 end
 

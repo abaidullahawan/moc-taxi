@@ -1,8 +1,8 @@
 # config valid for current version and patch releases of Capistrano
 lock "~> 3.20.1"
 
-set :application, "euroerp"
-set :repo_url, "git@github.com:abaidullahawan/moc-pos.git"
+set :application, "moc-taxi"
+set :repo_url, "git@github.com:abaidullahawan/moc-taxi.git"
 
 # A deploy has silent stretches of several minutes (assets:precompile, Sidekiq
 # booting). Something on the network path drops a connection that quiet: the
@@ -28,7 +28,28 @@ append :linked_files, 'config/database.yml', 'config/secrets.yml', 'config/stora
 set :passenger_restart_with_touch, true
 # Default branch is :master
 # ask :branch, `git rev-parse --abbrev-ref HEAD`.chomp
-set :branch, 'base'
+set :branch, 'main'
+
+# capistrano-sidekiq's hooks run only on servers with this role. The unit is
+# the deploy user's own systemd service, reading the same env file as Passenger.
+set :sidekiq_roles, :app
+set :sidekiq_service_unit_env_files, -> { ["#{shared_path}/moc-taxi.env"] }
+
+# Passenger boots lazily after a restart, so without this the first visitor
+# waits for it. Make that request here, and fail the deploy if it fails.
+namespace :deploy do
+  desc 'Boot the app before real traffic reaches it'
+  task :warm_up do
+    on roles(:app) do
+      execute :curl, '--silent', '--show-error', '--fail', '--output', '/dev/null',
+              '--max-time', '300', '--retry', '3', '--retry-all-errors',
+              '--write-out', "'warm-up: HTTP %{http_code} in %{time_total}s\\n'",
+              'http://127.0.0.1/users/sign_in'
+    end
+  end
+end
+after 'deploy:finished', 'deploy:warm_up'
+after 'deploy:warm_up', 'sidekiq:wait_started'
 
 # Default deploy_to directory is /var/www/my_app_name
 # set :deploy_to, "/var/www/my_app_name"
