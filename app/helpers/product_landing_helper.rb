@@ -1,12 +1,12 @@
 # frozen_string_literal: true
 
-# What differs between the product landing sites (POS on munshionclick.com,
+# What differs between the product landing sites (Taxi, this app's own page;
 # CRM on crm.munshionclick.com, Restaurant on food.munshionclick.com) outside
 # each page's own content: the header button and the footer. The legal pages
 # are shared by every host, so they read this too and keep the visitor on the
 # product they came from.
 #
-# product_landing_page names the product for the current host (nil = POS).
+# product_landing_page names the product for the current host (nil = Taxi).
 module ProductLandingHelper
   # The number in the site footer. The CRM and Restaurant brochures sell a free
   # 15-minute demo booked over WhatsApp, so their buttons open a chat with it.
@@ -18,7 +18,7 @@ module ProductLandingHelper
 
   # cta_label / cta_href — the header's brand button, as seen from a page other
   #                        than the landing page itself (hence "/#...")
-  # blurb, sections      — home/_site_footer locals; absent = the POS defaults
+  # blurb, sections      — home/_site_footer locals
   def landing_chrome(page = product_landing_page)
     case page
     when 'crm'
@@ -36,7 +36,12 @@ module ProductLandingHelper
         sections: [['Features', '#features'], ['How it works', '#workflow'], ['What’s included', '#included'], ['FAQ', '#faq']]
       }
     else
-      { cta_label: 'Start free trial', cta_href: '/#pricing' }
+      {
+        cta_label: 'Book a free demo',
+        cta_href: taxi_demo_href,
+        blurb: 'Software for Umrah taxi and transport companies — bookings, routes, WhatsApp, company bills and accounts in one system.',
+        sections: [['Features', '#features'], ['How it works', '#workflow'], ['What’s included', '#included'], ['FAQ', '#faq']]
+      }
     end
   end
 
@@ -77,7 +82,7 @@ module ProductLandingHelper
   end
 
   # The product whose site this host is, by the same map HomeController#index
-  # uses to choose the page. nil (POS) when there is no request, e.g. a mailer.
+  # uses to choose the page. nil (Taxi) when there is no request, e.g. a mailer.
   def product_landing_page
     HomeController::PRODUCT_LANDING_PAGES[request&.host]
   end

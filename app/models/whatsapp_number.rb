@@ -8,8 +8,9 @@
 #   1. the number they are assigned to (user_ids), if any
 #   2. otherwise the company's default number
 # That number sends their "Send PDF on WhatsApp" documents and ledgers, and is
-# the one their leads' chats are read from in the chat dock. Super admins
-# (WhatsappChatsController.allowed?) can switch the dock to any number.
+# the one their leads' chats are read from in the chat dock. A user assigned
+# to a number sees all of its chats (Inbox → WhatsApp) and no other number's;
+# super admins (WhatsappChatsController.allowed?) can switch to any number.
 #
 # A user is on at most one number: assigning them to one takes them off the
 # others.
@@ -25,6 +26,15 @@
 # scan; its instance is "cloud-<phone_number_id>", so the message store, live
 # updates and read marks, which are all keyed by instance, work unchanged.
 # Only companies with WhatsappSetting#cloud_api_enabled may add one (pilot).
+#
+# auto_leads: with the company's lead mode on "Automatically"
+# (WhatsappSetting#auto_leads?), whether a new number's first message to this
+# number makes a lead (WhatsappAutoLead). Ticked per number on Settings →
+# WhatsApp; true unless someone unticked it.
+#
+# voice_linked_at: a QR-linked number's calling link (WaVoice), a second
+# linked device held by the wa_voice service; set when it is linked, nil when
+# calls are off. #voice? numbers ring and call like the official ones.
 #
 # Central database, like LeadFlow: users is central, and `company` is the
 # tenant's connection key (e.g. "production_ews").
@@ -56,6 +66,23 @@ class WhatsappNumber < ApplicationRecord
     numbers = for_company_key(company).to_a
     numbers = [create_primary!(company)] if numbers.empty?
     numbers.sort_by { |n| [n.is_default? ? 0 : 1, n.id] }
+  end
+
+  # The number a customer wrote to first: the company number of their
+  # earliest saved incoming message (WhatsappMessage), or nil when none is
+  # saved. That is the number an automatic lead came in on, and the one the
+  # lead's chat is read and answered on by default. numbers: the company's
+  # (.for_company), to pick from; a removed number is nil.
+  def self.came_in_on(company, phones, numbers = for_company_key(company).to_a)
+    phones = Array(phones).map(&:to_s).compact_blank.uniq
+    return if phones.empty?
+
+    # Evolution replays some messages with a broken timestamp (1970); those
+    # are not the first message.
+    id, instance = WhatsappMessage.where(company: company.to_s, phone: phones, from_me: false)
+                                  .where(sent_at: Time.zone.local(2015)..)
+                                  .order(:sent_at, :id).pick(:whatsapp_number_id, :instance)
+    numbers.find { |n| n.id == id } || (numbers.find { |n| n.instance == instance } if instance)
   end
 
   # The number user sends from, out of a company's numbers (.for_company).
@@ -91,6 +118,17 @@ class WhatsappNumber < ApplicationRecord
 
   def cloud?
     provider == 'cloud'
+  end
+
+  # Voice calls through wa_voice (WaVoice): a QR-linked number whose calling
+  # link is up. False on a database not migrated yet.
+  def voice?
+    !cloud? && has_attribute?(:voice_linked_at) && voice_linked_at.present? && WaVoice.enabled?
+  end
+
+  # Takes and makes WhatsApp calls in the app (official calling, or wa_voice).
+  def calls?
+    cloud? || voice?
   end
 
   def gateway

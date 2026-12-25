@@ -22,6 +22,12 @@
   Pages with the full chat box (#wa-dock, not lead-only) ring there instead,
   so this stays quiet on them. Vanilla JS and its own styles, so it works on
   both shells.
+
+  QR-linked numbers with calls on (engine 'voice', WaVoice) ring here on
+  every page, the chat box's too, and the chat box's Call button places
+  their calls here (window.__waCallRinger.dial). Their audio goes over a
+  WebSocket to the wa_voice service, 16 kHz mono 16-bit PCM both ways,
+  through two AudioWorklets (WORKLET) and a resampler.
 %>
 <% ringer_numbers = whatsapp_call_ringer_numbers %>
 <% if ringer_numbers.any? %>
@@ -29,8 +35,9 @@
        cable: ActionCable.server.config.mount_path || '/cable',
        inbox: whatsapp_inbox_path,
        numbers: ringer_numbers.map do |n|
-         { id: n[:id], label: n[:label], ticket: WhatsappLive.ticket(n[:instance]),
+         { id: n[:id], label: n[:label], ticket: WhatsappLive.ticket(n[:instance]), engine: n[:engine] || 'cloud',
            ringing: whatsapp_chat_ringing_calls_path(wa_number: n[:id]),
+           dial: whatsapp_chat_calls_path(wa_number: n[:id]),
            answer: whatsapp_chat_call_answer_path(call_id: 'CALL_ID', wa_number: n[:id]),
            accept: whatsapp_chat_call_accept_path(call_id: 'CALL_ID', wa_number: n[:id]),
            reject: whatsapp_chat_call_reject_path(call_id: 'CALL_ID', wa_number: n[:id]),
@@ -182,10 +189,15 @@
       var timers = { ring: null, blink: null, hide: null, clock: null, collapse: null };
       var note = null, titleBefore = null;
 
-      // The full chat box on this page rings (and answers) calls itself.
+      // The full chat box on this page rings (and answers) official numbers'
+      // calls itself; voice numbers' always ring here.
       function dockOwnsCalls() {
         var dock = document.getElementById('wa-dock');
         return !!(dock && dock.dataset.scope !== 'lead');
+      }
+      function isVoice(c) {
+        var n = numbers[c.numberId];
+        return !!(n && n.engine === 'voice');
       }
 
       function url(kind, c) {
@@ -278,6 +290,7 @@
         if (c.over) return c.overText;
         if (c.status === 'answered') return (c.muted ? 'Muted · ' : 'On call · ') + elapsed(c);
         if (c.status === 'connecting') return 'Connecting…';
+        if (c.outgoing) return c.status === 'ringing' ? 'Ringing…' : 'Calling…';
         var number = numbers[c.numberId];
         var line = config.numbers.length > 1 && number ? ' · ' + number.label : '';
         return 'WhatsApp' + (c.name && c.phone ? ' · +' + c.phone : ' call') + line;
@@ -369,8 +382,9 @@
       }
 
       // ── the call itself (WebRTC; the server relays the SDP to Meta) ──
-      function media() {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.RTCPeerConnection) {
+      function media(voice) {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia ||
+            (voice ? !window.AudioWorkletNode || !window.WebSocket : !window.RTCPeerConnection)) {
           return Promise.reject(new Error('This browser cannot take calls (it needs a secure https page).'));
         }
         return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
@@ -389,29 +403,34 @@
       }
       function micOn(c) {
         if (c.stream) c.stream.getAudioTracks().forEach(function (t) { t.enabled = !c.muted; });
+        // wa_voice tells WhatsApp, so the customer sees "muted".
+        if (c.ws && c.ws.readyState === 1) c.ws.send(JSON.stringify({ op: 'mute', muted: !!c.muted }));
       }
 
       // The pill's bars follow the call's sound: the louder of the caller and
       // you (not you while muted).
       function meter(c) {
-        var taps = [];
-        try {
-          if (!ctx || ctx.state !== 'running') return;
-          [el.audio.srcObject, c.stream].forEach(function (stream, i) {
-            if (!stream || !stream.getAudioTracks().length) return;
-            var analyser = ctx.createAnalyser();
-            analyser.fftSize = 64;
-            analyser.smoothingTimeConstant = 0.6;
-            var source = ctx.createMediaStreamSource(stream);
-            source.connect(analyser); // not to the speakers: the <audio> plays it
-            taps.push({ analyser: analyser, source: source, data: new Uint8Array(analyser.frequencyBinCount), mine: i === 1 });
-          });
-        } catch (e) { return; }
+        // A voice call taps its own audio graph (voiceStart).
+        var taps = (c.taps || []).slice();
+        if (!taps.length) {
+          try {
+            if (!ctx || ctx.state !== 'running') return;
+            [el.audio.srcObject, c.stream].forEach(function (stream, i) {
+              if (!stream || !stream.getAudioTracks().length) return;
+              var analyser = ctx.createAnalyser();
+              analyser.fftSize = 64;
+              analyser.smoothingTimeConstant = 0.6;
+              var source = ctx.createMediaStreamSource(stream);
+              source.connect(analyser); // not to the speakers: the <audio> plays it
+              taps.push({ analyser: analyser, source: source, data: new Uint8Array(analyser.frequencyBinCount), mine: i === 1 });
+            });
+          } catch (e) { return; }
+        }
         if (!taps.length) return;
         var bands = [[1, 3], [3, 5], [5, 8], [8, 12], [12, 18]];
         (function frame() {
           if (call !== c || c.over) {
-            taps.forEach(function (t) { try { t.source.disconnect(); } catch (e) {} });
+            taps.forEach(function (t) { if (t.source) { try { t.source.disconnect(); } catch (e) {} } });
             el.bars.forEach(function (b) { b.style.transform = ''; });
             return;
           }
@@ -439,6 +458,18 @@
         c.status = 'connecting';
         stopAlerts();
         render();
+        if (isVoice(c)) {
+          media(true).then(function (stream) {
+            if (c.over) { stream.getTracks().forEach(function (t) { t.stop(); }); return null; }
+            c.stream = stream;
+            return post('answer', c).then(function (data) {
+              if (c.over) return;
+              if (!data.voice) throw new Error('This number cannot take calls here.');
+              return voiceStart(c, data.voice);
+            });
+          }).catch(function (err) { failed(c, err.message); });
+          return;
+        }
         media().then(function (stream) {
           if (c.over) { stream.getTracks().forEach(function (t) { t.stop(); }); return null; }
           c.stream = stream;
@@ -462,20 +493,227 @@
           });
         }).then(function (data) {
           if (!data || c.over) return;
-          c.status = 'answered';
-          c.startedAt = Date.now();
-          c.expanded = true; // open for a moment, then down to the pill
-          micOn(c);
-          clearInterval(timers.clock);
-          timers.clock = setInterval(function () {
-            if (call !== c || c.over) return clearInterval(timers.clock);
-            el.time.textContent = elapsed(c);
-            el.kicker.textContent = kicker(c);
-          }, 1000);
-          render();
-          collapseLater(2500);
-          meter(c);
+          talking(c);
         }).catch(function (err) { failed(c, err.message); });
+      }
+
+      // Both sides are on: the clock starts, the island shrinks to the pill.
+      function talking(c) {
+        if (c.over || c.status === 'answered') return;
+        c.status = 'answered';
+        c.startedAt = Date.now();
+        c.expanded = true; // open for a moment, then down to the pill
+        micOn(c);
+        clearInterval(timers.clock);
+        timers.clock = setInterval(function () {
+          if (call !== c || c.over) return clearInterval(timers.clock);
+          el.time.textContent = elapsed(c);
+          el.kicker.textContent = kicker(c);
+        }, 1000);
+        render();
+        collapseLater(2500);
+        meter(c);
+      }
+
+      // ── voice on a QR-linked number (wa_voice) ──
+      // The microphone goes out and the caller comes in as 16 kHz mono 16-bit
+      // PCM over the call's WebSocket. Two AudioWorklets do the capturing and
+      // the playing; the playing one keeps a little audio in hand against
+      // network jitter, and drops the oldest when it falls behind.
+      var VOICE_RATE = 16000;
+      var WORKLET = [
+        'class WvCapture extends AudioWorkletProcessor {',
+        '  constructor() { super(); this.buf = new Float32Array(2048); this.n = 0; }',
+        '  process(inputs) {',
+        '    var ch = inputs[0] && inputs[0][0];',
+        '    if (ch) for (var i = 0; i < ch.length; i++) {',
+        '      this.buf[this.n++] = ch[i];',
+        '      if (this.n === this.buf.length) { this.port.postMessage(this.buf.slice(0)); this.n = 0; }',
+        '    }',
+        '    return true;',
+        '  }',
+        '}',
+        'class WvPlay extends AudioWorkletProcessor {',
+        '  constructor() {',
+        '    super();',
+        '    this.q = []; this.queued = 0; this.cur = null; this.pos = 0; this.started = false;',
+        '    var self = this;',
+        '    this.port.onmessage = function (e) {',
+        '      self.q.push(e.data); self.queued += e.data.length;',
+        '      while (self.queued > sampleRate * 0.4 && self.q.length > 1) self.queued -= self.q.shift().length;',
+        '    };',
+        '  }',
+        '  process(inputs, outputs) {',
+        '    var out = outputs[0][0];',
+        '    if (!this.started) {',
+        '      if (this.queued < sampleRate * 0.12) { out.fill(0); return true; }',
+        '      this.started = true;',
+        '    }',
+        '    for (var i = 0; i < out.length; i++) {',
+        '      if (!this.cur || this.pos >= this.cur.length) {',
+        '        this.cur = this.q.shift() || null; this.pos = 0;',
+        '        if (!this.cur) { out.fill(0, i); this.started = false; break; }',
+        '        this.queued -= this.cur.length;',
+        '      }',
+        '      out[i] = this.cur[this.pos++];',
+        '    }',
+        '    return true;',
+        '  }',
+        '}',
+        "registerProcessor('wv-capture', WvCapture);",
+        "registerProcessor('wv-play', WvPlay);"
+      ].join('\n');
+
+      // Linear-interpolating resampler, carried across chunks. Going down to
+      // 16 kHz it first takes off what that rate cannot hold (two one-pole
+      // low-passes), so it does not fold back as hiss.
+      function Resampler(from, to) {
+        this.step = from / to;
+        this.t = 0;
+        this.last = 0;
+        this.lp = from > to ? 1 - Math.exp(-2 * Math.PI * (to * 0.45) / from) : 0;
+        this.y1 = 0;
+        this.y2 = 0;
+      }
+      Resampler.prototype.run = function (input) {
+        var x = input;
+        if (this.lp) {
+          x = new Float32Array(input.length);
+          for (var k = 0; k < input.length; k++) {
+            this.y1 += this.lp * (input[k] - this.y1);
+            this.y2 += this.lp * (this.y1 - this.y2);
+            x[k] = this.y2;
+          }
+        }
+        var n = x.length, out = [], t = this.t;
+        if (!n) return out;
+        while (t <= n - 1) {
+          var i = Math.floor(t), f = t - i;
+          var a = i < 0 ? this.last : x[i];
+          var b = x[Math.min(i + 1, n - 1)];
+          out.push(a + (b - a) * f);
+          t += this.step;
+        }
+        this.t = t - n;
+        this.last = x[n - 1];
+        return out;
+      };
+      function toPCM(samples) {
+        var pcm = new Int16Array(samples.length);
+        for (var i = 0; i < samples.length; i++) {
+          var v = Math.max(-1, Math.min(1, samples[i]));
+          pcm[i] = v < 0 ? v * 32768 : v * 32767;
+        }
+        return pcm.buffer;
+      }
+      function fromPCM(buffer) {
+        var pcm = new Int16Array(buffer), out = new Float32Array(pcm.length);
+        for (var i = 0; i < pcm.length; i++) out[i] = pcm[i] / 32768;
+        return out;
+      }
+      function tap(actx, node, mine) {
+        var analyser = actx.createAnalyser();
+        analyser.fftSize = 64;
+        analyser.smoothingTimeConstant = 0.6;
+        node.connect(analyser);
+        return { analyser: analyser, data: new Uint8Array(analyser.frequencyBinCount), mine: mine };
+      }
+
+      // Opens the call's audio on wa_voice with the ticket the app signed
+      // (voice: { ws:, ticket: }). c.stream is the microphone, already open.
+      function voiceStart(c, voice) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        var actx = c.actx = new AC();
+        if (actx.state === 'suspended') actx.resume();
+        var source = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+        return actx.audioWorklet.addModule(source).then(function () {
+          URL.revokeObjectURL(source);
+          if (c.over) return;
+          var mic = actx.createMediaStreamSource(c.stream);
+          var capture = new AudioWorkletNode(actx, 'wv-capture');
+          var silent = actx.createGain();
+          silent.gain.value = 0; // keeps the capture running; you do not hear yourself
+          mic.connect(capture);
+          capture.connect(silent);
+          silent.connect(actx.destination);
+          var play = new AudioWorkletNode(actx, 'wv-play', { numberOfInputs: 0, outputChannelCount: [1] });
+          play.connect(actx.destination);
+          c.taps = [tap(actx, play, false), tap(actx, mic, true)];
+
+          var down = new Resampler(actx.sampleRate, VOICE_RATE);
+          var up = new Resampler(VOICE_RATE, actx.sampleRate);
+          var ws = c.ws = new WebSocket(voice.ws + (voice.ws.indexOf('?') < 0 ? '?' : '&') + 't=' + encodeURIComponent(voice.ticket));
+          ws.binaryType = 'arraybuffer';
+          capture.port.onmessage = function (e) {
+            var samples = down.run(e.data); // always, so the resampler keeps its place
+            if (ws.readyState === 1 && !c.muted && c.status === 'answered') ws.send(toPCM(samples));
+          };
+          ws.onmessage = function (e) {
+            if (typeof e.data === 'string') {
+              var msg;
+              try { msg = JSON.parse(e.data); } catch (err) { return; }
+              voiceEvent(c, msg);
+              return;
+            }
+            var out = Float32Array.from(up.run(fromPCM(e.data)));
+            play.port.postMessage(out, [out.buffer]);
+          };
+          ws.onclose = function () {
+            if (c.ws === ws) c.ws = null;
+            if (!c.over) end(c, c.startedAt ? 'Call ended · ' + elapsed(c) : 'The call could not connect.');
+          };
+        });
+      }
+
+      // What wa_voice says about the call on its socket.
+      function voiceEvent(c, msg) {
+        if (c.over) return;
+        if (msg.call_id && !c.id) c.id = msg.call_id;
+        switch (msg.event) {
+          case 'calling':
+          case 'connecting':
+          case 'ringing':
+            if (c.status !== 'answered') { c.status = msg.event; render(); }
+            break;
+          case 'answered':
+            talking(c);
+            break;
+          case 'ended':
+            end(c, c.startedAt ? 'Call ended · ' + clockText(msg.duration || (Date.now() - c.startedAt) / 1000)
+              : c.outgoing ? (msg.reason === 'rejected' ? 'Declined' : 'No answer') : 'Call ended');
+            break;
+          case 'error':
+            end(c, msg.message ? msg.message.charAt(0).toUpperCase() + msg.message.slice(1) : 'The call could not connect.');
+            break;
+        }
+      }
+
+      // The chat box's Call button on a voice number:
+      // { numberId, jid, phone, name }. False when that number is not one of
+      // this ringer's voice numbers (the chat box then does nothing).
+      function dial(opts) {
+        var n = opts && numbers[String(opts.numberId)];
+        if (!n || n.engine !== 'voice') return false;
+        if (call && !call.over) {
+          if (window.crmToast) window.crmToast('You are already on a call.', 'bad');
+          return true;
+        }
+        unlock();
+        var c = call = { id: null, numberId: String(opts.numberId), name: opts.name, phone: opts.phone,
+                         status: 'calling', mine: true, outgoing: true };
+        render();
+        media(true).then(function (stream) {
+          if (c.over) { stream.getTracks().forEach(function (t) { t.stop(); }); return null; }
+          c.stream = stream;
+          var body = { name: opts.name || '' };
+          if (opts.jid) body.jid = opts.jid; else body.number = opts.phone;
+          return post('dial', c, body).then(function (data) {
+            if (c.over) return;
+            if (!data.voice) throw new Error('This number cannot make calls here.');
+            return voiceStart(c, data.voice);
+          });
+        }).catch(function (err) { failed(c, err.message); });
+        return true;
       }
 
       // Tears down the audio and shows how the call ended.
@@ -487,18 +725,23 @@
         clearInterval(timers.clock);
         clearTimeout(timers.collapse);
         if (c.pc) { try { c.pc.close(); } catch (e) {} }
+        // A voice call: closing its socket ends it on wa_voice too.
+        if (c.ws) { try { c.ws.close(); } catch (e) {} c.ws = null; }
+        if (c.actx) { try { c.actx.close(); } catch (e) {} c.actx = null; }
+        c.taps = null;
         if (c.stream) c.stream.getTracks().forEach(function (t) { t.stop(); });
         el.audio.srcObject = null;
         if (call === c) render();
       }
       function failed(c, message) {
-        if (c && !c.over) post('hangup', c).catch(function () {});
+        if (c && !c.over && c.id) post('hangup', c).catch(function () {});
         end(c, message || 'The call could not connect.');
       }
       function hangUp() {
         var c = call;
         if (!c || c.over) return;
-        post('hangup', c).catch(function () {});
+        if (c.ws && c.ws.readyState === 1) c.ws.send(JSON.stringify({ op: 'hangup' }));
+        if (c.id) post('hangup', c).catch(function () {});
         end(c, 'Call ended' + (c.startedAt ? ' · ' + elapsed(c) : ''));
       }
       function decline() {
@@ -535,7 +778,7 @@
         e.returnValue = '';
       });
       window.addEventListener('pagehide', function () {
-        if (!onCall() || !navigator.sendBeacon) return;
+        if (!onCall() || !call.id || !navigator.sendBeacon) return;
         var form = new FormData();
         form.append('authenticity_token', csrf());
         navigator.sendBeacon(url('hangup', call), form);
@@ -544,7 +787,7 @@
       function onEvent(numberId, ev) {
         if (!ev || ev.type !== 'call' || !ev.call) return;
         var info = ev.call;
-        if (ev.event === 'incoming') { if (!dockOwnsCalls()) show(info, numberId); return; }
+        if (ev.event === 'incoming') { if (info.voice || !dockOwnsCalls()) show(info, numberId); return; }
         var c = call;
         if (!c || c.id !== info.id || c.over) return;
         if (ev.event === 'claimed' || ev.event === 'answered') { if (!c.mine) end(c, 'Answered by a colleague'); }
@@ -553,13 +796,14 @@
 
       // Calls already ringing (page opened mid-ring, or back after a drop).
       function checkRinging() {
-        if (dockOwnsCalls() || (call && !call.over)) return;
+        if (call && !call.over) return;
         config.numbers.forEach(function (n) {
+          if (n.engine !== 'voice' && dockOwnsCalls()) return;
           fetch(n.ringing, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (data) {
               var info = data && (data.calls || [])[0];
-              if (info && !dockOwnsCalls()) show(info, n.id);
+              if (info && (n.engine === 'voice' || !dockOwnsCalls())) show(info, n.id);
             }).catch(function () {});
         });
       }
@@ -606,7 +850,13 @@
           config = next;
           index();
           checkRinging();
-        }
+        },
+        // For the chat box's Call button on a QR-linked number.
+        canDial: function (numberId) {
+          var n = numbers[String(numberId)];
+          return !!(n && n.engine === 'voice' && navigator.mediaDevices && window.AudioWorkletNode);
+        },
+        dial: dial
       };
       // A turbolinks visit to a page without the ringer (signed out, or a
       // user it no longer rings for): stop, unless a call is still on.

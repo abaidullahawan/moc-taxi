@@ -1,0 +1,75 @@
+<%# The lead page's call history: every call logged against this lead
+    (CallLog#lead_id, set from the phone number when the call is logged), most
+    recent first -- when, which way, how long, who and over what. The cells
+    are the call-logs list's own partials, so both read the same.
+    locals: lead:
+
+    id: the header's "Call logs" button scrolls here (#lead-call-logs). %>
+<% calls = lead.call_logs.includes(:user).order(Arel.sql('COALESCE(called_at, created_at) DESC'), id: :desc) %>
+<% total = calls.count %>
+<% shown = calls.limit(50).to_a %>
+<% talk_secs = calls.where(call_type: %w[INCOMING OUTGOING]).sum(:duration).to_i %>
+<section class="crm-card lead-calls" id="lead-call-logs">
+  <div class="crm-card-head">
+    <h2 class="crm-card-title">
+      <i class="fas fa-phone lead-calls-logo" aria-hidden="true"></i>
+      Call logs <span class="crm-card-note">(<%= total %>)</span>
+    </h2>
+    <% if total.positive? %>
+      <div class="crm-card-actions">
+        <span class="crm-card-note" title="Total time on answered calls">
+          <%= talk_secs >= 3600 ? Time.at(talk_secs).utc.strftime('%-Hh %-Mm') : "#{talk_secs / 60}m #{talk_secs % 60}s" %> talk time
+        </span>
+      </div>
+    <% end %>
+  </div>
+  <div class="crm-card-body crm-card-body--scroll">
+    <% if shown.any? %>
+      <div class="crm-sublist">
+        <% shown.each do |call| %>
+          <article class="crm-subcard lead-call">
+            <div class="crm-subcard-head">
+              <%= render 'v2/zerobase/call_logs/partials/cell_call_type', record: call %>
+              <span class="crm-days"><%= render 'v2/zerobase/call_logs/partials/cell_called_at', record: call %></span>
+            </div>
+            <div class="crm-subcard-grid">
+              <div>
+                <span class="crm-subcard-label">Duration</span>
+                <span class="crm-subcard-value"><%= render 'v2/zerobase/call_logs/partials/cell_duration', record: call %></span>
+              </div>
+              <div>
+                <span class="crm-subcard-label">Agent</span>
+                <span class="crm-subcard-value"><%= render 'v2/zerobase/call_logs/partials/cell_agent', record: call %></span>
+              </div>
+              <div>
+                <span class="crm-subcard-label">Via</span>
+                <%# Text, not the list's cell_channel: its fab / FA6 icons do not
+                    render on this page's Bootstrap shell. nil = logged before
+                    the route was recorded, which was the phone's call log. %>
+                <span class="crm-subcard-value"><%= call.channel_label || 'Phone' %></span>
+              </div>
+              <div>
+                <span class="crm-subcard-label">Number</span>
+                <span class="crm-subcard-value"><%= call.phone_number.presence || '—' %></span>
+              </div>
+              <% if call.notes.present? %>
+                <div class="crm-subcard-full">
+                  <span class="crm-subcard-label">Notes</span>
+                  <span class="crm-subcard-value"><%= call.notes %></span>
+                </div>
+              <% end %>
+            </div>
+          </article>
+        <% end %>
+      </div>
+      <% if total > shown.size %>
+        <p class="crm-subcard-by">
+          Showing the latest <%= shown.size %> of <%= total %>.
+          <%= link_to 'View all', flattened_call_logs_path(q: { lead_id_eq: lead.id }) %>
+        </p>
+      <% end %>
+    <% else %>
+      <p class="crm-muted">No calls logged with this lead yet.</p>
+    <% end %>
+  </div>
+</section>

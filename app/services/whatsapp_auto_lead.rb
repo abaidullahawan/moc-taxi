@@ -4,6 +4,8 @@
 # lead_mode 'auto'). WhatsappEventsEndpoint hands it every Evolution body;
 # for an incoming one-to-one message to a company that has it on, it queues
 # WhatsappLeadJob, which checks the CRM and makes the lead on the tenant.
+# Only for the company's numbers ticked under Settings → WhatsApp
+# (WhatsappNumber#auto_leads, every number unless someone unticked it).
 #
 # Runs in the webhook, so it never touches a tenant database and never fails
 # the request. A number is queued at most once a day per company (a Redis
@@ -24,13 +26,13 @@ module WhatsappAutoLead
     return if raws.empty?
 
     number = WhatsappNumber.find_by(instance: instance)
-    return unless number && WhatsappSetting.find_by(company: number.company)&.auto_leads?
+    return unless number&.auto_leads? && WhatsappSetting.find_by(company: number.company)&.auto_leads?
 
     raws.each do |raw|
       phone = phone_of(number, raw)
       next unless phone && claim(number.company, phone)
 
-      WhatsappLeadJob.perform_later(number.company, phone, raw['pushName'].to_s.first(100))
+      WhatsappLeadJob.perform_later(number.company, phone, raw['pushName'].to_s.first(100), number.id)
     end
   rescue StandardError => e
     Rails.logger.warn("[WhatsappAutoLead] #{instance}: #{e.class}: #{e.message}")
@@ -56,7 +58,7 @@ module WhatsappAutoLead
     key = raw['key']
     jid = key['remoteJid'].to_s
     phone = WhatsappInbox.phone_of(jid) || WhatsappInbox.phone_of(key['remoteJidAlt'].to_s)
-    phone ||= Rails.cache.read("whatsapp-lid/#{number.instance}/#{jid}").presence if jid.end_with?('@lid')
+    phone ||= WhatsappCache.store.read("whatsapp-lid/#{number.instance}/#{jid}").presence if jid.end_with?('@lid')
     phone if phone.to_s.length >= 10
   end
 

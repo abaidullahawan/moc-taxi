@@ -62,9 +62,17 @@ class EvolutionApi
   # Starts pairing: creates the instance if it is missing, and returns the QR
   # to scan as { qr: "data:image/png;base64,...", pairing_code: }. Called
   # again while the QR is on screen it returns a fresh one (they expire).
-  def connect
-    create unless state
+  #
+  # fresh: the instance was just deleted (#reset): made again whatever state
+  # the gateway still reports for it while it removes the old one.
+  def connect(fresh: false)
+    if fresh || state.nil?
+      wait_until_removed
+      create
+    end
     sync_full_history
+    # Before the scan: the phone tells its saved names once, at linking.
+    WhatsappLive.ensure_webhook(self)
     data = request(:get, "/instance/connect/#{instance}")
     WhatsappHistoryJob.relinked!(instance)
     { qr: data['base64'], pairing_code: data['pairingCode'] }
@@ -105,13 +113,56 @@ class EvolutionApi
     return if current.nil? || current == 'close'
 
     request(:delete, "/instance/logout/#{instance}", allow_missing: true)
+    WhatsappPhonebook.forget(instance)
   rescue Error => e
     raise unless e.message.include?('is not connected')
   end
 
-  # Removes the instance from the gateway altogether (WhatsappNumber#destroy).
+  # Closes the instance's connection to WhatsApp and opens it again with the
+  # keys it already has: no QR code, the phone is not involved, other
+  # instances are untouched. For a connection that says "open" but has
+  # stopped bringing messages in (WhatsappHealth).
+  def restart
+    request(:post, "/instance/restart/#{instance}")
+  end
+
+  # Unlinks the phone and drops everything the gateway kept of it, for Unlink:
+  # the next phone linked starts with no chats. #logout alone leaves the
+  # instance with its stored chats, contacts and messages, so a different
+  # phone linked afterwards showed the old phone's chats in the dock.
+  # #connect makes the instance again.
+  def reset
+    logout
+    delete_instance
+  end
+
+  # Removes the instance from the gateway altogether (WhatsappNumber#destroy,
+  # #reset). Evolution then deletes its chats, contacts and messages
+  # (cleaningStoreData); the app's caches of them go too, and with them the
+  # mark that the webhook is set, which a new instance of the same name needs
+  # set again.
   def delete_instance
     request(:delete, "/instance/delete/#{instance}", allow_missing: true)
+    WhatsappPhonebook.forget(instance)
+    WhatsappCache.forget(instance)
+  end
+
+  # Evolution answers a delete at once but drops the instance's stored data
+  # afterwards, and its row (unique by name) last: for a busy number, seconds
+  # later. Creating the same name before then "succeeds" without a row (its
+  # saveInstance swallows the error), and the new phone's messages would not
+  # be stored. So #connect waits for the old row to go.
+  # Up to REMOVAL_CHECKS looks, REMOVAL_POLL seconds apart (about 15 s).
+  REMOVAL_CHECKS = 30
+  REMOVAL_POLL = 0.5
+
+  def wait_until_removed
+    REMOVAL_CHECKS.times do |i|
+      return unless self.class.instances.key?(instance)
+
+      sleep REMOVAL_POLL if i < REMOVAL_CHECKS - 1
+    end
+    raise Error, 'The WhatsApp gateway is still clearing the previous phone’s chats. Try again in a minute.'
   end
 
   # .instances, remembered for INSTANCES_TTL, for the screens that only need to
@@ -192,16 +243,40 @@ class EvolutionApi
     send_media(number: number, data: pdf, mimetype: 'application/pdf', file_name: file_name, caption: caption)
   end
 
-  # mediatype: 'image' or 'document'. number may also be a chat's jid.
-  def send_media(number:, data:, mimetype:, file_name:, caption: nil, mediatype: 'document')
+  # mediatype: 'image', 'video' or 'document'. number may also be a chat's jid.
+  # quoted: the message the file answers, as #send_text's.
+  def send_media(number:, data:, mimetype:, file_name:, caption: nil, mediatype: 'document', quoted: nil)
     request(:post, "/message/sendMedia/#{instance}", body: {
       number: number,
       mediatype: mediatype,
       mimetype: mimetype,
       fileName: file_name,
       caption: caption.presence,
+      quoted: quoted,
       media: Base64.strict_encode64(data)
     }.compact, timeout: 120)
+  end
+
+  # A sticker, from the dock's sticker tab or its Forward. A WebP goes as it
+  # is: Evolution's own conversion keeps only the first frame of a moving one
+  # sent as base64. Anything else (PNG) it converts. Answers the sent message,
+  # like #send_media.
+  def send_sticker(number:, data:, quoted: nil)
+    webp = data.byteslice(0, 4) == 'RIFF' && data.byteslice(8, 4) == 'WEBP'
+    request(:post, "/message/sendSticker/#{instance}", body: {
+      number: number, sticker: Base64.strict_encode64(data), notConvertSticker: (true if webp), quoted: quoted
+    }.compact, timeout: 120)
+  end
+
+  # A voice note (WhatsApp's push-to-talk kind, with the waveform) from a
+  # recording (WhatsappVoice.prepare). encoding: Evolution re-encodes it to
+  # WhatsApp's Opus with its own ffmpeg, whatever the browser recorded.
+  # Answers the sent message, like #send_media.
+  def send_voice(number:, data:, mimetype: nil)
+    audio, = WhatsappVoice.prepare(data, mimetype)
+    request(:post, "/message/sendWhatsAppAudio/#{instance}", body: {
+      number: number, audio: Base64.strict_encode64(audio), encoding: true
+    }, timeout: 120)
   end
 
   # The instance's webhook: { 'url', 'enabled', 'events', 'headers', … } or nil.
@@ -218,9 +293,15 @@ class EvolutionApi
 
   # A stored message's photo, video, voice note or document, downloaded from
   # WhatsApp by Evolution: { 'base64', 'mimetype', 'fileName', … }.
-  def media(message_id)
+  # stored: { 'key', 'message' } to download from instead of the message
+  # Evolution finds by id. Its own lookup unwraps only disappearing,
+  # view-once and captioned-document wrappers, so an album's photo
+  # (associatedChildMessage) is handed over unwrapped
+  # (WhatsappChatsController#remember_album_items).
+  def media(message_id, stored: nil)
+    message = stored ? { key: stored['key'], message: stored['message'] } : { key: { id: message_id } }
     request(:post, "/chat/getBase64FromMediaMessage/#{instance}", body: {
-      message: { key: { id: message_id } }, convertToMp4: false
+      message: message, convertToMp4: false
     }, timeout: 90)
   end
 
@@ -249,8 +330,13 @@ class EvolutionApi
   # before those were turned on only appear once the number is linked again.
 
   # The latest chats, newest first, as Evolution's findChats returns them.
-  def chats(limit: 60)
-    Array(request(:post, "/chat/findChats/#{instance}", body: { take: limit })).select { |c| c.is_a?(Hash) }
+  # skip: that many newest left out, for older pages (its OFFSET).
+  # jid: only that chat (findChats' where.remoteJid), as a list.
+  def chats(limit: 60, skip: 0, jid: nil)
+    body = { take: limit }
+    body[:skip] = skip if skip.positive?
+    body[:where] = { remoteJid: jid } if jid
+    Array(request(:post, "/chat/findChats/#{instance}", body: body)).select { |c| c.is_a?(Hash) }
   end
 
   # One chat's messages, newest first; page 1 is the latest per messages.
@@ -265,14 +351,106 @@ class EvolutionApi
     Array(data.dig('messages', 'records')).select { |m| m.is_a?(Hash) }
   end
 
-  # The saved contacts, for names: [{ remoteJid:, pushName:, profilePicUrl: }].
+  # One kind of message across every chat (type: 'imageMessage',
+  # 'documentMessage', …), newest first, page by page, for "Save older
+  # media" (WhatsappMediaBackfill). { records:, pages: }.
+  def media_messages(type, page: 1, per: 50)
+    data = request(:post, "/chat/findMessages/#{instance}", body: { where: { messageType: type }, page: page, offset: per })
+    { records: Array(data.dig('messages', 'records')).select { |m| m.is_a?(Hash) },
+      pages: data.dig('messages', 'pages').to_i }
+  end
+
+  # Evolution's contacts, by the name each gave themselves (the phone's saved
+  # names are in WhatsappPhonebook): [{ remoteJid:, pushName:, profilePicUrl: }].
   def contacts
     Array(request(:post, "/chat/findContacts/#{instance}", body: { where: {} })).select { |c| c.is_a?(Hash) }
   end
 
+  # Every group the number is in: [{ id:, subject:, pictureUrl:, size:, … }].
+  # Asked of WhatsApp itself, with one profile-photo lookup per group, so it
+  # is slow on a number in many groups: callers cache it. members: true also
+  # gives each its participants: [{ id:, phoneNumber:, lid:, admin: }], for
+  # WhatsappGroupMembers, whose job can wait longer than a web request.
+  def groups(members: false)
+    Array(request(:get, "/group/fetchAllGroups/#{instance}?getParticipants=#{members}", timeout: members ? 150 : 60))
+      .select { |g| g.is_a?(Hash) }
+  end
+
+  # A group's members as WhatsApp lists them now: [{ id:, phoneNumber:,
+  # admin:, name:, imgUrl: }]. id is a private LID in most groups, with the
+  # phone address beside it as phoneNumber when WhatsApp shares it.
+  def participants(jid)
+    data = request(:get, "/group/participants/#{instance}?groupJid=#{CGI.escape(jid)}", timeout: 30)
+    Array(data.is_a?(Hash) ? data['participants'] : nil).select { |p| p.is_a?(Hash) }
+  end
+
+  # One group as WhatsApp describes it now: { id:, subject:, pictureUrl:,
+  # size:, … }, or nil when Evolution cannot find it (WhatsappGroupNames).
+  def group_info(jid)
+    request(:get, "/group/findGroupInfos/#{instance}?groupJid=#{CGI.escape(jid)}", allow_missing: true, timeout: 20)
+  end
+
+  # Archives (or with archive: false, unarchives) a chat on the phone itself.
+  # Evolution finds the chat's last message, which WhatsApp needs to place it.
+  def archive_chat(jid, archive: true)
+    request(:post, "/chat/archiveChat/#{instance}", body: { chat: jid, archive: archive })
+  end
+
+  # The WhatsApp Business app's chat labels ("New customer", "Paid", ...):
+  # [{ 'id' =>, 'name' =>, 'color' => '0'..'19' }]. Evolution keeps them in
+  # step with the phone (labels.edit); new ones can only be made there.
+  def labels
+    Array(request(:get, "/label/findLabels/#{instance}")).select { |l| l.is_a?(Hash) }
+  end
+
+  # The label ids one chat carries (Evolution's Chat.labels, kept in step with
+  # the phone by labels.association). findChats does not return them.
+  def chat_labels(jid)
+    chat = request(:get, "/chat/findChatByRemoteJid/#{instance}?remoteJid=#{CGI.escape(jid.to_s)}")
+    Array(chat.is_a?(Hash) ? chat['labels'] : nil).map(&:to_s)
+  end
+
+  # Puts a label on a chat (or with add: false takes it off), on the phone too.
+  # number: international digits or a chat's jid (a group's too).
+  def set_label(number, label_id, add: true)
+    request(:post, "/label/handleLabel/#{instance}", body: { number: number, labelId: label_id.to_s, action: add ? 'add' : 'remove' })
+  end
+
   # number: international digits, or a chat's jid (Evolution accepts both).
-  def send_text(number:, text:)
-    request(:post, "/message/sendText/#{instance}", body: { number: number, text: text })
+  # quoted: the message this replies to, { key: { id:, remoteJid:, fromMe:,
+  # participant: }, message: { conversation: } }. Given its message, Evolution
+  # does not look the original up by id (a full scan of its Message table
+  # without the key-id index in doc/evolution-message-indexes.sql).
+  # mentioned: in a group, the members the text @mentions, by jid (a private
+  # LID or a phone address); the text names each as "@<the jid's digits>",
+  # which WhatsApp then shows as their name.
+  def send_text(number:, text:, quoted: nil, mentioned: nil)
+    body = { number: number, text: text }
+    body[:quoted] = quoted if quoted
+    body[:mentioned] = mentioned if mentioned.present?
+    request(:post, "/message/sendText/#{instance}", body: body)
+  end
+
+  # Reacts to a message with emoji; an empty emoji takes the reaction back.
+  # key: { id:, remoteJid:, fromMe:, participant: } of the message.
+  def react(key, emoji)
+    request(:post, "/message/sendReaction/#{instance}", body: { key: key, reaction: emoji })
+  end
+
+  # Changes the text of one of our own messages (key: { remoteJid:, fromMe:
+  # true, id: }), as Edit on the phone: a text, or a photo's or video's
+  # caption; Evolution answers 400 "Message not compatible" for anything
+  # else. WhatsApp applies an edit only within 15 minutes of sending, which
+  # Evolution does not check (WhatsappChatsController#edit does).
+  def edit_message(key, text)
+    request(:post, "/chat/updateMessage/#{instance}", body: { number: key[:remoteJid], key: key, text: text })
+  end
+
+  # "Delete for everyone" (key: { remoteJid:, fromMe:, id:, participant: }).
+  # Evolution marks its stored copy deleted (key.deleted, status DELETED) and
+  # sends messages.delete to the webhook.
+  def delete_message(key)
+    request(:delete, "/chat/deleteMessageForEveryone/#{instance}", body: key)
   end
 
   # keys: [{ remoteJid:, fromMe:, id: }] of the messages to mark read.

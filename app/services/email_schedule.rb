@@ -173,11 +173,15 @@ module EmailSchedule
   # The backup job rides along: load_from_hash! deletes any job not in the
   # hash, so loading either schedule alone would wipe the other.
   #
-  # Lead routing's every-minute job and the daily WhatsApp token renewal
-  # ride along for the same reason.
+  # Lead routing's every-minute job, the daily WhatsApp token renewal and the
+  # WhatsApp numbers' health check, the nightly WhatsApp media prune and the
+  # every-minute scheduled WhatsApp messages ride along for the same reason.
   def apply!
     Sidekiq::Cron::Job.load_from_hash!(cron_hash.merge(BackupSettings.cron_hash).merge(LeadRoutingJob.cron_hash)
-                                                 .merge(WhatsappTokenRefreshJob.cron_hash))
+                                                 .merge(WhatsappTokenRefreshJob.cron_hash)
+                                                 .merge(WhatsappHealthJob.cron_hash)
+                                                 .merge(WhatsappMediaPruneJob.cron_hash)
+                                                 .merge(WhatsappScheduledMessagesJob.cron_hash))
   end
 
   def cron_job

@@ -39,15 +39,31 @@ class WhatsappEventsEndpoint
       # A number linked or dropped: the next card / dock load reads states afresh.
       EvolutionApi.forget_instances
     end
-    events = WhatsappLive.event_for(body)
+    # Numbers the messages name beside LIDs, first: the broadcast below names
+    # @mentions with them (WhatsappMentions).
+    remember_lids(instance, body)
+    # The names saved in the phone, and before the broadcast for the same reason.
+    WhatsappPhonebook.changed(instance, body)
+    # instance: which number, for docks showing several at once.
+    events = WhatsappLive.event_for(body).map { |event| event.merge(instance: instance) }
     events.each do |event|
       ActionCable.server.broadcast(WhatsappLive.stream(instance), event)
       # Also to that number's own stream, for docks limited to one lead's chat.
       ActionCable.server.broadcast(WhatsappLive.stream(instance, event[:phone]), event) if event[:phone]
     end
     keep(instance, body)
+    # How late the messages came: a stalled link shows here first (WhatsappHealth).
+    note_arrivals(instance, body)
+    # The number's chat list moved: the next list load asks Evolution again.
+    WhatsappChatList.changed(instance, body)
+    # A chat label put on or off on the phone (WhatsappLabels).
+    WhatsappLabels.changed(instance, body) if body['event'].to_s.start_with?('labels.')
+    # A group renamed on any member's phone: its new subject (WhatsappGroupNames).
+    WhatsappGroupNames.changed(instance, body)
     # A new number's first message becomes a lead, for companies with that on.
     WhatsappAutoLead.consider(instance, body)
+    # A reply calls off the messages scheduled to go out if they stayed quiet.
+    WhatsappScheduledMessage.consider(instance, body)
     # A chat's first message gets the company's welcome, if it wrote one.
     # After keep, so the message being welcomed is already saved.
     WhatsappWelcome.consider(instance, body)
@@ -63,6 +79,20 @@ class WhatsappEventsEndpoint
     WhatsappMessage.capture(instance, body)
   rescue StandardError => e
     Rails.logger.warn("[WhatsappEvents] #{instance} not saved: #{e.class}: #{e.message}")
+  end
+
+  def self.note_arrivals(instance, body)
+    WhatsappHealth.note_arrivals(instance, body)
+  rescue StandardError => e
+    Rails.logger.warn("[WhatsappEvents] #{instance} arrivals not noted: #{e.class}: #{e.message}")
+  end
+
+  # A message's sender's number beside their LID (WhatsappMentions.remember).
+  def self.remember_lids(instance, body)
+    return unless %w[messages.upsert send.message].include?(body['event'].to_s)
+
+    data = body['data']
+    WhatsappMentions.remember(instance, Array.wrap(data.is_a?(Hash) && data.key?('messages') ? data['messages'] : data))
   end
 
   def self.reply(status)

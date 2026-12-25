@@ -166,9 +166,14 @@ ActiveRecord::Schema[7.1].define(version: 202511291154151111) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.integer "lead_id"
+    t.string "own_number", limit: 30
+    t.string "channel", limit: 20
+    t.string "external_id", limit: 128
     t.index ["called_at"], name: "index_call_logs_on_called_at"
     t.index ["deleted_at"], name: "index_call_logs_on_deleted_at"
+    t.index ["external_id"], name: "index_call_logs_on_external_id", unique: true
     t.index ["lead_id"], name: "index_call_logs_on_lead_id"
+    t.index ["own_number"], name: "index_call_logs_on_own_number"
     t.index ["phone_number"], name: "index_call_logs_on_phone_number"
     t.index ["sys_user_id"], name: "index_call_logs_on_sys_user_id"
     t.index ["user_id"], name: "index_call_logs_on_user_id"
@@ -3752,9 +3757,66 @@ ActiveRecord::Schema[7.1].define(version: 202511291154151111) do
     t.string "error"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "recording_format", limit: 4
+    t.bigint "recording_size"
     t.index ["call_id"], name: "index_whatsapp_calls_on_call_id", unique: true
     t.index ["company", "phone", "created_at"], name: "index_whatsapp_calls_on_company_and_phone_and_created_at"
     t.index ["instance", "status"], name: "index_whatsapp_calls_on_instance_and_status"
+  end
+
+  create_table "whatsapp_contacts", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.string "company", null: false
+    t.string "phone", limit: 20, null: false
+    t.string "tail", limit: 10, null: false
+    t.string "name", limit: 100, null: false
+    t.json "on_phones"
+    t.string "phone_error"
+    t.integer "saved_by_user_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company", "phone"], name: "index_whatsapp_contacts_on_company_and_phone", unique: true
+    t.index ["company", "tail"], name: "index_whatsapp_contacts_on_company_and_tail"
+  end
+
+  create_table "whatsapp_group_messages", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.string "company", null: false
+    t.string "instance", null: false
+    t.string "message_id", limit: 100, null: false
+    t.string "remote_jid", limit: 80, null: false
+    t.string "sender_jid", limit: 80
+    t.string "push_name"
+    t.boolean "from_me", default: false, null: false
+    t.text "body", null: false
+    t.datetime "sent_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["instance", "message_id"], name: "index_whatsapp_group_messages_on_instance_and_message_id", unique: true
+    t.index ["instance", "remote_jid", "sent_at"], name: "index_whatsapp_group_messages_on_instance_jid_sent_at"
+  end
+
+  create_table "whatsapp_media_files", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.string "company", null: false
+    t.integer "whatsapp_number_id"
+    t.string "instance", null: false
+    t.string "message_id", limit: 100, null: false
+    t.string "chat_jid", limit: 80
+    t.string "kind", limit: 10, null: false
+    t.string "status", limit: 10, null: false
+    t.string "content_type", limit: 100
+    t.string "file_name"
+    t.string "sha256", limit: 64
+    t.bigint "byte_size"
+    t.bigint "original_size"
+    t.integer "attempts", default: 0, null: false
+    t.string "error"
+    t.datetime "message_at"
+    t.datetime "expires_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company", "status", "kind"], name: "index_whatsapp_media_files_on_company_and_status_and_kind"
+    t.index ["expires_at"], name: "index_whatsapp_media_files_on_expires_at"
+    t.index ["instance", "message_id"], name: "index_whatsapp_media_files_on_instance_and_message_id", unique: true
+    t.index ["sha256"], name: "index_whatsapp_media_files_on_sha256"
   end
 
   create_table "whatsapp_messages", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
@@ -3777,6 +3839,7 @@ ActiveRecord::Schema[7.1].define(version: 202511291154151111) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.string "media_ref", limit: 64
+    t.index ["company", "from_me", "sent_at"], name: "index_whatsapp_messages_on_company_from_me_sent_at"
     t.index ["company", "phone", "sent_at"], name: "index_whatsapp_messages_on_company_and_phone_and_sent_at"
     t.index ["instance", "message_id"], name: "index_whatsapp_messages_on_instance_and_message_id", unique: true
     t.index ["instance", "remote_jid", "sent_at"], name: "index_whatsapp_messages_on_instance_and_remote_jid_and_sent_at"
@@ -3800,9 +3863,38 @@ ActiveRecord::Schema[7.1].define(version: 202511291154151111) do
     t.text "pin_ciphertext"
     t.datetime "token_expires_at"
     t.string "registration_error"
+    t.boolean "auto_leads", default: true, null: false
+    t.json "media_backfill"
+    t.datetime "voice_linked_at"
+    t.string "voice_phone", limit: 20
     t.index ["company"], name: "index_whatsapp_numbers_on_company"
     t.index ["instance"], name: "index_whatsapp_numbers_on_instance", unique: true
     t.index ["phone_number_id"], name: "index_whatsapp_numbers_on_phone_number_id", unique: true
+  end
+
+  create_table "whatsapp_scheduled_messages", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.string "company", null: false
+    t.integer "whatsapp_number_id", null: false
+    t.string "instance", null: false
+    t.string "jid", limit: 80, null: false
+    t.string "phone", limit: 20
+    t.string "chat_name", limit: 100
+    t.text "body", null: false
+    t.datetime "send_at", null: false
+    t.boolean "cancel_on_reply", default: true, null: false
+    t.string "status", limit: 12, default: "scheduled", null: false
+    t.string "error"
+    t.string "message_id", limit: 100
+    t.datetime "claimed_at"
+    t.datetime "sent_at"
+    t.datetime "dismissed_at"
+    t.integer "created_by_id"
+    t.integer "cancelled_by_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company", "status"], name: "index_whatsapp_scheduled_on_company_and_status"
+    t.index ["instance", "status"], name: "index_whatsapp_scheduled_on_instance_and_status"
+    t.index ["status", "send_at"], name: "index_whatsapp_scheduled_on_status_and_send_at"
   end
 
   create_table "whatsapp_settings", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
@@ -3815,7 +3907,21 @@ ActiveRecord::Schema[7.1].define(version: 202511291154151111) do
     t.boolean "welcome_enabled", default: false, null: false
     t.text "welcome_message"
     t.boolean "cloud_api_enabled", default: false, null: false
+    t.boolean "share_all_chats", default: false, null: false
+    t.boolean "call_recording", default: false, null: false
     t.index ["company"], name: "index_whatsapp_settings_on_company", unique: true
+  end
+
+  create_table "whatsapp_stickers", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.string "company", null: false
+    t.string "sha256", limit: 64, null: false
+    t.string "content_type", limit: 40, null: false
+    t.integer "byte_size", null: false
+    t.binary "data", size: :medium, null: false
+    t.integer "created_by_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company", "sha256"], name: "index_whatsapp_stickers_on_company_and_sha256", unique: true
   end
 
   create_table "whatsapp_templates", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
@@ -3826,6 +3932,10 @@ ActiveRecord::Schema[7.1].define(version: 202511291154151111) do
     t.integer "updated_by_id"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.binary "media_data", size: :long
+    t.string "media_name"
+    t.string "media_type", limit: 100
+    t.integer "media_size"
     t.index ["company", "title"], name: "index_whatsapp_templates_on_company_and_title", unique: true
   end
 

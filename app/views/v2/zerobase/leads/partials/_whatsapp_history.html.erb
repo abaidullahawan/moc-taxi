@@ -1,12 +1,13 @@
-<%# The lead page's WhatsApp history: the last 3 months with this lead's
+<%# The lead page's WhatsApp history: the last year with this lead's
     phone(s), across every linked company number, and a composer to message
     the lead from here.
     locals: lead:
 
     Sending goes through the chat dock's own endpoints (POST whatsapp-chats/
     messages and /media, ?wa_number= for the number), so the same rules hold:
-    one message per click, only to a lead in the user's scope, from the user's
-    own number unless they have the whole inbox. The server saves the sent
+    one message per click, only to a lead in the user's scope. It goes out by
+    default from the number the lead first wrote to ("Came in on"), else the
+    user's own; a super admin may pick any linked number. The server saves the sent
     message with the user's name, and the card reloads to show it.
 
     Fetched after the page loads (WhatsappChatsController#lead_history) so a
@@ -24,7 +25,7 @@
   <div class="crm-card-head">
     <h2 class="crm-card-title">
       <i class="fab fa-whatsapp lead-wa-logo" aria-hidden="true"></i>
-      WhatsApp history <span class="crm-card-note" data-lead-wa-count>(last 3 months)</span>
+      WhatsApp history <span class="crm-card-note" data-lead-wa-count>(last 12 months)</span>
     </h2>
     <div class="crm-card-actions">
       <button type="button" class="crm-iconbtn" data-lead-wa-reload title="Reload" aria-label="Reload WhatsApp history">
@@ -116,12 +117,16 @@
       rows.push('<span><i class="fas fa-phone" aria-hidden="true"></i> +' + esc(p) + '</span>');
     });
     rows.push('<span><i class="fas fa-user-tie" aria-hidden="true"></i> Assigned to: ' + esc(c.assigned_to || 'nobody') + '</span>');
+    // The company number they first wrote to; replies go from it by default.
+    var via = data.came_in_on;
+    if (via) rows.push('<span><i class="fab fa-whatsapp" aria-hidden="true"></i> Came in on: <strong>' + esc(via.label) + '</strong>' +
+      (via.phone ? ' (+' + esc(via.phone) + ')' : '') + '</span>');
     var firstIn = (data.messages || []).find(function (m) { return !m.from_me; });
     var firstOut = (data.messages || []).find(function (m) { return m.from_me; });
-    if (firstIn) rows.push('<span><i class="fas fa-reply" aria-hidden="true"></i> Last 3 months: ' +
+    if (firstIn) rows.push('<span><i class="fas fa-reply" aria-hidden="true"></i> Last 12 months: ' +
       data.messages.filter(function (m) { return !m.from_me; }).length + ' received, ' +
       data.messages.filter(function (m) { return m.from_me; }).length + ' sent</span>');
-    else if (firstOut) rows.push('<span><i class="fas fa-reply" aria-hidden="true"></i> No reply in the last 3 months</span>');
+    else if (firstOut) rows.push('<span><i class="fas fa-reply" aria-hidden="true"></i> No reply in the last 12 months</span>');
 
     contactEl.innerHTML =
       '<span class="wa-avatar lead-wa-avatar" aria-hidden="true">' + esc(initials(name)) + '</span>' +
@@ -146,11 +151,18 @@
     data.numbers.forEach(function (n) { byId[n.id] = n; });
     var many = data.numbers.length > 1;
     var who = data.contact.whatsapp_name || data.contact.name;
-    var lastDay = '', html = '';
+    var lastDay = '', html = '', prevLate = false;
     data.messages.forEach(function (m) {
       var d = new Date(m.at || m.ts * 1000);
       var dk = d.toDateString();
       if (dk !== lastDay) { html += '<li class="wa-day">' + esc(day(d)) + '</li>'; lastDay = dk; }
+      // Our messages WhatsApp delivered late, in a batch (WhatsappLateBatches):
+      // the time is when they arrived, so say so once above each run.
+      if (m.late && !prevLate) {
+        html += '<li class="wa-late-note">WhatsApp delivered the messages below late, at ' + esc(time(d)) +
+          '. They were sent from the phone earlier; when exactly is not known.</li>';
+      }
+      prevLate = !!m.late;
       var n = byId[m.number_id] || {};
       // The person who sent it from the app, when saved (dock and PDF sends);
       // otherwise the number and the users on it.
@@ -171,7 +183,11 @@
         (m.media ? ' wa-msg--media' : '') + (photo ? ' wa-msg--photo' : '') + '">' +
         ((m.from_me && (many || m.sent_by || (n.users && n.users.length))) || !m.from_me ? '<span class="wa-msg-author">' + esc(author) + '</span>' : '') +
         body + '<span class="wa-msg-text">' + text + '</span>' +
-        '<span class="wa-msg-meta">' + esc(time(d)) + tick + '</span></li>';
+        '<span class="wa-msg-meta">' + (m.late
+          ? '<span class="wa-msg-edited wa-msg-late" title="Sent from the phone earlier. WhatsApp delivered it ' +
+            esc(/^(Today|Yesterday)$/.test(day(d)) ? day(d).toLowerCase() : 'on ' + day(d)) +
+            ' at ' + esc(time(d)) + '. Its real time is not known.">Sent earlier</span>'
+          : esc(time(d))) + tick + '</span></li>';
     });
     thread.innerHTML = html;
     thread.hidden = !html;
@@ -325,10 +341,10 @@
         var shown = data.messages.length + '|' + (last.id || last.at || '') + '|' + (last.status || '');
         if (!again || shown !== sync.shown) renderThread(data);
         sync.shown = shown;
-        countEl.textContent = '(' + data.messages.length + (data.truncated ? '+' : '') + ' in last 3 months)';
+        countEl.textContent = '(' + data.messages.length + (data.truncated ? '+' : '') + ' in last 12 months)';
         var syncing = data.syncing && sync.polls < SYNC_POLLS;
         var notes = [];
-        if (!data.messages.length && !syncing) notes.push('No WhatsApp messages with this lead in the last 3 months.');
+        if (!data.messages.length && !syncing) notes.push('No WhatsApp messages with this lead in the last 12 months.');
         if (data.truncated) notes.push('Showing the latest ' + data.messages.length + ' messages.');
         (data.errors || []).forEach(function (e) { notes.push(esc(e)); });
         if (syncing) {

@@ -1,0 +1,123 @@
+<%# Saved media (WhatsappMediaFile): what is kept, how much space it takes,
+    and "Save older media" per number (WhatsappMediaBackfill, started and
+    paused by WhatsappNumbersController#save_media / #pause_media). %>
+<% store = WhatsappMediaStore.label %>
+<% usage = @media_usage %>
+<% keep = WhatsappMediaFile.keep_days %>
+<section class="crm-card" id="wa-media">
+  <header class="crm-card-head wa-num-head">
+    <span class="wa-num-icon <%= 'is-linked' if store && usage %>" aria-hidden="true"><i class="fas fa-photo-film"></i></span>
+    <span class="wa-num-title">
+      <h3 class="crm-card-title">Saved media</h3>
+      <span class="wa-num-phone">Photos, voice notes, videos and documents kept after WhatsApp deletes them</span>
+    </span>
+    <span class="wa-num-badges">
+      <span class="crm-badge <%= 'crm-badge--success' if store && usage %>"><%= store && usage ? store : 'Not set up' %></span>
+    </span>
+  </header>
+  <div class="crm-card-body wa-num-text">
+    <% if store.nil? %>
+      <p class="wa-num-muted" style="margin:0">
+        Files are not being saved yet: no storage is set up on this server. Until it is, a file older than a few weeks
+        can only be opened if WhatsApp still has it or the phone sends it again.
+      </p>
+      <% if current_user.developer? %>
+        <p class="wa-num-muted" style="margin:0" data-wa-media-setup>
+          Enter the Cloudflare R2 bucket and key on
+          <a href="<%= media_storage_pos_settings_path %>">Developer Tools → Media Storage</a>, and test it there.
+        </p>
+      <% end %>
+    <% elsif usage.nil? %>
+      <p class="wa-num-muted" style="margin:0">
+        Saved media is not ready: the database has not been updated for it yet<%= current_user.developer? ? ' (migration 20261222113847 on the central database)' : '' %>.
+      </p>
+    <% else %>
+      <p style="margin:0">
+        Every file someone opens or sends in the CRM is saved to <%= store %>, so it can still be opened after WhatsApp
+        removes it from its servers. A file sent to many chats is kept once, and photos are made smaller first.
+      </p>
+
+      <div class="wa-activity-scroll">
+        <table class="wa-activity" data-wa-media-usage>
+          <thead>
+            <tr>
+              <th scope="col">Kind</th>
+              <th scope="col" class="is-num">Files</th>
+              <th scope="col" class="is-num">Space</th>
+              <th scope="col">Kept for</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% WhatsappMediaFile::KINDS.each do |kind| %>
+              <% row = usage[:kinds][kind] || { files: 0, bytes: 0 } %>
+              <tr>
+                <th scope="row"><%= WhatsappMediaFile::KIND_NAMES[kind] %></th>
+                <td class="is-num"><%= number_with_delimiter(row[:files]) %></td>
+                <td class="is-num"><%= number_to_human_size(row[:bytes]) %></td>
+                <td class="wa-num-muted"><%= keep[kind] ? (keep[kind] % 365).zero? ? pluralize(keep[kind] / 365, 'year') : (keep[kind] % 30).zero? ? pluralize(keep[kind] / 30, 'month') : pluralize(keep[kind], 'day') : 'Always' %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+      <% saved = usage[:original] - usage[:space] %>
+      <p class="wa-num-muted" style="margin:0">
+        <%= number_to_human_size(usage[:space]) %> stored in all.
+        <% if usage[:files].positive? && saved.positive? %>
+          Keeping each file once and making photos smaller saves <%= number_to_human_size(saved) %>
+          of the <%= number_to_human_size(usage[:original]) %> they came as.
+        <% end %>
+      </p>
+
+      <div class="wa-media-numbers">
+        <h3 class="wa-media-subtitle">Save older media</h3>
+        <p class="wa-num-muted" style="margin:0">
+          Goes back over a number’s chats and saves the files from before, a few at a time, so neither WhatsApp nor the
+          phone is rushed: documents first, then photos, voice notes and videos. WhatsApp asks the phone to send again
+          the files it no longer has, so keep the phone online. No new QR code is needed. When it is done, each night’s
+          new files are saved too.
+        </p>
+        <% @numbers.each do |number| %>
+          <% next unless WhatsappMediaBackfill.available?(number) %>
+          <% info = WhatsappMediaBackfill.summary(number) %>
+          <div class="wa-media-number" id="wa-media-<%= number.id %>" data-wa-media-state="<%= info[:state] %>">
+            <div class="wa-media-status">
+              <strong><%= number.label %></strong>
+              <span role="status"><%= info[:text] %></span>
+              <% if info[:detail] %><small class="wa-num-muted"><%= info[:detail] %></small><% end %>
+            </div>
+            <div class="wa-media-actions">
+              <% case info[:state] %>
+              <% when 'running', 'waiting' %>
+                <%= button_to pause_media_whatsapp_number_path(number), method: :post,
+                              class: 'crm-btn crm-btn--ghost crm-btn--sm', form_class: 'wa-num-inline' do %>
+                  <i class="fas fa-pause" aria-hidden="true"></i> Pause
+                <% end %>
+              <% when 'paused' %>
+                <%= button_to save_media_whatsapp_number_path(number, resume: 1), method: :post,
+                              class: 'crm-btn crm-btn--primary crm-btn--sm', form_class: 'wa-num-inline' do %>
+                  <i class="fas fa-play" aria-hidden="true"></i> Resume
+                <% end %>
+              <% end %>
+              <% unless %w[running waiting].include?(info[:state]) %>
+                <%= form_with url: save_media_whatsapp_number_path(number), method: :post, local: true, class: 'wa-media-form' do %>
+                  <label class="wa-media-check">
+                    <%= check_box_tag :groups, '1', info[:groups], id: "wa-media-groups-#{number.id}", class: 'crm-check' %>
+                    <span>Include group chats</span>
+                  </label>
+                  <%= select_tag :limit, options_for_select(
+                        [['Try 50 files first', 50], ['500 files', 500], ['All older files', 'all']],
+                        info[:state] == 'idle' ? 50 : 'all'
+                      ), id: "wa-media-limit-#{number.id}", class: 'crm-input wa-media-limit', 'aria-label': "How many files to save for #{number.label}" %>
+                  <button type="submit" class="crm-btn crm-btn--ghost crm-btn--sm">
+                    <i class="fas fa-cloud-arrow-up" aria-hidden="true"></i> <%= info[:state] == 'idle' ? 'Save older media' : 'Start again' %>
+                  </button>
+                <% end %>
+              <% end %>
+            </div>
+          </div>
+        <% end %>
+      </div>
+    <% end %>
+  </div>
+</section>

@@ -24,6 +24,18 @@
 # (WhatsappCloudEvents) accepts their events; with it off both are ignored and
 # the company keeps Evolution only, exactly as before.
 #
+# share_all_chats: "Everyone sees every chat". With it on, every member of
+# the company has the whole inbox of every number, as super admins do
+# (WhatsappChatsController.allowed?): the switcher, "All numbers", sending
+# from any number and the call ringer. Off: super admins and developers see
+# every number, others their assigned number or their own leads' chats.
+#
+# call_recording: "Record calls". With it on, WhatsApp calls carried by the
+# wa_voice service (QR-linked numbers) are recorded, both voices in one file
+# kept on that server (WaVoice#ticket asks for it when the call starts); the
+# team plays them on the call log and Settings → WhatsApp → Calls. Off: no
+# call is recorded. Calls on official (Cloud API) numbers are not recorded.
+#
 # Central database, like WhatsappNumber: the webhook reads it without
 # switching tenant. `company` is the tenant's connection key.
 class WhatsappSetting < ApplicationRecord
@@ -65,6 +77,21 @@ class WhatsappSetting < ApplicationRecord
   # The pilot switch, read without making a row.
   def self.cloud_api?(company)
     where(company: company.to_s, cloud_api_enabled: true).exists?
+  end
+
+  # "Everyone sees every chat", read without making a row. Asked on every page
+  # (the sidebar, the call ringer), so once a request per company.
+  def self.share_all_chats?(company)
+    memo = (RequestStore.store[:whatsapp_share_all_chats] ||= {})
+    key = company.to_s
+    return memo[key] if memo.key?(key)
+
+    memo[key] = where(company: key, share_all_chats: true).exists?
+  end
+
+  # "Record calls", read without making a row; asked as each call starts.
+  def self.call_recording?(company)
+    column_names.include?('call_recording') && where(company: company.to_s, call_recording: true).exists?
   end
 
   def leads_on?

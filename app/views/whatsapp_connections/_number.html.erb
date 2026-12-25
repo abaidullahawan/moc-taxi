@@ -1,0 +1,270 @@
+<%# One of the company's WhatsApp numbers on Settings → WhatsApp (show).
+    Locals: number, info (Evolution's state for it, or the official number's
+    own), users (assigned User records).
+
+    The everyday actions sit on the card (Show QR code, Edit, Turn on calls,
+    Finish setup); the rest is under More. The script on show binds to the
+    data-wa-* hooks: QR pairing (data-wa-number, data-wa-start …), the calling
+    QR (data-wa-voice …), the dialogs and the confirm prompts. %>
+<% linked = info && info[:state] == 'open' %>
+<% phone = info&.dig(:phone) || number.phone %>
+<% voice_ready = !number.cloud? && linked && WaVoice.enabled? %>
+<% health = @health[number.id] %>
+<section class="crm-card wa-num <%= linked ? 'is-linked' : 'is-unlinked' %>" id="wa-number-<%= number.id %>"
+         data-wa-number
+         data-link-url="<%= link_whatsapp_number_path(number) %>"
+         data-status-url="<%= status_whatsapp_number_path(number) %>">
+  <header class="crm-card-head wa-num-head">
+    <span class="wa-num-icon <%= 'is-linked' if linked %>" aria-hidden="true">
+      <i class="<%= number.cloud? ? 'fas fa-certificate' : 'fab fa-whatsapp' %>"></i>
+    </span>
+    <span class="wa-num-title">
+      <h3 class="crm-card-title"><%= number.label %></h3>
+      <span class="wa-num-phone">
+        <% if linked && phone.present? %>
+          +<%= phone %><%= " · #{info[:profile_name]}" if info[:profile_name].present? %>
+        <% elsif linked %>
+          Linked
+        <% else %>
+          No phone linked
+        <% end %>
+      </span>
+    </span>
+    <span class="wa-num-badges">
+      <% if number.cloud? %><span class="crm-badge crm-badge--info" title="WhatsApp Cloud API (Meta)">Official</span><% end %>
+      <% if number.registration_pending? %><span class="crm-badge crm-badge--danger">Setup not finished</span><% end %>
+      <% if number.is_default? %><span class="crm-badge crm-badge--accent">Default</span><% end %>
+      <% if @setting.auto_leads? && number.auto_leads? %>
+        <span class="crm-badge crm-badge--info" title="A new number messaging this one becomes a lead on its own">Auto leads</span>
+      <% end %>
+      <% unless @gateway_error && !number.cloud? %>
+        <span class="crm-badge <%= linked ? 'crm-badge--success' : 'crm-badge--danger' %>"><%= linked ? 'Linked' : 'Not linked' %></span>
+      <% end %>
+    </span>
+  </header>
+
+  <div class="crm-card-body wa-num-body">
+    <%# At a glance: who uses it, calls, the last message in. %>
+    <ul class="wa-num-facts">
+      <li class="wa-num-users">
+        <i class="fas fa-user-group" aria-hidden="true"></i>
+        <% if users.any? %>
+          <span>Used by <%= users.map { |u| u.name.presence || u.email }.to_sentence %><%= ' and everyone not assigned to another number' if number.is_default? %>.</span>
+        <% elsif number.is_default? %>
+          <span>Used by everyone not assigned to another number.</span>
+        <% else %>
+          <span class="wa-num-muted">No users assigned yet. Edit the number to choose who sends from it.</span>
+        <% end %>
+      </li>
+      <% if number.calls? %>
+        <li>
+          <i class="fas fa-phone" aria-hidden="true"></i>
+          <span>
+            Calls on<%= " · through +#{number.voice_phone}" if number.voice? && number.voice_phone.present? && number.voice_phone.last(10) != number.phone.to_s.last(10) %><%= ' · recorded' if number.voice? && @setting.has_attribute?(:call_recording) && @setting.call_recording? %>
+          </span>
+        </li>
+      <% end %>
+      <% if linked && health&.last_in && !health.quiet? && !health.lagging? %>
+        <li class="wa-num-health" data-wa-last-in>
+          <i class="far fa-clock" aria-hidden="true"></i>
+          <span>Last message received <%= time_ago_in_words(health.last_in) %> ago</span>
+        </li>
+      <% end %>
+    </ul>
+
+    <% if number.registration_pending? %>
+      <p class="wa-num-alert" role="alert">
+        <strong>Meta has not registered this number yet.</strong>
+        <span><%= number.registration_error %></span>
+      </p>
+    <% end %>
+
+    <%# 60-day signup tokens renew on their own (WhatsappTokenRefreshJob);
+        this only shows when renewing has kept failing. %>
+    <% if number.token_expired? || number.token_expiring? %>
+      <p class="wa-num-alert" role="alert" data-wa-token-alert>
+        <strong><%= number.token_expired? ? 'Meta access has expired.' : 'Meta access is about to expire.' %></strong>
+        <span>
+          <%= number.token_expired? ? 'It ran out on' : 'It runs out on' %>
+          <%= l(number.token_expires_at.in_time_zone(EmailSchedule::ZONE).to_date, format: :long) %>
+          and could not be renewed automatically. Click <strong>Connect WhatsApp</strong> and pick this
+          number again<%= number.token_expired? ? '; until then it can neither send nor receive' : '' %>.
+        </span>
+      </p>
+    <% end %>
+
+    <%# Linked is not proof it receives: WhatsApp can stop delivering to a
+        device it still lets connect (WhatsappHealth). %>
+    <% if linked && health&.quiet? %>
+      <% since = health.last_in ? "since #{health.last_in.in_time_zone(EmailSchedule::ZONE).strftime('%-d %b, %-l:%M %p')}" : "in #{WhatsappHealth::WINDOW.inspect}" %>
+      <% retried = health.restarted_at && (health.last_in.nil? || health.restarted_at > health.last_in) %>
+      <div class="wa-num-alert wa-num-alert--warn" role="alert" data-wa-quiet>
+        <span>
+          <strong>No messages received <%= since %>.</strong>
+          It shows Linked, but nothing has reached the CRM. If customers have written to this number,
+          its link has stopped working.
+          <% if retried %>
+            It was reconnected at <%= health.restarted_at.in_time_zone(EmailSchedule::ZONE).strftime('%-d %b, %-l:%M %p') %>
+            and still nothing came in, so the phone has to link it again:
+          <% else %>
+            Try <strong>Restart connection</strong> first (no phone needed). If messages still do not come in,
+            the phone has to link it again:
+          <% end %>
+          <strong>Sync chat history</strong> (under More) shows a QR code to scan with it and brings the missed chats back in.
+        </span>
+        <%= button_to restart_whatsapp_number_path(number), method: :post,
+                      class: 'crm-btn crm-btn--ghost crm-btn--sm', form_class: 'wa-num-inline',
+                      title: 'Reconnects to WhatsApp with the saved link; the phone is not needed' do %>
+          <i class="fas fa-rotate" aria-hidden="true"></i> Restart connection
+        <% end %>
+      </div>
+    <% elsif linked && health&.lagging? %>
+      <%# Receiving only held-back messages, hours late (WhatsappHealth#lagging);
+          WhatsappHealthJob restarts it every half hour until they arrive on time. %>
+      <div class="wa-num-alert wa-num-alert--warn" role="alert" data-wa-lagging>
+        <span>
+          <strong>Messages are arriving hours late.</strong>
+          WhatsApp is holding this number's messages back and handing them over in batches
+          <%= health.on_time_at ? "(the last one on time came #{health.on_time_at.in_time_zone(EmailSchedule::ZONE).strftime('%-d %b, %-l:%M %p')})" : '' %>.
+          The CRM reconnects it every half hour, which brings the next batch in, until messages arrive on time again.
+          <% if health.restarted_at %>
+            Last reconnected at <%= health.restarted_at.in_time_zone(EmailSchedule::ZONE).strftime('%-d %b, %-l:%M %p') %>.
+          <% end %>
+        </span>
+        <%= button_to restart_whatsapp_number_path(number), method: :post,
+                      class: 'crm-btn crm-btn--ghost crm-btn--sm', form_class: 'wa-num-inline',
+                      title: 'Reconnects to WhatsApp with the saved link; the phone is not needed' do %>
+          <i class="fas fa-rotate" aria-hidden="true"></i> Restart connection
+        <% end %>
+      </div>
+    <% end %>
+
+    <% if linked && !number.cloud? && WhatsappHistoryBackfillJob.copying?(number) %>
+      <p class="wa-num-note" role="status">
+        <i class="fas fa-clock-rotate-left" aria-hidden="true"></i>
+        <span>Bringing in the older chats from the phone. They show in the chats right away and on lead pages
+          within about 20 minutes; a phone with years of chats can take longer.</span>
+      </p>
+    <% end %>
+
+    <%# Voice calls (WaVoice): a second linked device on the same phone,
+        held by the wa_voice service, only for calls. %>
+    <% if voice_ready && !number.voice? %>
+      <div data-wa-voice
+           data-link-url="<%= voice_link_whatsapp_number_path(number) %>"
+           data-status-url="<%= voice_status_whatsapp_number_path(number) %>">
+          <div class="wa-num-pair" data-wa-voice-pair hidden>
+            <ol class="wa-num-steps">
+              <li>On the phone for <strong><%= number.label %></strong>, open <strong>Settings → Linked devices → Link a device</strong>.</li>
+              <li>Scan this code. It adds a second linked device that only carries calls; chats stay as they are.</li>
+            </ol>
+            <div class="wa-num-qr">
+              <img data-wa-voice-img alt="WhatsApp calls QR code for <%= number.label %>" width="264" height="264">
+              <p class="wa-num-muted">Waiting for the phone to scan… the code refreshes on its own.</p>
+            </div>
+          </div>
+          <p class="wa-num-error" data-wa-voice-error role="alert" hidden></p>
+      </div>
+    <% end %>
+
+    <% unless linked || @gateway_error %>
+      <div class="wa-num-pair" data-wa-pair>
+        <ol class="wa-num-steps">
+          <li>Open WhatsApp on the phone for <strong><%= number.label %></strong>.</li>
+          <li>Go to <strong>Settings → Linked devices → Link a device</strong>.</li>
+          <li>Press <strong>Show QR code</strong> and scan it with the phone.</li>
+        </ol>
+        <div class="wa-num-qr" data-wa-qr hidden>
+          <img data-wa-qr-img alt="WhatsApp QR code for <%= number.label %>" width="264" height="264">
+          <p class="wa-num-muted" data-wa-code hidden></p>
+          <p class="wa-num-muted">Waiting for the phone to scan… the code refreshes on its own.</p>
+        </div>
+        <p class="wa-num-error" data-wa-error role="alert" hidden></p>
+      </div>
+    <% end %>
+  </div>
+
+  <footer class="wa-num-actions">
+    <% unless linked || @gateway_error %>
+      <button type="button" class="crm-btn crm-btn--primary crm-btn--sm" data-wa-start>
+        <i class="fas fa-qrcode" aria-hidden="true"></i> Show QR code
+      </button>
+    <% end %>
+    <% if number.registration_pending? %>
+      <button type="button" class="crm-btn crm-btn--primary crm-btn--sm" data-wa-dialog-open="wa-cloud-register-<%= number.id %>">
+        <i class="fas fa-check" aria-hidden="true"></i> Finish setup
+      </button>
+    <% end %>
+    <% if voice_ready && !number.voice? %>
+      <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-wa-voice-start
+              title="WhatsApp voice calls in the CRM for this number, free: scan one more QR code with its phone">
+        <i class="fas fa-phone" aria-hidden="true"></i> Turn on calls
+      </button>
+    <% end %>
+    <% if number.cloud? && !number.registration_pending? %>
+      <%= button_to calling_whatsapp_number_path(number), method: :post,
+                    class: 'crm-btn crm-btn--ghost crm-btn--sm', form_class: 'wa-num-inline',
+                    title: 'Turns on WhatsApp voice calls for this number on Meta' do %>
+        <i class="fas fa-phone" aria-hidden="true"></i> Turn on calling
+      <% end %>
+    <% end %>
+    <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-wa-dialog-open="wa-number-edit-<%= number.id %>">
+      <i class="fas fa-pen" aria-hidden="true"></i> Edit
+    </button>
+
+    <% more = !number.is_default? || voice_ready && number.voice? || number.cloud? || linked || @numbers.size > 1 %>
+    <% if more %>
+      <details class="wa-more" data-wa-more>
+        <summary class="crm-btn crm-btn--ghost crm-btn--sm" aria-label="More actions for <%= number.label %>">
+          More <i class="fas fa-chevron-down" aria-hidden="true"></i>
+        </summary>
+        <div class="wa-more-menu">
+          <% unless number.is_default? %>
+            <%= button_to make_default_whatsapp_number_path(number), method: :patch,
+                          class: 'wa-more-item', form_class: 'wa-more-form' do %>
+              <i class="fas fa-star" aria-hidden="true"></i>
+              <span><strong>Make default</strong><small>Used by everyone not assigned to a number</small></span>
+            <% end %>
+          <% end %>
+          <% if number.cloud? %>
+            <button type="button" class="wa-more-item" data-wa-dialog-open="wa-cloud-token-<%= number.id %>">
+              <i class="fas fa-key" aria-hidden="true"></i>
+              <span><strong>New token</strong><small>Paste a fresh access token from Meta</small></span>
+            </button>
+          <% elsif linked %>
+            <%= button_to sync_history_whatsapp_number_path(number), method: :post,
+                          class: 'wa-more-item', form_class: 'wa-more-form',
+                          form: { 'data-wa-confirm': "Sync the full chat history of “#{number.label}”? The phone is unlinked and you scan a QR code with it again; WhatsApp then sends all its older chats. Have the phone at hand: until it is scanned, its users cannot send or read chats." } do %>
+              <i class="fas fa-clock-rotate-left" aria-hidden="true"></i>
+              <span><strong>Sync chat history</strong><small>Link again to bring in the older chats</small></span>
+            <% end %>
+          <% end %>
+          <% if voice_ready && number.voice? %>
+            <%= button_to voice_unlink_whatsapp_number_path(number), method: :delete,
+                          class: 'wa-more-item', form_class: 'wa-more-form',
+                          form: { 'data-wa-confirm': "Turn calls off for “#{number.label}”? Its calling device leaves the phone's Linked devices; chats are not affected." } do %>
+              <i class="fas fa-phone-slash" aria-hidden="true"></i>
+              <span><strong>Turn off calls</strong><small>Chats are not affected</small></span>
+            <% end %>
+          <% end %>
+          <% if !number.cloud? && linked %>
+            <%= button_to unlink_whatsapp_number_path(number), method: :delete,
+                          class: 'wa-more-item is-danger', form_class: 'wa-more-form',
+                          form: { 'data-wa-confirm': "Unlink “#{number.label}”? Its chats are cleared from the app's WhatsApp inbox, and its users cannot send PDFs or read chats until a phone is linked again." } do %>
+              <i class="fas fa-link-slash" aria-hidden="true"></i>
+              <span><strong>Unlink</strong><small>Disconnect the phone from the CRM</small></span>
+            <% end %>
+          <% end %>
+          <% if @numbers.size > 1 %>
+            <%= button_to whatsapp_number_path(number), method: :delete,
+                          class: 'wa-more-item is-danger', form_class: 'wa-more-form',
+                          form: { 'data-wa-confirm': number.cloud? ? "Remove “#{number.label}” from the app? It stays registered on Meta; its users move to the default number." : "Remove “#{number.label}”? The phone is unlinked and its users move to the default number." } do %>
+              <i class="fas fa-trash" aria-hidden="true"></i>
+              <span><strong>Remove</strong><small>Its users move to the default number</small></span>
+            <% end %>
+          <% end %>
+        </div>
+      </details>
+    <% end %>
+  </footer>
+</section>

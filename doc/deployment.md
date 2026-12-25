@@ -53,3 +53,32 @@ server 'SERVER_IP',
 The site is plain http until it has a domain and a certificate. When it does,
 change `APP_HOST`, `APP_URL` and `ACTION_CABLE_ORIGINS` in `moc-taxi.env` and
 set `SESSION_COOKIE_SECURE=1`.
+
+`APP_HOST` also decides what visitors see at `/`: the landing page on that
+domain, the sign-in page while it is a bare IP (`HomeController::LANDING_HOSTS`).
+
+## WhatsApp
+
+The inbox, "Send PDF on WhatsApp" and automatic leads need an Evolution API
+gateway on this server. Until it runs, those screens say WhatsApp is not set up;
+the rest of the app works as before. Details: `doc/whatsapp_evolution_api.md`.
+
+1. Deploy first: it runs the `whatsapp_*` migrations.
+2. Start the gateway in Docker with `doc/evolution-api.docker-compose.yml` and
+   the add-ons in `doc/evolution/*.cjs` (copied to `~/evolution/addons/`).
+3. Load `doc/evolution-message-indexes.sql` into the gateway's Postgres.
+4. Add to `moc-taxi.env`, then restart the app and Sidekiq (see the table above):
+
+   ```sh
+   EVOLUTION_API_URL=http://127.0.0.1:8080
+   EVOLUTION_API_KEY=            # the one in ~/evolution/.env
+   EVOLUTION_CONTACTS_URL=http://127.0.0.1:8091
+   EVOLUTION_WEBHOOK_URL=        # same as APP_URL
+   EVOLUTION_INSTANCE_PREFIX=moctaxi
+   ```
+
+5. In the app, open Settings > WhatsApp, show the QR code and scan it from the
+   company's phone (Linked devices).
+
+nginx already serves the live socket (`/cable`). Voice calls are a separate,
+optional service: `wa_voice/README.md`.

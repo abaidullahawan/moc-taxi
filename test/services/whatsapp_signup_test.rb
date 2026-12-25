@@ -26,6 +26,7 @@ class WhatsappSignupTest < ActiveSupport::TestCase
     FakeMetaWhatsapp.answer(%r{/#{WABA}/phone_numbers\z}, PHONES)
     FakeMetaWhatsapp.answer(%r{/#{WABA}/subscribed_apps\z}, { 'success' => true })
     FakeMetaWhatsapp.answer(%r{/#{PNID}/register\z}, { 'success' => true })
+    FakeMetaWhatsapp.answer(%r{/#{PNID}/settings\z}, { 'success' => true })
     @expires = 60.days.from_now.change(usec: 0)
     FakeMetaWhatsapp.answer(%r{/debug_token\z}, { 'data' => { 'is_valid' => true, 'expires_at' => @expires.to_i,
                                                                'granular_scopes' => [] } })
@@ -72,6 +73,14 @@ class WhatsappSignupTest < ActiveSupport::TestCase
     assert_match(/\A\d{6}\z/, register[:body]['pin'])
     assert_equal register[:body]['pin'], number.pin
     assert_equal 'Bearer business-token', register[:auth]
+    assert_equal 'ENABLED', calls_to(%r{/#{PNID}/settings\z}).sole[:body].dig('calling', 'status'), 'calling is tried right away'
+  end
+
+  test 'a number Meta will not give calling yet is still connected' do
+    FakeMetaWhatsapp.answer(%r{/#{PNID}/settings\z}, [400, { 'error' => { 'code' => 138_015, 'message' => 'tier too low' } }])
+    number = signup.complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID)
+    assert number.persisted?
+    refute number.registration_pending?
   end
 
   test 'when the popup message is lost, the one account and number the token reaches are used' do

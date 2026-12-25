@@ -124,6 +124,27 @@ class WhatsappCloudApi
     []
   end
 
+  # An official number is in no groups, and Meta keeps no archive: the
+  # dock's own archive (WhatsappArchive) is all there is.
+  def groups
+    []
+  end
+
+  def archive_chat(_jid, archive: true); end
+
+  # Labels belong to the WhatsApp Business app; the Cloud API has none.
+  def labels
+    []
+  end
+
+  def chat_labels(_jid)
+    []
+  end
+
+  def set_label(_number, _label_id, add: true)
+    raise Error, 'Labels are only on numbers linked by QR code (the WhatsApp Business app).'
+  end
+
   # The number as Meta has it: { 'display_phone_number', 'verified_name',
   # 'quality_rating', 'id' }. Settings checks a new token with it.
   def profile
@@ -191,10 +212,11 @@ class WhatsappCloudApi
   # The latest chats, newest first, shaped like Evolution's findChats rows
   # (WhatsappInbox.chats reads them). unreadCount: the customer's messages
   # since the business last wrote; the dock lowers it with WhatsappReadMarks.
-  def chats(limit: 60)
+  # skip: that many newest left out, for older pages.
+  def chats(limit: 60, skip: 0)
     scope = WhatsappMessage.where(instance: instance)
     last_ids = scope.group(:remote_jid).maximum(:id).values
-    rows = WhatsappMessage.where(id: last_ids).order(sent_at: :desc, id: :desc).limit(limit).to_a
+    rows = WhatsappMessage.where(id: last_ids).order(sent_at: :desc, id: :desc).offset(skip).limit(limit).to_a
     return [] if rows.empty?
 
     jids = rows.map(&:remote_jid)
@@ -207,7 +229,7 @@ class WhatsappCloudApi
         'updatedAt' => row.sent_at.iso8601,
         'lastMessage' => {
           'key' => { 'id' => row.message_id, 'remoteJid' => row.remote_jid, 'fromMe' => row.from_me },
-          'pushName' => row.push_name, 'messageTimestamp' => row.sent_at.to_i,
+          'pushName' => row.push_name, 'messageTimestamp' => row.sent_at.to_i, 'status' => row.status,
           'message' => { 'conversation' => row.body.to_s }
         }
       }
@@ -231,30 +253,69 @@ class WhatsappCloudApi
 
   # ── Sending ──────────────────────────────────────────────────────────────
 
-  # number: international digits or a chat's jid.
-  def send_text(number:, text:)
+  # number: international digits or a chat's jid. quoted: as EvolutionApi's;
+  # Meta needs only the replied-to message's id.
+  def send_text(number:, text:, quoted: nil)
     to = digits(number)
-    answer = post_json("#{self.number.phone_number_id}/messages",
-                       messaging_product: 'whatsapp', recipient_type: 'individual', to: to,
-                       type: 'text', text: { preview_url: false, body: text })
+    payload = { messaging_product: 'whatsapp', recipient_type: 'individual', to: to,
+                type: 'text', text: { preview_url: false, body: text } }
+    reply_to = quoted&.dig(:key, :id)
+    payload[:context] = { message_id: reply_to } if reply_to.present?
+    answer = post_json("#{self.number.phone_number_id}/messages", payload)
     sent_record(answer, to, text: text)
   end
 
-  # mediatype: 'image' or 'document'. Uploaded to Meta first, then sent by id.
-  def send_media(number:, data:, mimetype:, file_name:, caption: nil, mediatype: 'document')
+  # mediatype: 'image', 'video' or 'document'. Uploaded to Meta first, then sent by id.
+  # quoted: as #send_text's.
+  def send_media(number:, data:, mimetype:, file_name:, caption: nil, mediatype: 'document', quoted: nil)
     to = digits(number)
     media_id = upload(data, mimetype, file_name)
-    type = mediatype.to_s == 'image' ? 'image' : 'document'
+    type = %w[image video].include?(mediatype.to_s) ? mediatype.to_s : 'document'
     payload = { id: media_id }
     payload[:caption] = caption if caption.present?
     payload[:filename] = file_name if type == 'document'
-    answer = post_json("#{self.number.phone_number_id}/messages",
-                       messaging_product: 'whatsapp', recipient_type: 'individual', to: to, type: type, type => payload)
-    text = if type == 'image' then ['📷', caption.presence || 'Photo'].join(' ')
+    message = { messaging_product: 'whatsapp', recipient_type: 'individual', to: to, type: type, type => payload }
+    reply_to = quoted&.dig(:key, :id)
+    message[:context] = { message_id: reply_to } if reply_to.present?
+    answer = post_json("#{self.number.phone_number_id}/messages", message)
+    text = case type
+           when 'image' then ['📷', caption.presence || 'Photo'].join(' ')
+           when 'video' then ['🎥', caption.presence || 'Video'].join(' ')
            else ['📄', file_name.presence || 'Document', caption.presence].compact.join(' ')
            end
     sent_record(answer, to, text: text, media: true, kind: type, file_name: (file_name if type == 'document'),
                             media_ref: media_id)
+  end
+
+  # A sticker (WhatsappSticker). Meta takes WebP only.
+  def send_sticker(number:, data:, quoted: nil)
+    unless data.byteslice(8, 4) == 'WEBP'
+      raise Error, 'An official number can only send WebP stickers. Add this one again from Chrome or Edge.'
+    end
+
+    to = digits(number)
+    media_id = upload(data, 'image/webp', 'sticker.webp')
+    message = { messaging_product: 'whatsapp', recipient_type: 'individual', to: to, type: 'sticker', sticker: { id: media_id } }
+    reply_to = quoted&.dig(:key, :id)
+    message[:context] = { message_id: reply_to } if reply_to.present?
+    answer = post_json("#{self.number.phone_number_id}/messages", message)
+    sent_record(answer, to, text: 'Sticker', media: true, kind: 'sticker', media_ref: media_id)
+  end
+
+  # A voice note. Meta takes only Ogg Opus for voice, so the recording is
+  # converted here first (WhatsappVoice, needs ffmpeg on the server).
+  def send_voice(number:, data:, mimetype: nil)
+    unless WhatsappVoice.available?
+      raise Error, 'Voice messages from an official number need ffmpeg on the server. Ask a developer to install it.'
+    end
+
+    to = digits(number)
+    audio, type = WhatsappVoice.prepare(data, mimetype)
+    media_id = upload(audio, type, 'voice.ogg')
+    answer = post_json("#{self.number.phone_number_id}/messages",
+                       messaging_product: 'whatsapp', recipient_type: 'individual', to: to,
+                       type: 'audio', audio: { id: media_id })
+    sent_record(answer, to, text: '🎤 Voice message', media: true, kind: 'audio', media_ref: media_id)
   end
 
   def send_document(number:, pdf:, file_name:, caption: nil)
@@ -312,7 +373,8 @@ class WhatsappCloudApi
 
   # A received or sent message's photo / document: { 'base64', 'mimetype',
   # 'fileName' }, as EvolutionApi#media answers. Meta keeps media for 30 days.
-  def media(message_id)
+  # stored: for EvolutionApi#media's albums; Meta finds every file by its id.
+  def media(message_id, stored: nil)
     row = WhatsappMessage.find_by(instance: instance, message_id: message_id.to_s)
     raise Error, 'That file is no longer available on WhatsApp.' unless row&.media_ref
 

@@ -15,7 +15,12 @@ module WhatsappInbox
   JID = /\A[0-9A-Za-z.:_-]{3,64}@(s\.whatsapp\.net|g\.us|lid)\z/
 
   # Protocol traffic (deletes, edits, key exchange) that is not a message.
-  SKIPPED_TYPES = %w[protocolMessage senderKeyDistributionMessage messageContextInfo reactionMessage].freeze
+  # secretEncryptedMessage / editedMessage are edits of an earlier message
+  # (see .edits); shown as bubbles they read "Secretencrypted" / "Edited".
+  # albumMessage: an album's header (its photo and video counts); each item
+  # comes as its own associatedChildMessage (WRAPPERS).
+  SKIPPED_TYPES = %w[protocolMessage senderKeyDistributionMessage messageContextInfo reactionMessage
+                     secretEncryptedMessage editedMessage albumMessage].freeze
 
   STATUS = {
     'PENDING' => 'pending', 'SERVER_ACK' => 'sent', 'DELIVERY_ACK' => 'delivered',
@@ -32,18 +37,26 @@ module WhatsappInbox
   # contacts:   EvolutionApi#contacts, for names the chats themselves lack.
   # lid_phones: EvolutionApi#lid_phones for the chats' private LIDs.
   # crm_names:  .crm_names for the chats' phones; the name the company saved
-  #             for that number on a lead or party wins over WhatsApp's.
+  #             for that number on a lead or party wins over WhatsApp's, and
+  #             a contact saved from the dock ("contact:<tail>" keys,
+  #             WhatsappContact) over that.
   #
   # One person can come back as two chats: the history synced at linking is
   # often filed under their LID ("1800…@lid"), and later messages under their
   # phone ("92300…@s.whatsapp.net"). Chats whose phone is known (from the
   # last message's key.remoteJidAlt, or lid_phones) are merged into that
   # phone's chat; :jids lists every address the merged chat's messages live under.
-  def chats(raw_chats, contacts = [], lid_phones: {}, crm_names: {})
-    names = contact_names(contacts)
+  # people: WhatsappMentions.labels, for the previews' @mentions.
+  # group_names: { group jid => subject } as WhatsApp names the groups now
+  # (WhatsappGroupNames, see .group_jids); wins over Evolution's own name.
+  # saved_names: { jid => name } saved in the phone's address book
+  # (WhatsappPhonebook.names); the CRM's name wins over it.
+  def chats(raw_chats, contacts = [], lid_phones: {}, crm_names: {}, people: {}, group_names: {}, saved_names: {})
+    names = contact_names(contacts).merge(group_names.transform_keys { |jid| "group:#{jid}" })
+                                   .merge(saved_names.transform_keys { |jid| "saved:#{jid}" })
     merged = {}
     raw_chats.each do |raw|
-      chat = chat(raw, names, lid_phones, crm_names)
+      chat = chat(raw, names, lid_phones, crm_names, people)
       next unless chat
 
       if (prev = merged[chat[:jid]])
@@ -52,8 +65,10 @@ module WhatsappInbox
         newer[:unread] += older[:unread]
         newer[:picture] ||= older[:picture]
         newer[:name] = older[:name] if newer[:unknown] && !older[:unknown]
+        newer[:push_name] ||= older[:push_name]
         newer[:unknown] &&= older[:unknown]
         newer[:crm] ||= older[:crm]
+        newer[:contact] ||= older[:contact]
         merged[chat[:jid]] = newer
       else
         merged[chat[:jid]] = chat
@@ -62,7 +77,22 @@ module WhatsappInbox
     merged.values.sort_by { |c| c[:at].to_s }.reverse
   end
 
-  def chat(raw, names = {}, lid_phones = {}, crm_names = {})
+  # A group is named by its subject only: as WhatsApp gives it now
+  # (WhatsappGroupNames), else as Evolution's chat list gives it as pushName
+  # (its Chat record's name, which Evolution never updates on a rename). The
+  # group's Contact record and its last message carry the pushName of
+  # whoever wrote last, so going by those renamed the group after each new
+  # message.
+  #
+  # A person is named as WhatsApp itself lists them: by the name the company
+  # saved for the number (the CRM, .crm_names, else the linked phone's
+  # address book, WhatsappPhonebook), and otherwise by the number, with the
+  # name they gave themselves on WhatsApp beside it as push_name ("~Bilal").
+  # Evolution's own contacts only have that last one: every incoming message
+  # overwrites the saved name there. A chat with no phone (a LID WhatsApp
+  # will not resolve) keeps the WhatsApp name as its title: there is no
+  # number to show.
+  def chat(raw, names = {}, lid_phones = {}, crm_names = {}, people = {})
     raw_jid = raw['remoteJid'].to_s
     return if raw_jid.blank? || raw_jid.match?(HIDDEN_JID)
 
@@ -71,29 +101,77 @@ module WhatsappInbox
     phone = phone_for(raw, lid_phones)
     jid = phone ? "#{phone}@s.whatsapp.net" : raw_jid
 
-    name = [(crm_names[phone.last(10)] if phone), names[jid], names[raw_jid], raw['pushName'],
-            (last['pushName'] unless key['fromMe'] == true)]
-           .find { |n| real_name?(n, raw_jid) }
-    unknown = name.nil?
+    group = raw_jid.end_with?('@g.us')
+    push_name = unless group
+                  [names[jid], names[raw_jid], raw['pushName'], (last['pushName'] unless key['fromMe'] == true)]
+                    .find { |n| real_name?(n, raw_jid) }&.strip
+                end
+    # A contact saved from the dock ("contact:<tail>", WhatsappContact) first,
+    # then a lead's or party's name.
+    contact_name = crm_names["contact:#{phone.last(10)}"] if phone && !group
+    crm_name = contact_name.presence || (crm_names[phone.last(10)] if phone && !group)
+    name = if group
+             [names["group:#{raw_jid}"], raw['pushName']].find { |n| real_name?(n, raw_jid) }
+           else
+             crm_name.presence || names["saved:#{jid}"] || names["saved:#{raw_jid}"] || (push_name unless phone)
+           end
+    unknown = name.nil? && push_name.nil?
     name ||= if raw_jid == OFFICIAL_JID then 'WhatsApp'
              elsif phone then "+#{phone}"
+             elsif group then 'Group'
              else 'Unknown contact'
              end
     {
       jid: jid,
       jids: [jid, raw_jid].uniq,
       name: name,
+      # The name they gave themselves on WhatsApp, shown as "~name" beside a
+      # number; nil for groups and once it is the title anyway.
+      push_name: (push_name unless push_name == name),
       unknown: unknown,
       phone: phone,
       # A lead, customer or supplier has this number (crm_names).
       crm: phone.present? && crm_names.key?(phone.last(10)),
-      group: raw_jid.end_with?('@g.us'),
+      # Saved as a contact from the dock (WhatsappContact): its name is the title.
+      contact: contact_name.present?,
+      group: group,
       picture: raw['profilePicUrl'].presence || names["pic:#{jid}"] || names["pic:#{raw_jid}"],
-      preview: last.present? ? text_of(last['message'], last['messageType']) : nil,
+      preview: last.present? ? WhatsappMentions.apply(text_of(last['message'], last['messageType']), last, people) : nil,
       from_me: key['fromMe'] == true,
+      # The last message's id and, when it is ours, its tick, so the list
+      # shows the same ✓ / ✓✓ / read as the thread, and a live tick
+      # (WhatsappLive's status event, which names the message id) moves it.
+      # Evolution's findChats carries Message.status, which messages.update
+      # keeps current.
+      last_id: key['id'].presence,
+      status: (list_status(last['status']) if key['fromMe'] == true),
       at: timestamp(last['messageTimestamp']) || raw['updatedAt'],
       unread: raw['unreadCount'].to_i
     }
+  end
+
+  # A chat-list tick from Evolution's status ("DELIVERY_ACK"), or an official
+  # number's, which the app's own copy keeps already as 'delivered'.
+  def list_status(raw)
+    STATUS[raw.to_s] || (raw.to_s if STATUS.value?(raw.to_s))
+  end
+
+  # Every group the number is in (EvolutionApi#groups, Evolution's
+  # fetchAllGroups), as chat-list entries, for the list's "Groups" filter:
+  # findChats only returns the latest chats, so a quiet group is not in it.
+  # No preview or time: fetchAllGroups knows the group, not its messages.
+  def groups(raw_groups)
+    Array(raw_groups).filter_map do |g|
+      next unless g.is_a?(Hash)
+
+      jid = g['id'].to_s
+      next unless jid.end_with?('@g.us') && jid.match?(JID)
+
+      subject = g['subject'].to_s.strip.presence
+      { jid: jid, jids: [jid], name: subject || 'Group', push_name: nil, unknown: subject.nil?, phone: nil,
+        crm: false, group: true, picture: g['pictureUrl'].presence, size: g['size'].to_i, preview: nil,
+        from_me: false, at: nil, unread: 0 }
+    end.sort_by { |g| g[:name].downcase }
   end
 
   # A chat's phone (international digits): from its own jid, its last
@@ -139,6 +217,20 @@ module WhatsappInbox
 
   def match_name(name, jid)
     name.to_s.strip.downcase.squeeze(' ').presence if real_name?(name, jid)
+  end
+
+  # The groups among raw_chats that Evolution gives no real name.
+  def unnamed_groups(raw_chats)
+    raw_chats.filter_map do |raw|
+      jid = raw['remoteJid'].to_s
+      jid if jid.end_with?('@g.us') && !real_name?(raw['pushName'], jid)
+    end.uniq
+  end
+
+  # Every group among raw_chats, those with no name first: the order
+  # WhatsappGroupNames asks WhatsApp for their subjects in.
+  def group_jids(raw_chats)
+    unnamed_groups(raw_chats) | raw_chats.filter_map { |raw| raw['remoteJid'].to_s.presence }.select { |jid| jid.end_with?('@g.us') }
   end
 
   # The private LIDs among raw_chats whose phone is not in the chat itself.
@@ -207,15 +299,261 @@ module WhatsappInbox
 
   # Oldest first, as a chat reads. raw_messages may come from several of one
   # chat's addresses (see .chats), so the same message can appear twice.
-  def messages(raw_messages)
-    raw_messages.uniq { |raw| raw.dig('key', 'id') || raw.object_id }
-                .filter_map { |raw| message(raw) }.sort_by { |m| m[:ts] }
+  # An edited message carries its new text and edited: true (.edits).
+  # own_jids: the number's own address(es), to read edits of its own messages.
+  # people: WhatsappMentions.labels, for group senders and @mentions.
+  def messages(raw_messages, own_jids: [], people: {})
+    raws = raw_messages.uniq { |raw| raw.dig('key', 'id') || raw.object_id }
+    changed = edits(raws, own_jids)
+    reacted = reactions(raws)
+    revoked = revokes(raws)
+    raws.filter_map { |raw| message(raw, people, own_jids) }.each do |m|
+      m[:reactions] = reacted[m[:id]] if reacted[m[:id]]
+      m[:deleted] = true if revoked.include?(m[:id])
+      next unless (edit = changed[m[:id]])
+
+      m[:edited] = true
+      m[:text] = edit[:text] if edit[:text]
+    end.sort_by { |m| m[:ts] }
+  end
+
+  # ── Reactions ────────────────────────────────────────────────────────────
+  # A reaction is a message of its own (reactionMessage, 5,281 on one
+  # production gateway) naming the message it reacts to; an empty emoji
+  # takes the reaction back. Each person's newest reaction counts.
+  #
+  # { reacted-to id => [{ emoji:, count:, mine: }] }, the most used first.
+  def reactions(raws)
+    latest = {}
+    raws.each do |raw|
+      reaction = raw.dig('message', 'reactionMessage') if raw['message'].is_a?(Hash)
+      next unless reaction.is_a?(Hash)
+
+      target = reaction.dig('key', 'id').to_s
+      key = raw['key'].is_a?(Hash) ? raw['key'] : {}
+      next if target.empty?
+
+      who = key['fromMe'] == true ? :me : (key['participant'].presence || raw['participant'].presence || key['remoteJid']).to_s
+      ts = raw['messageTimestamp'].to_i
+      prev = latest[[target, who]]
+      latest[[target, who]] = { emoji: reaction['text'].to_s, ts: ts, mine: who == :me } if prev.nil? || ts >= prev[:ts]
+    end
+    latest.each_with_object({}) do |((target, _who), r), found|
+      next if r[:emoji].empty?
+
+      list = (found[target] ||= [])
+      chip = list.find { |c| c[:emoji] == r[:emoji] } || (list << { emoji: r[:emoji], count: 0, mine: false }).last
+      chip[:count] += 1
+      chip[:mine] ||= r[:mine]
+    end.transform_values { |list| list.sort_by { |c| -c[:count] } }
+  end
+
+  # ── Deletes ──────────────────────────────────────────────────────────────
+  # "Delete for everyone" reaches Evolution as an update of the original:
+  # a MessageUpdate with status DELETED (or key.deleted when deleted from
+  # here). Older stores keep the protocolMessage (type 0, REVOKE) itself,
+  # naming the original: ids of those originals.
+  REVOKE_TYPES = [0, 'REVOKE'].freeze
+
+  def revokes(raws)
+    raws.filter_map do |raw|
+      proto = raw.dig('message', 'protocolMessage') if raw['message'].is_a?(Hash)
+      proto.dig('key', 'id').presence if proto.is_a?(Hash) && REVOKE_TYPES.include?(proto['type'])
+    end.to_set
+  end
+
+  def deleted?(raw, updates)
+    updates.include?('DELETED') || raw['status'].to_s == 'DELETED' || raw.dig('key', 'deleted') == true
+  end
+
+  # Edited from the dock (EvolutionApi#edit_message): Evolution rewrites its
+  # copy with the new text and stamps it EDITED, rather than keeping the edit
+  # as a message of its own (.edits).
+  NOT_TICKS = %w[DELETED EDITED].freeze
+
+  def edited?(raw, updates)
+    updates.include?('EDITED') || raw['status'].to_s == 'EDITED'
+  end
+
+  # ── Edits ────────────────────────────────────────────────────────────────
+  # WhatsApp sends an edit as a message of its own that names the original:
+  #
+  #   * now: secretEncryptedMessage (secretEncType 2, MESSAGE_EDIT), the new
+  #     text AES-GCM encrypted with a key derived from the ORIGINAL message's
+  #     messageContextInfo.messageSecret. Evolution 2.3.7 stores it as is.
+  #   * older clients: protocolMessage type 14 (MESSAGE_EDIT) with the new
+  #     text in plain editedMessage, sometimes wrapped in editedMessage.
+  #
+  # { original id => { text:, ts: } }, the newest edit of each. text is nil
+  # when the edit cannot be read: the original's secret was not stored (often
+  # so for messages sent through Evolution), or it is our own edit in a LID
+  # chat, whose key needs our LID, which Evolution does not give out. The
+  # original is then still marked edited, with its old text.
+  EDIT_TYPES = [2, 'MESSAGE_EDIT'].freeze
+  PROTOCOL_EDIT_TYPES = [14, 'MESSAGE_EDIT'].freeze
+  EDIT_USE_CASE = 'Message Edit'
+
+  def edits(raws, own_jids = [])
+    by_id = raws.index_by { |raw| raw.dig('key', 'id') }
+    raws.each_with_object({}) do |raw, found|
+      edit = edit_of(raw, by_id, own_jids)
+      next unless edit
+
+      prev = found[edit[:id]]
+      found[edit[:id]] = edit if prev.nil? || edit[:ts] >= prev[:ts]
+    end
+  end
+
+  def edit_of(raw, by_id, own_jids)
+    body = raw['message']
+    return unless body.is_a?(Hash)
+
+    ts = raw['messageTimestamp'].to_i
+    if (secret = body['secretEncryptedMessage']).is_a?(Hash)
+      return unless EDIT_TYPES.include?(secret['secretEncType'])
+
+      id = secret.dig('targetMessageKey', 'id').to_s
+      return if id.empty?
+
+      { id: id, ts: ts, text: decrypt_edit(secret, by_id[id], own_jids) }
+    else
+      proto = protocol_edit(body)
+      id = proto&.dig('key', 'id').to_s
+      { id: id, ts: ts, text: text_of(proto['editedMessage']).presence } if proto && id.present?
+    end
+  end
+
+  # A plain (older) edit's protocolMessage, or nil.
+  def protocol_edit(body)
+    proto = body['protocolMessage'] || body.dig('editedMessage', 'message', 'protocolMessage')
+    proto if proto.is_a?(Hash) && PROTOCOL_EDIT_TYPES.include?(proto['type']) && proto['editedMessage'].is_a?(Hash)
+  end
+
+  # The edit's new text, or nil. The key is HKDF-SHA256 of the original's
+  # messageSecret over original id + original sender + editor + use case;
+  # only the author can edit, so both are the original's sender, by the
+  # address it was sent under (a LID or a phone, either may be right, and
+  # AES-GCM's tag tells which). Verified against a real edit on 2026-12-14.
+  def decrypt_edit(secret, original, own_jids)
+    msg_secret = bytes(original&.dig('message', 'messageContextInfo', 'messageSecret'))
+    iv = bytes(secret['encIv'])
+    payload = bytes(secret['encPayload'])
+    return if msg_secret.blank? || iv.blank? || payload.to_s.bytesize <= 16
+
+    id = secret.dig('targetMessageKey', 'id').to_s
+    key = original['key'].is_a?(Hash) ? original['key'] : {}
+    senders = key['fromMe'] == true ? Array(own_jids) : key.values_at('participant', 'participantAlt', 'remoteJid', 'remoteJidAlt')
+    senders.filter_map { |j| bare_jid(j) }.uniq.each do |sender|
+      plain = aes_gcm(OpenSSL::KDF.hkdf(msg_secret, salt: '', info: id + sender + sender + EDIT_USE_CASE,
+                                        length: 32, hash: 'SHA256'), iv, payload)
+      return edited_text(plain) if plain
+    end
+    nil
+  rescue OpenSSL::OpenSSLError, ArgumentError
+    nil
+  end
+
+  def aes_gcm(key, iv, payload)
+    cipher = OpenSSL::Cipher.new('aes-256-gcm').decrypt
+    cipher.key = key
+    cipher.iv = iv
+    cipher.auth_tag = payload.byteslice(-16, 16)
+    cipher.auth_data = ''
+    cipher.update(payload.byteslice(0, payload.bytesize - 16)) + cipher.final
+  rescue OpenSSL::Cipher::CipherError
+    nil
+  end
+
+  # A person's address without its device ("92300…:12@s.whatsapp.net"); nil
+  # for a group, which never sends anything itself.
+  def bare_jid(jid)
+    jid = jid.to_s.sub(/:\d+@/, '@')
+    jid if jid.match?(/\A[0-9]+@(s\.whatsapp\.net|lid)\z/)
+  end
+
+  # The decrypted edit is a WhatsApp Message proto:
+  #   protocolMessage (12) { editedMessage (14) { the new message } }.
+  # Read with a minimal protobuf walk (no .proto files here), for the kinds
+  # that can be edited: text and a photo's or video's caption.
+  EDITED_FIELDS = {
+    1 => ->(v) { { 'conversation' => v.force_encoding('UTF-8').scrub } },
+    6 => ->(m) { { 'extendedTextMessage' => { 'text' => proto_string(m, 1) } } },
+    3 => ->(m) { { 'imageMessage' => { 'caption' => proto_string(m, 3) } } },
+    9 => ->(m) { { 'videoMessage' => { 'caption' => proto_string(m, 7) } } }
+  }.freeze
+
+  def edited_text(plain)
+    msg = proto_bytes(plain, 12) ? proto_bytes(proto_bytes(plain, 12), 14) : plain
+    return unless msg
+
+    EDITED_FIELDS.each do |field, body|
+      value = proto_bytes(msg, field)
+      next unless value
+
+      text = text_of(body.call(value)).to_s.strip
+      return text.presence if text.present?
+    end
+    nil
+  rescue ArgumentError, RangeError, NoMethodError
+    nil
+  end
+
+  # The first length-delimited value of field in a protobuf, or nil.
+  def proto_bytes(data, field)
+    data = data.to_s.b
+    i = 0
+    while i < data.bytesize
+      tag, i = proto_varint(data, i)
+      case tag & 7
+      when 0 then _, i = proto_varint(data, i)
+      when 1 then i += 8
+      when 5 then i += 4
+      when 2
+        len, i = proto_varint(data, i)
+        raise ArgumentError, 'truncated protobuf' if i + len > data.bytesize
+        return data.byteslice(i, len) if (tag >> 3) == field
+
+        i += len
+      else raise ArgumentError, 'unknown protobuf wire type'
+      end
+    end
+    nil
+  end
+
+  def proto_string(data, field)
+    proto_bytes(data, field)&.force_encoding('UTF-8')&.scrub
+  end
+
+  def proto_varint(data, i)
+    value = 0
+    shift = 0
+    loop do
+      byte = data.getbyte(i) or raise ArgumentError, 'truncated protobuf'
+      i += 1
+      value |= (byte & 0x7f) << shift
+      shift += 7
+      break if byte < 0x80
+      raise ArgumentError, 'protobuf varint too long' if shift > 63
+    end
+    [value, i]
+  end
+
+  # Bytes Evolution stores as base64, or as a { "0" => 255, … } object or an array.
+  def bytes(raw)
+    case raw
+    when String then Base64.strict_decode64(raw)
+    when Hash then raw.sort_by { |k, _| k.to_i }.map(&:last).pack('C*') if raw.keys.all? { |k| k.to_s.match?(/\A\d+\z/) }
+    when Array then raw.pack('C*')
+    end
+  rescue ArgumentError, TypeError, RangeError
+    nil
   end
 
   # A cloud number's records (WhatsappCloudApi, WhatsappCloudEvents) carry
   # the finished message under 'stored' instead of a WhatsApp proto: Meta's
   # payloads are already plain, and history comes back from WhatsappMessage.
-  def message(raw)
+  # own_jids: our own addresses, to tell a reply to one of our messages.
+  def message(raw, people = {}, own_jids = [])
     return raw['stored'].symbolize_keys if raw['stored'].is_a?(Hash)
     return if SKIPPED_TYPES.include?(raw['messageType'].to_s)
 
@@ -231,16 +569,124 @@ module WhatsappInbox
     {
       id: key['id'],
       from_me: key['fromMe'] == true,
-      author: (raw['pushName'] if key['remoteJid'].to_s.end_with?('@g.us') && key['fromMe'] != true),
-      text: text_of(body, raw['messageType']),
+      author: (author_of(raw, people) if key['remoteJid'].to_s.end_with?('@g.us') && key['fromMe'] != true),
+      text: WhatsappMentions.apply(text_of(body, raw['messageType']), raw, people),
       media: media?(body),
       kind: media_kind(body),
       file_name: unwrap(body).dig('documentMessage', 'fileName').presence,
       thumb: thumbnail(body),
       ts: ts,
       at: timestamp(ts),
-      status: STATUS[updates.last || raw['status']]
-    }
+      # EDITED / DELETED are no ticks: an edited message of ours was sent.
+      status: STATUS[(updates - NOT_TICKS).last || raw['status']] || ('sent' if key['fromMe'] == true && edited?(raw, updates))
+    }.merge({
+      # A group member's address in the group (a reply's or reaction's key
+      # names it), and where to write them on their own.
+      participant: WhatsappMentions.sender(raw),
+      sender: (private_jid(raw) if key['remoteJid'].to_s.end_with?('@g.us') && key['fromMe'] != true),
+      quote: quote_of(raw, people, own_jids),
+      # A document's card in the dock: "PDF · 3 pages · 1.2 MB".
+      doc: document_of(body),
+      location: location_of(body),
+      contacts: contacts_of(body),
+      deleted: (true if deleted?(raw, updates)),
+      edited: (true if edited?(raw, updates))
+    }.compact)
+  end
+
+  # Where to write a group member on their own ("Message privately"): their
+  # number's chat when the message names it (key.participantAlt), else their
+  # LID, which Evolution also sends to.
+  def private_jid(raw)
+    key = raw['key'].is_a?(Hash) ? raw['key'] : {}
+    [key['participantAlt'], raw['participantAlt'], WhatsappMentions.sender(raw)]
+      .map { |j| bare_jid(j) }.compact.min_by { |j| j.end_with?('@s.whatsapp.net') ? 0 : 1 }
+  end
+
+  # The message a reply quotes, as WhatsApp keeps it beside the reply
+  # (contextInfo: stanzaId, participant, a copy of quotedMessage; about
+  # 34,600 replies on one production gateway). author: the quoted sender's
+  # label when it is someone else; the dock names a chat's other side itself.
+  QUOTE_LENGTH = 200
+
+  def quote_of(raw, people = {}, own_jids = [])
+    info = WhatsappMentions.context_info(raw)
+    quoted = info['quotedMessage'] if info
+    return unless quoted.is_a?(Hash) && info['stanzaId'].present?
+
+    sender = info['participant'].to_s
+    mine = sender.present? && Array(own_jids).filter_map { |j| bare_jid(j) }.include?(bare_jid(sender))
+    {
+      id: info['stanzaId'].to_s,
+      text: text_of(quoted).to_s.truncate(QUOTE_LENGTH),
+      kind: media_kind(quoted),
+      from_me: mine,
+      author: (people[sender] unless mine)
+    }.compact
+  end
+
+  # A document's details for its card: { mime:, size: (bytes), pages: }.
+  # fileLength comes as a number, a string, or protobuf's { low:, high: }
+  # pair. Its caption is in the message's text, after the file name (text_of).
+  def document_of(body)
+    doc = unwrap(body)['documentMessage']
+    return unless doc.is_a?(Hash)
+
+    length = doc['fileLength']
+    size = length.is_a?(Hash) ? (length['low'].to_i & 0xffffffff) + (length['high'].to_i << 32) : length.to_i
+    pages = doc['pageCount'].to_i
+    { mime: doc['mimetype'].to_s.split(';').first.to_s.strip.downcase.presence,
+      size: (size if size.positive?), pages: (pages if pages.positive?) }.compact.presence
+  end
+
+  # A shared location (5,831 on one production gateway), for a map link.
+  def location_of(body)
+    inner = unwrap(body)
+    loc = inner['locationMessage'] || inner['liveLocationMessage']
+    return unless loc.is_a?(Hash)
+
+    lat = Float(loc['degreesLatitude'], exception: false)
+    lng = Float(loc['degreesLongitude'], exception: false)
+    return unless lat && lng
+
+    { lat: lat, lng: lng, name: loc['name'].to_s.strip.presence, address: loc['address'].to_s.strip.presence,
+      live: inner.key?('liveLocationMessage') }.compact
+  end
+
+  # The people a contact card shares (contactMessage, or several in a
+  # contactsArrayMessage): [{ name:, number:, phone: }]. number: as the card
+  # writes it; phone: international digits, from WhatsApp's waid= or a
+  # "+"-number, nil when the card has only a local number.
+  MAX_CARDS = 10
+
+  def contacts_of(body)
+    inner = unwrap(body)
+    cards = if inner['contactMessage'].is_a?(Hash) then [inner['contactMessage']]
+            elsif inner['contactsArrayMessage'].is_a?(Hash) then Array(inner.dig('contactsArrayMessage', 'contacts'))
+            end
+    return if cards.blank?
+
+    cards.grep(Hash).first(MAX_CARDS).map do |card|
+      vcard = card['vcard'].to_s
+      tel = vcard.lines.find { |l| l.match?(/\A(item\d+\.)?TEL/i) }.to_s.strip
+      number = tel.split(':', 2).last.to_s.strip.presence if tel.present?
+      phone = tel[/waid=(\d{6,15})/i, 1] || (number.delete('^0-9') if number&.start_with?('+'))
+      name = card['displayName'].to_s.strip.presence || vcard[/^FN:(.+)$/, 1]&.strip
+      { name: name || number || 'Contact', number: number, phone: phone.presence }.compact
+    end
+  end
+
+  # A group message's sender as WhatsApp shows them: the name saved for their
+  # number (the CRM's, else the phone's), else the name they gave themselves, else the number or the name
+  # their contact carries (people: WhatsappMentions.labels). Evolution fills a
+  # missing name with the sender's LID digits (156,461 group messages on one
+  # production gateway), which is no name: nil when nothing better is known.
+  def author_of(raw, people = {})
+    sender = WhatsappMentions.sender(raw)
+    label = people[sender] if sender
+    own = raw['pushName'].to_s.strip if real_name?(raw['pushName'], sender.to_s)
+    crm = label unless label.nil? || label.start_with?('+', '~')
+    crm || own.presence || label
   end
 
   # The one line a message shows as, in the thread and as a chat's preview.
@@ -260,13 +706,19 @@ module WhatsappInbox
     elsif (m = body['audioMessage']) then m['ptt'] ? '🎤 Voice message' : '🎵 Audio'
     elsif (m = body['documentMessage']) then ['📄', m['fileName'].presence || 'Document', m['caption'].presence].compact.join(' ')
     elsif body['stickerMessage'] then 'Sticker'
-    elsif body['locationMessage'] || body['liveLocationMessage'] then '📍 Location'
+    elsif (m = body['liveLocationMessage']) then "📍 #{m['caption'].presence || 'Live location'}"
+    elsif (m = body['locationMessage']) then "📍 #{[m['name'], m['address']].map { |v| v.to_s.strip.presence }.compact.first || 'Location'}"
     elsif (m = body['contactMessage']) then "👤 #{m['displayName'].presence || 'Contact'}"
     elsif body['contactsArrayMessage'] then '👤 Contacts'
     elsif (m = body['pollCreationMessage'] || body['pollCreationMessageV3']) then "📊 #{m['name']}"
     elsif (m = body['reactionMessage']) then "Reacted #{m['text']}"
     elsif (m = body['buttonsResponseMessage']) then m['selectedDisplayText'].to_s
     elsif (m = body['listResponseMessage']) then m['title'].to_s
+    # A chat's last message can be an edit or a delete (see .edits): its
+    # preview says so rather than "Secretencrypted" / "Protocol".
+    elsif (m = protocol_edit(body)) then text_of(m['editedMessage']).presence || '✏️ Message edited'
+    elsif body['secretEncryptedMessage'] then '✏️ Message edited'
+    elsif (m = body['protocolMessage']).is_a?(Hash) && [0, 'REVOKE'].include?(m['type']) then '🚫 Message deleted'
     else type.to_s.delete_suffix('Message').presence&.humanize || 'Message'
     end
   end
@@ -298,7 +750,8 @@ module WhatsappInbox
   # as a { "0" => 255, "1" => 216, … } object; anything over 60 KB is dropped
   # so a chat's JSON stays small.
   def thumbnail(body)
-    media = body['imageMessage'] || body['videoMessage'] || body.dig('viewOnceMessage', 'message', 'imageMessage')
+    inner = unwrap(body)
+    media = inner['imageMessage'] || inner['videoMessage'] || inner['locationMessage'] || inner['liveLocationMessage']
     raw = media.is_a?(Hash) ? media['jpegThumbnail'] : nil
     bytes = case raw
             when String then (Base64.strict_decode64(raw) rescue nil)
@@ -314,7 +767,10 @@ module WhatsappInbox
 
   # The message inside WhatsApp's wrappers (disappearing, view-once,
   # document-with-caption), which carry no content of their own.
-  WRAPPERS = %w[ephemeralMessage viewOnceMessage viewOnceMessageV2 documentWithCaptionMessage].freeze
+  # associatedChildMessage: one photo or video of an album (7,408 on one
+  # production gateway, 2026-12-15), shown as "Associatedchild" before.
+  WRAPPERS = %w[ephemeralMessage viewOnceMessage viewOnceMessageV2 documentWithCaptionMessage
+                associatedChildMessage].freeze
 
   def unwrap(body)
     3.times do
@@ -339,7 +795,7 @@ module WhatsappInbox
   end
 
   def media?(body)
-    (body.keys & %w[imageMessage videoMessage audioMessage documentMessage documentWithCaptionMessage stickerMessage]).any?
+    ((body.keys | unwrap(body).keys) & %w[imageMessage videoMessage audioMessage documentMessage documentWithCaptionMessage stickerMessage]).any?
   end
 
   # "923001234567@s.whatsapp.net" -> "923001234567"; nil for groups and LIDs,

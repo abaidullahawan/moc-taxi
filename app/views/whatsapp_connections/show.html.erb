@@ -1,7 +1,15 @@
 <%# Settings → WhatsApp (WhatsappConnectionsController#show): the company's
     WhatsApp numbers (WhatsappNumber), each linked to the Evolution API
-    gateway by QR. States come from Evolution: 'open' is linked; anything else
-    (no instance yet, 'close', 'connecting') offers the QR.
+    gateway by QR, and the company's WhatsApp settings (WhatsappSetting).
+    States come from Evolution: 'open' is linked; anything else (no instance
+    yet, 'close', 'connecting') offers the QR.
+
+    Layout: a section list on the left (sticky; a row of chips on a phone),
+    an overview strip, then the sections in groups: Numbers, Calls,
+    Automation (leads, welcome, reply templates), Team (access, activity),
+    Storage (saved media) and, for the developer login, the official API pilot.
+    Every card keeps its id (#wa-leads, #wa-access …): the controllers
+    redirect back to them.
 
     Each user sends from the number they are assigned to, everyone else from
     the default number (WhatsappNumber.pick_for).
@@ -12,361 +20,460 @@
 <% assigned_to = @numbers.each_with_object({}) { |n, map| n.assigned_user_ids.each { |uid| map[uid] = n } } %>
 <% users_by_id = @users.index_by(&:id) %>
 <% can_add = @numbers.size < WhatsappNumber::MAX_PER_COMPANY %>
+<% ready = @configured || @setting.cloud_api_enabled? %>
+<% infos = @numbers.to_h { |n| [n.id, n.cloud? ? { state: 'open', phone: n.phone, profile_name: n.profile_name } : @states[n.instance]] } %>
+<% linked_count = infos.count { |_, info| info && info[:state] == 'open' } %>
+<% calls_section = ready && (WaVoice.enabled? || @calls.present?) %>
+<% recording_on = @setting.has_attribute?(:call_recording) && @setting.call_recording? %>
+<% sections = [['wa-numbers', 'fab fa-whatsapp', 'Numbers', "#{linked_count}/#{@numbers.size}"]] %>
+<% if ready %>
+  <% sections << ['wa-calls', 'fas fa-phone', 'Calls', (recording_on ? 'Recording' : nil)] if calls_section %>
+  <% sections << ['wa-leads', 'fas fa-user-plus', 'New leads', { 'off' => 'Off', 'manual' => 'Button', 'auto' => 'Auto' }[@setting.lead_mode]] %>
+  <% sections << ['wa-welcome', 'fas fa-hand-sparkles', 'Welcome', (@setting.welcome? ? 'On' : 'Off')] %>
+  <% sections << ['wa-templates', 'fas fa-bolt', 'Reply templates', @templates.size.to_s] %>
+  <% sections << ['wa-access', 'fas fa-users', 'Chat access', (@setting.share_all_chats? ? 'Everyone' : 'Assigned')] %>
+  <% sections << ['wa-activity', 'fas fa-user-check', 'Team activity', nil] %>
+  <% sections << ['wa-media', 'fas fa-photo-film', 'Saved media', nil] %>
+<% end %>
+<% sections << ['wa-cloud-pilot', 'fas fa-flask', 'Official API', (@setting.cloud_api_enabled? ? 'On' : 'Off')] if current_user.developer? %>
 
 <div class="crm-page wa-link-page">
   <%= render 'layouts/shared/page_header',
         title: 'WhatsApp',
-        subtitle: 'Send PDFs and chat from this company’s own WhatsApp numbers',
+        subtitle: 'Numbers, calls, automation and team access for this company’s WhatsApp',
         icon: :chat,
         crumbs: [['Dashboard', root_path], ['Settings', pos_settings_path], ['WhatsApp', nil]] %>
 
-  <div class="wa-num-page">
-    <% if !@configured %>
-      <section class="crm-card">
-        <div class="crm-card-body wa-num-text">
-          <p>The WhatsApp gateway is not set up on this server yet.</p>
-          <p class="wa-num-muted">
-            A developer needs to run Evolution API and set <code>EVOLUTION_API_URL</code> and
-            <code>EVOLUTION_API_KEY</code> in the app’s environment
-            (see <code>doc/whatsapp_evolution_api.md</code>).
-            <% if @setting.cloud_api_enabled? %>Official numbers below work without it.<% end %>
-          </p>
-        </div>
-      </section>
-    <% end %>
-    <% if current_user.developer? %>
-      <%= render 'whatsapp_connections/cloud_pilot' %>
-    <% end %>
-    <% if @configured || @setting.cloud_api_enabled? %>
-      <% if @gateway_error %>
-        <div class="wa-num-alert" role="alert">
-          <strong>The WhatsApp gateway could not be reached.</strong>
-          <span><%= @gateway_error %></span>
-          <%= link_to 'Try again', whatsapp_connection_path, class: 'crm-btn crm-btn--ghost crm-btn--sm' %>
-        </div>
+  <div class="wa-set">
+    <nav class="wa-set-nav" aria-label="WhatsApp settings sections" data-wa-nav>
+      <ul>
+        <% sections.each do |id, icon, label, meta| %>
+          <li>
+            <a href="#<%= id %>" data-wa-nav-link="<%= id %>">
+              <i class="<%= icon %>" aria-hidden="true"></i>
+              <span class="wa-set-nav-label"><%= label %></span>
+              <% if meta %><span class="wa-set-nav-meta"><%= meta %></span><% end %>
+            </a>
+          </li>
+        <% end %>
+      </ul>
+    </nav>
+
+    <div class="wa-set-main">
+      <% if ready %>
+        <%# Overview: the figures an admin checks first. %>
+        <dl class="wa-set-stats">
+          <div class="<%= 'is-warn' if linked_count < @numbers.size && !@gateway_error %>">
+            <dt><i class="fab fa-whatsapp" aria-hidden="true"></i> Numbers linked</dt>
+            <dd><%= linked_count %><small> of <%= @numbers.size %></small></dd>
+          </div>
+          <div>
+            <dt><i class="fas fa-phone" aria-hidden="true"></i> Calls on</dt>
+            <dd><%= @numbers.count(&:calls?) %><small> <%= 'number'.pluralize(@numbers.count(&:calls?)) %></small></dd>
+          </div>
+          <div>
+            <dt><i class="fas fa-paper-plane" aria-hidden="true"></i> Messages sent</dt>
+            <dd><%= number_with_delimiter(@activity.sum(&:month)) %><small> · <%= WhatsappActivity::DAYS %> days</small></dd>
+          </div>
+          <div>
+            <dt><i class="fas fa-headset" aria-hidden="true"></i> Calls</dt>
+            <dd><%= number_with_delimiter(@calls&.totals&.dig(:calls).to_i) %><small> · <%= WhatsappCallActivity::DAYS %> days</small></dd>
+          </div>
+        </dl>
       <% end %>
 
-      <div class="wa-num-intro">
-        <p>
-          Link one phone per number by scanning its QR code. Each user sends “Send PDF on WhatsApp” documents
-          and chats with their leads from the number they are assigned to; everyone else uses the
-          <strong>default</strong> number.
-        </p>
-        <% if can_add %>
-          <button type="button" class="crm-btn crm-btn--primary" data-wa-dialog-open="wa-number-new">
-            <i class="fas fa-plus" aria-hidden="true"></i> Add number
-          </button>
+      <%# ── Numbers ── %>
+      <section class="wa-set-group" id="wa-numbers" aria-labelledby="wa-numbers-title">
+        <header class="wa-set-group-head">
+          <div>
+            <h2 id="wa-numbers-title">Numbers</h2>
+            <p>
+              Link one phone per number by scanning its QR code. Each user sends “Send PDF on WhatsApp” documents
+              and chats with their leads from the number they are assigned to; everyone else uses the
+              <strong>default</strong> number.
+            </p>
+          </div>
+          <% if ready && can_add %>
+            <button type="button" class="crm-btn crm-btn--primary" data-wa-dialog-open="wa-number-new">
+              <i class="fas fa-plus" aria-hidden="true"></i> Add number
+            </button>
+          <% end %>
+        </header>
+
+        <% if !@configured %>
+          <section class="crm-card">
+            <div class="crm-card-body wa-num-text">
+              <p>The WhatsApp gateway is not set up on this server yet.</p>
+              <p class="wa-num-muted">
+                A developer needs to run Evolution API and set <code>EVOLUTION_API_URL</code> and
+                <code>EVOLUTION_API_KEY</code> in the app’s environment
+                (see <code>doc/whatsapp_evolution_api.md</code>).
+                <% if @setting.cloud_api_enabled? %>Official numbers below work without it.<% end %>
+              </p>
+            </div>
+          </section>
         <% end %>
-      </div>
 
-      <%= render 'whatsapp_connections/cloud_add' if @setting.cloud_api_enabled? %>
+        <% if ready %>
+          <% if @gateway_error %>
+            <div class="wa-num-alert" role="alert">
+              <strong>The WhatsApp gateway could not be reached.</strong>
+              <span><%= @gateway_error %></span>
+              <%= link_to 'Try again', whatsapp_connection_path, class: 'crm-btn crm-btn--ghost crm-btn--sm' %>
+            </div>
+          <% end %>
 
-      <% @numbers.each do |number| %>
-        <% info = number.cloud? ? { state: 'open', phone: number.phone, profile_name: number.profile_name } : @states[number.instance] %>
-        <% linked = info && info[:state] == 'open' %>
-        <% phone = info&.dig(:phone) || number.phone %>
-        <% users = number.assigned_user_ids.filter_map { |uid| users_by_id[uid] } %>
-        <section class="crm-card wa-num" id="wa-number-<%= number.id %>"
-                 data-wa-number
-                 data-link-url="<%= link_whatsapp_number_path(number) %>"
-                 data-status-url="<%= status_whatsapp_number_path(number) %>">
-          <header class="crm-card-head wa-num-head">
-            <span class="wa-num-icon <%= 'is-linked' if linked %>" aria-hidden="true"><i class="fab fa-whatsapp"></i></span>
-            <span class="wa-num-title">
-              <h2 class="crm-card-title"><%= number.label %></h2>
-              <span class="wa-num-phone">
-                <% if linked && phone.present? %>
-                  +<%= phone %><%= " · #{info[:profile_name]}" if info[:profile_name].present? %>
-                <% elsif linked %>
-                  Linked
-                <% else %>
-                  No phone linked
-                <% end %>
-              </span>
-            </span>
-            <span class="wa-num-badges">
-              <% if number.cloud? %><span class="crm-badge crm-badge--info" title="WhatsApp Cloud API (Meta)">Official</span><% end %>
-              <% if number.registration_pending? %><span class="crm-badge crm-badge--danger">Setup not finished</span><% end %>
-              <% if number.is_default? %><span class="crm-badge crm-badge--accent">Default</span><% end %>
-              <% unless @gateway_error && !number.cloud? %>
-                <span class="crm-badge <%= linked ? 'crm-badge--success' : 'crm-badge--danger' %>"><%= linked ? 'Linked' : 'Not linked' %></span>
-              <% end %>
-            </span>
+          <%= render 'whatsapp_connections/cloud_add' if @setting.cloud_api_enabled? %>
+
+          <div class="wa-num-list">
+            <% @numbers.each do |number| %>
+              <%= render 'whatsapp_connections/number', number: number, info: infos[number.id],
+                         users: number.assigned_user_ids.filter_map { |uid| users_by_id[uid] } %>
+            <% end %>
+          </div>
+
+          <%= render 'whatsapp_connections/cloud_templates' if @setting.cloud_api_enabled? && @numbers.any?(&:cloud?) %>
+        <% end %>
+      </section>
+
+      <% if ready %>
+        <%# ── Calls ── %>
+        <% if calls_section %>
+          <section class="wa-set-group" id="wa-calls" aria-labelledby="wa-calls-title">
+            <header class="wa-set-group-head">
+              <div>
+                <h2 id="wa-calls-title">Calls</h2>
+                <p>WhatsApp voice calls made and answered in the CRM: recording, and who on the team is calling.</p>
+              </div>
+            </header>
+            <%= render 'whatsapp_connections/calls' %>
+          </section>
+        <% end %>
+
+        <%# ── Automation ── %>
+        <section class="wa-set-group" id="wa-automation" aria-labelledby="wa-automation-title">
+          <header class="wa-set-group-head">
+            <div>
+              <h2 id="wa-automation-title">Automation</h2>
+              <p>What happens on its own when customers write in, and the replies your team sends most.</p>
+            </div>
           </header>
 
-          <div class="crm-card-body wa-num-body">
-            <p class="wa-num-users">
-              <i class="fas fa-user-friends" aria-hidden="true"></i>
-              <% if users.any? %>
-                <span>Used by <%= users.map { |u| u.name.presence || u.email }.to_sentence %><%= ' and everyone not assigned to another number' if number.is_default? %>.</span>
-              <% elsif number.is_default? %>
-                <span>Used by everyone not assigned to another number.</span>
-              <% else %>
-                <span class="wa-num-muted">No users assigned yet. Edit the number to choose who sends from it.</span>
-              <% end %>
-            </p>
+          <%# New numbers as leads (WhatsappSetting, saved by #update). %>
+          <section class="crm-card" id="wa-leads">
+            <header class="crm-card-head wa-num-head">
+              <span class="wa-num-icon <%= 'is-linked' if @setting.leads_on? %>" aria-hidden="true"><i class="fas fa-user-plus"></i></span>
+              <span class="wa-num-title">
+                <h3 class="crm-card-title">New numbers as leads</h3>
+                <span class="wa-num-phone">When someone not in the CRM messages one of your numbers</span>
+              </span>
+              <span class="wa-num-badges">
+                <span class="crm-badge <%= 'crm-badge--success' if @setting.leads_on? %>"><%= { 'off' => 'Off', 'manual' => 'With a button', 'auto' => 'Automatic' }[@setting.lead_mode] %></span>
+              </span>
+            </header>
+            <div class="crm-card-body">
+              <%= form_with model: @setting, url: whatsapp_connection_path, method: :patch, local: true,
+                            class: 'wa-lead-form' do |f| %>
+                <fieldset class="wa-lead-modes wa-lead-modes--row">
+                  <legend class="crm-label">Create leads</legend>
+                  <% [['off', 'Off', 'WhatsApp chats never become leads.'],
+                      ['manual', 'With a button', 'A chat whose number is not a lead, customer or supplier shows “Create lead” in the WhatsApp inbox.'],
+                      ['auto', 'Automatically', 'The first message from a new number creates the lead on its own. The “Create lead” button is there too.']].each do |value, title, hint| %>
+                    <label class="wa-lead-mode">
+                      <%= f.radio_button :lead_mode, value, class: 'crm-check' %>
+                      <span><strong><%= title %></strong><small><%= hint %></small></span>
+                    </label>
+                  <% end %>
+                </fieldset>
 
-            <% if number.registration_pending? %>
-              <p class="wa-num-alert" role="alert">
-                <strong>Meta has not registered this number yet.</strong>
-                <span><%= number.registration_error %></span>
-              </p>
-            <% end %>
+                <%# Which numbers "Automatically" applies to (WhatsappNumber#auto_leads).
+                    The blank hidden value sends the list even with every box unticked. %>
+                <fieldset class="wa-lead-modes" data-wa-auto-numbers <%= 'hidden' unless @setting.auto_leads? %>>
+                  <legend class="crm-label">Numbers that create leads automatically</legend>
+                  <%= hidden_field_tag 'auto_lead_numbers[]', '', id: nil %>
+                  <% @numbers.each do |number| %>
+                    <label class="wa-lead-mode">
+                      <%= check_box_tag 'auto_lead_numbers[]', number.id, number.auto_leads?,
+                                        id: "wa-auto-lead-#{number.id}", class: 'crm-check' %>
+                      <span>
+                        <strong><%= number.label %></strong>
+                        <small><%= number.phone.present? ? "+#{number.phone}" : 'No phone linked yet' %></small>
+                      </span>
+                    </label>
+                  <% end %>
+                  <small class="wa-num-muted">Chats on unticked numbers still show the “Create lead” button.</small>
+                </fieldset>
 
-            <%# 60-day signup tokens renew on their own (WhatsappTokenRefreshJob);
-                this only shows when renewing has kept failing. %>
-            <% if number.token_expired? || number.token_expiring? %>
-              <p class="wa-num-alert" role="alert" data-wa-token-alert>
-                <strong><%= number.token_expired? ? 'Meta access has expired.' : 'Meta access is about to expire.' %></strong>
-                <span>
-                  <%= number.token_expired? ? 'It ran out on' : 'It runs out on' %>
-                  <%= l(number.token_expires_at.in_time_zone(EmailSchedule::ZONE).to_date, format: :long) %>
-                  and could not be renewed automatically. Click <strong>Connect WhatsApp</strong> and pick this
-                  number again<%= number.token_expired? ? '; until then it can neither send nor receive' : '' %>.
-                </span>
-              </p>
-            <% end %>
-
-            <% if linked && !number.cloud? && WhatsappHistoryBackfillJob.copying?(number) %>
-              <p class="wa-num-muted" role="status">
-                <i class="fas fa-clock-rotate-left" aria-hidden="true"></i>
-                Bringing in the older chats from the phone. They show in the chats right away and on lead pages
-                within about 20 minutes; a phone with years of chats can take longer.
-              </p>
-            <% end %>
-
-            <% unless linked || @gateway_error %>
-              <div class="wa-num-pair" data-wa-pair>
-                <ol class="wa-num-steps">
-                  <li>Open WhatsApp on the phone for <strong><%= number.label %></strong>.</li>
-                  <li>Go to <strong>Settings → Linked devices → Link a device</strong>.</li>
-                  <li>Press <strong>Show QR code</strong> and scan it with the phone.</li>
-                </ol>
-                <div class="wa-num-qr" data-wa-qr hidden>
-                  <img data-wa-qr-img alt="WhatsApp QR code for <%= number.label %>" width="264" height="264">
-                  <p class="wa-num-muted" data-wa-code hidden></p>
-                  <p class="wa-num-muted">Waiting for the phone to scan… the code refreshes on its own.</p>
+                <div class="crm-field">
+                  <%= f.label :lead_source_id, 'Lead source', class: 'crm-label' %>
+                  <%= f.select :lead_source_id, @lead_sources, { include_blank: '“WhatsApp” if you have it, else none' },
+                               class: 'crm-input' %>
                 </div>
-                <p class="wa-num-error" data-wa-error role="alert" hidden></p>
-              </div>
-            <% end %>
 
-            <div class="wa-num-actions">
-              <% unless linked || @gateway_error %>
-                <button type="button" class="crm-btn crm-btn--primary crm-btn--sm" data-wa-start>
-                  <i class="fab fa-whatsapp" aria-hidden="true"></i> Show QR code
-                </button>
-              <% end %>
-              <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-wa-dialog-open="wa-number-edit-<%= number.id %>">
-                <i class="fas fa-pen" aria-hidden="true"></i> Edit
-              </button>
-              <% unless number.is_default? %>
-                <%= button_to make_default_whatsapp_number_path(number), method: :patch,
-                              class: 'crm-btn crm-btn--ghost crm-btn--sm', form_class: 'wa-num-inline' do %>
-                  <i class="fas fa-star" aria-hidden="true"></i> Make default
-                <% end %>
-              <% end %>
-              <% if number.cloud? && !number.registration_pending? %>
-                <%= button_to calling_whatsapp_number_path(number), method: :post,
-                              class: 'crm-btn crm-btn--ghost crm-btn--sm', form_class: 'wa-num-inline',
-                              title: 'Turns on WhatsApp voice calls for this number on Meta' do %>
-                  <i class="fas fa-phone" aria-hidden="true"></i> Turn on calling
-                <% end %>
-              <% end %>
-              <% if number.registration_pending? %>
-                <button type="button" class="crm-btn crm-btn--primary crm-btn--sm" data-wa-dialog-open="wa-cloud-register-<%= number.id %>">
-                  <i class="fas fa-check" aria-hidden="true"></i> Finish setup
-                </button>
-              <% end %>
-              <% if number.cloud? %>
-                <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-wa-dialog-open="wa-cloud-token-<%= number.id %>">
-                  <i class="fas fa-key" aria-hidden="true"></i> New token
-                </button>
-              <% elsif linked %>
-                <%= button_to sync_history_whatsapp_number_path(number), method: :post,
-                              class: 'crm-btn crm-btn--ghost crm-btn--sm', form_class: 'wa-num-inline',
-                              title: 'Brings in the older chats from the phone',
-                              form: { 'data-wa-confirm': "Sync the full chat history of “#{number.label}”? The phone is unlinked and you scan a QR code with it again; WhatsApp then sends all its older chats. Have the phone at hand: until it is scanned, its users cannot send or read chats." } do %>
-                  <i class="fas fa-clock-rotate-left" aria-hidden="true"></i> Sync chat history
-                <% end %>
-                <%= button_to unlink_whatsapp_number_path(number), method: :delete,
-                              class: 'crm-btn crm-btn--danger-ghost crm-btn--sm', form_class: 'wa-num-inline',
-                              form: { 'data-wa-confirm': "Unlink “#{number.label}”? Its users cannot send PDFs or read chats until a phone is linked again." } do %>
-                  <i class="fas fa-link-slash" aria-hidden="true"></i> Unlink
-                <% end %>
-              <% end %>
-              <% if @numbers.size > 1 %>
-                <%= button_to whatsapp_number_path(number), method: :delete,
-                              class: 'crm-btn crm-btn--danger-ghost crm-btn--sm', form_class: 'wa-num-inline',
-                              form: { 'data-wa-confirm': number.cloud? ? "Remove “#{number.label}” from the app? It stays registered on Meta; its users move to the default number." : "Remove “#{number.label}”? The phone is unlinked and its users move to the default number." } do %>
-                  <i class="fas fa-trash" aria-hidden="true"></i> Remove
-                <% end %>
+                <p class="wa-form-hint">
+                  Only a lead is created (no customer), named as the person is on WhatsApp, and assigned the same
+                  way as other new leads. A number that is already a lead, customer or supplier is left alone.
+                </p>
+
+                <div class="wa-form-foot"><button type="submit" class="crm-btn crm-btn--primary">Save</button></div>
               <% end %>
             </div>
-          </div>
+          </section>
+
+          <%# Welcome message (WhatsappSetting, saved by #update; sent by WhatsappWelcome). %>
+          <section class="crm-card" id="wa-welcome">
+            <header class="crm-card-head wa-num-head">
+              <span class="wa-num-icon <%= 'is-linked' if @setting.welcome? %>" aria-hidden="true"><i class="fas fa-hand-sparkles"></i></span>
+              <span class="wa-num-title">
+                <h3 class="crm-card-title">Welcome message</h3>
+                <span class="wa-num-phone">Sent automatically when someone messages one of your numbers for the first time</span>
+              </span>
+              <span class="wa-num-badges">
+                <span class="crm-badge <%= @setting.welcome? ? 'crm-badge--success' : '' %>"><%= @setting.welcome? ? 'On' : 'Off' %></span>
+              </span>
+            </header>
+            <div class="crm-card-body">
+              <%= form_with model: @setting, url: whatsapp_connection_path, method: :patch, local: true,
+                            class: 'wa-lead-form' do |f| %>
+                <label class="wa-lead-mode">
+                  <%= f.check_box :welcome_enabled, class: 'crm-check' %>
+                  <span>
+                    <strong>Send a welcome message</strong>
+                    <small>Replies once to a chat’s first message, from the number it was sent to.</small>
+                  </span>
+                </label>
+
+                <div class="crm-field wa-welcome-field">
+                  <%= f.label :welcome_message, 'Message', class: 'crm-label' %>
+                  <%= f.text_area :welcome_message, class: 'crm-input', rows: 5, maxlength: WhatsappSetting::MAX_WELCOME,
+                                  placeholder: "e.g. Assalam o Alaikum! Thank you for contacting us. Our team will reply shortly.\nTimings: 10am – 8pm, Monday to Saturday." %>
+                </div>
+
+                <p class="wa-form-hint">
+                  Not sent to anyone who has chatted with that number before, or whom you messaged first (a PDF, or a
+                  chat from the app). Several messages in a row get one welcome. Use WhatsApp formatting like
+                  <code>*bold*</code> and <code>_italic_</code>.
+                </p>
+
+                <div class="wa-form-foot"><button type="submit" class="crm-btn crm-btn--primary">Save</button></div>
+              <% end %>
+            </div>
+          </section>
+
+          <%# Reply templates (WhatsappTemplate, saved by WhatsappTemplatesController),
+              picked from the chat dock's composer. %>
+          <% tpl_full = @templates.size >= WhatsappTemplate::MAX_PER_COMPANY %>
+          <% tpl_have = @templates.map { |t| t.title.downcase } %>
+          <% tpl_missing = WhatsappTemplate::STARTERS.count { |title, _| !tpl_have.include?(title.downcase) } %>
+          <section class="crm-card" id="wa-templates">
+            <header class="crm-card-head wa-num-head">
+              <span class="wa-num-icon <%= 'is-linked' if @templates.any? %>" aria-hidden="true"><i class="fas fa-bolt"></i></span>
+              <span class="wa-num-title">
+                <h3 class="crm-card-title">Reply templates</h3>
+                <span class="wa-num-phone">Ready-made messages your team picks in the chat, then edits and sends</span>
+              </span>
+              <span class="wa-num-badges">
+                <span class="crm-badge <%= 'crm-badge--success' if @templates.any? %>"><%= pluralize(@templates.size, 'template') %></span>
+              </span>
+            </header>
+            <div class="crm-card-body wa-tpl-card">
+              <div class="wa-tpl-actions">
+                <% unless tpl_full %>
+                  <button type="button" class="crm-btn crm-btn--primary crm-btn--sm" data-wa-dialog-open="wa-template-new">
+                    <i class="fas fa-plus" aria-hidden="true"></i> Add template
+                  </button>
+                <% end %>
+                <% if tpl_missing.positive? && !tpl_full %>
+                  <%= button_to starters_whatsapp_templates_path, method: :post,
+                                class: 'crm-btn crm-btn--ghost crm-btn--sm', form_class: 'wa-num-inline' do %>
+                    <i class="fas fa-magic" aria-hidden="true"></i>
+                    <%= @templates.empty? ? 'Add starter templates' : "Add #{tpl_missing} more starter #{'template'.pluralize(tpl_missing)}" %>
+                  <% end %>
+                <% end %>
+              </div>
+
+              <% if @templates.empty? %>
+                <p class="wa-num-muted" style="margin:0">
+                  No templates yet. Start from the ready-made set (greeting, price enquiry, follow-up, address and timings,
+                  payment details, order updates and more, in English and Roman Urdu) and edit them to fit your business,
+                  or write your own.
+                </p>
+              <% else %>
+                <ul class="wa-tpl-rows">
+                  <% @templates.each do |template| %>
+                    <li class="wa-tpl-row" id="wa-template-<%= template.id %>">
+                      <span class="wa-tpl-row-text">
+                        <strong><%= template.title %></strong>
+                        <% if template.body.present? %><span><%= template.body.squish %></span><% end %>
+                        <% if template.media? %>
+                          <%= link_to media_whatsapp_template_path(template, v: template.updated_at.to_i),
+                                      class: 'wa-tpl-file', target: '_blank', rel: 'noopener',
+                                      title: 'Open the attachment' do %>
+                            <i class="fas <%= template.media_image? ? 'fa-image' : 'fa-file-pdf' %>" aria-hidden="true"></i>
+                            <%= template.media_name %> · <%= number_to_human_size(template.media_size) %>
+                          <% end %>
+                        <% end %>
+                      </span>
+                      <span class="wa-tpl-row-actions">
+                        <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-wa-dialog-open="wa-template-edit-<%= template.id %>"
+                                aria-label="Edit <%= template.title %>">
+                          <i class="fas fa-pen" aria-hidden="true"></i> Edit
+                        </button>
+                        <%= button_to whatsapp_template_path(template), method: :delete,
+                                      class: 'crm-btn crm-btn--danger-ghost crm-btn--sm', form_class: 'wa-num-inline',
+                                      'aria-label': "Delete #{template.title}",
+                                      form: { 'data-wa-confirm': "Delete the template “#{template.title}”?" } do %>
+                          <i class="fas fa-trash" aria-hidden="true"></i>
+                        <% end %>
+                      </span>
+                    </li>
+                  <% end %>
+                </ul>
+              <% end %>
+
+              <p class="wa-form-hint">
+                In a chat, press <i class="fas fa-bolt" aria-hidden="true"></i> or type <code>/</code> in the message box, then pick one.
+                It fills the message box (and attaches the template’s photo or PDF, if it has one); nothing is sent until you press Send.
+                Placeholders:
+                <% WhatsappTemplate::PLACEHOLDERS.each_with_index do |(code, meaning), i| %><%= ', ' if i.positive? %><code><%= code %></code> <%= meaning %><% end %>.
+              </p>
+            </div>
+          </section>
+        </section>
+
+        <%# ── Team ── %>
+        <section class="wa-set-group" id="wa-team" aria-labelledby="wa-team-title">
+          <header class="wa-set-group-head">
+            <div>
+              <h2 id="wa-team-title">Team</h2>
+              <p>Who can open which chats, and who has been sending.</p>
+            </div>
+          </header>
+
+          <%# Who sees the chats (WhatsappSetting#share_all_chats, saved by #update). %>
+          <section class="crm-card" id="wa-access">
+            <header class="crm-card-head wa-num-head">
+              <span class="wa-num-icon <%= 'is-linked' if @setting.share_all_chats? %>" aria-hidden="true"><i class="fas fa-users"></i></span>
+              <span class="wa-num-title">
+                <h3 class="crm-card-title">Who sees the chats</h3>
+                <span class="wa-num-phone">Which WhatsApp chats your team can open in Inbox → WhatsApp</span>
+              </span>
+              <span class="wa-num-badges">
+                <span class="crm-badge <%= 'crm-badge--success' if @setting.share_all_chats? %>"><%= @setting.share_all_chats? ? 'Everyone' : 'Assigned only' %></span>
+              </span>
+            </header>
+            <div class="crm-card-body">
+              <%= form_with model: @setting, url: whatsapp_connection_path, method: :patch, local: true,
+                            class: 'wa-lead-form' do |f| %>
+                <label class="wa-lead-mode">
+                  <%= f.check_box :share_all_chats, class: 'crm-check' %>
+                  <span>
+                    <strong>Everyone sees every chat</strong>
+                    <small>Every member of the company gets every number’s chats, the switcher between numbers and
+                      “All numbers”, and can reply from any number, as super admins do.</small>
+                  </span>
+                </label>
+
+                <p class="wa-form-hint">
+                  When this is off, super admins see every number. Someone assigned to a number sees that number’s
+                  chats, and everyone else only sees the chats of their own leads. Assignments are kept while it is on.
+                </p>
+
+                <div class="wa-form-foot"><button type="submit" class="crm-btn crm-btn--primary">Save</button></div>
+              <% end %>
+            </div>
+          </section>
+
+          <%# Team activity (WhatsappActivity): what each user sent from the app in
+              the last 30 days, from the app's own copy of the messages. %>
+          <section class="crm-card" id="wa-activity">
+            <header class="crm-card-head wa-num-head">
+              <span class="wa-num-icon <%= 'is-linked' if @activity.any? %>" aria-hidden="true"><i class="fas fa-user-check"></i></span>
+              <span class="wa-num-title">
+                <h3 class="crm-card-title">Team activity</h3>
+                <span class="wa-num-phone">Messages sent in the last <%= WhatsappActivity::DAYS %> days, by who sent them</span>
+              </span>
+            </header>
+            <div class="crm-card-body">
+              <% if @activity.empty? %>
+                <p class="wa-num-muted" style="margin:0">No messages sent in the last <%= WhatsappActivity::DAYS %> days.</p>
+              <% else %>
+                <div class="wa-activity-scroll">
+                  <table class="wa-activity">
+                    <thead>
+                      <tr>
+                        <th scope="col">Sent by</th>
+                        <th scope="col" class="is-num">Today</th>
+                        <th scope="col" class="is-num">7 days</th>
+                        <th scope="col" class="is-num"><%= WhatsappActivity::DAYS %> days</th>
+                        <th scope="col" class="is-num" title="Different chats they wrote in, over <%= WhatsappActivity::DAYS %> days">Chats</th>
+                        <th scope="col">Last sent</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <% @activity.each do |row| %>
+                        <tr>
+                          <th scope="row">
+                            <% if row.user_id %>
+                              <strong><%= row.name %></strong>
+                            <% else %>
+                              <strong class="wa-num-muted">Phone or automatic</strong>
+                              <small>Typed on the phone itself, or the welcome message</small>
+                            <% end %>
+                            <% if row.numbers.any? && @numbers.size > 1 %><small><%= row.numbers.join(', ') %></small><% end %>
+                          </th>
+                          <td class="is-num"><%= row.today %></td>
+                          <td class="is-num"><%= row.week %></td>
+                          <td class="is-num"><%= row.month %></td>
+                          <td class="is-num"><%= row.chats %></td>
+                          <td class="wa-num-muted"><%= row.last_at&.in_time_zone(EmailSchedule::ZONE)&.strftime('%-d %b, %-l:%M %p') %></td>
+                        </tr>
+                      <% end %>
+                    </tbody>
+                  </table>
+                </div>
+              <% end %>
+            </div>
+          </section>
+        </section>
+
+        <%# ── Storage ── %>
+        <section class="wa-set-group" id="wa-storage" aria-labelledby="wa-storage-title">
+          <header class="wa-set-group-head">
+            <div>
+              <h2 id="wa-storage-title">Storage</h2>
+              <p>Files kept after WhatsApp deletes them from its servers.</p>
+            </div>
+          </header>
+          <%= render 'whatsapp_connections/media' %>
         </section>
       <% end %>
 
-      <%= render 'whatsapp_connections/cloud_templates' if @setting.cloud_api_enabled? && @numbers.any?(&:cloud?) %>
-
-      <%# New numbers as leads (WhatsappSetting, saved by #update). %>
-      <section class="crm-card" id="wa-leads">
-        <header class="crm-card-head wa-num-head">
-          <span class="wa-num-icon is-linked" aria-hidden="true"><i class="fas fa-user-plus"></i></span>
-          <span class="wa-num-title">
-            <h2 class="crm-card-title">New numbers as leads</h2>
-            <span class="wa-num-phone">When someone not in the CRM messages one of your numbers</span>
-          </span>
-        </header>
-        <div class="crm-card-body">
-          <%= form_with model: @setting, url: whatsapp_connection_path, method: :patch, local: true,
-                        class: 'wa-lead-form' do |f| %>
-            <fieldset class="wa-lead-modes">
-              <legend class="crm-label">Create leads</legend>
-              <% [['off', 'Off', 'WhatsApp chats never become leads.'],
-                  ['manual', 'With a button', 'A chat whose number is not a lead, customer or supplier shows “Create lead” in the WhatsApp inbox.'],
-                  ['auto', 'Automatically', 'The first message from a new number creates the lead on its own. The “Create lead” button is there too.']].each do |value, title, hint| %>
-                <label class="wa-lead-mode">
-                  <%= f.radio_button :lead_mode, value, class: 'crm-check' %>
-                  <span><strong><%= title %></strong><small><%= hint %></small></span>
-                </label>
-              <% end %>
-            </fieldset>
-
-            <div class="crm-field">
-              <%= f.label :lead_source_id, 'Lead source', class: 'crm-label' %>
-              <%= f.select :lead_source_id, @lead_sources, { include_blank: '“WhatsApp” if you have it, else none' },
-                           class: 'crm-input' %>
+      <% if current_user.developer? %>
+        <section class="wa-set-group" id="wa-developer" aria-labelledby="wa-developer-title">
+          <header class="wa-set-group-head">
+            <div>
+              <h2 id="wa-developer-title">Developer</h2>
+              <p>Only the developer login sees this.</p>
             </div>
+          </header>
+          <%= render 'whatsapp_connections/cloud_pilot' %>
+        </section>
+      <% end %>
 
-            <p class="wa-num-muted" style="margin:0">
-              Only a lead is created (no customer), named as the person is on WhatsApp, and assigned the same
-              way as other new leads. A number that is already a lead, customer or supplier is left alone.
-            </p>
+      <% if ready %>
+        <p class="wa-num-muted wa-num-foot">
+          <i class="fas fa-circle-info" aria-hidden="true"></i>
+          WhatsApp does not officially allow linking business software this way. Send documents one at a time as
+          customers need them; bulk messaging can get a number banned. A phone can also be unlinked from the phone
+          itself, under WhatsApp → Linked devices.
+        </p>
+      <% end %>
+    </div>
+  </div>
 
-            <div><button type="submit" class="crm-btn crm-btn--primary">Save</button></div>
-          <% end %>
-        </div>
-      </section>
-
-      <%# Welcome message (WhatsappSetting, saved by #update; sent by WhatsappWelcome). %>
-      <section class="crm-card" id="wa-welcome">
-        <header class="crm-card-head wa-num-head">
-          <span class="wa-num-icon <%= 'is-linked' if @setting.welcome? %>" aria-hidden="true"><i class="fas fa-hand-sparkles"></i></span>
-          <span class="wa-num-title">
-            <h2 class="crm-card-title">Welcome message</h2>
-            <span class="wa-num-phone">Sent automatically when someone messages one of your numbers for the first time</span>
-          </span>
-          <span class="wa-num-badges">
-            <span class="crm-badge <%= @setting.welcome? ? 'crm-badge--success' : '' %>"><%= @setting.welcome? ? 'On' : 'Off' %></span>
-          </span>
-        </header>
-        <div class="crm-card-body">
-          <%= form_with model: @setting, url: whatsapp_connection_path, method: :patch, local: true,
-                        class: 'wa-lead-form' do |f| %>
-            <label class="wa-lead-mode">
-              <%= f.check_box :welcome_enabled, class: 'crm-check' %>
-              <span>
-                <strong>Send a welcome message</strong>
-                <small>Replies once to a chat’s first message, from the number it was sent to.</small>
-              </span>
-            </label>
-
-            <div class="crm-field wa-welcome-field">
-              <%= f.label :welcome_message, 'Message', class: 'crm-label' %>
-              <%= f.text_area :welcome_message, class: 'crm-input', rows: 5, maxlength: WhatsappSetting::MAX_WELCOME,
-                              placeholder: "e.g. Assalam o Alaikum! Thank you for contacting us. Our team will reply shortly.\nTimings: 10am – 8pm, Monday to Saturday." %>
-            </div>
-
-            <p class="wa-num-muted" style="margin:0">
-              Not sent to anyone who has chatted with that number before, or whom you messaged first (a PDF, or a
-              chat from the app). Several messages in a row get one welcome. Use WhatsApp formatting like
-              <code>*bold*</code> and <code>_italic_</code>.
-            </p>
-
-            <div><button type="submit" class="crm-btn crm-btn--primary">Save</button></div>
-          <% end %>
-        </div>
-      </section>
-
-      <%# Reply templates (WhatsappTemplate, saved by WhatsappTemplatesController),
-          picked from the chat dock's composer. %>
-      <% tpl_full = @templates.size >= WhatsappTemplate::MAX_PER_COMPANY %>
-      <% tpl_have = @templates.map { |t| t.title.downcase } %>
-      <% tpl_missing = WhatsappTemplate::STARTERS.count { |title, _| !tpl_have.include?(title.downcase) } %>
-      <section class="crm-card" id="wa-templates">
-        <header class="crm-card-head wa-num-head">
-          <span class="wa-num-icon <%= 'is-linked' if @templates.any? %>" aria-hidden="true"><i class="fas fa-bolt"></i></span>
-          <span class="wa-num-title">
-            <h2 class="crm-card-title">Reply templates</h2>
-            <span class="wa-num-phone">Ready-made messages your team picks in the chat, then edits and sends</span>
-          </span>
-          <span class="wa-num-badges">
-            <span class="crm-badge <%= 'crm-badge--success' if @templates.any? %>"><%= pluralize(@templates.size, 'template') %></span>
-          </span>
-        </header>
-        <div class="crm-card-body wa-tpl-card">
-          <div class="wa-tpl-actions">
-            <% unless tpl_full %>
-              <button type="button" class="crm-btn crm-btn--primary crm-btn--sm" data-wa-dialog-open="wa-template-new">
-                <i class="fas fa-plus" aria-hidden="true"></i> Add template
-              </button>
-            <% end %>
-            <% if tpl_missing.positive? && !tpl_full %>
-              <%= button_to starters_whatsapp_templates_path, method: :post,
-                            class: 'crm-btn crm-btn--ghost crm-btn--sm', form_class: 'wa-num-inline' do %>
-                <i class="fas fa-magic" aria-hidden="true"></i>
-                <%= @templates.empty? ? 'Add starter templates' : "Add #{tpl_missing} more starter #{'template'.pluralize(tpl_missing)}" %>
-              <% end %>
-            <% end %>
-          </div>
-
-          <% if @templates.empty? %>
-            <p class="wa-num-muted" style="margin:0">
-              No templates yet. Start from the ready-made set (greeting, price enquiry, follow-up, address and timings,
-              payment details, order updates and more, in English and Roman Urdu) and edit them to fit your business,
-              or write your own.
-            </p>
-          <% else %>
-            <ul class="wa-tpl-rows">
-              <% @templates.each do |template| %>
-                <li class="wa-tpl-row" id="wa-template-<%= template.id %>">
-                  <span class="wa-tpl-row-text">
-                    <strong><%= template.title %></strong>
-                    <span><%= template.body.squish %></span>
-                  </span>
-                  <span class="wa-tpl-row-actions">
-                    <button type="button" class="crm-btn crm-btn--ghost crm-btn--sm" data-wa-dialog-open="wa-template-edit-<%= template.id %>"
-                            aria-label="Edit <%= template.title %>">
-                      <i class="fas fa-pen" aria-hidden="true"></i> Edit
-                    </button>
-                    <%= button_to whatsapp_template_path(template), method: :delete,
-                                  class: 'crm-btn crm-btn--danger-ghost crm-btn--sm', form_class: 'wa-num-inline',
-                                  'aria-label': "Delete #{template.title}",
-                                  form: { 'data-wa-confirm': "Delete the template “#{template.title}”?" } do %>
-                      <i class="fas fa-trash" aria-hidden="true"></i>
-                    <% end %>
-                  </span>
-                </li>
-              <% end %>
-            </ul>
-          <% end %>
-
-          <p class="wa-num-muted" style="margin:0">
-            In a chat, press <i class="fas fa-bolt" aria-hidden="true"></i> or type <code>/</code> in the message box, then pick one.
-            It fills the message box only; nothing is sent until you press Send.
-            Placeholders:
-            <% WhatsappTemplate::PLACEHOLDERS.each_with_index do |(code, meaning), i| %><%= ', ' if i.positive? %><code><%= code %></code> <%= meaning %><% end %>.
-          </p>
-        </div>
-      </section>
-
-      <p class="wa-num-muted wa-num-foot">
-        WhatsApp does not officially allow linking business software this way. Send documents one at a time as
-        customers need them; bulk messaging can get a number banned. A phone can also be unlinked from the phone
-        itself, under WhatsApp → Linked devices.
-      </p>
-
+  <div class="wa-set-dialogs">
+    <% if ready %>
       <%# Add / edit dialogs: label and the users who send from the number. %>
       <% dialogs = @numbers.map { |n| [n, "wa-number-edit-#{n.id}", 'Edit number', 'Save'] } %>
       <% dialogs.unshift([WhatsappNumber.new, 'wa-number-new', 'Add a WhatsApp number', 'Add number']) if can_add %>
@@ -388,8 +495,9 @@
               <fieldset class="wa-num-pick">
                 <legend class="crm-label">Users who send from this number</legend>
                 <p class="crm-dialog-hint">
+                  Ticked users see all of this number's chats under Inbox → WhatsApp, and no other number's.
                   A user is on one number at a time; ticking someone moves them here. Users left unticked everywhere
-                  use the default number.
+                  use the default number and see only their own leads' chats.
                 </p>
                 <%= hidden_field_tag 'whatsapp_number[user_ids][]', '', id: nil %>
                 <% if @users.size > 8 %>
@@ -439,9 +547,34 @@
               </div>
               <div class="crm-field">
                 <%= f.label :body, 'Message', class: 'crm-label', for: "#{dialog_id}-body" %>
-                <%= f.text_area :body, class: 'crm-input wa-tpl-textarea', id: "#{dialog_id}-body", rows: 7, required: true,
+                <%= f.text_area :body, class: 'crm-input wa-tpl-textarea', id: "#{dialog_id}-body", rows: 7,
                                        maxlength: WhatsappTemplate::MAX_BODY,
                                        placeholder: "e.g. Hi {name}, thank you for your interest! Our showroom is open 10am – 8pm, Monday to Saturday." %>
+              </div>
+              <%# A photo or PDF sent with the message (WhatsappTemplate#attach_media);
+                  the message then is its caption, and may be left empty. %>
+              <div class="crm-field">
+                <%= f.label :media, template.media? ? 'Replace attachment' : 'Attachment (optional)', class: 'crm-label',
+                            for: "#{dialog_id}-media" %>
+                <% if template.media? %>
+                  <p class="wa-tpl-current">
+                    <%= link_to media_whatsapp_template_path(template, v: template.updated_at.to_i),
+                                class: 'wa-tpl-file', target: '_blank', rel: 'noopener' do %>
+                      <i class="fas <%= template.media_image? ? 'fa-image' : 'fa-file-pdf' %>" aria-hidden="true"></i>
+                      <%= template.media_name %> · <%= number_to_human_size(template.media_size) %>
+                    <% end %>
+                    <label class="wa-tpl-remove">
+                      <%= check_box_tag 'whatsapp_template[remove_media]', '1', false, id: "#{dialog_id}-remove", class: 'crm-check' %>
+                      Remove attachment
+                    </label>
+                  </p>
+                <% end %>
+                <%= f.file_field :media, class: 'crm-input', id: "#{dialog_id}-media",
+                                         accept: WhatsappTemplate::MEDIA_TYPES.keys.join(',') %>
+                <p class="crm-dialog-hint">
+                  A photo (JPG, PNG, WebP) or a PDF, up to <%= WhatsappTemplate::MAX_MEDIA / 1.megabyte %> MB, e.g. a price list,
+                  brochure or location map. It is attached when the template is picked; the message becomes its caption.
+                </p>
               </div>
               <p class="crm-dialog-hint">
                 Placeholders the chat fills in:
@@ -471,6 +604,62 @@
         if (!window.confirm(form.dataset.waConfirm)) event.preventDefault();
       });
     });
+
+    // ── "More" menus on the number cards: one open at a time; a click
+    // elsewhere or Escape closes it.
+    var menus = page.querySelectorAll('[data-wa-more]');
+    menus.forEach(function (menu) {
+      menu.addEventListener('toggle', function () {
+        if (!menu.open) return;
+        menus.forEach(function (other) { if (other !== menu) other.open = false; });
+      });
+    });
+    document.addEventListener('click', function (event) {
+      menus.forEach(function (menu) { if (menu.open && !menu.contains(event.target)) menu.open = false; });
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape') return;
+      menus.forEach(function (menu) {
+        if (!menu.open) return;
+        menu.open = false;
+        menu.querySelector('summary').focus();
+      });
+    });
+
+    // ── the section list: marks the section being read ─────────────────
+    var navLinks = page.querySelectorAll('[data-wa-nav-link]');
+    if (navLinks.length && 'IntersectionObserver' in window) {
+      var byId = {};
+      navLinks.forEach(function (link) { byId[link.dataset.waNavLink] = link; });
+      var visible = {};
+      var mark = function () {
+        var current = null;
+        navLinks.forEach(function (link) { if (!current && visible[link.dataset.waNavLink]) current = link; });
+        if (!current) return;
+        navLinks.forEach(function (link) {
+          var on = link === current;
+          link.classList.toggle('is-current', on);
+          if (on) link.setAttribute('aria-current', 'true'); else link.removeAttribute('aria-current');
+        });
+      };
+      var watcher = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) { visible[entry.target.id] = entry.isIntersecting; });
+        mark();
+      }, { rootMargin: '-80px 0px -55% 0px' });
+      Object.keys(byId).forEach(function (id) {
+        var section = document.getElementById(id);
+        if (section) watcher.observe(section);
+      });
+    }
+
+    // "New numbers as leads": the number list only matters for "Automatically".
+    // Hidden, its boxes still submit, so the choice is kept.
+    var autoNumbers = page.querySelector('[data-wa-auto-numbers]');
+    if (autoNumbers) {
+      autoNumbers.form.querySelectorAll('input[name$="[lead_mode]"]').forEach(function (radio) {
+        radio.addEventListener('change', function () { autoNumbers.hidden = radio.value !== 'auto'; });
+      });
+    }
 
     // ── add / edit dialogs ───────────────────────────────────────────────
     page.querySelectorAll('[data-wa-dialog-open]').forEach(function (button) {
@@ -585,6 +774,60 @@
         start.click();
         card.scrollIntoView({ block: 'center' });
       }
+    });
+
+    // ── voice calls: the calling device's QR (WaVoice) ───────────────────
+    page.querySelectorAll('[data-wa-number]').forEach(function (card) {
+      var voice = card.querySelector('[data-wa-voice]');
+      var start = card.querySelector('[data-wa-voice-start]');
+      if (!voice || !start) return;
+      var pair = voice.querySelector('[data-wa-voice-pair]');
+      var img = voice.querySelector('[data-wa-voice-img]');
+      var error = voice.querySelector('[data-wa-voice-error]');
+      var timer = null;
+
+      function stop() { clearInterval(timer); timer = null; }
+      function fail(message) {
+        stop();
+        pair.hidden = true;
+        start.disabled = false;
+        error.textContent = message;
+        error.hidden = false;
+      }
+      // false once there is nothing more to wait for.
+      function show(data) {
+        if (data.error && data.state !== 'qr') { fail(data.error); return false; }
+        if (data.state === 'connected') {
+          stop();
+          if (data.warning) window.alert(data.warning);
+          window.location.reload();
+          return false;
+        }
+        if (data.state === 'qr' && data.qr) {
+          img.src = data.qr;
+          pair.hidden = false;
+        } else if (data.state === 'unlinked') {
+          fail('The code was not scanned in time. Press Turn on calls to get a new one.');
+          return false;
+        }
+        return true;
+      }
+      function call(url, method) {
+        return fetch(url, { method: method, credentials: 'same-origin',
+                            headers: { Accept: 'application/json', 'X-CSRF-Token': token } })
+          .then(function (r) { return r.json(); });
+      }
+      start.addEventListener('click', function () {
+        start.disabled = true;
+        error.hidden = true;
+        call(voice.dataset.linkUrl, 'POST').then(function (data) {
+          if (!show(data)) return;
+          stop();
+          timer = setInterval(function () {
+            call(voice.dataset.statusUrl, 'GET').then(show).catch(function () {});
+          }, 2500);
+        }).catch(function () { fail('Could not reach the server. Please try again.'); });
+      });
     });
 
     // ── "Connect WhatsApp": Meta's Embedded Signup (WhatsappSignup) ──────

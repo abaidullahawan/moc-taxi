@@ -99,7 +99,7 @@ class WhatsappCloudTemplatesTest < ActionDispatch::IntegrationTest
 
   test 'a new template goes to Meta for review and the dock forgets its cached list' do
     FakeMetaWhatsapp.answer(%r{/#{WABA}/message_templates\z}, { 'id' => '123', 'status' => 'PENDING', 'category' => 'UTILITY' })
-    Rails.cache.write("whatsapp-cloud-templates/#{@number.instance}", [{ name: 'old' }])
+    WhatsappCache.store.write("whatsapp-cloud-templates/#{@number.instance}", [{ name: 'old' }])
     sign_in @admin
 
     post @url, params: form, headers: HTML
@@ -110,7 +110,7 @@ class WhatsappCloudTemplatesTest < ActionDispatch::IntegrationTest
     assert_equal 'payment_reminder', sent[:body]['name']
     assert_equal 'UTILITY', sent[:body]['category']
     assert_equal [%w[Ali 25000]], sent[:body]['components'].first.dig('example', 'body_text')
-    assert_nil Rails.cache.read("whatsapp-cloud-templates/#{@number.instance}")
+    assert_nil WhatsappCache.store.read("whatsapp-cloud-templates/#{@number.instance}")
   end
 
   test 'a template breaking the rules never reaches Meta, and Meta\'s own refusal is shown' do

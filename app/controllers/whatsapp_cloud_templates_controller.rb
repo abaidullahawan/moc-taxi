@@ -76,7 +76,7 @@ class WhatsappCloudTemplatesController < ApplicationController
 
   def forget_dock_templates
     whatsapp_numbers.select { |n| n.cloud? && n.waba_id == @number.waba_id }.each do |n|
-      Rails.cache.delete("whatsapp-cloud-templates/#{n.instance}")
+      WhatsappCache.store.delete("whatsapp-cloud-templates/#{n.instance}")
     end
   end
 

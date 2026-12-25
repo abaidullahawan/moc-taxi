@@ -25,7 +25,12 @@
 module WhatsappLive
   PATH = '/whatsapp-events'
   HEADER = 'X-Whatsapp-Token'
-  EVENTS = %w[MESSAGES_UPSERT MESSAGES_UPDATE SEND_MESSAGE CONNECTION_UPDATE].freeze
+  # LABELS_*: the WhatsApp Business app's chat labels changing on the phone
+  # (WhatsappLabels.changed); the dock then reloads its list.
+  # GROUPS_*: a group renamed or joined (WhatsappGroupNames.changed).
+  # CONTACTS_UPSERT: the names saved in the phone (WhatsappPhonebook).
+  EVENTS = %w[MESSAGES_UPSERT MESSAGES_UPDATE MESSAGES_DELETE SEND_MESSAGE CONNECTION_UPDATE LABELS_EDIT
+              LABELS_ASSOCIATION GROUPS_UPDATE GROUPS_UPSERT CONTACTS_UPSERT].freeze
   TICKET_TTL = 24.hours
 
   module_function
@@ -60,24 +65,47 @@ module WhatsappLive
     verifier.generate(phone ? { 'i' => instance, 'p' => phone } : instance, purpose: :whatsapp_live, expires_in: TICKET_TTL)
   end
 
-  # The stream ticket may hear, or nil.
-  def stream_for_ticket(ticket)
+  # The whole inbox's "All numbers" view (WhatsappChatsController#merged_index):
+  # one ticket for every listed number's stream.
+  def ticket_for_instances(instances)
+    verifier.generate({ 'is' => Array(instances).map(&:to_s) }, purpose: :whatsapp_live, expires_in: TICKET_TTL)
+  end
+
+  # The streams ticket may hear: one, or one per number of an "All numbers"
+  # ticket. Empty when the ticket is not valid.
+  def streams_for_ticket(ticket)
     case (payload = verifier.verified(ticket.to_s, purpose: :whatsapp_live))
-    when String then stream(payload) if payload.present?
-    when Hash then stream(payload['i'], payload['p']) if payload['i'].present? && payload['p'].present?
+    when String then payload.present? ? [stream(payload)] : []
+    when Hash
+      if payload['is'].is_a?(Array)
+        payload['is'].select { |i| i.is_a?(String) && i.present? }.uniq.map { |i| stream(i) }
+      elsif payload['i'].present? && payload['p'].present?
+        [stream(payload['i'], payload['p'])]
+      else
+        []
+      end
+    else []
     end
   rescue ArgumentError
-    nil
+    []
+  end
+
+  # The one stream a single-number ticket may hear, or nil.
+  def stream_for_ticket(ticket)
+    streams = streams_for_ticket(ticket)
+    streams.first if streams.one?
   end
 
   # Points instance's webhook at this app unless it already is. Checked once
-  # every 10 minutes per instance; a failure only costs the live updates.
+  # every 10 minutes per instance, and at once when EVENTS has changed; a
+  # failure only costs the live updates. Also before a number is linked
+  # (EvolutionApi#connect): the phone tells its saved names only then.
   def ensure_webhook(gateway)
     # An official number's events come from Meta's webhook, set on Meta.
     return true if gateway.respond_to?(:cloud?) && gateway.cloud?
     return false unless enabled?
 
-    Rails.cache.fetch("whatsapp-webhook/#{gateway.instance}/#{webhook_url}", expires_in: 10.minutes) do
+    WhatsappCache.store.fetch("whatsapp-webhook/#{gateway.instance}/#{Digest::SHA1.hexdigest(EVENTS.join(','))[0, 8]}/#{webhook_url}", expires_in: 10.minutes) do
       current = gateway.webhook
       wanted = current.is_a?(Hash) && current['enabled'] && current['url'] == webhook_url &&
                (EVENTS - Array(current['events'])).empty? &&
@@ -91,36 +119,74 @@ module WhatsappLive
   end
 
   # Turns one Evolution webhook body into what the dock needs, or nil.
+  # WhatsappEventsEndpoint adds instance: to each, so a dock showing several
+  # numbers at once knows which number's chat an event belongs to.
   #
   #   message     { type: 'message', jids:, phone:, message: <WhatsappInbox.message> }
   #   status      { type: 'status', jids:, phone:, id:, status: 'delivered' | 'read' | … }
   #   connection  { type: 'connection', state: 'open' | 'close' | 'connecting' }
+  #   labels      { type: 'labels' }: a chat label changed on the phone
+  #   changed     { type: 'changed', jids:, id: }: a reaction, edit or delete
+  #               of message id; an open thread reloads to show it
   def event_for(body)
     data = body['data']
     case body['event'].to_s
     when 'messages.upsert', 'send.message'
-      Array.wrap(data.is_a?(Hash) && data.key?('messages') ? data['messages'] : data).filter_map { |m| message_event(m) }
+      Array.wrap(data.is_a?(Hash) && data.key?('messages') ? data['messages'] : data)
+           .filter_map { |m| message_event(m, body['instance']) || changed_event(m) }
     when 'messages.update'
       Array.wrap(data).filter_map { |u| status_event(u) }
+    when 'messages.delete'
+      Array.wrap(data).filter_map { |key| deleted_event(key) }
     when 'connection.update'
       data.is_a?(Hash) && data['state'].present? ? [{ type: 'connection', state: data['state'].to_s }] : []
+    when 'labels.association', 'labels.edit'
+      [{ type: 'labels' }]
+    when WhatsappPhonebook::EVENT
+      # Names saved on the phone (a list; a message's sender is one hash): the
+      # dock reloads its list, as for a label.
+      data.is_a?(Array) ? [{ type: 'labels' }] : []
     else
       []
     end
   end
 
-  def message_event(raw)
+  # instance: the number, for naming the sender and @mentions (WhatsappMentions).
+  def message_event(raw, instance = nil)
     return unless raw.is_a?(Hash) && raw['key'].is_a?(Hash)
 
     jids = jids_of(raw['key']['remoteJid'], raw['key']['remoteJidAlt'])
     return if jids.empty?
 
-    message = WhatsappInbox.message(raw)
+    message = WhatsappInbox.message(raw, WhatsappMentions.cached_labels(instance, raw))
     return unless message
 
     phone = jids.filter_map { |j| WhatsappInbox.phone_of(j) }.first
     name = raw['pushName'] if raw['key']['fromMe'] != true && WhatsappInbox.real_name?(raw['pushName'], jids.first)
     { type: 'message', jids: jids, phone: phone, name: name, message: message }
+  end
+
+  # A reaction, edit or "delete for everyone" (in older stores) names the
+  # message it changes; nil for anything else.
+  def changed_event(raw)
+    return unless raw.is_a?(Hash) && raw['key'].is_a?(Hash) && raw['message'].is_a?(Hash)
+
+    body = raw['message']
+    proto = body['protocolMessage'] || body.dig('editedMessage', 'message', 'protocolMessage')
+    target = body.dig('reactionMessage', 'key', 'id') ||
+             body.dig('secretEncryptedMessage', 'targetMessageKey', 'id') ||
+             (proto.dig('key', 'id') if proto.is_a?(Hash))
+    jids = jids_of(raw['key']['remoteJid'], raw['key']['remoteJidAlt'])
+    { type: 'changed', jids: jids, id: target.to_s } if target.present? && jids.any?
+  end
+
+  # Evolution's messages.delete carries the deleted message's key.
+  def deleted_event(key)
+    key = key['key'] if key.is_a?(Hash) && key['key'].is_a?(Hash)
+    return unless key.is_a?(Hash) && key['id'].present?
+
+    jids = jids_of(key['remoteJid'], key['remoteJidAlt'])
+    { type: 'changed', jids: jids, id: key['id'].to_s } if jids.any?
   end
 
   def status_event(raw)

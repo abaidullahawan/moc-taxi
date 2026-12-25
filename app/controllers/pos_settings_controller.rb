@@ -358,6 +358,65 @@ class PosSettingsController < ApplicationController
     redirect_to backup_settings_pos_settings_path, alert: "Connection failed: #{e.class.name.demodulize}: #{e.message}"
   end
 
+  # GET /pos_settings/media_storage -- Developer Tools > Media Storage: the
+  # Cloudflare R2 bucket and key WhatsApp media is saved to
+  # (MediaStorageSettings, WhatsappMediaStore), and a test of them.
+  def media_storage
+    return redirect_to(root_path, alert: 'Only developers can open Media Storage.') unless current_user&.developer?
+
+    MediaStorageSettings.reload!
+    @media = MediaStorageSettings.settings
+    @media_saved = MediaStorageSettings.configured?(@media)
+    @media_r2 = WhatsappMediaStore.r2
+    @media_backend = WhatsappMediaStore.backend
+    # Every company's: files saved, and the space they take (each content once).
+    @media_usage = begin
+      { files: WhatsappMediaFile.stored.count,
+        space: WhatsappMediaFile.connection.select_value(<<~SQL.squish).to_i }
+          SELECT SUM(b) FROM (SELECT MAX(byte_size) AS b FROM whatsapp_media_files
+          WHERE status = 'stored' GROUP BY sha256) AS objects
+        SQL
+    rescue StandardError
+      nil # the central table is not there yet
+    end
+  end
+
+  # PATCH /pos_settings/update_media_storage -- saves, and with test=1 tests
+  # the saved values straight away.
+  def update_media_storage
+    return redirect_to(root_path, alert: 'Only developers can change Media Storage.') unless current_user&.developer?
+
+    MediaStorageSettings.update!(account_id: params[:account_id], bucket: params[:bucket],
+                                 access_key_id: params[:access_key_id], secret_access_key: params[:secret_access_key])
+    return run_media_storage_test if params[:test] == '1'
+
+    notice = if MediaStorageSettings.configured?
+               'Saved. Use “Test connection” to check the bucket.'
+             else
+               'Saved. R2 is used once the account ID, bucket and both keys are filled in.'
+             end
+    redirect_to media_storage_pos_settings_path, notice: notice
+  rescue ArgumentError => e
+    redirect_to media_storage_pos_settings_path, alert: e.message
+  end
+
+  # POST /pos_settings/test_media_storage -- writes, reads and deletes a tiny
+  # file in the bucket, in this request, so the result is on screen.
+  def test_media_storage
+    return redirect_to(root_path, alert: 'Only developers can test Media Storage.') unless current_user&.developer?
+
+    run_media_storage_test
+  end
+
+  # POST /pos_settings/clear_media_storage -- forgets the saved bucket and key.
+  def clear_media_storage
+    return redirect_to(root_path, alert: 'Only developers can change Media Storage.') unless current_user&.developer?
+
+    MediaStorageSettings.clear!
+    redirect_to media_storage_pos_settings_path,
+                notice: 'Removed. Files already in R2 are not touched; new ones are saved only if R2 is set in the server’s environment.'
+  end
+
   # POST /pos_settings/clear_backup_aws -- forgets the keys.
   def clear_backup_aws
     return redirect_to(root_path, alert: 'Only developers can change Backup Settings.') unless current_user&.developer?
@@ -750,6 +809,18 @@ class PosSettingsController < ApplicationController
            .map { |key, _| key.delete_prefix(prefix) }
     end
 
+
+  # Tests the saved R2 bucket and key, keeps the result for the page and
+  # shows it.
+  def run_media_storage_test
+    WhatsappMediaStore.test!
+    message = "Connected. Wrote, read back and deleted a test file in “#{WhatsappMediaStore.bucket}”."
+    MediaStorageSettings.record_test!(true, message)
+    redirect_to media_storage_pos_settings_path, notice: message
+  rescue WhatsappMediaStore::Error => e
+    MediaStorageSettings.record_test!(false, e.message) rescue nil
+    redirect_to media_storage_pos_settings_path, alert: "Connection failed. #{e.message}"
+  end
     # Use callbacks to share common setup or constraints between actions.
     def set_pos_setting
       @pos_setting = PosSetting.find(params[:id])

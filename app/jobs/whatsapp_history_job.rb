@@ -29,7 +29,7 @@ class WhatsappHistoryJob < ApplicationJob
   RUNNING_FOR = 2.minutes
   # Reads per number and phone: all of the window the first time a phone is
   # read (remembered for SYNCED_FOR), the newest page after that.
-  FULL_PAGES = 5
+  FULL_PAGES = 10
   PER_PAGE = 100
   SYNCED_FOR = 30.days
   # After a number is paired (again), how long WhatsApp may take to hand the
@@ -86,7 +86,8 @@ class WhatsappHistoryJob < ApplicationJob
 
   def self.key(kind, number, phone)
     instance = number.respond_to?(:instance) ? number.instance : number
-    kind == :synced ? "whatsapp-history-synced/#{instance}/#{phone}" : "whatsapp-history-#{kind}/#{instance}/#{phone}"
+    # -1y: marks from when the window was 3 months do not count for a year's.
+    kind == :synced ? "whatsapp-history-synced-1y/#{instance}/#{phone}" : "whatsapp-history-#{kind}/#{instance}/#{phone}"
   end
 
   def perform(pairs, since)

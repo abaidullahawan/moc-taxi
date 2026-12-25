@@ -20,9 +20,19 @@ Rails.application.configure do
 
   config.active_storage.service = :test
 
+  # db/schema.rb lacks tables this app uses (doc/deployment.md), so the test
+  # database is a structure-only copy of the development one; see
+  # test/test_helper.rb. Don't let `rails test` rebuild it from schema.rb.
+  config.active_record.maintain_test_schema = false
+
   # Show full error reports and disable caching.
   config.consider_all_requests_local       = true
   config.action_controller.perform_caching = false
+
+  # As in production.rb: sassc-rails would otherwise compress the Tailwind v4
+  # builds with SassC, which cannot parse `rgb(from red r g b)`, and every page
+  # on the Tailwind shell fails to render.
+  config.assets.css_compressor = nil
 
   # Raise exceptions instead of rendering exception templates.
   config.action_dispatch.show_exceptions = false

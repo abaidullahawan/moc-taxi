@@ -6,7 +6,9 @@
 # WhatsappChatsController#templates).
 #
 # Picking one only fills the message box; nothing is sent until the user
-# presses Send, so it can be edited first. The dock fills these placeholders:
+# presses Send, so it can be edited first. A template may carry a photo or a
+# PDF (media_*): picking it also attaches that file, and the text becomes its
+# caption; such a template needs no text. The dock fills these placeholders:
 #   {name}        the chat's name (the lead's, or as saved on WhatsApp); blank
 #                 when only the number is known
 #   {first_name}  its first word
@@ -15,7 +17,8 @@
 #   {date}        today's date
 #
 # Central database, like WhatsappSetting; `company` is the tenant's
-# connection key.
+# connection key. The file is kept in the row (media_data), which lists never
+# load (.listed); WhatsappTemplatesController#media serves it.
 class WhatsappTemplate < ApplicationRecord
   # The central database over utf8mb4, as WhatsappMessage: database.yml
   # connects as 3-byte utf8, which rejects every emoji.
@@ -28,6 +31,12 @@ class WhatsappTemplate < ApplicationRecord
   MAX_TITLE = 60
   # The chat dock's limit for a message (WhatsappChatsController::MAX_TEXT).
   MAX_BODY = 4000
+  # What the chat dock can send (WhatsappChatsController::MEDIA_TYPES), read
+  # from the file's bytes, never its name.
+  MEDIA_TYPES = {
+    'image/jpeg' => 'image', 'image/png' => 'image', 'image/webp' => 'image', 'application/pdf' => 'document'
+  }.freeze
+  MAX_MEDIA = 10.megabytes
   PLACEHOLDERS = {
     '{name}' => 'the customer’s name',
     '{first_name}' => 'their first name',
@@ -57,13 +66,20 @@ class WhatsappTemplate < ApplicationRecord
   validates :company, presence: true
   validates :title, presence: true, length: { maximum: MAX_TITLE },
                     uniqueness: { scope: :company, case_sensitive: false, message: 'is already used by another template' }
-  validates :body, presence: true, length: { maximum: MAX_BODY }
+  validates :body, length: { maximum: MAX_BODY }
+  validate :text_or_media
+  validate :usable_media
   validate :room_for_another, on: :create
 
   normalizes :title, with: ->(title) { title.to_s.squish }
   normalizes :body, with: ->(body) { body.to_s.gsub("\r\n", "\n").strip }
+  before_validation { self.body ||= '' }
 
   scope :for_company, ->(company) { where(company: company.to_s).order(:title) }
+  # For lists: every column but the file itself (media_data), which only
+  # WhatsappTemplatesController#media reads. Records loaded this way cannot
+  # change their file. Not for counting (COUNT of several columns).
+  scope :listed, -> { select(column_names - %w[media_data]) }
 
   # Files every starter the company does not have yet (by title), and returns
   # how many it added; stops at MAX_PER_COMPANY.
@@ -81,11 +97,60 @@ class WhatsappTemplate < ApplicationRecord
     added
   end
 
-  def as_choice
-    { id: id, title: title, body: body }
+  # Takes an uploaded photo or PDF (an ActionDispatch upload). A file of the
+  # wrong kind or size is kept out and reported by validation.
+  def attach_media(upload)
+    @media_error = nil
+    data = upload.read.to_s.b
+    type = Marcel::MimeType.for(StringIO.new(data), name: upload.original_filename.to_s)
+    if data.empty?
+      @media_error = 'is empty'
+    elsif !MEDIA_TYPES.key?(type)
+      @media_error = 'must be a photo (JPG, PNG, WebP) or a PDF'
+    elsif data.bytesize > MAX_MEDIA
+      @media_error = "can be at most #{MAX_MEDIA / 1.megabyte} MB"
+    else
+      name = File.basename(upload.original_filename.to_s).gsub(/[^\p{L}\p{N} ._()-]/u, '_').first(120).presence
+      self.media_data = data
+      self.media_type = type
+      self.media_size = data.bytesize
+      self.media_name = name || (type == 'application/pdf' ? 'document.pdf' : 'photo.jpg')
+    end
+  end
+
+  def remove_media
+    self.media_data = nil
+    self.media_type = nil
+    self.media_size = nil
+    self.media_name = nil
+  end
+
+  def media?
+    media_type.present?
+  end
+
+  def media_image?
+    MEDIA_TYPES[media_type] == 'image'
+  end
+
+  # media_url: where the dock fetches the file (WhatsappTemplatesController#media).
+  def as_choice(media_url: nil)
+    choice = { id: id, title: title, body: body }
+    if media?
+      choice[:media] = { name: media_name, type: media_type, size: media_size, image: media_image?, url: media_url }
+    end
+    choice
   end
 
   private
+
+  def text_or_media
+    errors.add(:body, 'needs text or an attachment') if body.blank? && !media? && @media_error.nil?
+  end
+
+  def usable_media
+    errors.add(:attachment, @media_error) if @media_error
+  end
 
   def room_for_another
     return unless self.class.where(company: company).count >= MAX_PER_COMPANY

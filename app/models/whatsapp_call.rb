@@ -1,9 +1,11 @@
 # frozen_string_literal: true
 
-# A WhatsApp voice call on an official number (WhatsApp Cloud API calling).
-# The browser carries the audio (WebRTC, in the chat dock); the app only
-# relays the session descriptions between the browser and Meta and keeps
-# this record of the call.
+# A WhatsApp voice call on an official number (WhatsApp Cloud API calling),
+# or on a QR-linked number through the wa_voice service (WaVoice; #voice?,
+# its events in WaVoiceEvents, the audio in the every-page ringer).
+# On an official number the browser carries the audio (WebRTC, in the chat
+# dock); the app only relays the session descriptions between the browser
+# and Meta and keeps this record of the call.
 #
 # Incoming (direction 'inbound'): Meta's "connect" webhook (WhatsappCloudEvents)
 # makes the row with the caller's SDP offer and rings every dock watching the
@@ -33,6 +35,11 @@ class WhatsappCall < ApplicationRecord
   OPEN = %w[calling ringing answering answered].freeze
   # Meta gives up on an unanswered call after about a minute.
   RING_FOR = 75.seconds
+  # The error of an incoming call picked up on the phone itself (or another
+  # linked device) rather than in the CRM (WaVoiceEvents#outcome): it ended
+  # 'ended', but nobody here knows who talked or for how long.
+  ANSWERED_ON_PHONE = 'Answered on the phone'
+  RECORDING_FORMATS = %w[m4a wav].freeze
 
   belongs_to :whatsapp_number, optional: true
 
@@ -96,7 +103,15 @@ class WhatsappCall < ApplicationRecord
     update!(status: final, ended_at: Time.current, duration: duration, error: error.presence&.first(255))
     broadcast('ended')
     log_in_chat
+    log_in_call_log
     true
+  end
+
+  # The company's call log (CallLog) gets the call too, on its own database.
+  def log_in_call_log
+    WhatsappCallLogJob.perform_later(id)
+  rescue StandardError => e
+    Rails.logger.warn("[WhatsappCall] #{call_id} not queued for the call log: #{e.class}: #{e.message}")
   end
 
   # What a dock needs to show the call.
@@ -104,8 +119,37 @@ class WhatsappCall < ApplicationRecord
     {
       id: call_id, direction: direction, status: status, phone: phone, jid: jid, name: push_name.presence,
       number_id: whatsapp_number_id, at: created_at&.iso8601, answered_at: answered_at&.iso8601,
-      duration: duration, answered_by: answered_by_user_id, error: error
+      duration: duration, answered_by: answered_by_user_id, error: error,
+      # On a QR-linked number (WaVoice): the every-page ringer carries it,
+      # not the chat box's WebRTC.
+      voice: voice?
     }
+  end
+
+  def voice?
+    number = whatsapp_number || WhatsappNumber.find_by(instance: instance)
+    !!number && !number.cloud?
+  end
+
+  # Who may hear and delete any of the company's recordings: those who run
+  # Settings → WhatsApp (WhatsappAdmin). Others hear their own calls, and the
+  # calls of the number they are assigned to (WhatsappChatsController#call_recording).
+  def self.recordings_admin?(user)
+    !!user && (user.super_admin? || user.admin? || user.developer?)
+  end
+
+  def answered_on_phone?
+    status == 'ended' && error == ANSWERED_ON_PHONE
+  end
+
+  # wa_voice has a recording of the call ("Record calls" was on; WaVoiceEvents
+  # "recorded"). The file is fetched from it when played (WaVoice#recording).
+  def recording?
+    has_attribute?(:recording_format) && RECORDING_FORMATS.include?(recording_format)
+  end
+
+  def recording_type
+    recording_format == 'wav' ? 'audio/wav' : 'audio/mp4'
   end
 
   # To every dock on the number, and to docks limited to this customer's chat.
@@ -148,7 +192,10 @@ class WhatsappCall < ApplicationRecord
     way = inbound? ? 'Incoming' : 'Outgoing'
     case status
     when 'ended'
-      duration.to_i.positive? ? "📞 #{way} voice call · #{format('%d:%02d', duration / 60, duration % 60)}" : "📞 #{way} voice call"
+      if duration.to_i.positive? then "📞 #{way} voice call · #{format('%d:%02d', duration / 60, duration % 60)}"
+      elsif answered_on_phone? then "📞 #{way} voice call · answered on the phone"
+      else "📞 #{way} voice call"
+      end
     when 'rejected' then inbound? ? '📞 Declined voice call' : '📞 Voice call declined'
     when 'failed' then "📞 #{way} voice call failed"
     else inbound? ? '📞 Missed voice call' : '📞 Voice call not answered'

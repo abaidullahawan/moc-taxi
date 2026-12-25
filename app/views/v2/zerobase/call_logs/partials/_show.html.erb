@@ -4,7 +4,20 @@
     `comment`. Everything else this record carries comes through as extra rows.
 
     The linked contact and lead are shown as links rather than ids, which the
-    legacy detail page printed raw. %>
+    legacy detail page printed raw.
+
+    A WhatsApp call recorded by wa_voice ("Record calls" on Settings →
+    WhatsApp; external_id "wa:<call id>") gets a Recording row with a player,
+    for those allowed to hear it (WhatsappChatsController#call_recording). %>
+<% wa_call = model_object.external_id.to_s.start_with?('wa:') &&
+             WhatsappCall.find_by(call_id: model_object.external_id.to_s.delete_prefix('wa:')) %>
+<% recording_rows = if wa_call && wa_call.recording?
+     [{ key: "Recording",
+        value: content_tag(:audio, nil, controls: true, preload: "none", class: "crm-call-recording",
+                           src: whatsapp_chat_call_recording_path(call_id: wa_call.call_id)) }]
+   else
+     []
+   end %>
 <%= render "v2/zerobase/shared/crm_settings_detail",
       model_object: model_object,
       name_attr: :caller_name,
@@ -12,9 +25,18 @@
       show_code: false,
       show_comment: false,
       extra_rows: [
-        { key: "Phone number",
-          value: model_object.phone_number.presence ||
-                 content_tag(:span, "—", class: "crm-muted") },
+        { key: "From",
+          value: render("v2/zerobase/call_logs/partials/cell_route",
+                        record: model_object, side: :from) },
+        { key: "To",
+          value: render("v2/zerobase/call_logs/partials/cell_route",
+                        record: model_object, side: :to) },
+        { key: "Via",
+          value: render("v2/zerobase/call_logs/partials/cell_channel",
+                        record: model_object) },
+        { key: "Agent",
+          value: render("v2/zerobase/call_logs/partials/cell_agent",
+                        record: model_object) },
         { key: "Call type",
           value: render("v2/zerobase/call_logs/partials/cell_call_type",
                         record: model_object) },
@@ -39,4 +61,4 @@
         { key: "Notes",
           value: model_object.notes.presence ||
                  content_tag(:span, "—", class: "crm-muted") }
-      ] %>
+      ] + recording_rows %>

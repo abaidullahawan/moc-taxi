@@ -497,6 +497,10 @@ Rails.application.routes.draw do
       post :test_backup_connection, to: 'pos_settings#test_backup_connection'
       post :clear_backup_aws, to: 'pos_settings#clear_backup_aws'
       post :run_backup, to: 'pos_settings#run_backup'
+      get :media_storage, to: 'pos_settings#media_storage'
+      patch :update_media_storage, to: 'pos_settings#update_media_storage'
+      post :test_media_storage, to: 'pos_settings#test_media_storage'
+      post :clear_media_storage, to: 'pos_settings#clear_media_storage'
       get :database_transfer, to: 'pos_settings#database_transfer'
       post :export_database, to: 'pos_settings#export_database'
       get :download_database, to: 'pos_settings#download_database'
@@ -715,11 +719,19 @@ Rails.application.routes.draw do
       post   :link
       get    :status
       delete :unlink
+      post   :restart
       post   :sync_history
       patch  :make_default
       patch  :cloud_token
       post   :register
       post   :calling
+      # Voice calls on a QR-linked number (WaVoice): its calling link.
+      post   :voice_link
+      get    :voice_status
+      delete :voice_unlink
+      # Saved media: "Save older media" (WhatsappMediaBackfill) and its Pause.
+      post   :save_media
+      post   :pause_media
     end
   end
   # An official number's Meta message templates: list, submit for review, delete.
@@ -738,12 +750,15 @@ Rails.application.routes.draw do
     post 'accept', to: 'whatsapp_chats#accept_call', as: :whatsapp_chat_call_accept
     post 'reject', to: 'whatsapp_chats#reject_call', as: :whatsapp_chat_call_reject
     post 'hangup', to: 'whatsapp_chats#hangup_call', as: :whatsapp_chat_call_hangup
+    get    'recording', to: 'whatsapp_chats#call_recording', as: :whatsapp_chat_call_recording
+    delete 'recording', to: 'whatsapp_chats#delete_call_recording'
   end
   get  'whatsapp-chats/call-permission', to: 'whatsapp_chats#call_permission', as: :whatsapp_chat_call_permission
   post 'whatsapp-chats/call-permission', to: 'whatsapp_chats#request_call_permission'
   # Saved replies for the chat dock's composer (WhatsappTemplate).
   resources :whatsapp_templates, path: 'settings/whatsapp/templates', only: %i[create update destroy] do
     post :starters, on: :collection
+    get :media, on: :member
   end
   # Inbox → WhatsApp: the chat dock as a full page (list beside the conversation).
   get  'inbox/whatsapp',          to: 'whatsapp_chats#inbox',    as: :whatsapp_inbox
@@ -751,20 +766,54 @@ Rails.application.routes.draw do
   get  'whatsapp-chats',          to: 'whatsapp_chats#index',    as: :whatsapp_chats
   get  'whatsapp-chats/live',     to: 'whatsapp_chats#live_ticket', as: :whatsapp_chat_live
   get  'whatsapp-chats/messages', to: 'whatsapp_chats#messages', as: :whatsapp_chat_messages
+  # Messages from before the gateway's, asked from the phone (WhatsappOlderMessages).
+  post 'whatsapp-chats/older',    to: 'whatsapp_chats#ask_older', as: :whatsapp_chat_older
+  get  'whatsapp-chats/older',    to: 'whatsapp_chats#older_answer'
+  get  'whatsapp-chats/lookup',   to: 'whatsapp_chats#lookup',   as: :whatsapp_chat_lookup
   post 'whatsapp-chats/messages', to: 'whatsapp_chats#create'
+  # "Send later" in the dock (WhatsappScheduling, WhatsappScheduledMessagesJob).
+  get    'whatsapp-chats/scheduled',     to: 'whatsapp_chats#scheduled', as: :whatsapp_chat_scheduled
+  post   'whatsapp-chats/scheduled',     to: 'whatsapp_chats#schedule'
+  patch  'whatsapp-chats/scheduled/:id', to: 'whatsapp_chats#reschedule', as: :whatsapp_chat_scheduled_message, constraints: { id: /\d+/ }
+  delete 'whatsapp-chats/scheduled/:id', to: 'whatsapp_chats#unschedule', constraints: { id: /\d+/ }
+  post 'whatsapp-chats/reaction', to: 'whatsapp_chats#react',    as: :whatsapp_chat_reaction
+  post 'whatsapp-chats/edit',     to: 'whatsapp_chats#edit',     as: :whatsapp_chat_edit
+  post 'whatsapp-chats/unsend',   to: 'whatsapp_chats#unsend',   as: :whatsapp_chat_unsend
+  post 'whatsapp-chats/forward',  to: 'whatsapp_chats#forward',  as: :whatsapp_chat_forward
+  get  'whatsapp-chats/search',   to: 'whatsapp_chats#search',   as: :whatsapp_chat_search
+  get  'whatsapp-chats/search/messages', to: 'whatsapp_chats#search_messages', as: :whatsapp_chat_search_messages
   post 'whatsapp-chats/media',    to: 'whatsapp_chats#media',    as: :whatsapp_chat_media
-  get  'whatsapp-chats/file/:id', to: 'whatsapp_chats#file',     as: :whatsapp_chat_file
-  post 'whatsapp-chats/read',     to: 'whatsapp_chats#read',     as: :whatsapp_chat_read
+  post 'whatsapp-chats/voice',    to: 'whatsapp_chats#voice',    as: :whatsapp_chat_voice
+  # The dock's sticker tab (WhatsappStickerSending).
+  get    'whatsapp-chats/stickers',     to: 'whatsapp_chats#stickers', as: :whatsapp_chat_stickers
+  post   'whatsapp-chats/stickers',     to: 'whatsapp_chats#add_sticker'
+  get    'whatsapp-chats/stickers/:id', to: 'whatsapp_chats#sticker_image', as: :whatsapp_chat_sticker_image, constraints: { id: /\d+/ }
+  delete 'whatsapp-chats/stickers/:id', to: 'whatsapp_chats#remove_sticker', constraints: { id: /\d+/ }
+  post   'whatsapp-chats/sticker',      to: 'whatsapp_chats#send_sticker', as: :whatsapp_chat_sticker
+  get  'whatsapp-chats/file/:id',  to: 'whatsapp_chats#file',     as: :whatsapp_chat_file
   # The composer's saved replies (WhatsappTemplate), fetched when first opened.
   get  'whatsapp-chats/templates', to: 'whatsapp_chats#templates', as: :whatsapp_chat_templates
-  # The lead page's WhatsApp history card: 3 months, every linked number.
+  # The lead page's WhatsApp history card: a year, every linked number.
   get  'whatsapp-chats/lead/:lead_id', to: 'whatsapp_chats#lead_history', as: :whatsapp_lead_history
   # Evolution's webhooks for the dock's live updates (WhatsappLive). A Rack
   # endpoint: no login, no tenant switch, no body in the log. Called through a
   # lambda so code reloading in development picks up changes.
   post 'whatsapp-events', to: ->(env) { WhatsappEventsEndpoint.call(env) }
+  # The wa_voice service's call and link events (WaVoice, voice calls on QR-linked numbers).
+  post 'wa-voice-events', to: ->(env) { WaVoiceEndpoint.call(env) }
+  post 'whatsapp-chats/read',     to: 'whatsapp_chats#read',     as: :whatsapp_chat_read
+  post 'whatsapp-chats/archive',  to: 'whatsapp_chats#archive',  as: :whatsapp_chat_archive
+  post 'whatsapp-chats/pin',      to: 'whatsapp_chats#pin',      as: :whatsapp_chat_pin
+  get  'whatsapp-chats/groups',   to: 'whatsapp_chats#groups',   as: :whatsapp_chat_groups
+  get  'whatsapp-chats/participants', to: 'whatsapp_chats#participants', as: :whatsapp_chat_participants
+  # The contact panel's "Groups in common" (WhatsappGroupMembers).
+  get  'whatsapp-chats/common-groups', to: 'whatsapp_chats#common_groups', as: :whatsapp_chat_common_groups
+  get  'whatsapp-chats/labelled', to: 'whatsapp_chats#labelled', as: :whatsapp_chat_labelled
+  post 'whatsapp-chats/label',    to: 'whatsapp_chats#label',    as: :whatsapp_chat_label
   # The inbox's "Create lead" button on a chat whose number is not in the CRM.
   post 'whatsapp-chats/lead',     to: 'whatsapp_chats#make_lead', as: :whatsapp_chat_lead
+  # "Save contact" (WhatsappContact), and on the phone too (WhatsappPhoneContacts).
+  post 'whatsapp-chats/contact',  to: 'whatsapp_chats#save_contact', as: :whatsapp_chat_contact
 
   # Meta's Lead Ads webhook (FacebookLeadsEndpoint): GET verifies, POST
   # delivers leadgen events, and WhatsApp Cloud API events for official

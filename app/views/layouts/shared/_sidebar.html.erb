@@ -43,14 +43,18 @@
     tenant connection changes, so a stale entry cannot survive a tenant switch
     even if the key were wrong. %>
 <% cache([
-     "sidebar/v34",
+     "sidebar/v35",
      RequestStore.store[:company_type],
      @pos_setting&.updated_at&.to_i,
      current_user&.id,
      user_permissions_cache_version,
      request.path,
      # Stock transfers shows only with two or more branches.
-     Branch.multiple?
+     Branch.multiple?,
+     # Inbox → WhatsApp shows once the user is assigned to a number, or
+     # for everyone with "Everyone sees every chat" on.
+     WhatsappChatsController.own_number(current_user)&.id,
+     WhatsappChatsController.allowed?(current_user)
    ], expires_in: 12.hours) do %>
 <%
   require "nokogiri"
@@ -582,7 +586,7 @@
     # Daily Sale, …) — the day-to-day sale/purchase screens live under
     # Operations, so this legacy copy sits with the other tooling.
     when "Databases", "Database Browser", "Subscriptions", "Email Settings",
-         "Backup Settings", "Database Import/Export", "API Tokens", "Blog Posts", "Client Profiles", "Company Management", "New Company",
+         "Backup Settings", "Media Storage", "Database Import/Export", "API Tokens", "Blog Posts", "Client Profiles", "Company Management", "New Company",
          "Invoices"                                              then "Developer Tools"
     else "Settings"
     end

@@ -1,0 +1,177 @@
+<%# Settings → WhatsApp → Calls: "Record calls" (WhatsappSetting#call_recording,
+    saved by WhatsappConnectionsController#update), and who on the team took
+    and made calls in the last 30 days (WhatsappCallActivity, @calls).
+
+    Recordings are made by the wa_voice service (QR-linked numbers with calls
+    on) and kept on its server; they play through
+    WhatsappChatsController#call_recording. %>
+<% recordable = WaVoice.enabled? && @setting.has_attribute?(:call_recording) %>
+<% recording_on = recordable && @setting.call_recording? %>
+<% voice_numbers = @numbers.select(&:voice?) %>
+<% report = @calls %>
+<% hear_all = WhatsappCall.recordings_admin?(current_user) %>
+
+<% if recordable %>
+  <section class="crm-card" id="wa-recording">
+    <header class="crm-card-head wa-num-head">
+      <span class="wa-num-icon <%= 'is-linked' if recording_on %>" aria-hidden="true"><i class="fas fa-microphone"></i></span>
+      <span class="wa-num-title">
+        <h3 class="crm-card-title">Call recording</h3>
+        <span class="wa-num-phone">Keep a recording of every WhatsApp call made or answered in the CRM</span>
+      </span>
+      <span class="wa-num-badges">
+        <span class="crm-badge <%= 'crm-badge--success' if recording_on %>" data-wa-recording-state><%= recording_on ? 'On' : 'Off' %></span>
+      </span>
+    </header>
+    <div class="crm-card-body">
+      <%= form_with model: @setting, url: whatsapp_connection_path, method: :patch, local: true, class: 'wa-lead-form' do |f| %>
+        <%= f.hidden_field :call_recording, value: recording_on ? '0' : '1', id: nil %>
+        <div class="wa-switch-row">
+          <span class="wa-switch-text">
+            <strong>Record calls</strong>
+            <small>
+              <% if recording_on %>
+                Calls are being recorded: both voices, from when the call is answered until it ends.
+              <% else %>
+                Off: no call is recorded. Turn it on to record calls from now on.
+              <% end %>
+            </small>
+          </span>
+          <button type="submit" class="wa-switch <%= 'is-on' if recording_on %>" role="switch"
+                  aria-checked="<%= recording_on %>" aria-label="Record calls">
+            <span class="wa-switch-knob" aria-hidden="true"></span>
+          </button>
+        </div>
+      <% end %>
+
+      <ul class="wa-rec-facts">
+        <li>
+          <i class="fas fa-phone-volume" aria-hidden="true"></i>
+          <span>
+            Covers calls answered or placed in the CRM on
+            <%= voice_numbers.any? ? voice_numbers.map(&:label).to_sentence : 'numbers with calls turned on (none yet)' %>.
+            Calls picked up on the phone itself, and calls on official numbers, are not recorded.
+          </span>
+        </li>
+        <li>
+          <i class="fas fa-lock" aria-hidden="true"></i>
+          <span>Admins can play every recording; agents only their own calls and their number’s. Each one plays on the call log and below.</span>
+        </li>
+        <li>
+          <i class="fas fa-scale-balanced" aria-hidden="true"></i>
+          <span>Tell customers that calls may be recorded, for example in your welcome message. The law in some places requires their consent.</span>
+        </li>
+      </ul>
+    </div>
+  </section>
+<% end %>
+
+<section class="crm-card" id="wa-call-report">
+  <header class="crm-card-head wa-num-head">
+    <span class="wa-num-icon <%= 'is-linked' if report&.totals&.dig(:calls).to_i.positive? %>" aria-hidden="true"><i class="fas fa-headset"></i></span>
+    <span class="wa-num-title">
+      <h3 class="crm-card-title">Calls by agent</h3>
+      <span class="wa-num-phone">WhatsApp calls in the last <%= WhatsappCallActivity::DAYS %> days</span>
+    </span>
+  </header>
+  <div class="crm-card-body wa-num-text">
+    <% if report.nil? || report.totals[:calls].zero? %>
+      <p class="wa-num-muted" style="margin:0">
+        No WhatsApp calls in the last <%= WhatsappCallActivity::DAYS %> days.
+        <% if voice_numbers.empty? && WaVoice.enabled? %>Turn on calls for a number above (<strong>Turn on calls</strong> on its card) to call from the CRM.<% end %>
+      </p>
+    <% else %>
+      <% t = report.totals %>
+      <dl class="wa-call-totals">
+        <div><dt>Calls</dt><dd><%= t[:calls] %></dd></div>
+        <div><dt>Outgoing</dt><dd><%= t[:outgoing] %></dd></div>
+        <div><dt>Incoming</dt><dd><%= t[:incoming] %></dd></div>
+        <div class="<%= 'is-warn' if t[:missed].positive? %>"><dt>Missed</dt><dd><%= t[:missed] %></dd></div>
+        <div title="Incoming calls picked up on the phone itself; their length is not known"><dt>On the phone</dt><dd><%= t[:on_phone] %></dd></div>
+        <div><dt>Talk time</dt><dd><%= WhatsappCallActivity.talk_time(t[:talk]) %></dd></div>
+      </dl>
+
+      <% if report.rows.any? %>
+        <div class="wa-activity-scroll">
+          <table class="wa-activity" data-wa-call-agents>
+            <thead>
+              <tr>
+                <th scope="col">Agent</th>
+                <th scope="col" class="is-num" title="Calls they placed">Placed</th>
+                <th scope="col" class="is-num" title="Placed calls the customer picked up">Connected</th>
+                <th scope="col" class="is-num" title="Incoming calls they answered in the CRM">Answered</th>
+                <th scope="col" class="is-num">Talk time</th>
+                <th scope="col">Last call</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% report.rows.each do |row| %>
+                <tr>
+                  <th scope="row"><strong><%= row.name %></strong></th>
+                  <td class="is-num"><%= row.outgoing %></td>
+                  <td class="is-num">
+                    <%= row.connected %><% if row.connect_rate %> <small class="wa-num-muted"><%= row.connect_rate %>%</small><% end %>
+                  </td>
+                  <td class="is-num"><%= row.incoming %></td>
+                  <td class="is-num"><%= WhatsappCallActivity.talk_time(row.talk) %></td>
+                  <td class="wa-num-muted"><%= row.last_at&.in_time_zone(EmailSchedule::ZONE)&.strftime('%-d %b, %-l:%M %p') %></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+      <p class="wa-num-muted" style="margin:0;font-size:.8rem">
+        Missed and phone-answered calls belong to no agent, so they show in the totals only.
+      </p>
+    <% end %>
+  </div>
+</section>
+
+<% if report&.recent&.any? %>
+  <% labels = @numbers.to_h { |n| [n.id, n.label] } %>
+  <section class="crm-card" id="wa-recent-calls">
+    <header class="crm-card-head wa-num-head">
+      <span class="wa-num-icon is-linked" aria-hidden="true"><i class="fas fa-clock-rotate-left"></i></span>
+      <span class="wa-num-title">
+        <h3 class="crm-card-title">Recent calls</h3>
+        <span class="wa-num-phone">The last <%= WhatsappCallActivity::RECENT %>, newest first</span>
+      </span>
+    </header>
+    <ul class="wa-cl-list">
+      <% report.recent.each do |call| %>
+        <% agent_id = call.inbound? ? call.answered_by_user_id : call.started_by_user_id %>
+        <% missed = %w[missed rejected failed].include?(call.status) %>
+        <% outcome = if call.open? then 'In progress'
+                     elsif call.answered_on_phone? then 'Answered on the phone'
+                     elsif call.status == 'ended' then (call.duration.to_i.positive? ? WhatsappCallActivity.talk_time(call.duration) : 'Answered')
+                     elsif call.status == 'rejected' then 'Declined'
+                     elsif call.status == 'failed' then 'Failed'
+                     else call.inbound? ? 'Missed' : 'Not answered'
+                     end %>
+        <li class="wa-cl-row" id="wa-call-<%= call.id %>">
+          <span class="wa-cl-dir <%= 'is-missed' if missed %>" aria-hidden="true">
+            <%# FA free has no diagonal arrows: the CSS turns these 45°. %>
+            <i class="fas <%= call.inbound? ? (missed ? 'fa-phone-slash' : 'fa-arrow-down is-turned') : 'fa-arrow-up is-turned' %>"></i>
+          </span>
+          <span class="wa-cl-who">
+            <strong><%= call.push_name.presence || (call.phone.present? ? "+#{call.phone}" : 'Unknown') %></strong>
+            <small>
+              <%= call.inbound? ? 'Incoming' : 'Outgoing' %>
+              <% if call.push_name.present? && call.phone.present? %> · +<%= call.phone %><% end %>
+              <% if @numbers.size > 1 && labels[call.whatsapp_number_id] %> · on <%= labels[call.whatsapp_number_id] %><% end %>
+              <% if agent_id %> · <%= report.names[agent_id] || 'Removed user' %><% end %>
+            </small>
+          </span>
+          <span class="wa-cl-outcome <%= 'is-missed' if missed %>"><%= outcome %></span>
+          <span class="wa-cl-at"><%= call.created_at.in_time_zone(EmailSchedule::ZONE).strftime('%-d %b, %-l:%M %p') %></span>
+          <% if call.recording? && (hear_all || [call.answered_by_user_id, call.started_by_user_id].include?(current_user.id)) %>
+            <audio class="wa-cl-audio" controls preload="none"
+                   src="<%= whatsapp_chat_call_recording_path(call_id: call.call_id) %>"
+                   aria-label="Recording of the call with <%= call.push_name.presence || call.phone %>"></audio>
+          <% end %>
+        </li>
+      <% end %>
+    </ul>
+  </section>
+<% end %>

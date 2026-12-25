@@ -1,0 +1,204 @@
+<%#
+  DEVELOPER TOOLS — Media Storage (pos_settings#media_storage)
+
+  The Cloudflare R2 bucket and API key saved WhatsApp media goes to
+  (MediaStorageSettings, WhatsappMediaStore), a test of them, and how much is
+  saved. What each company keeps is on Settings > WhatsApp ("Saved media").
+
+  Same shell and layout classes as backup_settings.html.erb, so the Developer
+  Tools pages look and behave alike.
+%>
+<%
+  when_fmt = ->(time) { time&.in_time_zone(EmailSchedule::ZONE)&.strftime('%d %b %Y, %-I:%M %p') }
+  source = @media_r2 && @media_r2[:source]
+  storing = case @media_backend
+            when :r2 then 'Cloudflare R2'
+            when :disk then 'This server'
+            else 'Off'
+            end
+  forced = ENV['WHATSAPP_MEDIA_STORE'].presence
+%>
+<div class="crm-page settings-email settings-backup settings-media">
+  <p id="crm-flash" class="crm-flash" hidden role="status"></p>
+
+  <header class="crm-head">
+    <div class="crm-head-main">
+      <span class="crm-head-icon" aria-hidden="true"><i class="fas fa-photo-film"></i></span>
+      <div class="crm-head-text">
+        <h1 class="crm-head-title">Media Storage</h1>
+        <nav class="crm-crumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="<%= root_path %>">Dashboard</a></li>
+            <li>Developer Tools</li>
+            <li aria-current="page">Media Storage</li>
+          </ol>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <section class="crm-stats crm-stats--tiles" aria-label="Status">
+    <div class="crm-stat crm-stat--static <%= @media_backend == :r2 ? 'crm-stat--teal' : 'crm-stat--amber' %>" data-media-stat="store">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-cloud"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">WhatsApp media saved to</span>
+        <span class="crm-stat-hint">
+          <%= case @media_backend
+              when :r2 then "r2://#{@media_r2[:bucket]}"
+              when :disk then 'storage/whatsapp/media (development only)'
+              else 'Nothing is saved until R2 is set up'
+              end %>
+        </span>
+      </div>
+      <span class="crm-stat-count"><%= storing %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static <%= source ? 'crm-stat--teal' : 'crm-stat--amber' %>" data-media-stat="source">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-key"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">R2 key from</span>
+        <span class="crm-stat-hint">
+          <%= case source
+              when :page then 'Saved below, encrypted'
+              when :env then 'The server’s R2_* settings'
+              else 'No key yet'
+              end %>
+        </span>
+      </div>
+      <span class="crm-stat-count"><%= { page: 'This page', env: 'Server' }.fetch(source, 'None') %></span>
+    </div>
+
+    <% tested = @media[:tested_at] %>
+    <div class="crm-stat crm-stat--static <%= !tested ? 'crm-stat--amber' : @media[:test_ok] ? 'crm-stat--teal' : 'crm-stat--rose' %>" data-media-stat="test">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-plug-circle-check"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Last test</span>
+        <span class="crm-stat-hint"><%= tested ? when_fmt.call(tested) : 'Not tested since the key was saved' %></span>
+      </div>
+      <span class="crm-stat-count"><%= !tested ? '—' : @media[:test_ok] ? 'Passed' : 'Failed' %></span>
+    </div>
+
+    <div class="crm-stat crm-stat--static crm-stat--teal" data-media-stat="usage">
+      <span class="crm-stat-icon" aria-hidden="true"><i class="fas fa-box-archive"></i></span>
+      <div class="crm-stat-body">
+        <span class="crm-stat-label">Saved so far</span>
+        <span class="crm-stat-hint">
+          <%= @media_usage ? "#{number_with_delimiter(@media_usage[:files])} #{'file'.pluralize(@media_usage[:files])}, every company" : 'Central migration 20261222113847 not run yet' %>
+        </span>
+      </div>
+      <span class="crm-stat-count"><%= @media_usage ? number_to_human_size(@media_usage[:space]) : '—' %></span>
+    </div>
+  </section>
+
+  <div class="settings-email-grid">
+    <%# ---- R2 ------------------------------------------------------------ %>
+    <section class="crm-card" id="media-r2">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">Cloudflare R2</h2>
+        <% if @media_saved %>
+          <span class="crm-pill crm-pill--ok">Saved</span>
+        <% elsif source == :env %>
+          <span class="crm-pill crm-pill--muted">From the server</span>
+        <% else %>
+          <span class="crm-pill crm-pill--warn">Not set up</span>
+        <% end %>
+      </div>
+      <div class="crm-card-body">
+        <% if source == :env %>
+          <p class="crm-field-note settings-media-note">
+            R2 is set in the server’s environment now. Saving a complete key here takes over from it on the web app and
+            Sidekiq within a minute; no restart.
+          </p>
+        <% end %>
+        <% if forced && forced != 'r2' %>
+          <p class="crm-field-note settings-media-note settings-media-note--warn">
+            <code>WHATSAPP_MEDIA_STORE=<%= forced %></code> is set on this server, so media is not saved to R2 even with a key
+            here. Remove that setting to use R2.
+          </p>
+        <% end %>
+        <% if tested && !@media[:test_ok] && @media[:test_message] %>
+          <p class="crm-field-note settings-media-note settings-media-note--bad" role="status" data-media-test-error>
+            Last test failed: <%= @media[:test_message] %>
+          </p>
+        <% end %>
+
+        <%= form_with url: update_media_storage_pos_settings_path, method: :patch, local: true, class: 'settings-email-form', id: 'media-form' do %>
+          <div class="crm-field">
+            <label class="crm-label" for="media-account">Account ID</label>
+            <input type="text" id="media-account" name="account_id" class="crm-input" value="<%= @media[:account_id] %>"
+                   placeholder="32 letters and digits" autocomplete="off" spellcheck="false">
+            <p class="crm-field-note">
+              On the R2 overview page, under Account Details. You can also paste the bucket’s S3 API address
+              (<code>https://…r2.cloudflarestorage.com/…</code>) from the bucket’s Settings tab.
+              <% if @media[:endpoint] %><br>Jurisdiction address: <code><%= @media[:endpoint] %></code><% end %>
+            </p>
+          </div>
+          <div class="crm-field">
+            <label class="crm-label" for="media-bucket">Bucket</label>
+            <input type="text" id="media-bucket" name="bucket" class="crm-input" value="<%= @media[:bucket] %>"
+                   placeholder="munshi-whatsapp-media" autocomplete="off" spellcheck="false">
+            <p class="crm-field-note">Keep Public Access disabled: the CRM serves the files itself.</p>
+          </div>
+          <div class="crm-field">
+            <label class="crm-label" for="media-key-id">Access key ID</label>
+            <input type="text" id="media-key-id" name="access_key_id" class="crm-input" value="<%= @media[:access_key_id] %>"
+                   placeholder="Access Key ID" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="crm-field">
+            <label class="crm-label" for="media-secret">Secret access key</label>
+            <input type="password" id="media-secret" name="secret_access_key" class="crm-input" autocomplete="new-password"
+                   placeholder="<%= @media[:secret_access_key].present? ? 'Saved. Leave empty to keep it' : 'Secret Access Key' %>">
+            <p class="crm-field-note">Stored encrypted and never shown again.</p>
+          </div>
+          <div class="settings-email-actions">
+            <button type="submit" class="crm-btn crm-btn--primary" name="test" value="1">
+              <i class="fas fa-plug-circle-check" aria-hidden="true"></i> Save and test
+            </button>
+            <button type="submit" class="crm-btn crm-btn--ghost">Save only</button>
+          </div>
+        <% end %>
+
+        <div class="settings-email-inline">
+          <div class="settings-email-actions">
+            <%= button_to 'Test connection', test_media_storage_pos_settings_path, method: :post,
+                          class: 'crm-btn crm-btn--ghost', form_class: 'crm-menu-form', disabled: !@media_r2, data: { turbo: false } %>
+            <% if @media.values_at(:account_id, :bucket, :access_key_id, :secret_access_key).any?(&:present?) %>
+              <%= button_to 'Remove key', clear_media_storage_pos_settings_path, method: :post,
+                            class: 'crm-btn crm-btn--danger-ghost', form_class: 'crm-menu-form',
+                            data: { turbo: false, confirm: 'Remove the saved R2 key? New media is then saved only if R2 is set in the server’s environment. Files already in R2 are not touched.' } %>
+            <% end %>
+          </div>
+          <p class="crm-field-note">Writes, reads back and deletes a tiny test file in the bucket, right now.</p>
+        </div>
+      </div>
+    </section>
+
+    <%# ---- Help ---------------------------------------------------------- %>
+    <section class="crm-card">
+      <div class="crm-card-head">
+        <h2 class="crm-card-title">Where to find these</h2>
+      </div>
+      <div class="crm-card-body">
+        <ol class="settings-media-steps">
+          <li>On <strong>dash.cloudflare.com</strong>, open <strong>R2 Object Storage</strong> and create a bucket
+            (e.g. <code>munshi-whatsapp-media</code>), location Automatic, Public Access disabled.</li>
+          <li>On the R2 overview page, copy the <strong>Account ID</strong> from Account Details.</li>
+          <li>Beside <strong>API Tokens</strong>, click <strong>Manage</strong>, then <strong>Create Account API token</strong>:
+            <ul>
+              <li>Permissions: <strong>Object Read &amp; Write</strong> (Read only can’t save anything)</li>
+              <li>Specify bucket(s): <strong>Apply to specific buckets only</strong>, this bucket</li>
+              <li>TTL: <strong>Forever</strong>; Client IP filtering: leave empty</li>
+            </ul>
+          </li>
+          <li>Copy the <strong>Access Key ID</strong> and <strong>Secret Access Key</strong> into this page. Cloudflare
+            shows the secret only once. The “Token value” is not needed.</li>
+          <li>Click <strong>Save and test</strong>.</li>
+        </ol>
+        <p class="crm-field-note">
+          R2’s free plan covers 10 GB and downloads are free. Files already saved stay where they are if the key is
+          changed; a new bucket starts empty and older files are saved again as they are opened.
+        </p>
+      </div>
+    </section>
+  </div>
+</div>

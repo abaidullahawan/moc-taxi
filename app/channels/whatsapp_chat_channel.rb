@@ -5,10 +5,11 @@
 # names the company's Evolution instance (and, for a lead-only dock, the one
 # number), so a dock only ever hears its own company, or its own lead's chat. No database access here (see WhatsappLive).
 class WhatsappChatChannel < ApplicationCable::Channel
+  # An "All numbers" ticket hears each of its numbers' streams.
   def subscribed
-    stream = WhatsappLive.stream_for_ticket(params[:ticket])
-    return reject unless stream
+    streams = WhatsappLive.streams_for_ticket(params[:ticket])
+    return reject if streams.empty?
 
-    stream_from stream
+    streams.each { |stream| stream_from stream }
   end
 end

@@ -16,13 +16,22 @@ services:
       - evolution-postgres
     ports:
       - "127.0.0.1:8080:8080"
+      # The phone-contacts add-on (doc/evolution/phone-contacts.cjs): "Save
+      # contact" → "Also save it in the phone's contacts". Same API key.
+      - "127.0.0.1:8091:8091"
     environment:
       SERVER_URL: http://127.0.0.1:8080
+      # Loads the add-ons before Evolution starts. Remove one to turn it off;
+      # Evolution runs the same either way. media-reupload.cjs
+      # (doc/evolution/media-reupload.cjs) asks the phone for photos, voice
+      # notes, videos and documents WhatsApp no longer keeps, which Baileys
+      # 7.0.0-rc.9 never does on its own.
+      NODE_OPTIONS: "--require /addons/phone-contacts.cjs --require /addons/media-reupload.cjs"
       AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:?set EVOLUTION_API_KEY in .env}
       DATABASE_ENABLED: "true"
       DATABASE_PROVIDER: postgresql
       DATABASE_CONNECTION_URI: postgresql://evolution:evolution@evolution-postgres:5432/evolution?schema=public
-      DATABASE_CONNECTION_CLIENT_NAME: mocpos
+      DATABASE_CONNECTION_CLIENT_NAME: moctaxi
       DATABASE_SAVE_DATA_INSTANCE: "true"
       # Messages, chats and contacts are kept for the WhatsApp chat dock on the
       # leads page (WhatsappChatsController), which reads them back with
@@ -45,6 +54,8 @@ services:
       DEL_INSTANCE: "false"
     volumes:
       - evolution_instances:/evolution/instances
+      # cp doc/evolution/phone-contacts.cjs doc/evolution/media-reupload.cjs ~/evolution/addons/
+      - ./addons:/addons:ro
 
   evolution-postgres:
     image: postgres:16-alpine

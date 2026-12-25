@@ -48,14 +48,14 @@ class WhatsappLedger
     key = ->(phone) { "whatsapp:on_whatsapp:#{api.instance}:#{phone}" }
 
     known = phones.each_with_object({}) do |phone, found|
-      cached = Rails.cache.read(key.call(phone))
+      cached = WhatsappCache.store.read(key.call(phone))
       found[phone] = cached unless cached.nil?
     end
 
     missing = phones - known.keys
     missing.each_slice(50) do |batch|
       api.whatsapp_numbers(batch).each do |phone, exists|
-        Rails.cache.write(key.call(phone), exists, expires_in: exists ? ON_WHATSAPP_FOR : NOT_ON_WHATSAPP_FOR)
+        WhatsappCache.store.write(key.call(phone), exists, expires_in: exists ? ON_WHATSAPP_FOR : NOT_ON_WHATSAPP_FOR)
         known[phone] = exists
       end
     end

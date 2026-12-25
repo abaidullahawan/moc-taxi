@@ -1,0 +1,33 @@
+<%# One end of the call (side: :from or :to): who dialled, or who was
+    dialled. The company's own line is marked "Our line", so the direction
+    reads at a glance. It is CallLog#own_number when the phone sent it;
+    otherwise the agent's number from their profile or their WhatsApp number
+    (call_log_our_line), and failing those the agent's name, since the call
+    was on their phone either way. The other party's end names their lead,
+    linked, when the number is a lead's (call_log_lead). Numbers read alike
+    however the phone wrote them (call_log_phone). %>
+<% side = local_assigns[:side] || :from %>
+<% ours = (side == :from) != record.came_in? %>
+<% number, known_by = ours ? call_log_our_line(record) : [record.phone_number, :sent] %>
+<% lead = call_log_lead(record) unless ours %>
+<% if number.present? %>
+  <span class="crm-call-end<%= ' crm-call-end--ours' if ours %>"
+        <% if known_by == :profile %>title="The phone did not send its number: this is the agent’s number from their profile"<% end %>
+        <% if known_by == :whatsapp %>title="The phone did not send its number: this is the agent’s WhatsApp number"<% end %>>
+    <span class="crm-call-number"><%= call_log_phone(number) %></span>
+    <% if ours %><span class="crm-call-tag">Our line</span><% end %>
+    <% if lead %>
+      <%= link_to v2_route("v2_#{@pos_setting_sys_type_downcase}_lead_path", lead),
+                  class: "crm-call-tag crm-call-lead", title: "This number is the lead’s: #{lead.name}" do %>
+        <i class="fas fa-user-tag" aria-hidden="true"></i>Lead · <%= lead.name.to_s.squish.truncate(28) %>
+      <% end %>
+    <% end %>
+  </span>
+<% elsif ours && record.user %>
+  <span class="crm-call-end crm-call-end--ours" title="The phone did not send its number, and the agent has none on their profile">
+    <span class="crm-call-number"><%= record.user.name.to_s.squish.titleize %>’s phone</span>
+    <span class="crm-call-tag">Our line</span>
+  </span>
+<% else %>
+  <span class="crm-muted">—</span>
+<% end %>

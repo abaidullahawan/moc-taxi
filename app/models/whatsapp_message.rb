@@ -17,8 +17,8 @@
 # Merging never loses what is known: a sender, phone, thumbnail or file name
 # once set stays, and a tick only moves forward (sent → delivered → read).
 #
-# Only one-to-one chats (phone and private LID addresses); groups and status
-# broadcasts are not kept. `phone` is the other party's international digits,
+# Only one-to-one chats (phone and private LID addresses); status broadcasts
+# are not kept, and groups only for the search, in WhatsappGroupMessage. `phone` is the other party's international digits,
 # nil for a LID whose phone is not known yet.
 #
 # Central database, like WhatsappNumber: the webhook may not switch tenant
@@ -59,11 +59,12 @@ class WhatsappMessage < ApplicationRecord
     return 0 unless number
 
     now = Time.current
+    groups = WhatsappGroupMessage.store(number, raws)
     rows = Array.wrap(raws).filter_map { |raw| row_for(number, raw, phone, sent_by, now) }.uniq { |r| r[:message_id] }
-    return 0 if rows.empty?
+    return groups if rows.empty?
 
     upsert_all(rows, on_duplicate: Arel.sql(MERGE_SQL), record_timestamps: false)
-    rows.size
+    rows.size + groups
   end
 
   # A tick from the webhook (messages.update); never moves backwards.
@@ -96,6 +97,27 @@ class WhatsappMessage < ApplicationRecord
     end
   end
 
+  # What a photo, a voice note, a deleted message… reads as when it has no
+  # words of its own (WhatsappInbox.text_of): nobody wrote those, so a search
+  # for "photo" does not list every photo.
+  WORDLESS = ['📷 Photo', '🎥 Video', '🎤 Voice message', '🎵 Audio', '📄 Document', '📍 Live location', '📍 Location',
+              '👤 Contact', '👤 Contacts', '✏️ Message edited', '🚫 Message deleted'].freeze
+  # A LIKE reads every message of the instance (about 2 ms per 1,000): one that
+  # runs longer than this is stopped (ActiveRecord::StatementTimeout), so a
+  # search cannot hold a web worker.
+  SEARCH_MS = 3000
+
+  # The instances' newest limit messages with every word of term in their
+  # text, as [sent_at, id] (WhatsappMessageSearch): sorting whole rows took
+  # seconds.
+  def self.matching_keys(instances, term, limit:)
+    WhatsappContact.with_words(where(instance: instances), :body, term)
+                   .where.not(body: WORDLESS).where.not(media: true, body: 'Sticker')
+                   .where("kind IS NULL OR kind <> 'call'")
+                   .optimizer_hints("MAX_EXECUTION_TIME(#{SEARCH_MS})")
+                   .order(sent_at: :desc, id: :desc).limit(limit).pluck(:sent_at, :id)
+  end
+
   # One chat's messages back to since (a Time), newest page first, at most
   # pages of per. Shared by the lead card and the backfill.
   def self.fetch_history(gateway, jid, since, pages:, per: 100)
@@ -108,7 +130,7 @@ class WhatsappMessage < ApplicationRecord
     found
   end
 
-  # Copies every one-to-one chat of a QR-linked number (the Evolution
+  # Copies every chat of a QR-linked number, groups included (the Evolution
   # gateway's store) back to since into this table. Reads the gateway's
   # database, never the phone, so nothing is sent to WhatsApp. Saving again
   # only re-merges rows already here. Returns [chats read, messages saved];
@@ -117,7 +139,7 @@ class WhatsappMessage < ApplicationRecord
   # `bin/rails whatsapp:backfill_messages`.
   def self.backfill(number, since:, chat_limit: 1000, on_error: nil)
     gateway = number.gateway
-    chats = gateway.chats(limit: chat_limit).select { |c| c['remoteJid'].to_s.match?(KEPT_JID) }
+    chats = gateway.chats(limit: chat_limit).select { |c| c['remoteJid'].to_s.match?(/@(s\.whatsapp\.net|lid|g\.us)\z/) }
     saved = 0
     chats.each do |chat|
       updated = begin
@@ -127,7 +149,7 @@ class WhatsappMessage < ApplicationRecord
       end
       next if updated && updated < since
 
-      raw = fetch_history(gateway, chat['remoteJid'], since, pages: 10, per: 100)
+      raw = fetch_history(gateway, chat['remoteJid'], since, pages: 30, per: 100)
       saved += store(number, raw.select { |m| m['messageTimestamp'].to_i >= since.to_i })
     rescue EvolutionApi::Error => e
       on_error&.call(chat['remoteJid'], e)
@@ -168,7 +190,7 @@ class WhatsappMessage < ApplicationRecord
   def self.lid_phone(number, jid)
     return unless jid.end_with?('@lid')
 
-    Rails.cache.read("whatsapp-lid/#{number.instance}/#{jid}").presence
+    WhatsappCache.store.read("whatsapp-lid/#{number.instance}/#{jid}").presence
   end
 
   private_class_method :row_for, :lid_phone
