@@ -18,12 +18,19 @@ class SocialInboxController < ApplicationController
   LIST_LIMIT = 300
   MESSAGES = 100
 
+  # Channels whose page shows a "Coming soon" card instead of the chats, for
+  # every user. Instagram also has no sidebar entry (_v2_sidebar) until Meta
+  # approves its permissions; empty this list and put the entry back then.
+  COMING_SOON = %w[instagram].freeze
+
   def self.allowed?(user)
     user.present? && (user.super_admin? || user.admin? || user.developer?)
   end
 
   def show
     @channel = channel_param
+    return render(:coming_soon) if COMING_SOON.include?(@channel)
+
     @open_id = params[:c].to_i.nonzero?
   end
 

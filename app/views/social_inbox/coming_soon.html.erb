@@ -1,0 +1,200 @@
+<%# Inbox → Messenger / Inbox → Instagram while the channel is in
+    SocialInboxController::COMING_SOON: what the inbox will do, beside a small working-looking preview of it.
+
+    The preview is the real inbox's two-pane layout in miniature, in the
+    channel's colours from social_inbox.css (.si-inbox--<channel> sets the
+    --wa-* variables, light and dark). One CSS loop plays a chat: a message
+    arrives with an unread count, a teammate types, the reply goes out under
+    their name. Only things the real inbox does are shown. Under
+    prefers-reduced-motion the finished conversation is shown, still. %>
+<% instagram = @channel == 'instagram' %>
+<% label = instagram ? 'Instagram' : 'Messenger' %>
+<% brand_svg = if instagram
+     %(<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".9" fill="currentColor" stroke="none"/>)
+   else
+     %(<path d="M12 3C7 3 3 6.7 3 11.3c0 2.6 1.3 4.9 3.3 6.4V21l3-1.7c.9.3 1.8.4 2.7.4 5 0 9-3.7 9-8.4S17 3 12 3Z"/><path d="m7.5 13.5 3-3.2 2.2 2 3.8-2.8-3 3.2-2.2-2-3.8 2.8Z" fill="currentColor" stroke="none"/>)
+   end %>
+<% chats = [['Ayesha Khan', 'Is this still available?', 'now'],
+            ['Bilal Ahmed', 'Thanks, I’ll visit on Monday.', '11:42'],
+            ['Sana Rauf', 'What are your timings?', 'Tue']] %>
+<% points = [
+     instagram ? 'Direct messages from every connected Instagram account, in one list.' : 'Messages from every connected Facebook Page, in one list.',
+     'New messages arrive while the page is open. No refreshing.',
+     'Each reply shows which teammate sent it.',
+     'Meta’s reply window is shown above the box, so you know when you can still answer.'
+   ] %>
+
+<style>
+  .si-soon { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 3rem; align-items: center;
+    padding: 2.5rem; border: 1px solid var(--color-line); border-radius: 16px; background: var(--color-card); }
+  @media (max-width: 980px) { .si-soon { grid-template-columns: 1fr; gap: 2rem; padding: 1.5rem; } }
+
+  .si-soon .si-soon-tag { display: inline-flex; align-items: center; gap: .4rem; font-size: .75rem; font-weight: 600;
+    color: var(--color-muted); }
+  .si-soon .si-soon-tag svg { width: 16px; height: 16px; color: var(--wa-icon); }
+  .si-soon .si-soon-tag span { padding: .1rem .5rem; border-radius: 999px; background: var(--color-warning-soft);
+    color: var(--color-warning-on-soft); }
+  .si-soon .si-soon-title { margin: .9rem 0 .6rem; font-size: 1.6rem; line-height: 1.2; font-weight: 700;
+    letter-spacing: -.015em; color: var(--color-ink); }
+  .si-soon .si-soon-lead { margin: 0 0 1.4rem; max-width: 30rem; font-size: .9rem; line-height: 1.6; color: var(--color-muted); }
+  .si-soon .si-soon-points { display: grid; gap: .65rem; margin: 0; padding: 0; list-style: none; }
+  .si-soon .si-soon-points li { display: grid; grid-template-columns: 18px 1fr; gap: .6rem; font-size: .85rem;
+    line-height: 1.5; color: var(--color-text); }
+  .si-soon .si-soon-points svg { width: 16px; height: 16px; margin-top: .15rem; color: var(--wa-icon); }
+
+  /* The miniature inbox. */
+  .si-mini { display: grid; grid-template-columns: 190px 1fr; height: 360px; overflow: hidden;
+    border: 1px solid var(--color-line); border-radius: 12px; background: var(--color-card);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 12px 32px -16px rgba(15, 23, 42, .18); font-size: .78rem; }
+  @media (max-width: 560px) { .si-soon .si-mini { grid-template-columns: 1fr; } .si-soon .si-mini-list { display: none; } }
+
+  .si-mini-list { border-right: 1px solid var(--color-line); display: flex; flex-direction: column; min-width: 0; }
+  .si-mini-head { display: flex; align-items: center; gap: .5rem; height: 48px; padding: 0 .8rem;
+    border-bottom: 1px solid var(--color-line); font-weight: 600; color: var(--color-ink); }
+  .si-mini-head svg { width: 16px; height: 16px; color: var(--wa-icon); }
+  .si-mini-chat { display: grid; grid-template-columns: 28px 1fr auto; gap: .1rem .55rem; align-items: center;
+    padding: .6rem .8rem; border-bottom: 1px solid var(--color-line-soft); }
+  .si-mini-chat.is-active { background: color-mix(in srgb, var(--wa-green) 9%, var(--color-card)); }
+  .si-mini-avatar { grid-row: span 2; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+    font-size: .7rem; font-weight: 700; background: color-mix(in srgb, var(--wa-green) 14%, var(--color-card)); color: var(--wa-icon); }
+  .si-mini-name { font-weight: 600; color: var(--color-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .si-mini-time { font-size: .65rem; color: var(--color-faint); }
+  .si-mini-last { color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .72rem; }
+  .si-mini-unread { justify-self: end; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
+    background: var(--wa-green-strong); color: #fff; font-size: .62rem; font-weight: 700; line-height: 16px; text-align: center; }
+
+  .si-mini-thread { display: flex; flex-direction: column; min-width: 0;
+    background: color-mix(in srgb, var(--color-line-soft) 35%, var(--color-card)); }
+  .si-mini-thread .si-mini-head { background: var(--color-card); }
+  .si-mini-thread .si-mini-head small { display: block; font-size: .65rem; font-weight: 500; color: var(--color-faint); }
+  .si-mini-msgs { flex: 1; display: flex; flex-direction: column; gap: .45rem; padding: .9rem; }
+  .si-mini-day { align-self: center; font-size: .62rem; color: var(--color-faint); margin-bottom: .2rem; }
+  .si-mini-slot { display: grid; }
+  .si-mini-slot > * { grid-area: 1 / 1; }
+  .si-mini-msg { max-width: 78%; padding: .45rem .65rem; border-radius: 10px; line-height: 1.4; }
+  .si-mini-msg time { display: block; margin-top: .15rem; font-size: .6rem; opacity: .6; text-align: right; }
+  .si-mini-msg--in { justify-self: start; background: var(--color-card); color: var(--color-text);
+    border: 1px solid var(--color-line); border-top-left-radius: 3px; }
+  .si-mini-msg--out { justify-self: end; background: var(--wa-out); color: var(--wa-out-ink); border-top-right-radius: 3px; }
+  .si-mini-by { display: block; font-size: .6rem; font-weight: 600; opacity: .7; }
+  .si-mini-typing { justify-self: end; align-self: start; display: inline-flex; gap: 3px; padding: .55rem .65rem; border-radius: 10px;
+    background: var(--wa-out); }
+  .si-mini-typing i { width: 5px; height: 5px; border-radius: 50%; background: var(--wa-out-ink); opacity: .5; }
+  .si-mini-window { padding: .35rem .8rem; font-size: .66rem; color: var(--color-muted);
+    border-top: 1px solid var(--color-line); background: var(--color-card); }
+  .si-mini-composer { display: flex; gap: .5rem; align-items: center; padding: .5rem .6rem .6rem; background: var(--color-card); }
+  .si-mini-input { flex: 1; height: 30px; padding: 0 .6rem; display: grid; align-items: center; overflow: hidden;
+    border: 1px solid var(--color-line); border-radius: 8px; color: var(--color-faint); white-space: nowrap; }
+  .si-mini-send { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px;
+    background: var(--wa-green-strong); color: #fff; }
+  .si-mini-send svg { width: 14px; height: 14px; }
+
+  /* One 12s loop, every step on the same clock. */
+  .si-soon .si-a-in1, .si-soon .si-a-unread, .si-soon .si-a-typing, .si-soon .si-a-out,
+  .si-soon .si-a-in2, .si-soon .si-a-draft, .si-soon .si-a-placeholder {
+    animation-duration: 12s; animation-iteration-count: infinite; animation-timing-function: ease-out; }
+  .si-a-in1 { animation-name: si-in1; }
+  .si-a-unread { animation-name: si-unread; }
+  .si-a-typing { animation-name: si-typing; }
+  .si-a-out { animation-name: si-out; }
+  .si-a-in2 { animation-name: si-in2; }
+  .si-a-draft { animation-name: si-draft; }
+  .si-a-placeholder { animation-name: si-placeholder; }
+  @keyframes si-in1     { 0%, 4%  { opacity: 0; transform: translateY(6px); } 8%, 92%  { opacity: 1; transform: none; } 97%, 100% { opacity: 0; } }
+  @keyframes si-unread  { 0%, 6%  { opacity: 0; } 9%, 24%  { opacity: 1; } 27%, 100% { opacity: 0; } }
+  @keyframes si-draft   { 0%, 26% { opacity: 0; clip-path: inset(0 100% 0 0); } 28% { opacity: 1; } 40% { opacity: 1; clip-path: inset(0 0 0 0); } 44%, 100% { opacity: 0; } }
+  @keyframes si-placeholder { 0%, 25% { opacity: 1; } 26%, 44% { opacity: 0; } 46%, 100% { opacity: 1; } }
+  @keyframes si-typing  { 0%, 27% { opacity: 0; } 30%, 43% { opacity: 1; } 45%, 100% { opacity: 0; } }
+  @keyframes si-out     { 0%, 44% { opacity: 0; transform: translateY(6px); } 48%, 92% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; } }
+  @keyframes si-in2     { 0%, 62% { opacity: 0; transform: translateY(6px); } 66%, 92% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; } }
+  .si-mini-typing i { animation: si-dot 1s ease-in-out infinite; }
+  .si-mini-typing i:nth-child(2) { animation-delay: .15s; }
+  .si-mini-typing i:nth-child(3) { animation-delay: .3s; }
+  @keyframes si-dot { 0%, 60%, 100% { transform: none; } 30% { transform: translateY(-3px); } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .si-soon *, .si-soon *::before, .si-soon *::after { animation: none !important; }
+    .si-a-unread, .si-a-typing, .si-a-draft { display: none !important; }
+  }
+</style>
+
+<div class="crm-page">
+  <%= render 'layouts/shared/page_header',
+        title: label,
+        subtitle: instagram ? 'Direct messages on the company’s Instagram accounts' : 'Chats on the company’s Facebook Pages',
+        icon: :chat,
+        crumbs: [['Dashboard', root_path], ['Inbox', nil], [label, nil]] %>
+
+  <div class="si-soon si-inbox--<%= @channel %>" data-social-inbox-coming-soon="<%= @channel %>">
+    <div>
+      <p class="si-soon-tag">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><%= brand_svg.html_safe %></svg>
+        <%= label %> inbox <span class="si-soon-badge">Coming soon</span>
+      </p>
+      <h2 class="si-soon-title">
+        <%= instagram ? 'Answer Instagram messages without leaving the CRM.' : 'Answer Facebook Page messages without leaving the CRM.' %>
+      </h2>
+      <p class="si-soon-lead">
+        This inbox isn’t switched on yet. When it is, your team will read and reply to
+        <%= instagram ? 'Instagram direct messages' : 'Messenger chats' %> here, next to WhatsApp.
+      </p>
+      <ul class="si-soon-points">
+        <% points.each do |point| %>
+          <li>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+            <span><%= point %></span>
+          </li>
+        <% end %>
+      </ul>
+    </div>
+
+    <%# Decorative: a preview of the inbox, playing one short conversation. %>
+    <div class="si-mini" aria-hidden="true">
+      <div class="si-mini-list">
+        <div class="si-mini-head">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><%= brand_svg.html_safe %></svg>
+          Chats
+        </div>
+        <% chats.each_with_index do |(name, last, time), i| %>
+          <div class="si-mini-chat<%= ' is-active' if i.zero? %>">
+            <span class="si-mini-avatar"><%= name[0] %></span>
+            <span class="si-mini-name"><%= name %></span>
+            <span class="si-mini-time"><%= time %></span>
+            <span class="si-mini-last"><%= last %></span>
+            <% if i.zero? %><span class="si-mini-unread si-a-unread">1</span><% end %>
+          </div>
+        <% end %>
+      </div>
+
+      <div class="si-mini-thread">
+        <div class="si-mini-head">
+          <span class="si-mini-avatar">A</span>
+          <span>Ayesha Khan<small><%= instagram ? '@ayesha.k' : 'via your Facebook Page' %></small></span>
+        </div>
+        <div class="si-mini-msgs">
+          <span class="si-mini-day">Today</span>
+          <div class="si-mini-slot">
+            <p class="si-mini-msg si-mini-msg--in si-a-in1">Hi! Is this still available?<time>10:02</time></p>
+          </div>
+          <div class="si-mini-slot">
+            <span class="si-mini-typing si-a-typing"><i></i><i></i><i></i></span>
+            <p class="si-mini-msg si-mini-msg--out si-a-out"><span class="si-mini-by">Ali</span>Yes, it is. Shall I send you the details?<time>10:03</time></p>
+          </div>
+          <div class="si-mini-slot">
+            <p class="si-mini-msg si-mini-msg--in si-a-in2">Yes please.<time>10:03</time></p>
+          </div>
+        </div>
+        <div class="si-mini-window">You can reply for the next 24 hours.</div>
+        <div class="si-mini-composer">
+          <div class="si-mini-input si-mini-slot">
+            <span class="si-a-placeholder">Write a reply…</span>
+            <span class="si-a-draft" style="color: var(--color-text)">Yes, it is. Shall I send you the details?</span>
+          </div>
+          <span class="si-mini-send">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12 20 4l-6 16-3-7Z"/></svg>
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
