@@ -14,8 +14,11 @@
 #   4. pending migrations run against that database only (its own migration
 #      context, not db:migrate, which migrates every tenant and re-dumps
 #      db/schema.rb), so an older dump comes up to the current schema
+#   5. sales, purchases and orders of a dump from before the voucher split are
+#      copied into the tables the screens and reports read (LegacyVoucherCopy);
+#      without it they all show 0. The import stands if this step fails.
 #
-# Step 4 switches ActiveRecord's connection, so this keeps the tenant lock and
+# Steps 4 and 5 switch ActiveRecord's connection, so this keeps the tenant lock and
 # puts the connection back afterwards.
 class DbImportJob < ApplicationJob
   queue_as :default
@@ -41,10 +44,11 @@ class DbImportJob < ApplicationJob
       dropped = drop_everything(config)
       load_dump(file, config)
       migrated = migrate(company)
+      copied = copy_legacy_vouchers(company, requested_by)
 
       log(company, 'restored',
           "Imported #{label(source)} (#{readable(File.size(file))}) in #{(Time.zone.now - started).round}s: " \
-          "replaced #{dropped} #{'table'.pluralize(dropped)}, #{migrated}. Safety copy: #{File.basename(safety)}",
+          "replaced #{dropped} #{'table'.pluralize(dropped)}, #{migrated}, #{copied}. Safety copy: #{File.basename(safety)}",
           requested_by)
     rescue StandardError => e
       Rails.logger.error("[DbImportJob] #{company}: #{e.class}: #{e.message}")
@@ -138,24 +142,39 @@ class DbImportJob < ApplicationJob
     raise "mysql could not load the dump: #{output.to_s.strip.lines.last(3).join(' ').presence || "exit #{$CHILD_STATUS.exitstatus}"}"
   end
 
+  def migrate(company)
+    on_tenant(company) do
+      context = ActiveRecord::Base.connection.migration_context
+      pending = context.migrations.map(&:version) - context.get_all_versions
+      ActiveRecord::Migration.suppress_messages { context.migrate }
+      "#{pending.size} #{'migration'.pluralize(pending.size)} run"
+    end
+  end
+
+  # The database is complete by now, so a failure here is logged on its own
+  # rather than as a failed import. Each part of the copy is one transaction and
+  # skips what is already there, so it can simply be run again.
+  def copy_legacy_vouchers(company, requested_by)
+    on_tenant(company) { LegacyVoucherCopy.report }
+  rescue StandardError => e
+    Rails.logger.error("[DbImportJob] #{company}: old sales/purchases not copied: #{e.class}: #{e.message}")
+    log(company, 'failed', "Old sales and purchases not copied: #{e.class.name.demodulize}: " \
+                           "#{e.message.to_s.lines.first.to_s.strip.truncate(300)}", requested_by)
+    'old sales and purchases NOT copied (see History)'
+  end
+
   # ApplicationRecord is a plain abstract class with a pool of its own, so
   # both it and ActiveRecord::Base are pointed at the company (a migration
   # that touches a model goes through ApplicationRecord) and both put back.
-  def migrate(company)
+  def on_tenant(company)
     previous = [ActiveRecord::Base, ApplicationRecord].to_h do |klass|
       [klass, (klass.connection_db_config rescue nil)]
     end
     key = "#{Rails.env}_#{company}".to_sym
     ActiveRecord::Base.establish_connection(key)
     ApplicationRecord.establish_connection(key)
-    context = ActiveRecord::Base.connection.migration_context
-    pending = context.migrations.map(&:version) - context.get_all_versions
-    verbose = ActiveRecord::Migration.verbose
-    ActiveRecord::Migration.verbose = false
-    context.migrate
-    "#{pending.size} #{'migration'.pluralize(pending.size)} run"
+    yield
   ensure
-    ActiveRecord::Migration.verbose = verbose unless verbose.nil?
     previous&.each { |klass, config| klass.establish_connection(config) if config }
     Thread.current[:ar_connection_key] = nil
   end

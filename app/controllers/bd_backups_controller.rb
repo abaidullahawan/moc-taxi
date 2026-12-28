@@ -93,6 +93,14 @@ class BdBackupsController < ApplicationController
         return
       end
 
+      # Sales and purchases in the old format, into the tables the app reads.
+      # In this server's own environment: runner does not start in a company's.
+      unless system({ 'RAILS_ENV' => Rails.env, 'DISABLE_SPRING' => '1' },
+                    'bin/rails', 'runner', 'LegacyVoucherCopy.report_for(ARGV.first)', tenant_env)
+        redirect_to bd_backups_path, alert: 'Database imported, but its old sales and purchases were not copied - see the log.'
+        return
+      end
+
       redirect_to bd_backups_path, notice: 'Database Imported!'
     rescue => e
       Rails.logger.info "-----file: #{e.inspect}"
