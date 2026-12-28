@@ -33,7 +33,7 @@ module PurchaseSaleDetailsHelper
       "Booking No: #{purchase_sale_detail.reference_no}",
       tour_at.present? ? "Date: #{tour_at.strftime('%d/%m/%Y')}" : 'Date: ',
       tour_at.present? ? "Time: #{tour_at.strftime('%I:%M %p')}" : 'Time: ',
-      "Invoice #: #{purchase_sale_detail.id}",
+      "Company No: #{purchase_sale_detail.id}",
       "Company: #{purchase_sale_detail.sys_user&.name}",
       "Customer Name: #{purchase_sale_detail.l_c}",
       "Cell No: #{purchase_sale_detail.job_no}",

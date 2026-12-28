@@ -54,7 +54,7 @@ class DashboardController < ApplicationController
     # expenses / confirmations, then paid / received / payable / receivable),
     # so their figures are loaded here; nothing else of the money dashboard is.
     if role_dashboard? && request.format.html?
-      load_today_cards if dashboard_role == :staff
+      load_today_cards(period: 'today') if dashboard_role == :staff
       @role_dashboard = role_dashboard_payload
       return
     end
@@ -491,70 +491,106 @@ class DashboardController < ApplicationController
 
   private
 
-  # Every figure the two rows of today cards read: dashboard/pos/_kpi_cards
-  # (Remaining Transactions, Sales / Purchases / Expenses Today with yesterday
-  # and the 30-day sparklines) and dashboard/pos/_stats_cards (Today Paid /
-  # Received, Net Payable / Receivable). Shared by the owner/admin dashboard
-  # and the staff one (DashboardRole), so both pages show the same numbers.
-  def load_today_cards
-    @total_expense_today = ExpenseEntry.where(created_at: Time.current.all_day).count
-    @total_expense_yesterday = ExpenseEntry.where(created_at: 1.day.ago.all_day).count
-    @total_exp_today = ExpenseEntry.where(created_at: Time.current.all_day).sum(:amount)
-    @total_exp_yesterday = ExpenseEntry.where(created_at: 1.day.ago.all_day).sum(:amount)
+  # Figures for the KPI grid and stats bar (dashboard/pos/_kpi_cards,
+  # _stats_cards, and the taxi copies). The window matches the dashboard
+  # Filter (?period= / custom from+to), defaulting to 30d like
+  # FinancialOverviewPayload. Staff dashboards pass period: 'today'.
+  def load_today_cards(period: nil, from: nil, to: nil)
+    from = from.presence || params[:from]
+    to   = to.presence || params[:to]
+    period = period.presence || params[:period].presence
+    period = 'custom' if period.blank? && from.present? && to.present?
+    period ||= '30d'
 
-    # Sales / purchases for today and yesterday.
-    #
-    # These lived inside the `if @pos_type_batha = pos_type_batha` branch of
-    # #index, which is true only for the batha and Factory verticals. On every
-    # other tenant — POS included — the branch was skipped, so all eight
-    # variables stayed nil and the cards rendered "Rs. 0.0" no matter how many
-    # sales the day actually had. (Verified: 6 sales totalling 86,878 on the day
-    # the cards read zero.) The expense KPIs above were always outside it,
-    # which is why only the sale/purchase cards were affected.
-    @boot_d      = Date.yesterday
-    @boot_today  = Date.today
+    @dashboard_kpi_window = V2::Analytics::FinancialOverviewPayload.window_info(
+      period: period, from: from, to: to
+    )
+    win = @dashboard_kpi_window
+    cur_range  = win[:from].beginning_of_day..win[:to].end_of_day
+    prev_range = win[:prev_from].beginning_of_day..win[:prev_to].end_of_day
+
+    @total_expense_today     = ExpenseEntry.where(created_at: cur_range).count
+    @total_expense_yesterday = ExpenseEntry.where(created_at: prev_range).count
+    @total_exp_today         = ExpenseEntry.where(created_at: cur_range).sum(:amount)
+    @total_exp_yesterday     = ExpenseEntry.where(created_at: prev_range).sum(:amount)
+
     # Taxi still books on purchase_sale_details; POS uses the split Sale table.
     if pos_setting_sys_type == 'Taxi'
-      sale_today  = PurchaseSaleDetail.where(created_at: @boot_today.all_day, transaction_type: 'Sale')
-      sale_prev   = PurchaseSaleDetail.where(created_at: @boot_d.all_day, transaction_type: 'Sale')
-      purch_today = PurchaseSaleDetail.where(created_at: @boot_today.all_day, transaction_type: 'Purchase')
-      purch_prev  = PurchaseSaleDetail.where(created_at: @boot_d.all_day, transaction_type: 'Purchase')
+      sale_cur  = PurchaseSaleDetail.where(created_at: cur_range, transaction_type: 'Sale')
+      sale_prev = PurchaseSaleDetail.where(created_at: prev_range, transaction_type: 'Sale')
+      purch_cur  = PurchaseSaleDetail.where(created_at: cur_range, transaction_type: 'Purchase')
+      purch_prev = PurchaseSaleDetail.where(created_at: prev_range, transaction_type: 'Purchase')
+      sale_date_col   = 'purchase_sale_details.created_at'
+      purch_date_col  = sale_date_col
+      expense_date_col = 'expense_entries.created_at'
     else
-      sale_today  = Sale.where(created_at: @boot_today.all_day, kind: 'Sale')
-      sale_prev   = Sale.where(created_at: @boot_d.all_day, kind: 'Sale')
-      purch_today = Purchase.where(created_at: @boot_today.all_day, kind: 'Purchase')
-      purch_prev  = Purchase.where(created_at: @boot_d.all_day, kind: 'Purchase')
+      sale_cur  = Sale.where(created_at: cur_range, kind: 'Sale')
+      sale_prev = Sale.where(created_at: prev_range, kind: 'Sale')
+      purch_cur  = Purchase.where(created_at: cur_range, kind: 'Purchase')
+      purch_prev = Purchase.where(created_at: prev_range, kind: 'Purchase')
+      sale_date_col   = 'sales.created_at'
+      purch_date_col  = 'purchases.created_at'
+      expense_date_col = 'expense_entries.created_at'
     end
 
     @total_sale                   = sale_prev.sum(:total_bill)
     @total_installment            = sale_prev.sum(:amount)
     @total_receipt                = sale_prev.count
-    @total_sale_today             = sale_today.sum(:total_bill)
-    @total_installment_today      = sale_today.sum(:amount)
-    @total_receipt_today          = sale_today.count
+    @total_sale_today             = sale_cur.sum(:total_bill)
+    @total_installment_today      = sale_cur.sum(:amount)
+    @total_receipt_today          = sale_cur.count
 
     @total_purchase               = purch_prev.sum(:total_bill)
     @total_purchase_receipt       = purch_prev.count
-    @total_purchase_today         = purch_today.sum(:total_bill)
-    @total_purchase_receipt_today = purch_today.count
+    @total_purchase_today         = purch_cur.sum(:total_bill)
+    @total_purchase_receipt_today = purch_cur.count
 
-    @transfer = Payment.excluding_bill_accounts.where(confirmable: nil).count
+    @transfer = Payment.excluding_bill_accounts
+                       .where(confirmable: nil, created_at: cur_range)
+                       .count
 
-    today = DateTime.now.to_date.beginning_of_day..DateTime.now.to_date.end_of_day
-    @supplier_debit  = LedgerBook.joins(:sys_user).where('sys_users.user_group': ["Both","Supplier"]).where(created_at: today).sum(:debit)
-    @customer_credit = LedgerBook.joins(:sys_user).where.not('sys_users.user_group': ["Both","Supplier"]).where(created_at: today).sum(:credit)
+    @supplier_debit  = LedgerBook.joins(:sys_user).where('sys_users.user_group': %w[Both Supplier])
+                                 .where(created_at: cur_range).sum(:debit)
+    @customer_credit = LedgerBook.joins(:sys_user).where.not('sys_users.user_group': %w[Both Supplier])
+                                 .where(created_at: cur_range).sum(:credit)
     @t_credit = @customer_credit.to_f
     @t_debit  = @supplier_debit.to_f
 
-    # Outstanding balances feed the stats bar (Net Payable / Net Receivable)
-    # on every POS dashboard — not only batha. balance > 0 is what we owe;
-    # balance < 0 is what customers owe us.
-    @payable = SysUser.where('balance > 0').sum(:balance).to_f
-    @receivable = SysUser.where('balance < 0').sum(:balance).abs.to_f
+    @payable    = period_credit_outstanding(purch_cur)
+    @receivable = period_credit_outstanding(sale_cur)
 
-    # The KPI cards' sparklines plot sale, purchase and expense.
-    @sale_chart_data = sale_report_chart_data
-    @expense_chart_data = expense_report_chart_data
-    @purchase_chart_data = purchase_report_chart_data
+    if pos_setting_sys_type == 'Taxi'
+      sale_spark_scope  = PurchaseSaleDetail.where(transaction_type: 'Sale')
+      purch_spark_scope = PurchaseSaleDetail.where(transaction_type: 'Purchase')
+    else
+      sale_spark_scope  = Sale.where(kind: 'Sale')
+      purch_spark_scope = Purchase.where(kind: 'Purchase')
+    end
+
+    @sale_chart_data = {
+      trailing: period_daily_series(sale_spark_scope, :total_bill, sale_date_col, win[:from], win[:to])
+    }
+    @purchase_chart_data = {
+      trailing: period_daily_series(purch_spark_scope, :total_bill, purch_date_col, win[:from], win[:to])
+    }
+    @expense_chart_data = {
+      trailing: period_daily_series(ExpenseEntry.all, :amount, expense_date_col, win[:from], win[:to])
+    }
+  end
+
+  CREDIT_OUTSTANDING_EXPR =
+    'GREATEST(COALESCE(total_bill, 0) - COALESCE(amount, 0), 0)'.freeze
+
+  # Uncollected / unpaid portion on invoices in the selected window (not the
+  # whole-party ledger snapshot, which does not move when the preset length
+  # changes but the end date stays today).
+  def period_credit_outstanding(relation)
+    model = relation.klass
+    expr = if model.column_names.include?('remaining_balance')
+             "COALESCE(remaining_balance, #{CREDIT_OUTSTANDING_EXPR})"
+           else
+             CREDIT_OUTSTANDING_EXPR
+           end
+    relation.sum(Arel.sql(expr)).to_f
   end
 end

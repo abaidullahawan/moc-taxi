@@ -101,6 +101,25 @@ module V2
         "#{@from.strftime(same_year ? '%-d %b' : '%-d %b %Y')} – #{@to.strftime('%-d %b %Y')}"
       end
 
+      # Same window as the dashboard Filter / Financial overview, without
+      # running the aggregates. KPI cards use this so their figures match the
+      # selected period.
+      def window_info
+        {
+          period: @period,
+          period_label: label,
+          days: @days,
+          from: @from,
+          to: @to,
+          prev_from: @prev_from,
+          prev_to: @prev_to
+        }
+      end
+
+      def self.window_info(period: '30d', from: nil, to: nil)
+        new(period: period, from: from, to: to).window_info
+      end
+
       def call
         # Each section is computed once and threaded into the next: insights
         # references five of them, and recomputing those cost 30 extra queries

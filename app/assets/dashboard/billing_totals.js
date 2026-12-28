@@ -38,6 +38,7 @@
   // cost nothing. #production_cost_price is the production formula form
   // (productions#new/#edit), which is totalled by the same family of functions.
   if (!document.getElementById('purchase_sale_detail_total_bill') &&
+      !document.querySelector('.purchase_sale_detail_total_bill') &&
       !document.getElementById('production_cost_price')) return;
 
   // --- tiny DOM helpers ----------------------------------------------------
@@ -2339,6 +2340,11 @@
         sale.value = result.sale;
         sale.setAttribute('min', result.cost);
         checkLineLimit(sale);
+        var taxiRow = sale.closest('.taxi-route-line');
+        if (taxiRow) {
+          var fixedRate = taxiRow.querySelector('.cost-price-fixed');
+          if (fixedRate) fixedRate.value = result.sale;
+        }
       }
       if (qty)  qty.value = 1;
       if (cmt)  cmt.value = result.stock;
@@ -2364,7 +2370,11 @@
         return;
       }
 
-      costUpdateReturn();
+      if (typeof window.syncTaxiRouteLineTotals === 'function' && document.querySelector('.taxi-route-line')) {
+        window.syncTaxiRouteLineTotals();
+      } else {
+        costUpdateReturn();
+      }
 
       // A product tracked by serial number opens its warranty row on every
       // pick, as on a purchase (set_cost) -- not only when the line picked on
@@ -2404,7 +2414,7 @@
     var sum = 0;
     all('.expense').forEach(function (input) {
       if (rowHidden(input, 2)) return;
-      sum += num(input.value);
+      sum += num0(input.value);
     });
     setText('#expense_total', sum.toFixed(2));
 

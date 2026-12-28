@@ -239,6 +239,68 @@ module DashboardHelper
     [line, area]
   end
 
+  # --- KPI cards (period-linked to dashboard Filter) ------------------------
+
+  def dashboard_kpi_window
+    @dashboard_kpi_window || V2::Analytics::FinancialOverviewPayload.window_info(period: '30d')
+  end
+
+  def dashboard_kpi_date_filter
+    w = dashboard_kpi_window
+    {
+      'q[created_at_gteq]': w[:from].strftime('%Y-%m-%d'),
+      'q[created_at_lteq]': w[:to].strftime('%Y-%m-%d')
+    }
+  end
+
+  def dashboard_kpi_single_day?
+    dashboard_kpi_window[:period] == 'today' && dashboard_kpi_window[:days] == 1
+  end
+
+  def dashboard_kpi_metric_label(name)
+    dashboard_kpi_single_day? ? "#{name} Today" : name
+  end
+
+  def dashboard_kpi_previous_caption
+    w = dashboard_kpi_window
+    return 'Yesterday' if dashboard_kpi_single_day?
+
+    same = w[:prev_from].year == w[:prev_to].year
+    "#{w[:prev_from].strftime(same ? '%-d %b' : '%-d %b %Y')} – #{w[:prev_to].strftime('%-d %b %Y')}"
+  end
+
+  def dashboard_kpi_in_period_suffix
+    dashboard_kpi_single_day? ? 'today' : 'in period'
+  end
+
+  def dashboard_kpi_out_flow_meta
+    dashboard_kpi_single_day? ? 'Paid out today' : "Paid out · #{dashboard_kpi_window[:period_label]}"
+  end
+
+  def dashboard_kpi_in_flow_meta
+    dashboard_kpi_single_day? ? 'Received today' : "Received · #{dashboard_kpi_window[:period_label]}"
+  end
+
+  def dashboard_kpi_transfer_meta
+    if dashboard_kpi_single_day?
+      'Awaiting confirmation'
+    else
+      "Awaiting confirmation · #{dashboard_kpi_window[:period_label]}"
+    end
+  end
+
+  def dashboard_kpi_receivable_meta
+    "On credit · #{dashboard_kpi_window[:period_label]}"
+  end
+
+  def dashboard_kpi_payable_meta
+    "On credit · #{dashboard_kpi_window[:period_label]}"
+  end
+
+  def dashboard_kpi_confirm_index_path
+    confirm_index_path(dashboard_kpi_date_filter)
+  end
+
   # --- analytics sections ---------------------------------------------------
 
   # Compact money for dense panels: 1.88M / 215.6K / 940. Full precision stays

@@ -1,10 +1,10 @@
-<% sale_view = params[:transaction_type].present? || @purchase_sale_detail.transaction_type == 'Sale' %>
+<% sale_view = params[:transaction_type].to_s.casecmp('sale').zero? || params[:sale].present? || params[:product].present? || @purchase_sale_detail.transaction_type == 'Sale' %>
 <% next_id   = PurchaseSaleDetail.maximum(:id).present? ? PurchaseSaleDetail.maximum(:id).next : 1 %>
 
 <%# Running totals — the page header shows these; keep copies for JS writers. %>
 <div class="sticky-div crm-sr-only" aria-hidden="true">
   <span class="newBalance1">0.00</span>
-  <span class="purchase_sale_detail_total_bill totalBill">0.00</span>
+  <span id="purchase_sale_detail_total_bill" class="purchase_sale_detail_total_bill totalBill">0.00</span>
   <span class="purchase_sale_discount_amount">0.00</span>
   <span class="purchase_sale_detail_amount">0.00</span>
   <% if @show_sale_other_payments_editor %>
@@ -178,6 +178,14 @@
       <label class="crm-label" for="purchase_sale_detail_reference_no">Reference name</label>
       <%= f.text_field :reference_no, placeholder: 'Enter reference', hide_label: true, class: "form-control crm-input" %>
     </div>
+    <div class="crm-field">
+      <label class="crm-label" for="purchase_sale_detail_company_name">No of pax</label>
+      <%= f.number_field :company_name, hide_label: true, class: "form-control crm-input crm-t-num" %>
+    </div>
+    <div class="crm-field">
+      <label class="crm-label" for="purchase_sale_detail_g_d_type">Source of booking</label>
+      <%= f.text_field :g_d_type, placeholder: 'e.g. WhatsApp, agent, walk-in', hide_label: true, class: "form-control crm-input" %>
+    </div>
     <% if f.object.persisted? %>
       <div class="crm-field">
         <label class="crm-label">Start trip date</label>
@@ -188,48 +196,56 @@
         <%= f.date_select :end_date, hide_label: true %>
       </div>
     <% end %>
-    <div class="crm-field">
-      <label class="crm-label" for="purchase_sale_detail_company_name">No of pax</label>
-      <%= f.number_field :company_name, hide_label: true, class: "form-control crm-input crm-t-num" %>
-    </div>
   </div>
 </div>
 
-<div class="crm-card">
+<div class="crm-card" data-crm-nested>
   <div class="crm-card-head">
     <h2 class="crm-card-title">Contacts</h2>
-    <div class="crm-card-actions">
-      <%= link_to_add_association 'Add contact', f, :contacts,
-            partial: 'taxi/purchase_sale_details/sale_man/contacts_fields_new',
-            class: "crm-btn crm-btn--ghost crm-btn--sm add_fields" %>
-    </div>
   </div>
   <div class="crm-card-body">
-    <%= f.fields_for :contacts do |contact| %>
-      <%= render 'taxi/purchase_sale_details/sale_man/contacts_fields_new', f: contact %>
-    <% end %>
+    <div class="crm-nested-rows" data-crm-nested-rows>
+      <%= f.fields_for :contacts do |contact| %>
+        <%= render 'taxi/purchase_sale_details/sale_man/contacts_fields_new', f: contact %>
+      <% end %>
+    </div>
+    <div class="links crm-lineitem-add">
+      <%= link_to_add_association f, :contacts,
+            partial: 'taxi/purchase_sale_details/sale_man/contacts_fields_new',
+            class: "crm-btn crm-btn--ghost crm-btn--sm add_fields" do %>
+        <i class="fa fa-plus" aria-hidden="true"></i> Add contact
+      <% end %>
+    </div>
   </div>
 </div>
 
-<div class="crm-card">
+<div class="crm-card" data-crm-nested>
   <div class="crm-card-head">
     <h2 class="crm-card-title"><%= params[:product].present? ? "Routes / products" : "Items" %></h2>
   </div>
-  <div class="crm-card-body crm-lineitems">
-    <% if sale_view %>
-      <div class="crm-lineitem-row crm-lineitem-head">
-        <div class="crm-lineitem-cell crm-lineitem-cell--product"><%= params[:product].present? ? "Product" : "Item" %></div>
-        <div class="crm-lineitem-cell crm-lineitem-cell--narrow">Qty</div>
-        <div class="crm-lineitem-cell crm-lineitem-cell--narrow">Rate</div>
-        <div class="crm-lineitem-cell crm-lineitem-cell--narrow">Total</div>
-        <div class="crm-lineitem-cell crm-lineitem-cell--vehicle">Vehicle</div>
-        <div class="crm-lineitem-cell crm-lineitem-cell--datetime">Date / time</div>
-        <div class="crm-lineitem-cell crm-lineitem-cell--actions"></div>
+  <div class="crm-card-body">
+    <div class="crm-lineitems-scroll">
+      <%# Rows must append into this container — crm_scaffold.js reads
+          [data-crm-nested-rows]; without it new lines land beside the scroll
+          box and lose the shared column grid. %>
+      <div class="crm-lineitems" data-crm-nested-rows>
+        <% if sale_view %>
+          <div class="crm-lineitem-row crm-lineitem-head">
+            <div class="crm-lineitem-cell crm-lineitem-cell--product"><%= params[:product].present? ? "Product" : "Item" %></div>
+            <div class="crm-lineitem-cell crm-lineitem-cell--narrow">Qty</div>
+            <div class="crm-lineitem-cell crm-lineitem-cell--narrow">Rate</div>
+            <div class="crm-lineitem-cell crm-lineitem-cell--narrow">Total</div>
+            <div class="crm-lineitem-cell crm-lineitem-cell--vehicle">Vehicle</div>
+            <div class="crm-lineitem-cell crm-lineitem-cell--datetime">Date / time</div>
+            <div class="crm-lineitem-cell crm-lineitem-cell--comment">Comment</div>
+            <div class="crm-lineitem-cell crm-lineitem-cell--actions"></div>
+          </div>
+        <% end %>
+        <%= f.fields_for :purchase_sale_items do |purchase_sale_item| %>
+          <%= render 'taxi/purchase_sale_details/sale_man/sale_items_fields_new_taxi', f: purchase_sale_item %>
+        <% end %>
       </div>
-    <% end %>
-    <%= f.fields_for :purchase_sale_items do |purchase_sale_item| %>
-      <%= render 'taxi/purchase_sale_details/sale_man/sale_items_fields_new_taxi', f: purchase_sale_item %>
-    <% end %>
+    </div>
     <div class="links crm-form-actions" style="justify-content: flex-start;">
       <%= link_to_add_association f, :purchase_sale_items,
             partial: 'taxi/purchase_sale_details/sale_man/sale_items_fields_new_taxi',
@@ -249,13 +265,15 @@
   </div>
 </div>
 
-<details class="crm-card crm-disclosure">
+<% @expense_line_comment_default = default_expense_entry_comment(purchase_sale_detail) %>
+<details class="crm-card crm-disclosure" data-crm-nested
+         data-default-expense-comment="<%= @expense_line_comment_default %>">
   <summary class="crm-card-head crm-disclosure-head">
     <h2 class="crm-card-title">Expenses</h2>
     <span class="crm-disclosure-meta">Running total <strong id="expense_total" class="crm-t-num">0.00</strong></span>
   </summary>
   <div class="crm-card-body">
-    <div class="crm-nested-rows">
+    <div class="crm-nested-rows" data-crm-nested-rows>
       <%= f.fields_for :expense_entries do |expense_entry| %>
         <%= render 'expense_entries_fields', f: expense_entry %>
       <% end %>
@@ -268,12 +286,12 @@
   </div>
 </details>
 
-<details class="crm-card crm-disclosure" id="new_links">
+<details class="crm-card crm-disclosure" id="new_links" data-crm-nested>
   <summary class="crm-card-head crm-disclosure-head">
     <h2 class="crm-card-title">Follow up</h2>
   </summary>
   <div class="crm-card-body">
-    <div class="crm-nested-rows">
+    <div class="crm-nested-rows" data-crm-nested-rows>
       <%= f.fields_for :follow_ups do |follow_up| %>
         <%= render 'follow_ups_new', f: follow_up %>
       <% end %>
@@ -413,41 +431,65 @@
   </div>
 </div>
 
-<div class="crm-card">
+<div class="crm-card" data-crm-nested id="hotel_details">
   <div class="crm-card-head">
     <h2 class="crm-card-title">Hotel details</h2>
   </div>
-  <div class="crm-card-body crm-form-grid">
-    <div class="crm-field crm-field--full">
-      <label class="crm-label" for="purchase_sale_detail_makkah_hotel">Makkah hotel</label>
-      <%= f.text_area :makkah_hotel, hide_label: true, placeholder: "Enter Makkah hotel detail", class: "form-control crm-input" %>
+  <div class="crm-card-body">
+    <div class="crm-nested-rows" data-crm-nested-rows>
+      <%= f.fields_for :purchase_sale_hotel_details do |hotel| %>
+        <%= render "taxi/purchase_sale_details/sale_man/hotel_details_fields", f: hotel %>
+      <% end %>
     </div>
-    <div class="crm-field crm-field--full">
-      <label class="crm-label" for="purchase_sale_detail_madinah_hotel">Medinah hotel</label>
-      <%= f.text_area :madinah_hotel, hide_label: true, placeholder: "Enter Medinah hotel details", class: "form-control crm-input" %>
+    <div class="links crm-lineitem-add">
+      <%= link_to_add_association f, :purchase_sale_hotel_details,
+            partial: "taxi/purchase_sale_details/sale_man/hotel_details_fields",
+            class: "crm-btn crm-btn--ghost crm-btn--sm add_fields" do %>
+        <i class="fa fa-plus" aria-hidden="true"></i> Add hotel
+      <% end %>
     </div>
   </div>
 </div>
 
-<div class="crm-card">
-  <div class="crm-card-body">
-    <div class="crm-form-actions actions">
-      <%= f.submit class: "crm-btn crm-btn--primary submit-btn", value: "Save with Print", formtarget: "_blank", onclick: "save_sale()" %>
-      <%= f.submit class: "crm-btn crm-btn--ghost submit-btn", value: "Save", onclick: "save_sale()" %>
-    </div>
-  </div>
+<div class="actions crm-form-foot">
+  <%= f.submit class: "crm-btn crm-btn--primary submit-btn", value: "Save with Print", formtarget: "_blank", onclick: "save_sale()" %>
+  <%= f.submit class: "crm-btn crm-btn--ghost submit-btn", value: "Save", onclick: "save_sale()" %>
 </div>
   
 <%= javascript_include_tag 'hover', 'data-turbolinks-track': 'reload' %>
+<script>
+  // Line total = Qty × visible Rate; keeps hidden sale_price in sync for save.
+  window.syncTaxiRouteLineTotals = function syncTaxiRouteLineTotals() {
+    document.querySelectorAll('.taxi-route-line').forEach(function (row) {
+      if (row.style.display === 'none') return;
+      if (row.querySelector('input[name*="_destroy"][value="1"]')) return;
+
+      var qtyEl = row.querySelector('.quantity-price');
+      var rateEl = row.querySelector('.cost-price-fixed');
+      var hiddenRateEl = row.querySelector('.cost-price');
+      var totalEl = row.querySelector('.total-cost-price');
+      if (!qtyEl || !rateEl || !hiddenRateEl || !totalEl) return;
+
+      var qty = parseFloat(qtyEl.value);
+      var rate = parseFloat(rateEl.value);
+      if (isNaN(qty)) qty = 0;
+      if (isNaN(rate)) rate = 0;
+
+      hiddenRateEl.value = rate;
+      totalEl.value = (qty * rate).toFixed(2);
+    });
+
+    if (typeof window.saleCostUpdateReturn === 'function') {
+      try { window.saleCostUpdateReturn(); } catch (err) { /* bill totals */ }
+    }
+  };
+</script>
 <% if params[:product].present? && f.object.persisted? %>
 <script>
   function updateTaxiRouteLineCount() {
     var lines = document.querySelectorAll('.taxi-route-line:not([style*="display: none"]) .product');
     var countEl = document.getElementById('total_product_quantity');
     if (countEl) countEl.textContent = String(Math.max(0, lines.length - 1));
-    document.querySelectorAll('.taxi-route-line .crm-lineitem-index').forEach(function (span, i) {
-      span.textContent = String(i + 1);
-    });
   }
 
   function syncTaxiTripDatesFromProducts() {
@@ -504,8 +546,8 @@
     $(document).on('cocoon:after-insert cocoon:after-remove', function() {
       updateTaxiRouteLineCount();
       syncTaxiTripDatesFromProducts();
-      if (typeof window.saleCostUpdateReturn === 'function') {
-        try { window.saleCostUpdateReturn(); } catch (err) { /* totals */ }
+      if (typeof window.syncTaxiRouteLineTotals === 'function') {
+        try { window.syncTaxiRouteLineTotals(); } catch (err) { /* totals */ }
       }
     });
   });
@@ -515,6 +557,9 @@
   $(document).ready(function() {
     if (typeof window.expense_total === 'function') {
       try { window.expense_total(); } catch (err) { /* no expense rows */ }
+    }
+    if (typeof window.syncTaxiRouteLineTotals === 'function') {
+      try { window.syncTaxiRouteLineTotals(); } catch (err) { /* route lines */ }
     }
     if (typeof updateTaxiRouteLineCount === 'function') updateTaxiRouteLineCount();
 

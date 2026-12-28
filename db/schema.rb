@@ -2448,12 +2448,23 @@ ActiveRecord::Schema[7.1].define(version: 202511291154151111) do
     t.datetime "end_date", precision: nil
     t.string "makkah_hotel"
     t.string "madinah_hotel"
+    t.string "booking_source"
     t.index ["account_id"], name: "index_purchase_sale_details_on_account_id"
     t.index ["created_at"], name: "idx_purchase_sale_details_created_at"
     t.index ["order_id"], name: "index_purchase_sale_details_on_order_id"
     t.index ["staff_id"], name: "index_purchase_sale_details_on_staff_id"
     t.index ["sys_user_id"], name: "index_purchase_sale_details_on_sys_user_id"
     t.index ["updated_at"], name: "idx_purchase_sale_details_updated_at"
+  end
+
+  create_table "purchase_sale_hotel_details", id: :integer, charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.integer "purchase_sale_detail_id", null: false
+    t.string "city", default: "makkah", null: false
+    t.text "details"
+    t.integer "position", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["purchase_sale_detail_id"], name: "index_purchase_sale_hotel_details_on_purchase_sale_detail_id"
   end
 
   create_table "purchase_sale_items", id: :integer, charset: "utf8mb4", collation: "utf8mb4_unicode_ci", options: "ENGINE=InnoDB ROW_FORMAT=DYNAMIC", force: :cascade do |t|
@@ -3999,6 +4010,7 @@ ActiveRecord::Schema[7.1].define(version: 202511291154151111) do
   add_foreign_key "property_installments", "property_plans"
   add_foreign_key "purchase_sale_details", "accounts"
   add_foreign_key "purchase_sale_details", "sys_users"
+  add_foreign_key "purchase_sale_hotel_details", "purchase_sale_details"
   add_foreign_key "purchase_sale_items", "items"
   add_foreign_key "purchase_sale_items", "products"
   add_foreign_key "purchase_sale_items", "purchase_sale_details"

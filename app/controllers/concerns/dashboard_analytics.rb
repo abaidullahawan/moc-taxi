@@ -373,7 +373,10 @@ module DashboardAnalytics
   def trailing_daily_series(scope, column, date_column, days: 30)
     last_day  = Time.zone.now.to_date
     first_day = last_day - (days - 1)
+    period_daily_series(scope, column, date_column, first_day, last_day)
+  end
 
+  def period_daily_series(scope, column, date_column, first_day, last_day)
     totals = scope
       .where(created_at: first_day.beginning_of_day..last_day.end_of_day)
       .group(Arel.sql("DATE(#{date_column})"))

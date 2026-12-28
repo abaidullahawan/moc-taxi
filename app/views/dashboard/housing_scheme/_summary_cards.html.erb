@@ -1,8 +1,7 @@
 <%
-  today_filter = {
-    'q[created_at_gteq]': Date.current.strftime('%Y-%m-%d'),
-    'q[created_at_lteq]': Date.current.strftime('%Y-%m-%d')
-  }
+  period_filter = dashboard_kpi_date_filter
+  prev_caption = dashboard_kpi_previous_caption
+  in_period = dashboard_kpi_in_period_suffix
 
   sale_today      = @total_installment_today.to_f.round(2)
   sale_yesterday  = @total_installment.to_f.round(2)
@@ -39,13 +38,13 @@
       server-side as ?period=). Same presets as the Financial overview's own
       switch, plus a custom From/To. The kiln and cold-storage dashboards'
       own windows are carried along so filtering does not reset them. The
-      Today cards above stay today: that is what their labels say. %>
+      KPI cards use the same window as load_today_cards. %>
   <% if (fo = @financial_overview) %>
     <% keep = request.query_parameters.slice('kiln_period', 'store_period') %>
     <% filter_href = ->(extra) { "#{request.path}?#{keep.merge(extra).to_query}" } %>
     <%= render 'v2/zerobase/shared/summary_hero_menu',
                label: 'Filter', icon: :filter,
-               current_label: params[:period].present? ? fo[:period_label] : 'Filter',
+               current_label: fo[:period_label],
                options: fo[:periods].map { |key, meta|
                  { label: meta[:label], href: filter_href.call('period' => key), active: fo[:period] == key }
                },
@@ -60,7 +59,7 @@
   <div class="dz-kpi-grid">
 
     <%# --- Remaining transactions --- %>
-    <%= link_to confirm_index_path, class: "dz-kpi-card dz-kpi-card--ink" do %>
+    <%= link_to dashboard_kpi_confirm_index_path, class: "dz-kpi-card dz-kpi-card--ink" do %>
       <div class="dz-kpi-top">
         <span class="dz-kpi-label">Remaining Transactions</span>
         <span class="dz-kpi-icon dz-kpi-icon--ink">
@@ -70,13 +69,13 @@
         </span>
       </div>
       <div class="dz-kpi-value"><%= number_with_delimiter(@transfer, delimiter: ',') %></div>
-      <div class="dz-kpi-meta">Awaiting confirmation</div>
+      <div class="dz-kpi-meta"><%= dashboard_kpi_transfer_meta %></div>
     <% end %>
 
     <%# --- Sales --- %>
-    <%= link_to hscheme_purchase_sale_details_path(sale: true, **today_filter), class: "dz-kpi-card dz-kpi-card--success" do %>
+    <%= link_to hscheme_purchase_sale_details_path(sale: true, **period_filter), class: "dz-kpi-card dz-kpi-card--success" do %>
       <div class="dz-kpi-top">
-        <span class="dz-kpi-label">Installments Today</span>
+        <span class="dz-kpi-label"><%= dashboard_kpi_metric_label('Installments') %></span>
         <span class="dz-kpi-icon dz-kpi-icon--success">
           <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
             <path d="M3 17l6-6 4 4 8-8m0 0h-5m5 0v5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -90,9 +89,9 @@
         <% if (delta = kpi_delta.call(sale_today, sale_yesterday)) %>
           <span class="dz-delta <%= delta >= 0 ? 'dz-delta--up' : 'dz-delta--down' %>"><%= delta >= 0 ? '▲' : '▼' %> <%= delta.abs %>%</span>
         <% end %>
-        <span><%= @total_receipt_today %> receipts today</span>
+        <span><%= @total_receipt_today %> receipts <%= in_period %></span>
       </div>
-      <div class="dz-kpi-meta">Yesterday: Rs. <%= number_with_delimiter(sale_yesterday, delimiter: ',') %> · <%= @total_receipt %> receipts</div>
+      <div class="dz-kpi-meta"><%= prev_caption %>: Rs. <%= number_with_delimiter(sale_yesterday, delimiter: ',') %> · <%= @total_receipt %> receipts</div>
       <% if sale_spark %>
         <svg class="dz-kpi-spark" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true">
           <defs>
@@ -108,9 +107,9 @@
     <% end %>
 
     <%# --- Purchases --- %>
-    <%= link_to hscheme_purchase_sale_details_path(**today_filter), class: "dz-kpi-card" do %>
+    <%= link_to hscheme_purchase_sale_details_path(**period_filter), class: "dz-kpi-card" do %>
       <div class="dz-kpi-top">
-        <span class="dz-kpi-label">Purchases Today</span>
+        <span class="dz-kpi-label"><%= dashboard_kpi_metric_label('Purchases') %></span>
         <span class="dz-kpi-icon">
           <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
             <path d="M3 3h2l2.4 12.2a2 2 0 0 0 2 1.6h7.9a2 2 0 0 0 2-1.6L21 7H6M9 21a1 1 0 1 0 0-2 1 1 0 0 0 0 2Zm9 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -124,9 +123,9 @@
         <% if (delta = kpi_delta.call(purchase_today, purchase_yday)) %>
           <span class="dz-delta <%= delta >= 0 ? 'dz-delta--up' : 'dz-delta--down' %>"><%= delta >= 0 ? '▲' : '▼' %> <%= delta.abs %>%</span>
         <% end %>
-        <span><%= @total_purchase_receipt_today %> receipts today</span>
+        <span><%= @total_purchase_receipt_today %> receipts <%= in_period %></span>
       </div>
-      <div class="dz-kpi-meta">Yesterday: Rs. <%= number_with_delimiter(purchase_yday, delimiter: ',') %> · <%= @total_purchase_receipt %> receipts</div>
+      <div class="dz-kpi-meta"><%= prev_caption %>: Rs. <%= number_with_delimiter(purchase_yday, delimiter: ',') %> · <%= @total_purchase_receipt %> receipts</div>
       <% if purchase_spark %>
         <svg class="dz-kpi-spark" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true">
           <defs>
@@ -142,9 +141,9 @@
     <% end %>
 
     <%# --- Expenses --- %>
-    <%= link_to expenses_path(today_filter), class: "dz-kpi-card dz-kpi-card--danger" do %>
+    <%= link_to expenses_path(period_filter), class: "dz-kpi-card dz-kpi-card--danger" do %>
       <div class="dz-kpi-top">
-        <span class="dz-kpi-label">Expenses Today</span>
+        <span class="dz-kpi-label"><%= dashboard_kpi_metric_label('Expenses') %></span>
         <span class="dz-kpi-icon dz-kpi-icon--danger">
           <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
             <path d="M12 3v18m0 0 4-4m-4 4-4-4M5 3h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -159,9 +158,9 @@
           <%# For expenses, an increase is bad — color accordingly %>
           <span class="dz-delta <%= delta >= 0 ? 'dz-delta--down' : 'dz-delta--up' %>"><%= delta >= 0 ? '▲' : '▼' %> <%= delta.abs %>%</span>
         <% end %>
-        <span><%= @total_expense_today %> entries today</span>
+        <span><%= @total_expense_today %> entries <%= in_period %></span>
       </div>
-      <div class="dz-kpi-meta">Yesterday: Rs. <%= number_with_delimiter(expense_yday, delimiter: ',') %> · <%= @total_expense_yesterday %> entries</div>
+      <div class="dz-kpi-meta"><%= prev_caption %>: Rs. <%= number_with_delimiter(expense_yday, delimiter: ',') %> · <%= @total_expense_yesterday %> entries</div>
       <% if expense_spark %>
         <svg class="dz-kpi-spark" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true">
           <defs>

@@ -788,6 +788,29 @@
   // Both spellings are in the templates: data-crm-select on the filter bars,
   // data-crm-single on the record forms. They mean the same thing, and only the
   // first was matched, so the forms' placeholder options never greyed out.
+
+  // How much vertical space a drop-down popover has before the viewport, the
+  // next route line, or a scrolling card edge cuts it off.
+  function popoverRoomBelow(anchor, rect) {
+    var gap = 6;
+    var vh = document.documentElement.clientHeight || window.innerHeight;
+    var room = vh - rect.bottom - 8;
+    var line = anchor.closest('.taxi-route-line');
+    if (line) {
+      var sib = line.nextElementSibling;
+      if (sib && sib.getBoundingClientRect) {
+        var sr = sib.getBoundingClientRect();
+        if (sr.top > rect.bottom) room = Math.min(room, sr.top - rect.bottom - gap);
+      }
+    }
+    var clip = anchor.closest('.crm-lineitems-scroll, .crm-dialog-body');
+    if (clip) {
+      var cr = clip.getBoundingClientRect();
+      room = Math.min(room, cr.bottom - rect.bottom - gap);
+    }
+    return room;
+  }
+
   function initSingleSelect(root) {
     var scope = root || document;
     var seen = [];
@@ -998,6 +1021,11 @@
       // not it currently overflows -- the panel opens BELOW the field, so it
       // escapes the body's bounds even when the body itself is short.
       function inScroller() {
+        // Taxi voucher route rows (.crm-lineitems-scroll) use overflow-x:auto
+        // for wide line grids; that also clips a absolutely positioned panel
+        // opening below the Vehicle / Product pickers at the card's bottom edge.
+        var lineScroll = field.closest('.crm-lineitems-scroll');
+        if (lineScroll) return lineScroll;
         var wrap = field.closest('.crm-table-wrap');
         if (wrap && wrap.scrollWidth > wrap.clientWidth) return wrap;
         return field.closest('.crm-dialog-body');
@@ -1008,8 +1036,13 @@
         panel.style.position = 'fixed';
         panel.style.left = 'auto';
         panel.style.right = 'auto';
-        panel.style.top = (r.bottom + 4) + 'px';
         panel.style.minWidth = Math.max(r.width, 192) + 'px';
+        var h = panel.offsetHeight || 220;
+        var gap = 4;
+        var below = popoverRoomBelow(field, r);
+        var top = r.bottom + gap;
+        if (h + gap > below && r.top - h - gap >= 8) top = r.top - h - gap;
+        panel.style.top = top + 'px';
         // Keep it on screen when the field is near the right edge.
         var w = panel.offsetWidth || Math.max(r.width, 192);
         var left = Math.min(r.left, document.documentElement.clientWidth - w - 8);
@@ -2470,6 +2503,46 @@
     else initial();
   }
 
+  function defaultExpenseCommentFromContext(contextEl) {
+    if (!contextEl) return '';
+    var host = contextEl.closest
+      ? contextEl.closest('[data-default-expense-comment]')
+      : null;
+    if (!host && contextEl.getAttribute &&
+        contextEl.getAttribute('data-default-expense-comment')) {
+      host = contextEl;
+    }
+    return host ? String(host.getAttribute('data-default-expense-comment') || '').trim() : '';
+  }
+
+  function applyDefaultExpenseEntryComment(rowOrNode, contextEl) {
+    if (!rowOrNode) return;
+    var row = rowOrNode.matches && rowOrNode.matches('.nested-fields')
+      ? rowOrNode
+      : (rowOrNode.querySelector
+        ? (rowOrNode.querySelector('.nested-fields') || rowOrNode)
+        : rowOrNode);
+    if (!row.querySelector || !row.querySelector('.expense')) return;
+    var comment = row.querySelector(
+      'textarea[name*="[comment]"], input[name*="[comment]"]'
+    );
+    if (!comment) return;
+    var text = defaultExpenseCommentFromContext(contextEl || row);
+    if (!text) return;
+    var current = String(comment.value || '').trim();
+    if (!current || current === 'Voucher') comment.value = text;
+  }
+
+  function applyDefaultExpenseEntryComments(root) {
+    var scope = root || document;
+    if (!scope.querySelectorAll) return;
+    scope.querySelectorAll('[data-default-expense-comment]').forEach(function (section) {
+      section.querySelectorAll('.nested-fields').forEach(function (row) {
+        applyDefaultExpenseEntryComment(row, section);
+      });
+    });
+  }
+
   // --- Nested fields (cocoon) ----------------------------------------------
   // The staff form adds and removes raw-product rows through cocoon, whose
   // add/remove links are driven by its own jQuery script — not loaded here.
@@ -2531,6 +2604,10 @@
           fresh.forEach(function (n) { anchor.parentNode.insertBefore(n, anchor); });
         }
         rescan();
+
+        fresh.forEach(function (node) {
+          applyDefaultExpenseEntryComment(node, group);
+        });
 
         // Adding a line does not change the total by itself (the new row is
         // empty), but it DOES change the matched-set indexes the billing code
@@ -3354,6 +3431,13 @@
       var box = trigger.getBoundingClientRect();
       var room = (window.innerWidth || document.documentElement.clientWidth || 0) - 8;
       wrap.classList.toggle('crm-dtp--flip', pop.offsetWidth > 0 && box.left + pop.offsetWidth > room);
+      // Open above the field when the calendar would cover the next route row
+      // or run past the card / viewport bottom (same rule as placeFixed).
+      var gap = 6;
+      var h = pop.offsetHeight;
+      var below = popoverRoomBelow(wrap, box);
+      var above = box.top - 8;
+      wrap.classList.toggle('crm-dtp--drop-up', h + gap > below && above >= h + gap);
       syncChrome();
     }
     function close() {
@@ -3921,6 +4005,7 @@
     initDateTimeField(root);
     initDateInput(root);
     initMustVisitPanes(root);
+    applyDefaultExpenseEntryComments(root);
   }
 
   // --- Breakdown hover cards -----------------------------------------------
@@ -4166,7 +4251,7 @@
       function (cb) { return cb.value; }
     );
     if (ids.length === 0) {
-      window.alert('Company Bill ke liye pehle table se kam az kam aik row select karein.');
+      window.alert('For Company Bill, please select at least one row from the table first.');
       return false;
     }
     ids.forEach(function (id) {

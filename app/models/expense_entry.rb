@@ -14,6 +14,8 @@ class ExpenseEntry < ApplicationRecord
   after_update :modify_account_balance
   has_paper_trail ignore: [:updated_at]
 
+  after_initialize :apply_default_line_comment, if: :new_record?
+
   # `amount` is the debit side, `credit` the credit side; a line is one amount
   # on one of them.
   #
@@ -55,6 +57,17 @@ class ExpenseEntry < ApplicationRecord
   end
 
   private
+
+  def apply_default_line_comment
+    return if comment.present?
+
+    voucher = expenseable if expenseable.is_a?(PurchaseSaleDetail)
+    voucher ||= purchase_sale_detail if purchase_sale_detail.present?
+    return unless voucher
+
+    num = voucher.id.presence || PurchaseSaleDetail.next_voucher_number
+    self.comment = "Voucher ##{num}"
+  end
 
   # Exactly one of amount (debit) / credit carries the value. Both is
   # ambiguous for the ledger; neither is the 0.00 line that shows up on the

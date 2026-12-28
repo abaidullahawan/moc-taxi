@@ -1,6 +1,11 @@
 class PurchaseSaleDetail < ApplicationRecord
   # Amounts are DECIMAL in MySQL, Float in Ruby.
   include FloatAmounts
+
+  def self.next_voucher_number
+    max = maximum(:id)
+    max.present? ? max.next : 1
+  end
   belongs_to :sys_user
   belongs_to :order, optional: true
   enum transaction_type: %i[Purchase Sale SaleReturn PurchaseReturn InWard OutWard InwardReturn OutWardReturn ReSaleDeal NewSaleDeal]
@@ -36,10 +41,18 @@ class PurchaseSaleDetail < ApplicationRecord
   has_many :follow_ups, as: :followable, dependent: :destroy
   has_many :links, as: :linkable
   has_many :contacts, as: :contactable, dependent: :destroy
+  has_many :purchase_sale_hotel_details, -> { order(:position, :id) },
+           dependent: :destroy, inverse_of: :purchase_sale_detail
   accepts_nested_attributes_for :links, reject_if: :all_blank, allow_destroy: true
   accepts_nested_attributes_for :follow_ups, allow_destroy: true
   accepts_nested_attributes_for :contacts, allow_destroy: true
+  accepts_nested_attributes_for :purchase_sale_hotel_details,
+                                allow_destroy: true,
+                                reject_if: proc { |attrs| attrs["details"].blank? }
   accepts_nested_attributes_for :sys_user
+
+  before_validation :sync_legacy_hotel_columns_from_details
+  before_validation :assign_hotel_detail_positions
 
   after_create :modify_account_balance
   after_update :update_account_balance
@@ -74,6 +87,32 @@ class PurchaseSaleDetail < ApplicationRecord
       return true
     else
       return false
+    end
+  end
+
+  def seed_hotel_details_from_legacy!
+    return if purchase_sale_hotel_details.any?
+
+    if makkah_hotel.present?
+      purchase_sale_hotel_details.build(city: "makkah", details: makkah_hotel, position: 0)
+    end
+    if madinah_hotel.present?
+      purchase_sale_hotel_details.build(city: "madinah", details: madinah_hotel, position: 1)
+    end
+  end
+
+  def ensure_default_hotel_detail_rows!
+    seed_hotel_details_from_legacy!
+    active = purchase_sale_hotel_details.reject(&:marked_for_destruction?)
+    purchase_sale_hotel_details.build(city: "makkah", position: 0) if active.none? { |h| h.city == "makkah" }
+    purchase_sale_hotel_details.build(city: "madinah", position: 1) if active.none? { |h| h.city == "madinah" }
+  end
+
+  def active_hotel_details
+    if association(:purchase_sale_hotel_details).loaded? || purchase_sale_hotel_details.exists?
+      purchase_sale_hotel_details.select { |h| h.details.present? }
+    else
+      []
     end
   end
 
@@ -229,5 +268,27 @@ class PurchaseSaleDetail < ApplicationRecord
   def generate_guid
     self.guid = SecureRandom.hex(6)
     generate_guid if PurchaseSaleDetail.exists?(guid: guid)
+  end
+
+  private
+
+  def sync_legacy_hotel_columns_from_details
+    rows = purchase_sale_hotel_details.reject(&:marked_for_destruction?)
+    return if rows.empty?
+
+    makkah_rows = rows.select { |h| h.city == "makkah" }
+    madinah_rows = rows.select { |h| h.city == "madinah" }
+    other_rows = rows.select { |h| h.city == "other" }
+
+    self.makkah_hotel = makkah_rows.map { |h| h.details.to_s.strip }.reject(&:blank?).join("\n\n")
+    madinah_text = madinah_rows.map { |h| h.details.to_s.strip }.reject(&:blank?)
+    other_text = other_rows.map { |h| h.details.to_s.strip }.reject(&:blank?)
+    self.madinah_hotel = (madinah_text + other_text).join("\n\n")
+  end
+
+  def assign_hotel_detail_positions
+    purchase_sale_hotel_details.reject(&:marked_for_destruction?).each_with_index do |row, index|
+      row.position = index
+    end
   end
 end

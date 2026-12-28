@@ -147,24 +147,35 @@ function set_sale(value,id){
      data : {product_id: value,order_id: order_number,purchase_id: purchase_number,transaction_type:"sale", sale_id: sale_number, type: t_type},
      dataType: "json",
      success: function (result) {
-       $("#purchase_sale_detail_purchase_sale_items_attributes_"+id.split("purchase_sale_detail_purchase_sale_items_attributes_")[1].split("_product_id")[0]+"_sale_price").val(result.sale);
-       $("#purchase_sale_detail_purchase_sale_items_attributes_"+id.split("purchase_sale_detail_purchase_sale_items_attributes_")[1].split("_product_id")[0]+"_sale_price").attr('min',result.cost);
-       $("#purchase_sale_detail_purchase_sale_items_attributes_"+id.split("purchase_sale_detail_purchase_sale_items_attributes_")[1].split("_product_id")[0]+"_sale_price").parent().parent().children('input').val(result.sale);
-       $("#purchase_sale_detail_purchase_sale_items_attributes_"+id.split("purchase_sale_detail_purchase_sale_items_attributes_")[1].split("_product_id")[0]+"_quantity").val(1);
-       $("#purchase_sale_detail_purchase_sale_items_attributes_"+id.split("purchase_sale_detail_purchase_sale_items_attributes_")[1].split("_product_id")[0]+"_comment").val(result.stock);
-       $("#purchase_sale_detail_purchase_sale_items_attributes_"+id.split("purchase_sale_detail_purchase_sale_items_attributes_")[1].split("_product_id")[0]+"_comment").parent().parent().nextAll('span:first').text(result.stock);
-       $("#purchase_sale_detail_purchase_sale_items_attributes_"+id.split("purchase_sale_detail_purchase_sale_items_attributes_")[1].split("_product_id")[0]+"_comment").parent().parent().nextAll('span:last.span-cost-price').text(result.cost);
-       $("#purchase_sale_detail_purchase_sale_items_attributes_"+id.split("purchase_sale_detail_purchase_sale_items_attributes_")[1].split("_product_id")[0]+"_gst").val(result.gst);
-       $("#purchase_sale_detail_purchase_sale_items_attributes_"+id.split("purchase_sale_detail_purchase_sale_items_attributes_")[1].split("_product_id")[0]+"_gst_amount").val((result.sale/100)*result.gst);
-       if ($("#purchase_sale_detail_purchase_sale_items_attributes_"+id.split("purchase_sale_detail_purchase_sale_items_attributes_")[1].split("_product_id")[0]+"_comment").parent().parent().nextAll('span:first').text()<=0 && (result.sys_type!="batha" && result.sys_type!="FastFood" && result.sys_type!="Factory" && result.sys_type!="SaleMan"  && result.sys_type!="OilStation"))
+       var itemKey = id.split("purchase_sale_detail_purchase_sale_items_attributes_")[1].split("_product_id")[0];
+       var $salePrice = $("#purchase_sale_detail_purchase_sale_items_attributes_"+itemKey+"_sale_price");
+       $salePrice.val(result.sale);
+       $salePrice.attr('min',result.cost);
+       var $taxiRow = $salePrice.closest('.taxi-route-line');
+       if ($taxiRow.length) {
+         $taxiRow.find('.cost-price-fixed').val(result.sale);
+       } else {
+         $salePrice.parent().parent().children('input').val(result.sale);
+       }
+       $("#purchase_sale_detail_purchase_sale_items_attributes_"+itemKey+"_quantity").val(1);
+       $("#purchase_sale_detail_purchase_sale_items_attributes_"+itemKey+"_comment").val(result.stock);
+       $("#purchase_sale_detail_purchase_sale_items_attributes_"+itemKey+"_comment").parent().parent().nextAll('span:first').text(result.stock);
+       $("#purchase_sale_detail_purchase_sale_items_attributes_"+itemKey+"_comment").parent().parent().nextAll('span:last.span-cost-price').text(result.cost);
+       $("#purchase_sale_detail_purchase_sale_items_attributes_"+itemKey+"_gst").val(result.gst);
+       $("#purchase_sale_detail_purchase_sale_items_attributes_"+itemKey+"_gst_amount").val((result.sale/100)*result.gst);
+       if ($("#purchase_sale_detail_purchase_sale_items_attributes_"+itemKey+"_comment").parent().parent().nextAll('span:first').text()<=0 && (result.sys_type!="batha" && result.sys_type!="FastFood" && result.sys_type!="Factory" && result.sys_type!="SaleMan"  && result.sys_type!="OilStation"))
        {
          alert("Stock less then 0 please Add Stock first");
          $(".return.remove_fields.dynamic:last").click();
          $("a.add_fields.new_product").trigger("click");
        }
        else{
-         costUpdateReturn();
-         if ((!isNaN($(".stock")[$(".stock").length-1].valueAsNumber)) && $("#purchase_sale_detail_purchase_sale_items_attributes_"+id.split("purchase_sale_detail_purchase_sale_items_attributes_")[1].split("_product_id")[0]+"_purchase_sale_type").val()!="Return_type")
+         if (typeof window.syncTaxiRouteLineTotals === 'function' && document.querySelector('.taxi-route-line')) {
+           window.syncTaxiRouteLineTotals();
+         } else {
+           costUpdateReturn();
+         }
+         if ((!isNaN($(".stock")[$(".stock").length-1].valueAsNumber)) && $("#purchase_sale_detail_purchase_sale_items_attributes_"+itemKey+"_purchase_sale_type").val()!="Return_type")
          {
            $("a.add_fields.new_product").trigger("click");
            if (result.serial)

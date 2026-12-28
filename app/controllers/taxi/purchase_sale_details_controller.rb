@@ -42,8 +42,8 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       end
     sale_index_scope = PurchaseSaleDetail.includes(:purchase_sale_items).joins(:purchase_sale_items).where(transaction_type: transaction_type)
     @q = sale_index_scope.ransack(params[:q])
-    if @q.result.count > 0 && params[:q].blank?
-      @q.sorts = 'id desc' if @q.sorts.empty?
+    if @q.result.count > 0 && @q.sorts.empty?
+      @q.sorts = 'created_at desc'
     end
 
     @k = sale_index_scope.ransack(params[:q])
@@ -121,6 +121,9 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
               populate_sale_other_payment_index_vars!(psd_ids, psd_ids)
               assign_psd_index_totals!(psd_ids)
               @sar_to_pkr_rate = fetch_sar_to_pkr_rate
+            elsif params[:sale_submit].eql?("Simple-Sale-Details") ||
+                  params[:sale_submit] == "Total Sale PDF A4"
+              assign_sale_export_records!(purchase_sale_detail_k)
             end
             render pdf: '['+(PurchaseSaleDetail.where(id:purchase_sale_detail_ids_from(@purchase_sale_details)).joins(:sys_user).pluck('name').uniq.join(' '))+']'+@created_at_gteq.to_s+'-'+@created_at_lteq.to_s,
             layout: 'pdf.html',
@@ -494,6 +497,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       @purchase_sale_detail.purchase_sale_items.build
     end
     @purchase_sale_detail.contacts.build
+    @purchase_sale_detail.ensure_default_hotel_detail_rows!
     @suppliers=SysUser.where(:user_group=>['Supplier','Both','Own'])
     @customers=SysUser.where(:user_group=>['Customer','Both','Salesman'])
     @items=Item.all
@@ -523,6 +527,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
     @expense_types = ExpenseType.all
     @staffs=Staff.all
     @staffs=Staff.where(department_id: @departments.fourth.id) if @pos_type_batha
+    @purchase_sale_detail.ensure_default_hotel_detail_rows!
     if @pos_setting.sys_type=="FastFood"
       order = @purchase_sale_detail.order
       @purchase_sale_detail.purchase_sale_items.destroy_all
@@ -1322,19 +1327,39 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       nil
     end
 
-    # With active search, sort by earliest tour date on each voucher; else newest id.
+    # Default: voucher Time column (created_at), newest first. When tour-date
+    # filters (or alert) are active, sort by earliest route pickup on each voucher.
     def taxi_sale_index_ordered_psd_ids(psd_ids)
       return [] if psd_ids.blank?
 
-      if params[:q].present?
+      if taxi_sale_index_sort_by_tour_time?
         PurchaseSaleItem
           .where(purchase_sale_detail_id: psd_ids)
           .group(:purchase_sale_detail_id)
           .order(Arel.sql('MIN(expiry_date) IS NULL, MIN(expiry_date) ASC'))
           .pluck(:purchase_sale_detail_id)
       else
-        psd_ids.sort.reverse
+        relation = PurchaseSaleDetail.where(id: psd_ids)
+        sorts = @k&.sorts
+        if sorts.present?
+          sorts.each { |sort| relation = relation.order(sort.name => sort.dir) }
+          relation = relation.order(id: :desc) unless sorts.any? { |s| s.name.to_s == 'id' }
+        else
+          relation = relation.order(created_at: :desc, id: :desc)
+        end
+        relation.pluck(:id)
       end
+    end
+
+    def taxi_sale_index_sort_by_tour_time?
+      return true if params[:alert].present?
+
+      q = params[:q]
+      return false if q.blank?
+
+      q = q.to_unsafe_h if q.respond_to?(:to_unsafe_h)
+      q[:purchase_sale_items_expiry_date_gteq].present? ||
+        q[:purchase_sale_items_expiry_date_lteq].present?
     end
 
     def taxi_sale_index_ordered_records(psd_ids, includes:)
@@ -1343,6 +1368,14 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
 
       records_by_id = PurchaseSaleDetail.includes(includes).where(id: ordered_ids).index_by(&:id)
       ordered_ids.filter_map { |id| records_by_id[id] }
+    end
+
+    # Full filtered set for PDF/CSV exports — same order as the index table.
+    def assign_sale_export_records!(psd_ids)
+      @purchase_sale_details = taxi_sale_index_ordered_records(
+        psd_ids,
+        includes: [:purchase_sale_items, :sys_user]
+      )
     end
 
     # Sale index: 50 vouchers per page. Joins would emit one row per route and
@@ -1597,6 +1630,13 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
             :city_id,
             :contactable_id,
             :contactable_type,
+            :_destroy
+          ],
+          purchase_sale_hotel_details_attributes: [
+            :id,
+            :city,
+            :details,
+            :position,
             :_destroy
           ]
         )
