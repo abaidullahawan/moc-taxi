@@ -723,6 +723,7 @@ Rails.application.routes.draw do
       post   :sync_history
       patch  :make_default
       patch  :cloud_token
+      post   :finish_signup
       post   :register
       post   :calling
       # Voice calls on a QR-linked number (WaVoice): its calling link.
@@ -803,7 +804,9 @@ Rails.application.routes.draw do
   post 'wa-voice-events', to: ->(env) { WaVoiceEndpoint.call(env) }
   post 'whatsapp-chats/read',     to: 'whatsapp_chats#read',     as: :whatsapp_chat_read
   post 'whatsapp-chats/archive',  to: 'whatsapp_chats#archive',  as: :whatsapp_chat_archive
+  # Pinned chats and messages, shared by the company (WhatsappPinning).
   post 'whatsapp-chats/pin',      to: 'whatsapp_chats#pin',      as: :whatsapp_chat_pin
+  post 'whatsapp-chats/pin/message', to: 'whatsapp_chats#pin_message', as: :whatsapp_chat_pin_message
   get  'whatsapp-chats/groups',   to: 'whatsapp_chats#groups',   as: :whatsapp_chat_groups
   get  'whatsapp-chats/participants', to: 'whatsapp_chats#participants', as: :whatsapp_chat_participants
   # The contact panel's "Groups in common" (WhatsappGroupMembers).

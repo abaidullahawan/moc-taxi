@@ -1,0 +1,188 @@
+<%#
+  The sound of a new WhatsApp message (window.waSound), on every page: the
+  layout renders it with feed: (WhatsappSoundHelper) and it listens for all of
+  the user's numbers there; the chat dock renders it too and hands it what the
+  dock hears or finds itself. A message sounds once, however many tabs are open
+  and whichever way it came in.
+
+    waSound.heard(message, watching)  message: { id:, at:, from_me: }; watching:
+                                      a function, true when the user is looking
+                                      at that chat (then it stays silent)
+    waSound.chime() / unlock() / isOn() / setOn(on)
+    waSound.audio.ctx                 the audio context, for the dock's ringtones
+
+  Vanilla JS, and it lives on window, so a turbolinks visit keeps it.
+%>
+<% feed = local_assigns[:feed] %>
+<% if feed %><script type="application/json" id="wa-sound-feed"><%= raw json_escape(feed.to_json) %></script><% end %>
+<script>
+  (function () {
+    var serverNow = <%= (Time.current.to_f * 1000).to_i %>;
+    var feedTag = document.getElementById('wa-sound-feed');
+    var feed = feedTag ? JSON.parse(feedTag.textContent) : null;
+    if (window.waSound) {
+      window.waSound.refresh(serverNow, feed);
+      return;
+    }
+
+    // ── playing ──────────────────────────────────────────────────────────
+    // Made with Web Audio, so there is no file to load. Browsers let a page
+    // play only once the user has clicked or typed in it, or came from a page
+    // of the same site where they had: so it is tried at once, and again on
+    // every click or key until it runs.
+    var audio = { ctx: null };
+    var ignore = function () {};
+    function unlock() {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!audio.ctx && AC) { try { audio.ctx = new AC(); } catch (e) {} }
+      if (audio.ctx && audio.ctx.state !== 'running') audio.ctx.resume().catch(ignore);
+    }
+    ['pointerdown', 'keydown'].forEach(function (type) {
+      document.addEventListener(type, unlock, { capture: true, passive: true });
+    });
+    function canPlay() { return !!audio.ctx && audio.ctx.state === 'running'; }
+    function notes() {
+      var ctx = audio.ctx, t = ctx.currentTime;
+      [[880, 0], [1320, 0.12]].forEach(function (note) {
+        var osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = note[0];
+        gain.gain.setValueAtTime(0.0001, t + note[1]);
+        gain.gain.exponentialRampToValueAtTime(0.18, t + note[1] + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + note[1] + 0.35);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(t + note[1]);
+        osc.stop(t + note[1] + 0.4);
+      });
+    }
+    function chime() {
+      unlock();
+      if (!audio.ctx) return;
+      if (canPlay()) return notes();
+      // Asleep (a laptop woken up): as soon as it runs, unless that is only
+      // when the user clicks, much later.
+      var asked = Date.now();
+      audio.ctx.resume().then(function () { if (Date.now() - asked < 5000) notes(); }).catch(ignore);
+    }
+
+    // ── on / off, per browser (the bell in the dock) ─────────────────────
+    var memory = {};
+    function read(key) { try { return window.localStorage.getItem(key); } catch (e) { return memory[key] || null; } }
+    function write(key, value) { try { window.localStorage.setItem(key, value); } catch (e) { memory[key] = value; } }
+    function isOn() { return read('waDockSound') !== 'off'; }
+    function setOn(on) { write('waDockSound', on ? 'on' : 'off'); }
+
+    // ── which messages sound ─────────────────────────────────────────────
+    // Not old ones the gateway replays after a reconnect. Told by the
+    // server's clock: a computer whose own is minutes off never rang.
+    var FRESH = 5 * 60 * 1000, BURST = 2000, KEEP = 15 * 60 * 1000;
+    var ahead = serverNow - Date.now();
+    var waiting = {};
+    // Marks a message dealt with, for every tab; false when one already had.
+    function take(id) {
+      var all = {}, now = Date.now();
+      try { all = JSON.parse(read('waSoundHeard')) || {}; } catch (e) {}
+      if (all[id] && now - all[id] < KEEP) return false;
+      Object.keys(all).forEach(function (k) { if (now - all[k] > KEEP) delete all[k]; });
+      all[id] = now;
+      write('waSoundHeard', JSON.stringify(all));
+      return true;
+    }
+    function heard(message, watching) {
+      var id = message && message.id;
+      if (!id || message.from_me || waiting[id]) return;
+      if (message.at && Date.now() + ahead - new Date(message.at).getTime() > FRESH) return;
+      // On screen in this tab: no tab needs to ring for it.
+      if (watching && watching()) { take(id); return; }
+      // Other tabs get a moment to say it is on screen there; and one that
+      // may play sound goes before one that may not yet.
+      waiting[id] = true;
+      setTimeout(function () {
+        delete waiting[id];
+        if (!isOn() || !take(id)) return;
+        // Once for a burst.
+        if (Math.abs(Date.now() - Number(read('waSoundAt') || 0)) < BURST) return;
+        write('waSoundAt', String(Date.now()));
+        chime();
+      }, (canPlay() ? 250 : 900) + Math.random() * 150);
+    }
+
+    // ── the every-page feed (ActionCable, as in the dock) ────────────────
+    var ws = null, retry = 0, timer = null, lastPing = 0;
+    function onDock(ev) {
+      return !!(window.waDock && window.waDock.watching && window.waDock.watching(ev));
+    }
+    function connect() {
+      clearTimeout(timer);
+      timer = null;
+      if (!feed || ws) return;
+      var target = new URL(feed.cable, window.location.href);
+      target.protocol = target.protocol === 'https:' ? 'wss:' : 'ws:';
+      var socket;
+      try { socket = new WebSocket(target.href, ['actioncable-v1-json', 'actioncable-unsupported']); } catch (e) { return later(); }
+      ws = socket;
+      lastPing = Date.now();
+      socket.onmessage = function (e) {
+        var msg;
+        try { msg = JSON.parse(e.data); } catch (err) { return; }
+        lastPing = Date.now();
+        if (msg.type === 'welcome' && feed) {
+          socket.send(JSON.stringify({ command: 'subscribe', identifier: JSON.stringify({ channel: 'WhatsappChatChannel', ticket: feed.ticket }) }));
+        } else if (msg.type === 'confirm_subscription') {
+          retry = 0;
+        } else if (msg.type === 'reject_subscription') {
+          renew(); // the ticket is a day old
+        } else if (msg.message && msg.message.type === 'message' && msg.message.message) {
+          var ev = msg.message;
+          heard(ev.message, function () { return onDock(ev); });
+        }
+      };
+      socket.onclose = function () { if (ws === socket) { ws = null; later(); } };
+    }
+    function drop() {
+      if (!ws) return;
+      var old = ws;
+      ws = null;
+      old.onclose = null;
+      old.close();
+    }
+    function later() {
+      if (!feed || timer) return;
+      retry = Math.min(retry + 1, 5);
+      timer = setTimeout(connect, Math.min(30000, 1000 * Math.pow(2, retry)));
+    }
+    function renew() {
+      var mine = feed;
+      drop();
+      if (!mine) return;
+      fetch(mine.renew, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) { if (data && data.live && feed === mine) feed.ticket = data.live.ticket; })
+        .catch(ignore).then(later);
+    }
+    // ActionCable pings every 3s: silence means a dead connection the browser
+    // has not noticed.
+    setInterval(function () {
+      if (ws && Date.now() - lastPing > 12000) { drop(); later(); }
+    }, 4000);
+
+    window.waSound = {
+      audio: audio, unlock: unlock, chime: chime, heard: heard, isOn: isOn, setOn: setOn,
+      // The same script on a later page: its clock and its newer ticket (the
+      // open socket keeps its own).
+      refresh: function (now, next) {
+        ahead = now - Date.now();
+        if (!next) return;
+        feed = next;
+        if (!ws) connect();
+      }
+    };
+    // A turbolinks visit to a page without the feed (signed out).
+    document.addEventListener('turbolinks:load', function () {
+      if (feed && !document.getElementById('wa-sound-feed')) { feed = null; drop(); }
+    });
+    unlock();
+    // After the page has loaded, so it does not compete with it.
+    setTimeout(connect, 1200);
+  })();
+</script>

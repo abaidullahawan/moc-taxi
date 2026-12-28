@@ -199,6 +199,15 @@ module WhatsappLive
     { type: 'status', jids: jids, phone: phone, id: id, status: status } if status && id
   end
 
+  # Something one dock did that the others should show now (WhatsappPinning),
+  # sent as a webhook event is: to the number's docks, and to those limited to
+  # that phone's chat.
+  def announce(instance, event)
+    event = event.merge(instance: instance)
+    ActionCable.server.broadcast(stream(instance), event)
+    ActionCable.server.broadcast(stream(instance, event[:phone]), event) if event[:phone]
+  end
+
   # Warns (once per 5 minutes per instance) when an instance's connection
   # flips more than FLAP_LIMIT times a minute. That is Evolution holding two
   # connections on one WhatsApp session: WhatsApp drops each in turn

@@ -13,17 +13,20 @@ class HomeController < ApplicationController
   # Hosts allowed to see the public landing page. Everything else (staging,
   # bare IPs, tenant subdomains) goes straight to the app.
   #
-  # moc-taxi's page (home/index) shows on the site's own domain, APP_HOST in
-  # the server's moc-taxi.env. While that is still a bare IP address, visitors
-  # go to the sign-in page as before; the landing page appears by itself once
-  # APP_HOST is a domain. Signed-in users on any host skip to the dashboard.
+  # moc-taxi's page (home/index) shows on taxi.munshionclick.com, and on
+  # APP_HOST (the server's moc-taxi.env) when that is another domain. The
+  # site's own domain is listed here rather than left to APP_HOST alone: the
+  # server was set up by IP address, and visitors to the domain got the
+  # sign-in page until someone edited the file. Signed-in users on any host
+  # skip to the dashboard.
   APP_HOST = ENV.fetch('APP_HOST', '').strip.downcase
   LANDING_HOSTS = [
     (APP_HOST unless APP_HOST.match?(/\A[\d.:]*\z/)), # not blank, not a bare IP
+    'taxi.munshionclick.com',
     'taxi.localhost',
     'localhost',
     '127.0.0.1'
-  ].compact.freeze
+  ].compact.uniq.freeze
 
   # Hosts that get a product's own landing page instead of the taxi one.
   # crm.munshionclick.com is also the live app host, and Google's and Meta's

@@ -125,7 +125,7 @@ class WhatsappCloudApi
   end
 
   # An official number is in no groups, and Meta keeps no archive: the
-  # dock's own archive (WhatsappArchive) is all there is.
+  # dock's own archive (WhatsappArchivedChat) is all there is.
   def groups
     []
   end

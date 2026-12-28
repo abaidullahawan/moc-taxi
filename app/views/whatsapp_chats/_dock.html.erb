@@ -53,7 +53,7 @@
               aria-controls="wa-label-bar" aria-label="Labels" title="Labels">
         <i class="fas fa-tag" aria-hidden="true"></i>
       </button>
-      <%# Pin the open chat to the top of this user's list (#pin). %>
+      <%# Pin the open chat to the top of the list, for everyone (#pin). %>
       <button type="button" class="wa-dock-icon-btn" data-wa-pin hidden aria-pressed="false" aria-label="Pin chat" title="Pin chat">
         <i class="fas fa-thumbtack" aria-hidden="true"></i>
       </button>
@@ -103,6 +103,7 @@
      data-read-url="<%= whatsapp_chat_read_path %>"
      data-archive-url="<%= whatsapp_chat_archive_path %>"
      data-pin-url="<%= whatsapp_chat_pin_path %>"
+     data-pin-message-url="<%= whatsapp_chat_pin_message_path %>"
      data-groups-url="<%= whatsapp_chat_groups_path %>"
      data-participants-url="<%= whatsapp_chat_participants_path %>"
      data-common-groups-url="<%= whatsapp_chat_common_groups_path %>"
@@ -274,6 +275,21 @@
           <i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i> Open lead
         </a>
       </div>
+      <%# The chat's pinned messages (WhatsappPinning), one at a time: a click
+          goes to the one shown and moves on to the next. %>
+      <div class="wa-pins" data-wa-pins hidden>
+        <button type="button" class="wa-pins-open" data-wa-pins-open title="Go to the pinned message">
+          <i class="fas fa-thumbtack" aria-hidden="true"></i>
+          <span class="wa-pins-body">
+            <span class="wa-pins-text" data-wa-pins-text></span>
+            <span class="wa-pins-by" data-wa-pins-by></span>
+          </span>
+          <span class="wa-pins-count" data-wa-pins-count hidden></span>
+        </button>
+        <button type="button" class="wa-attach-remove" data-wa-pins-off aria-label="Unpin this message" title="Unpin">
+          <i class="fas fa-times" aria-hidden="true"></i>
+        </button>
+      </div>
       <ol class="wa-thread" data-wa-thread aria-live="polite"></ol>
       <p class="wa-dock-error" data-wa-error role="alert" hidden></p>
       <%# This chat's messages to be sent later (WhatsappScheduling), and any
@@ -424,6 +440,7 @@
   </div>
 </div>
 
+<%= render 'whatsapp_chats/sound' %>
 <script>
   (function () {
     var dock = document.getElementById('wa-dock');
@@ -448,6 +465,8 @@
       archiveBtn: q('[data-wa-archive]'), pinBtn: q('[data-wa-pin]'), labelsBtn: q('[data-wa-labels]'), labelBar: q('[data-wa-label-bar]'),
       numbers: q('[data-wa-numbers]'), numberSelect: q('[data-wa-number-select]'), quiet: q('[data-wa-quiet]'),
       thread: q('[data-wa-thread]'), error: q('[data-wa-error]'),
+      pins: q('[data-wa-pins]'), pinsOpen: q('[data-wa-pins-open]'), pinsText: q('[data-wa-pins-text]'),
+      pinsBy: q('[data-wa-pins-by]'), pinsCount: q('[data-wa-pins-count]'), pinsOff: q('[data-wa-pins-off]'),
       composer: q('[data-wa-composer]'), input: q('[data-wa-input]'), send: q('[data-wa-send]'),
       reply: q('[data-wa-reply]'), replyAuthor: q('[data-wa-reply-author]'), replyText: q('[data-wa-reply-text]'),
       replyClose: q('[data-wa-reply-close]'),
@@ -744,8 +763,9 @@
     //     (WhatsappChatList), as the news may be what is not arriving.
     var CHAT_EVERY = 15000, LIST_EVERY = 60000, LIST_OFFLINE = 30000;
     var lastAsk = { list: Date.now(), chat: Date.now(), listBusy: false, chatBusy: false };
+    // In a hidden tab the list alone, so that a new message still sounds.
     function liveCheck() {
-      if (document.hidden || dock.hidden || dock.classList.contains('is-minimized')) return;
+      if (dock.hidden || dock.classList.contains('is-minimized')) return;
       var now = Date.now();
       var on = !!cable.ws && cable.confirmed;
       if (!lastAsk.listBusy && now - lastAsk.list >= (on ? LIST_EVERY : LIST_OFFLINE)) {
@@ -753,6 +773,7 @@
         loadChats('check').then(function () { lastAsk.listBusy = false; });
       }
       var chat = state.current;
+      if (document.hidden) return;
       if (!lastAsk.chatBusy && chat && chat.jid && !el.threadView.hidden && now - lastAsk.chat >= CHAT_EVERY) {
         lastAsk.chatBusy = true;
         var had = incomingIds();
@@ -777,56 +798,39 @@
     document.addEventListener('visibilitychange', function () { if (document.body.contains(dock)) liveCheck(); });
 
     // ── new-message sound ────────────────────────────────────────────────
-    // A short two-note chime made with Web Audio (no sound file to ship).
-    // Browsers only let a page play sound after the user has clicked or typed
-    // on it, so the audio context is created on the first such gesture.
-    // Muting is per browser (localStorage); the bell in the header toggles it.
-    var sound = { ctx: null, last: 0, on: true };
-    try { sound.on = window.localStorage.getItem('waDockSound') !== 'off'; } catch (e) {}
-    function soundUnlock() {
-      if (sound.ctx) { if (sound.ctx.state === 'suspended') sound.ctx.resume(); return; }
-      var AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) { try { sound.ctx = new AC(); } catch (e) {} }
-    }
-    ['pointerdown', 'keydown'].forEach(function (type) {
-      document.addEventListener(type, soundUnlock, { capture: true, passive: true });
-    });
+    // The page's (whatsapp_chats/_sound): it listens on every page, and the
+    // dock adds what only the dock hears or finds (a lead's chat; messages the
+    // live connection did not bring). Muting is per browser; the bell in the
+    // header toggles it. sound.ctx is for the call ringtones.
+    var sound = window.waSound.audio;
+    var soundUnlock = window.waSound.unlock;
     function renderSoundToggle() {
       if (!el.sound) return;
-      el.sound.setAttribute('aria-pressed', sound.on ? 'true' : 'false');
-      el.sound.title = 'Sound for new messages: ' + (sound.on ? 'on' : 'off');
-      el.sound.querySelector('i').className = sound.on ? 'fas fa-bell' : 'fas fa-bell-slash';
+      var on = window.waSound.isOn();
+      el.sound.setAttribute('aria-pressed', on ? 'true' : 'false');
+      el.sound.title = 'Sound for new messages: ' + (on ? 'on' : 'off');
+      el.sound.querySelector('i').className = on ? 'fas fa-bell' : 'fas fa-bell-slash';
     }
-    function chime() {
-      var ctx = sound.ctx;
-      if (!ctx || ctx.state !== 'running') return;
-      var t = ctx.currentTime;
-      [[880, 0], [1320, 0.12]].forEach(function (note) {
-        var osc = ctx.createOscillator(), gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = note[0];
-        gain.gain.setValueAtTime(0.0001, t + note[1]);
-        gain.gain.exponentialRampToValueAtTime(0.18, t + note[1] + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t + note[1] + 0.35);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(t + note[1]);
-        osc.stop(t + note[1] + 0.4);
-      });
+    // Whether the user is looking at the chat of ev ({ jids:, phone:, instance: }).
+    function watching(ev) {
+      return document.body.contains(dock) && !!state.current && chatMatches(state.current, ev) && !el.threadView.hidden &&
+             !dock.hidden && !dock.classList.contains('is-minimized') && !document.hidden && document.hasFocus();
     }
-    // Rings for a message someone sent us, unless the user is already looking
-    // at that chat. Not for our own sends, not for old messages Evolution
-    // replays after a reconnect, and at most once every 2s for a burst.
+    // A message someone sent us sounds, unless the user is looking at it.
     function notifySound(ev) {
-      var m = ev.message;
-      if (!sound.on || m.from_me) return;
-      if (m.at && Date.now() - new Date(m.at).getTime() > 120000) return;
-      var watching = state.current && chatMatches(state.current, ev) && !el.threadView.hidden &&
-                     !dock.hidden && !dock.classList.contains('is-minimized') &&
-                     !document.hidden && document.hasFocus();
-      if (watching) return;
-      if (Date.now() - sound.last < 2000) return;
-      sound.last = Date.now();
-      chime();
+      window.waSound.heard(ev.message, function () { return watching(ev); });
+    }
+    // The list asked for again (liveCheck): the chats whose last message is
+    // new and theirs, which the live connection may not have brought.
+    function soundNews(before, now) {
+      now.forEach(function (c) {
+        if (!c.last_id || c.from_me || c.archived) return;
+        var was = before.find(function (b) { return sameChat(b, c); });
+        // An answer older than what the live connection has shown since.
+        if (was && (was.last_id === c.last_id || new Date(c.at) < new Date(was.at))) return;
+        notifySound({ jids: c.jids || [c.jid], phone: c.phone, instance: c.instance,
+                      message: { id: c.last_id, at: c.at, from_me: c.from_me } });
+      });
     }
 
     // One event from WhatsappLive.event_for.
@@ -876,6 +880,17 @@
           clearTimeout(changedSoon);
           changedSoon = setTimeout(function () { if (state.current === shown) loadThread(false); }, 700);
         }
+      } else if (ev.type === 'pinned_chat') {
+        // Pinned, or unpinned, by someone: here too.
+        var there = pinnable().filter(function (c) { return chatMatches(c, ev); });
+        there.forEach(function (c) { c.pinned = ev.pinned || null; });
+        renderPinBtn();
+        if (ev.pinned && state.chats && !state.chats.some(function (c) { return there.indexOf(c) !== -1; })) {
+          clearTimeout(reloadSoon);
+          reloadSoon = setTimeout(loadChats, 600);
+        } else renderChats();
+      } else if (ev.type === 'pinned_messages') {
+        if (state.current && chatMatches(state.current, ev)) setMessagePins(state.current, ev.pins);
       } else if (ev.type === 'call') {
         onCallEvent(ev);
       } else if (ev.type === 'connection') {
@@ -938,6 +953,8 @@
         reloadSoon = setTimeout(loadChats, 600);
         return;
       }
+      // An older message (replayed after a reconnect) is not the chat's last.
+      if (new Date(m.at) < new Date(chat.at)) return;
       var open = state.current && chatMatches(state.current, ev) && !el.threadView.hidden && !dock.hidden;
       chat.preview = m.text;
       chat.from_me = m.from_me;
@@ -1199,6 +1216,8 @@
         // The newest chats afresh; older ones loaded by scrolling stay under
         // them (those that moved up are in the new list already).
         var newest = data.chats || [];
+        if (state.chats && state.linkedNumber === asked && !leadOnly) soundNews(state.chats, newest);
+        state.linkedNumber = asked;
         var kept = (state.chats || []).filter(function (c) {
           return c.listedOlder && !newest.some(function (f) { return sameChat(f, c); });
         });
@@ -1647,7 +1666,10 @@
     // Archives or unarchives a chat (WhatsappChatsController#archive), shown
     // at once and put back if the server refuses.
     function setArchived(chat, archived) {
-      var twins = (state.chats || []).concat(state.groups || [], allLabelled(), foundChats()).filter(function (c) { return sameChat(c, chat); });
+      // A group is archived on every number that is in it (WhatsappArchivedChat).
+      var twins = (state.chats || []).concat(state.groups || [], allLabelled(), foundChats()).filter(function (c) {
+        return sameChat(c, chat) || (chat.group && c.jid === chat.jid);
+      });
       if (twins.indexOf(chat) === -1) twins.push(chat);
       var was = !!chat.archived;
       var wasPinned = chat.pinned || null;
@@ -1688,7 +1710,11 @@
       });
     }
 
-    // ── pins (the dock's own, per user: WhatsappChatsController#pin) ─────
+    // ── pins (the CRM's own, shared by everyone: WhatsappPinning) ────────
+    // Every entry of every list, and the open chat.
+    function pinnable() {
+      return (state.chats || []).concat(state.groups || [], allLabelled(), foundChats(), state.current ? [state.current] : []);
+    }
     function pinnedFirst(list) {
       var pinned = list.filter(function (c) { return c.pinned && !c.archived; });
       if (!pinned.length) return list;
@@ -1699,7 +1725,7 @@
       return !leadOnly && !!urls.pinUrl && !!chat && !!chat.jid && !chat.start && !chat.archived;
     }
     // Pins or unpins a chat, shown at once and put back if the server
-    // refuses (more than WhatsApp's three pins, say).
+    // refuses (too many pins, say).
     function setPinned(chat, pin) {
       var twins = (state.chats || []).concat(state.groups || [], allLabelled(), foundChats()).filter(function (c) { return sameChat(c, chat); });
       if (twins.indexOf(chat) === -1) twins.push(chat);
@@ -1725,7 +1751,7 @@
       var chat = state.current;
       el.pinBtn.hidden = !(canPin(chat) && !el.threadView.hidden);
       if (el.pinBtn.hidden) return;
-      var label = chat.pinned ? 'Unpin chat' : 'Pin chat';
+      var label = chat.pinned ? 'Unpin chat for everyone' : 'Pin chat for everyone';
       el.pinBtn.title = label;
       el.pinBtn.setAttribute('aria-label', label);
       el.pinBtn.setAttribute('aria-pressed', String(!!chat.pinned));
@@ -1735,6 +1761,53 @@
         if (state.current && state.current.jid) setPinned(state.current, !state.current.pinned);
       });
     }
+
+    // A chat's pinned messages (chat.pins, newest pin first), one at a time
+    // above the thread; chat.pinAt is the one shown.
+    function setMessagePins(chat, pins) {
+      chat.pins = pins || [];
+      if (state.current === chat) renderMessagePins();
+    }
+    function shownPin() {
+      var pins = (state.current && state.current.pins) || [];
+      return pins[(state.current && state.current.pinAt || 0) % (pins.length || 1)] || null;
+    }
+    function renderMessagePins() {
+      var chat = state.current, pin = shownPin();
+      el.pins.hidden = !pin;
+      if (!pin) return;
+      var who = pin.from_me ? 'You' : pin.author || (chat.group ? '' : chat.name);
+      el.pinsText.textContent = (who ? who + ': ' : '') + pin.text;
+      el.pinsBy.textContent = 'Pinned' + (pin.by ? ' by ' + pin.by : '');
+      el.pinsCount.hidden = chat.pins.length < 2;
+      el.pinsCount.textContent = (chat.pins.indexOf(pin) + 1) + '/' + chat.pins.length;
+    }
+    function messagePinned(m) {
+      return ((state.current && state.current.pins) || []).some(function (p) { return p.id === m.id; });
+    }
+    function pinMessage(m, pin) {
+      var chat = state.current;
+      if (!chat || !chat.jid) return;
+      api(urls.pinMessageUrl + chatQuery(chat), { method: 'POST', body: {
+        id: m.id, pinned: pin, from_me: !!m.from_me, ts: m.ts || null, author: m.author || null,
+        text: String(m.text || (m.location ? '📍 Location' : 'Message')).slice(0, 300)
+      } }).then(function (data) {
+        chat.pinAt = 0;
+        setMessagePins(chat, data.pins);
+      }).catch(function (err) { if (state.current === chat) showThreadError(err.message); });
+    }
+    el.pinsOpen.addEventListener('click', function () {
+      var chat = state.current, pin = shownPin();
+      if (!pin) return;
+      chat.seek = { id: pin.id, ts: pin.ts };
+      seekMessage(chat);
+      chat.pinAt = ((chat.pinAt || 0) + 1) % chat.pins.length;
+      renderMessagePins();
+    });
+    el.pinsOff.addEventListener('click', function () {
+      var pin = shownPin();
+      if (pin) pinMessage({ id: pin.id }, false);
+    });
 
     // ── filter chips ─────────────────────────────────────────────────────
     function setFilter(filter) {
@@ -2006,7 +2079,7 @@
       // Pin / unpin from the list, beside it.
       if (canPin(chat)) {
         var pinAct = h('button', { type: 'button', class: 'wa-chat-pin' + (chat.pinned ? ' is-pinned' : ''),
-                                   title: chat.pinned ? 'Unpin' : 'Pin',
+                                   title: chat.pinned ? 'Unpin for everyone' : 'Pin for everyone',
                                    'aria-label': (chat.pinned ? 'Unpin ' : 'Pin ') + chat.name }, [icon('fas fa-thumbtack')]);
         pinAct.addEventListener('click', function (e) {
           e.stopPropagation();
@@ -2089,6 +2162,7 @@
       // (layouts/shared/_whatsapp_call_ringer, wa_voice).
       el.callBtn.hidden = !(chat.phone && !chat.group && (state.cloud ? !!window.RTCPeerConnection : voiceDialable(chat)));
       setHeadButton(true);
+      renderMessagePins();
       renderArchiveBtn();
       renderLabelBtn();
       renderLeadBar();
@@ -2156,6 +2230,7 @@
         if (!chat.olderPage) chat.more = !!data.more;
         chat.phoneHistory = !!data.phone_history;
         learnJids(chat, data.jids);
+        setMessagePins(chat, data.pins);
         renderThread(data.messages || [], first);
         seekMessage(chat);
         if (data.cloud) cloudWindow(data.cloud.window_open);
@@ -2246,7 +2321,11 @@
       }).then(function (answer) {
         // Left the chat meanwhile: what comes is stored, and shows next time.
         if (!answer || state.current !== chat) { chat.phoneBusy = false; return null; }
-        if (!answer.messages) { chat.phoneDone = true; return end(); }
+        if (!answer.messages) {
+          // The end only when the phone says so: it may just have sent nothing.
+          chat.phoneDone = !answer.more;
+          return end(answer.more ? 'The phone answered, but sent no older messages this time. Try again in a minute.' : null);
+        }
         chat.phoneAuto = true;
         var tries = PHONE_SAVED_TRIES;
         // The gateway may still be storing them: read until they are there.
@@ -2261,8 +2340,8 @@
             chat.older = fresh.concat(chat.older || []);
             chat.olderPage = Math.max(page, chat.olderPage || 1);
             chat.more = !!data.more;
-            // Nothing the dock can show came: asking again would bring the same.
-            chat.phoneDone = !answer.more || (!fresh.length && !data.more);
+            if (!fresh.length && !data.more) return end('The phone sent older messages, but they are not here yet. Try again in a minute.');
+            chat.phoneDone = !answer.more;
             end();
           });
         })();
@@ -2801,7 +2880,7 @@
     }
 
     // Reactions. An official number's are not kept, so not offered there.
-    var QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+    var QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '✅', '❌', '⏳', '🆗'];
     function canReact(m) { return stored(m) && !m.deleted && !state.cloud && !!urls.reactionUrl; }
     function reactionsRow(m) {
       return h('span', { class: 'wa-reactions' }, m.reactions.map(function (r) {
@@ -3054,6 +3133,10 @@
         })));
       }
       if (!confirmDelete && canReply(m)) items.push(menuItem('fa-reply', 'Reply', function () { startReply(m); }));
+      if (!confirmDelete && stored(m) && !m.deleted) {
+        var pinned = messagePinned(m);
+        items.push(menuItem('fa-thumbtack', pinned ? 'Unpin message' : 'Pin message', function () { pinMessage(m, !pinned); }));
+      }
       var chat = state.current;
       if (!confirmDelete && m.sender && chat && chat.group && !m.from_me) {
         items.push(menuItem('fa-user', 'Message ' + (m.author || 'privately'), function () { openPrivate(m); }));
@@ -5373,6 +5456,17 @@
         var top = h('button', { type: 'button', class: 'wa-info-btn', text: 'Go to the first message' });
         top.addEventListener('click', function () { closeInfo(); el.thread.scrollTop = 0; });
         nodes.push(top);
+        // The first message here is not the chat's first: WhatsApp gave only
+        // its latest months when the number was linked (see phoneRow).
+        if (phoneShown(chat) && chat.phoneDone) {
+          nodes.push(h('span', { class: 'wa-info-muted', text: 'The phone has no older messages in this chat.' }));
+        } else if (phoneShown(chat)) {
+          var ask = h('button', { type: 'button', class: 'wa-info-btn', text: chat.phoneBusy ? 'Getting older messages from the phone…' : 'Get older messages from the phone' });
+          ask.disabled = !!chat.phoneBusy;
+          ask.addEventListener('click', askPhone);
+          nodes.push(ask, h('span', { class: 'wa-info-muted', text: 'WhatsApp shares only recent months when a number is linked. Older messages come from the phone, up to 50 at a time.' }));
+          if (chat.phoneError) nodes.push(h('span', { class: 'wa-info-muted', role: 'alert', text: chat.phoneError }));
+        }
       }
       if (chat.historyError) nodes.push(h('span', { class: 'wa-info-muted', role: 'alert', text: chat.historyError }));
       var sections = [infoSection('Chat history', nodes)];
@@ -5636,16 +5730,15 @@
     }
 
     // For other buttons on the page.
-    window.waDock = { open: open, openNumber: openNumber };
+    window.waDock = { open: open, openNumber: openNumber, watching: watching };
 
     if (el.sound) {
       renderSoundToggle();
       el.sound.addEventListener('click', function (e) {
         e.stopPropagation();
-        sound.on = !sound.on;
-        try { window.localStorage.setItem('waDockSound', sound.on ? 'on' : 'off'); } catch (err) {}
+        window.waSound.setOn(!window.waSound.isOn());
         renderSoundToggle();
-        if (sound.on) { soundUnlock(); chime(); } // a sample, so the user hears what it sounds like
+        if (window.waSound.isOn()) window.waSound.chime(); // a sample, so the user hears what it sounds like
       });
     }
 

@@ -3739,6 +3739,18 @@ ActiveRecord::Schema[7.1].define(version: 202511291154151111) do
     t.index ["voucher_date"], name: "index_warranties_out_on_voucher_date"
   end
 
+  create_table "whatsapp_archived_chats", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.string "company", null: false
+    t.string "instance", null: false
+    t.text "jids", null: false
+    t.integer "archived_by_id"
+    t.string "archived_by_name", limit: 100
+    t.datetime "archived_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company"], name: "index_whatsapp_archived_chats_on_company"
+  end
+
   create_table "whatsapp_calls", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
     t.string "company", null: false
     t.integer "whatsapp_number_id"
@@ -3870,6 +3882,23 @@ ActiveRecord::Schema[7.1].define(version: 202511291154151111) do
     t.index ["company"], name: "index_whatsapp_numbers_on_company"
     t.index ["instance"], name: "index_whatsapp_numbers_on_instance", unique: true
     t.index ["phone_number_id"], name: "index_whatsapp_numbers_on_phone_number_id", unique: true
+  end
+
+  create_table "whatsapp_pins", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|
+    t.string "company", null: false
+    t.string "instance", null: false
+    t.string "message_id", limit: 128
+    t.text "jids", null: false
+    t.string "body", limit: 300
+    t.string "author", limit: 100
+    t.boolean "from_me", default: false, null: false
+    t.datetime "sent_at"
+    t.integer "pinned_by_id"
+    t.string "pinned_by_name", limit: 100
+    t.datetime "pinned_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["instance", "message_id"], name: "index_whatsapp_pins_on_instance_and_message_id"
   end
 
   create_table "whatsapp_scheduled_messages", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", force: :cascade do |t|

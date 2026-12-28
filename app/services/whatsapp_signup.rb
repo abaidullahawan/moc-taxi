@@ -9,7 +9,7 @@
 #     ├─ authResponse.code          one-time, valid ~30 seconds
 #     └─ message WA_EMBEDDED_SIGNUP { phone_number_id, waba_id }
 #          └─ POST settings/whatsapp/numbers/signup (WhatsappNumbersController#signup)
-#               └─ #complete
+#               └─ #connect
 #                    1. code → the business's token (exchange_code), and
 #                       what Meta says about it (token_info): its accounts
 #                       and when it runs out (the signup configuration's
@@ -21,6 +21,8 @@
 #                    3. the account's webhooks to this app (subscribe_app)
 #                    4. the number saved (token encrypted), or an existing one
 #                       of this company given the new token (reconnecting)
+#          └─ POST …/numbers/:id/finish_signup, once that has answered
+#               └─ #finish
 #                    5. the number registered on the Cloud API with a random
 #                       PIN; a failure is kept in registration_error and
 #                       Settings offers "Finish setup" (#register)
@@ -49,9 +51,15 @@ class WhatsappSignup
     @user = user
   end
 
-  # The saved WhatsappNumber. Raises Error (or WhatsappCloudApi::Error) with a
-  # sentence for the person connecting.
-  def complete(code:, waba_id: nil, phone_number_id: nil, make_default: false)
+  # What a new number's card says between #connect and #finish, or for good
+  # when the page was closed in between ("Finish setup" then does the rest).
+  FINISHING = 'Meta is still registering this number. Reload the page in a minute; if this message stays, press Finish setup.'
+
+  # The saved WhatsappNumber, not yet registered: #finish does that, as its own
+  # request, because Meta can take long over it and the page would show nothing
+  # meanwhile. Raises Error (or WhatsappCloudApi::Error) with a sentence for the
+  # person connecting.
+  def connect(code:, waba_id: nil, phone_number_id: nil, make_default: false)
     raise Error, 'Meta did not send a sign-in code. Try connecting again.' if code.blank?
 
     app = WhatsappCloudApi.as_app
@@ -61,9 +69,17 @@ class WhatsappSignup
     WhatsappCloudApi.new(nil, token: token).subscribe_app(waba_id)
 
     number = save_number(token, waba_id, phone, WhatsappCloudApi.expires_at(info))
-    turn_on_calling(number) if register(number)
     number.make_default! if make_default
     number
+  end
+
+  # Registers a number #connect saved and tries to turn calling on. True when
+  # Meta registered it; otherwise see registration_error.
+  def finish(number)
+    return false unless register(number)
+
+    turn_on_calling(number)
+    true
   end
 
   # Registers number on the Cloud API with pin, or its saved PIN, or a new
@@ -162,6 +178,9 @@ class WhatsappSignup
     number.token_expires_at = expires_at
     number.phone = phone['display_phone_number'].to_s.delete('^0-9').first(20).presence || number.phone
     number.profile_name = phone['verified_name'].to_s.first(255).presence || number.profile_name
+    # A number registered before (it has a PIN) keeps working while it is
+    # connected again, so only a new one starts out as unfinished.
+    number.registration_error = FINISHING if number.pin.blank?
     number.label = number.label.presence || number.profile_name.to_s.first(60).presence || 'Official WhatsApp'
     raise Error, number.errors.full_messages.to_sentence unless number.save
 

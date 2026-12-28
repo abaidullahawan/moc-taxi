@@ -19,9 +19,11 @@
 #                        phone_number_id, waba_id, access_token; the token is
 #                        checked against Meta before anything is saved
 #   PATCH  cloud_token   replaces an official number's access token
-#   POST   signup        finishes Meta's Embedded Signup ("Connect WhatsApp"):
-#                        code, waba_id, phone_number_id from the popup; JSON
-#                        { redirect: } or { error: } (WhatsappSignup)
+#   POST   signup        saves the number from Meta's Embedded Signup ("Connect
+#                        WhatsApp"): code, waba_id, phone_number_id from the
+#                        popup; JSON { redirect:, finish: } or { error: }
+#                        (WhatsappSignup). The page then calls finish:
+#   POST   finish_signup registers that number on Meta; JSON { redirect: }
 #   POST   register      "Finish setup": registers an official number on the
 #                        Cloud API again, with the PIN typed in (optional)
 #   POST   calling       turns on WhatsApp voice calls for an official number
@@ -37,7 +39,7 @@ class WhatsappNumbersController < ApplicationController
   before_action :require_whatsapp_admin
   before_action :require_gateway, only: %i[link status unlink sync_history restart]
   before_action :set_number, except: %i[create create_cloud signup]
-  before_action :require_cloud_pilot, only: %i[create_cloud cloud_token signup register calling]
+  before_action :require_cloud_pilot, only: %i[create_cloud cloud_token signup finish_signup register calling]
   before_action :require_evolution_number, only: %i[link status unlink sync_history restart voice_link voice_status voice_unlink]
   before_action :require_wa_voice, only: %i[voice_link voice_status voice_unlink]
 
@@ -55,7 +57,7 @@ class WhatsappNumbersController < ApplicationController
 
     remember_cloud_profile(number)
     # Without this Meta sends the account's messages and ticks to no one
-    # (Embedded Signup does it in WhatsappSignup#complete).
+    # (Embedded Signup does it in WhatsappSignup#connect).
     number.gateway.subscribe_app(number.waba_id)
     number.save!
     number.make_default! if attrs[:make_default] == '1'
@@ -70,17 +72,26 @@ class WhatsappNumbersController < ApplicationController
 
     whatsapp_numbers # files the company's original number first, as its default
     signup = WhatsappSignup.new(company: whatsapp_delivery_company, user: current_user)
-    number = signup.complete(code: params[:code], waba_id: params[:waba_id], phone_number_id: params[:phone_number_id],
-                             make_default: params[:make_default].to_s == '1')
-    flash[:notice] = if number.registration_pending?
-                       "“#{number.label}” is connected, but one step is left: #{number.registration_error}"
-                     else
-                       "“#{number.label}” (+#{number.phone}) is connected. Messages to it now arrive in the WhatsApp inbox."
-                     end
-    render json: { redirect: whatsapp_connection_path(anchor: "wa-number-#{number.id}") }
+    number = signup.connect(code: params[:code], waba_id: params[:waba_id], phone_number_id: params[:phone_number_id],
+                            make_default: params[:make_default].to_s == '1')
+    # Seen only if the page stops waiting for finish_signup, which sets its own.
+    flash[:notice] = "“#{number.label}” (+#{number.phone}) is connected. Meta is still finishing its setup."
+    render json: { redirect: whatsapp_connection_path(anchor: "wa-number-#{number.id}"),
+                   finish: finish_signup_whatsapp_number_path(number) }
   rescue WhatsappSignup::Error, WhatsappCloudApi::Error => e
     Rails.logger.warn("[WhatsappSignup] #{whatsapp_delivery_company}: #{e.message}")
     render json: { error: e.message }, status: :unprocessable_entity
+  end
+
+  def finish_signup
+    return render(json: { error: 'Only an official number is registered on Meta.' }, status: :unprocessable_entity) unless @number.cloud?
+
+    flash[:notice] = if WhatsappSignup.new(company: whatsapp_delivery_company, user: current_user).finish(@number)
+                       "“#{@number.label}” (+#{@number.phone}) is connected. Messages to it now arrive in the WhatsApp inbox."
+                     else
+                       "“#{@number.label}” is connected, but one step is left: #{@number.registration_error}"
+                     end
+    render json: { redirect: whatsapp_connection_path(anchor: "wa-number-#{@number.id}") }
   end
 
   def register

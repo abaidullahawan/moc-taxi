@@ -101,6 +101,8 @@ class Taxi::SysUsersController < ApplicationController
   
     def customer
       check_access_of('sys_users/customer')
+      return if performed?
+
       @sys_user_all = SysUser.where(user_group: ['Customer'])
       @q = SysUser.where(user_group: ['Customer']).ransack(params[:q])
       @q.sorts = 'id asc' if @q.result.count > 0 && @q.sorts.empty?
@@ -133,6 +135,8 @@ class Taxi::SysUsersController < ApplicationController
   
     def supplier
       check_access_of('sys_users/supplier')
+      return if performed?
+
       @sys_user_all = SysUser.where(user_group: ['Supplier'])
       @q = SysUser.where(user_group: ['Supplier']).ransack(params[:q])
       @q.sorts = 'id asc' if @q.result.count > 0 && @q.sorts.empty?
@@ -165,6 +169,8 @@ class Taxi::SysUsersController < ApplicationController
   
     def own
       check_access_of('sys_users/own')
+      return if performed?
+
       @sys_user_all = SysUser.where(user_group: ['Own'])
       @q = SysUser.where(user_group: ['Own']).ransack(params[:q])
       @q.sorts = 'id asc' if @q.result.count > 0 && @q.sorts.empty?
@@ -446,15 +452,17 @@ class Taxi::SysUsersController < ApplicationController
       @chart_of_accounts = ChartOfAccount.all
     end
 
-    def check_access_of(tempModule)
-      if check_is_hidden(tempModule.to_s)
-        respond_to do |format|
-          format.html { redirect_to dashboard_path, alert: 'Your system does not have this module' }
-        end
-      elsif check_can_accessed(tempModule.to_s) == false
-        respond_to do |format|
-          format.html { redirect_to dashboard_path, alert: 'you are not authorized.' }
-        end
+    # The tabbed listings (customer / supplier / own) are not in the check_access
+    # before_action, and the shared toolbar and rows read @module_permission, so
+    # it is set here too. As in the top-level SysUsersController.
+    def check_access_of(temp_module)
+      @module_permission = module_permission_for(temp_module)
+      return if @module_permission.blank?
+
+      if check_is_hidden(@module_permission)
+        redirect_to dashboard_path, alert: 'Your system does not have this module'
+      elsif check_can_accessed(@module_permission)
+        redirect_to dashboard_path, alert: 'You are not authorized.'
       end
     end
 

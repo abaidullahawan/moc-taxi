@@ -34,12 +34,15 @@ module WhatsappPhoneHistory
   # Asks for the COUNT messages before message, a findMessages record: the
   # oldest one the gateway has of the chat. Returns the request's id for
   # .answer. Raises Error, in words for the user, when it could not ask.
-  def ask!(number, message)
+  # alt: the chat's other address (a LID and a phone for one person), which
+  # the add-on tries when the phone sends nothing under the message's own.
+  def ask!(number, message, alt: nil)
     owner = owner!(number)
     throttle!(number)
     key = message['key'].slice('remoteJid', 'id').merge('fromMe' => message.dig('key', 'fromMe') == true)
     response = HTTParty.post(url, headers: headers, timeout: TIMEOUT,
-                                  body: { owner: owner, key: key, timestamp: message['messageTimestamp'].to_i, count: COUNT }.to_json)
+                                  body: { owner: owner, key: key, timestamp: message['messageTimestamp'].to_i,
+                                          count: COUNT, alt: alt }.compact.to_json)
     request = response.parsed_response['request'].to_s if response.success? && response.parsed_response.is_a?(Hash)
     return request if request.present?
 
@@ -49,7 +52,7 @@ module WhatsappPhoneHistory
   end
 
   # What became of a request: { state: 'waiting' }, or { state: 'arrived',
-  # messages: how many, more: false when the phone has none left }.
+  # messages: how many, more: false when the phone says it has none left }.
   # { state: 'lost' } when the gateway no longer knows it (it was restarted).
   def answer(number, request)
     return { state: 'lost' } unless request.to_s.match?(REQUEST_ID)

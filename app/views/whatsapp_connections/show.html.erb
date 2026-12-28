@@ -854,6 +854,36 @@
         signupError.textContent = message;
         signupError.hidden = false;
       }
+      // The redirect is usually this page plus #wa-number-N; a hash change
+      // alone does not load the page, so reload explicitly.
+      function signupOpen(redirect) {
+        var target = new URL(redirect, window.location.href);
+        if (target.pathname === window.location.pathname && target.search === window.location.search) {
+          window.location.hash = target.hash;
+          window.location.reload();
+        } else {
+          window.location.href = target.href;
+        }
+      }
+      // The number is saved; Meta still has to register it, which can be slow.
+      // Whatever comes of that, the page moves on to the number's card, which
+      // says if a step is left.
+      function signupFinish(data) {
+        var left = false;
+        function leave() {
+          if (left) return;
+          left = true;
+          signupOpen(data.redirect);
+        }
+        if (!data.finish) { leave(); return; }
+        signupBusy('Connected. Finishing setup…');
+        setTimeout(leave, 20000);
+        fetch(data.finish, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Accept': 'application/json', 'X-CSRF-Token': token }
+        }).then(leave, leave);
+      }
       function signupSend() {
         if (!signup || signup.sent || !signup.code) return;
         signup.sent = true;
@@ -873,18 +903,7 @@
         })
           .then(function (res) { return res.json().catch(function () { return { error: 'The server answered unexpectedly (HTTP ' + res.status + ').' }; }); })
           .then(function (data) {
-            if (data.redirect) {
-              // The redirect is usually this page plus #wa-number-N; a hash
-              // change alone does not load the page, so reload explicitly.
-              var target = new URL(data.redirect, window.location.href);
-              if (target.pathname === window.location.pathname && target.search === window.location.search) {
-                window.location.hash = target.hash;
-                window.location.reload();
-              } else {
-                window.location.href = target.href;
-              }
-              return;
-            }
+            if (data.redirect) { signupFinish(data); return; }
             signupFail(data.error || 'Connecting failed. Please try again.');
           })
           .catch(function () { signupFail('Could not reach the server. Please try again.'); });

@@ -43,7 +43,8 @@
 #   GET  search/messages  messages by their text (WhatsappMessageSearch)
 #   POST read      marks ?jid='s latest incoming messages read on the phone
 #   POST archive   archives / unarchives ?jid= in the dock and on the phone (#archive)
-#   POST pin       pins ?jid= to the top of the user's list, or unpins it (#pin)
+#   POST pin, pin/message  pins a chat to the top of the list, or a message to
+#                  the top of its chat, for everyone (WhatsappPinning)
 #   GET  groups    JSON { groups: [...] }: every group the number is in (#groups)
 #   GET  labelled  JSON { chats: [...], more: }: every chat with the label
 #                  ?name=, however old, in rounds (#labelled)
@@ -80,9 +81,10 @@ class WhatsappChatsController < ApplicationController
   include WhatsappStickerSending
   include WhatsappMessageSearch
   include WhatsappOlderMessages
+  include WhatsappPinning
 
-  before_action :require_jid, only: %i[messages ask_older older_answer read archive pin label participants]
-  before_action :require_lead_chat, only: %i[messages ask_older older_answer read], unless: :inbox_user?
+  before_action :require_jid, only: %i[messages ask_older older_answer read archive pin pin_message label participants]
+  before_action :require_lead_chat, only: %i[messages ask_older older_answer read pin_message], unless: :inbox_user?
 
   MAX_TEXT = 4000
   MESSAGES = 40
@@ -150,7 +152,7 @@ class WhatsappChatsController < ApplicationController
     return render json: { state: state, **number_choice } unless state == 'open'
     return render json: older_chats if !number && list_page > 1
 
-    # The whole inbox's list also has the user's pinned chats, however old.
+    # The whole inbox's list also has the pinned chats, however old.
     raw = WhatsappChatList.page(gateway, 1, max_age: list_age)
     WhatsappChatList.warm(gateway) unless number
     chats = number ? dock_chats(raw) : dock_chats(with_pinned_raw(raw))
@@ -198,7 +200,7 @@ class WhatsappChatsController < ApplicationController
     # jids: every address the thread was read from, so the dock matches live
     # messages filed under any of them.
     reply = { jid: @jid, jids: jids, page: page, more: pages.any? { |list| list.size >= full },
-              phone_history: WhatsappPhoneHistory.available?(dock_number),
+              phone_history: WhatsappPhoneHistory.available?(dock_number), pins: message_pins(@jids | jids),
               messages: mark_late(with_own_changes(with_senders(WhatsappInbox.messages(raw, own_jids: own_jids,
                                                                                               people: people_labels(raw))))) }
     # An official number: { window_open: } (see cloud_window).
@@ -442,6 +444,7 @@ class WhatsappChatsController < ApplicationController
     jid = target_jid or return
     gateway.delete_message(key.merge(remoteJid: message_jid(jid, row)))
     remember_change(key[:id], deleted: true)
+    unpin_deleted(key[:id], jid)
     render json: { ok: true, id: key[:id] }
   rescue EvolutionApi::Error => e
     render_error(e.message, :service_unavailable)
@@ -726,7 +729,7 @@ class WhatsappChatsController < ApplicationController
   end
 
   # POST archive?jid=[&alt[]=]: archived=true moves the chat under the list's
-  # "Archived", archived=false brings it back (WhatsappArchive). It is also
+  # "Archived", archived=false brings it back (WhatsappArchivedChat). It is also
   # archived on the phone, where the number is an Evolution one; that failing
   # (an old chat with no last message Evolution can find) does not undo it
   # here. JSON { archived:, phone: } -- phone: whether the phone was told. The
@@ -735,9 +738,12 @@ class WhatsappChatsController < ApplicationController
     return render_error('Only the whole inbox can archive chats.', :forbidden) unless inbox_user?
 
     archived = ActiveModel::Type::Boolean.new.cast(params[:archived]) != false
-    WhatsappArchive.set!(gateway.instance, @jids, archived: archived)
+    WhatsappArchivedChat.set!(dock_number, @jids, archived: archived, by: current_user)
     # As on WhatsApp, an archived chat is no longer pinned.
-    WhatsappPins.set!(gateway.instance, current_user.id, @jids, pinned: false) if archived
+    if archived
+      WhatsappPin.set_chat!(dock_number, @jids, pinned: false)
+      tell_docks(type: 'pinned_chat', pinned: nil)
+    end
     phone = begin
       # The phone's own address: WhatsApp files a LID chat under the phone too.
       gateway.archive_chat(@jids.find { |j| WhatsappInbox.phone_of(j) } || @jid, archive: archived)
@@ -747,19 +753,6 @@ class WhatsappChatsController < ApplicationController
       false
     end
     render json: { archived: archived, phone: phone }
-  end
-
-  # POST pin?jid=[&alt[]=]: pinned=true keeps the chat at the top of this
-  # user's list, pinned=false takes it off (WhatsappPins: the dock's own, as
-  # Evolution cannot pin on the phone). JSON { pinned: unix time or null }.
-  # At most WhatsappPins::MAX, as on WhatsApp. The whole inbox only.
-  def pin
-    return render_error('Only the whole inbox can pin chats.', :forbidden) unless inbox_user?
-
-    pinned = ActiveModel::Type::Boolean.new.cast(params[:pinned]) != false
-    render json: { pinned: WhatsappPins.set!(gateway.instance, current_user.id, @jids, pinned: pinned) }
-  rescue WhatsappPins::Full
-    render_error("You can pin up to #{WhatsappPins::MAX} chats. Unpin one first.", :unprocessable_entity)
   end
 
   # GET groups: JSON { groups: [...] }, every group the number is in, for the
@@ -1697,18 +1690,17 @@ class WhatsappChatsController < ApplicationController
     list
   end
 
-  # archived: true on the chats archived in the dock (WhatsappArchive), and
-  # pinned: when this user pinned the chat (WhatsappPins), else nil.
+  # archived: true on the chats archived in the dock (WhatsappArchivedChat), and
+  # pinned: when the chat was pinned (WhatsappPin), else nil.
   def mark_archived(chats)
-    marks = WhatsappArchive.for(gateway.instance)
-    pins = WhatsappPins.for(gateway.instance, current_user.id)
+    WhatsappArchivedChat.mark(dock_number, chats)
+    pins = WhatsappPin.chats_of(gateway.instance)
     chats.each do |chat|
-      chat[:archived] = WhatsappArchive.archived?(marks, chat[:jids])
-      chat[:pinned] = WhatsappPins.pinned_at(pins, chat[:jids])
+      chat[:pinned] = WhatsappPin.pinned_at(pins, chat[:jids])
     end
   end
 
-  # raw (findChats, the latest chats; read when nil) with the user's pinned
+  # raw (findChats, the latest chats; read when nil) with the pinned
   # chats it does not hold: a pinned chat stays at the top however long ago
   # it last moved. Each is asked for alone (findChats' where), kept
   # PINNED_TTL: one that moves again is in the latest list anyway. A pinned
@@ -1719,12 +1711,12 @@ class WhatsappChatsController < ApplicationController
     raw ||= WhatsappChatList.fetch(gateway)
     return raw unless gateway.is_a?(EvolutionApi)
 
-    pins = WhatsappPins.for(gateway.instance, current_user.id)
+    pins = WhatsappPin.chats_of(gateway.instance)
     return raw if pins.empty?
 
     listed = raw.to_set { |chat| chat['remoteJid'].to_s }
     extra = pins.filter_map do |pin|
-      jids = Array(pin['jids'])
+      jids = pin.jids
       next if jids.any? { |jid| listed.include?(jid) }
 
       jids.lazy.filter_map { |jid| pinned_chat(jid) }.first

@@ -54,9 +54,11 @@ Rails.application.configure do
   # Mount Action Cable outside main process or domain
   # config.action_cable.mount_path = nil
   # config.action_cable.url = 'wss://example.com/cable'
-  # Comma-separated, set in the server's moc-taxi.env.
+  # The site's own address, plus ACTION_CABLE_ORIGINS (comma-separated, in the
+  # server's moc-taxi.env). An address missing here has no live WhatsApp chat.
   config.action_cable.allowed_request_origins =
-    ENV.fetch('ACTION_CABLE_ORIGINS', '').split(',').map(&:strip).reject(&:empty?)
+    (['https://taxi.munshionclick.com'] +
+      ENV.fetch('ACTION_CABLE_ORIGINS', '').split(',').map(&:strip).reject(&:empty?)).uniq
 
   # Force all access to the app over SSL, use Strict-Transport-Security, and use secure cookies.
   # config.force_ssl = true

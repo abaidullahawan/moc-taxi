@@ -19,7 +19,7 @@
 # in the messages the dock reads or the webhook brings. So somebody saved by
 # exactly their own WhatsApp name still shows as a number with "~Name".
 #
-# One small JSON file per instance under storage/, as WhatsappArchive:
+# One small JSON file per instance under storage/, as WhatsappReadMarks:
 #   { jid => { 'n' => names told, 'own' => names they use, 'sure' => true } }
 module WhatsappPhonebook
   EVENT = 'contacts.upsert'

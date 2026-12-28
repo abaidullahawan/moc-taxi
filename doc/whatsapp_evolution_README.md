@@ -287,7 +287,7 @@ store into `whatsapp_messages`. It reads only the gateway's database, never the 
 | What | Where | Why |
 |---|---|---|
 | Chats read in the dock | `WhatsappReadMarks`, a JSON file per instance under `storage/` | Marking read through the API never lowers Evolution's unread count |
-| Chats archived in the dock | `WhatsappArchive`, a JSON file per instance | Evolution 2.3.7 drops WhatsApp's archived flag |
+| Chats archived in the dock | `WhatsappArchivedChat`, central table `whatsapp_archived_chats` (a group: on all of the company's numbers) | Evolution 2.3.7 drops WhatsApp's archived flag |
 | Chat list | `WhatsappChatList` (cache) | `findChats` sorts every message of a number (seconds on a big one); kept until a webhook says the list moved. Only with the webhook on |
 | Labels per chat | `WhatsappLabels` (cache) | `findChats` doesn't return labels; one request per chat |
 | Group subjects | `WhatsappGroupNames` (cache, 1 day) | Evolution often stores groups without a name |

@@ -239,12 +239,22 @@ passenger_max_pool_size $pool;
 passenger_pool_idle_time 0;
 server_tokens off;
 
+# No public sign-up (Devise's POST /users makes an account anyone could use),
+# and no Sidekiq dashboard, which has no login of its own.
+map "\$request_method:\$uri" \$moc_blocked {
+    default 0;
+    "~^[A-Z]+:/users/sign_up" 1;
+    "~^POST:/users(\\.[^/]*)?/*\$" 1;
+    "~^[A-Z]+:/sidekiq" 1;
+}
+
 server {
     listen 80 default_server;
     listen [::]:80 default_server;
     server_name _;
     root $DEPLOY_TO/current/public;
     client_max_body_size 50m;
+    if (\$moc_blocked) { return 403; }
 
     passenger_enabled on;
     passenger_app_env production;

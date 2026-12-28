@@ -27,12 +27,14 @@
 //   POST /chat-history           { owner: "923001112222",
 //                                  key: { remoteJid:, id:, fromMe: }, (the oldest message held)
 //                                  timestamp: 1789200000,         (its time, unix seconds)
-//                                  count: 50 }
+//                                  count: 50,
+//                                  alt: "…@lid" }                 (optional: the chat's other address)
 //                                → 202 { request: "3EB0…" }
 //   GET  /chat-history?owner=…&request=3EB0…
 //                                → { state: "waiting" }
 //                                  { state: "arrived", messages: 50, more: true }
-//                                more: false once the phone says it has none left.
+//                                messages: how many the chat can show; more: false
+//                                only once the phone says it has none left.
 //
 // If this file fails in any way, Evolution starts and runs as before; only
 // saving to the phone and asking it for older messages are unavailable.
@@ -52,6 +54,10 @@ const NO_MORE = 1;   // Conversation.EndOfHistoryTransferType: none left on the 
 const MAX_COUNT = 50; // what WhatsApp Web asks for at a time
 const ASK_AGAIN_MS = 45 * 1000;
 const KEEP_MS = 10 * 60 * 1000;
+const REACHED_MS = 6 * 60 * 60 * 1000;
+const MAX_HOPS = 4; // more requests to the phone for one of the caller's
+// Parts of a message the chat shows nothing for by themselves.
+const UNSHOWN = ['protocolMessage', 'messageContextInfo', 'senderKeyDistributionMessage', 'reactionMessage'];
 
 const sockets = new Set();
 let wrapped = null;
@@ -78,7 +84,7 @@ function track(sock) {
       if (update && update.connection === 'close') sockets.delete(sock);
     });
     sock.ev.on('messaging-history.set', function (data) {
-      try { historyArrived(ownerOf(sock), data || {}); } catch (e) { log('history not read: ' + e.message); }
+      try { historyArrived(sock, data || {}); } catch (e) { log('history not read: ' + e.message); }
     });
   } catch (e) {
     // A socket without events is still found while it says it is open.
@@ -87,11 +93,36 @@ function track(sock) {
 }
 
 // ── older messages ──────────────────────────────────────────────────────
-// { id, owner, jid, at, state, messages, more } per request, for KEEP_MS.
+// Per request, for KEEP_MS: { id (the caller's), session (the one the phone
+// is answering now), owner, chat, jid (the address asked under now), alt (the
+// chat's other address, until it is tried), key, time, hops, at, state,
+// messages, more }.
 const asked = new Set();
+
+// Where a chat got to when the phone sent only records Evolution does not
+// keep (system notices have no message body): Evolution's oldest message is
+// then still the same, and going back from it brings the same notices again.
+// "owner chat" => { from: the oldest message held, key, time, at }
+const reached = new Map();
 
 function forget() {
   asked.forEach(function (ask) { if (Date.now() - ask.at > KEEP_MS) asked.delete(ask); });
+  reached.forEach(function (r, chat) { if (Date.now() - r.at > REACHED_MS) reached.delete(chat); });
+}
+
+function seconds(time) {
+  return Number(time && typeof time === 'object' && typeof time.toNumber === 'function' ? time.toNumber() : time) || 0;
+}
+
+// What the message is, for the log: never what it says.
+function kindOf(m) {
+  const kinds = Object.keys(m.message || {}).filter(function (k) { return m.message[k] != null && UNSHOWN.indexOf(k) === -1; });
+  return kinds[0] || (m.message ? 'unshown' : 'notice ' + (m.messageStubType || '?'));
+}
+
+// Something the chat can show, so not a notice or a record about another message.
+function showable(m) {
+  return !!m.message && kindOf(m) !== 'unshown';
 }
 
 // The request a history sync answers: the one it names, else (a phone that
@@ -100,35 +131,82 @@ function forget() {
 function askFor(owner, data, jids) {
   const waiting = Array.from(asked).filter(function (ask) { return ask.owner === owner && ask.state === 'waiting'; });
   const session = data.peerDataRequestSessionId;
-  const named = session && waiting.find(function (ask) { return ask.id === session; });
+  const named = session && waiting.find(function (ask) { return ask.session === session; });
   if (named) return named;
   if (Number(data.syncType) !== ON_DEMAND) return null;
   return waiting.find(function (ask) { return jids.indexOf(ask.jid) !== -1; }) || (waiting.length === 1 ? waiting[0] : null);
 }
 
-function historyArrived(owner, data) {
+function historyArrived(sock, data) {
   if (!asked.size) return;
+  const owner = ownerOf(sock);
   const chats = data.chats || [];
   const messages = data.messages || [];
   const jids = chats.map(function (c) { return c.id; }).concat(messages.map(function (m) { return m.key && m.key.remoteJid; }));
   const ask = askFor(owner, data, jids);
   if (!ask) return;
+
+  const older = messages.filter(function (m) {
+    const at = seconds(m.messageTimestamp);
+    return m.key && m.key.id && m.key.id !== ask.key.id && at > 0 && at <= ask.time;
+  });
+  const shown = older.filter(showable).length;
+  const end = chats.some(function (c) { return Number(c.endOfHistoryTransferType) === NO_MORE; });
+  log('the phone of ' + owner + ' sent ' + messages.length + ' messages, ' + older.length + ' older, ' + shown + ' to show' +
+      (end ? ' (no more)' : '') + (shown ? '' : ': ' + (messages.slice(0, 5).map(kindOf).join(', ') || 'none')));
+
+  if (shown) return finish(ask, shown, !end);
+  if (older.length && !end) {
+    // Only notices: go on back from the oldest of them.
+    const oldest = older.reduce(function (a, b) { return seconds(b.messageTimestamp) < seconds(a.messageTimestamp) ? b : a; });
+    ask.key = { id: oldest.key.id, fromMe: oldest.key.fromMe === true };
+    ask.time = seconds(oldest.messageTimestamp);
+    reached.set(ask.owner + ' ' + ask.chat, { from: ask.from, key: ask.key, time: ask.time, at: Date.now() });
+    if (ask.hops < MAX_HOPS) return askAgain(sock, ask);
+  } else if (!older.length && ask.alt) {
+    // Nothing from before: the phone may know the chat by its other address.
+    ask.jid = ask.alt;
+    ask.alt = null;
+    return askAgain(sock, ask);
+  }
+  finish(ask, 0, !end);
+}
+
+function finish(ask, messages, more) {
   ask.state = 'arrived';
-  ask.messages = messages.length;
-  ask.more = messages.length > 0 && !chats.some(function (c) { return Number(c.endOfHistoryTransferType) === NO_MORE; });
-  log('the phone of ' + owner + ' sent ' + messages.length + ' older messages' + (ask.more ? '' : ' (no more)'));
+  ask.messages = messages;
+  ask.more = more;
+}
+
+function askAgain(sock, ask) {
+  ask.hops += 1;
+  ask.session = null;
+  askPhone(sock, ask).catch(function (e) {
+    log('history request failed for ' + ask.owner + ': ' + e.message);
+    finish(ask, 0, true);
+  });
+}
+
+async function askPhone(sock, ask) {
+  // The time is in milliseconds, whatever Baileys' own type says.
+  const id = await sock.fetchMessageHistory(ask.count, { remoteJid: ask.jid, id: ask.key.id, fromMe: ask.key.fromMe }, ask.time * 1000);
+  if (!id) throw new Error('no request id');
+  // Unless its answer came first and another one is on its way already.
+  if (!ask.session) ask.session = id;
+  return id;
 }
 
 async function askHistory(body, send) {
   const owner = String(body.owner || '');
   const key = body.key || {};
   const jid = String(key.remoteJid || '');
+  const alt = String(body.alt || '');
   const id = String(key.id || '');
-  const seconds = Math.floor(Number(body.timestamp));
+  const time = Math.floor(Number(body.timestamp));
   const count = Math.min(Math.max(Math.floor(Number(body.count)) || MAX_COUNT, 1), MAX_COUNT);
   if (!PHONE.test(owner)) return send(422, { error: 'owner must be the linked number’s digits' });
   if (!CHAT_JID.test(jid) || !MESSAGE_ID.test(id)) return send(422, { error: 'key must name a chat message' });
-  if (!(seconds > 0)) return send(422, { error: 'timestamp must be the message’s unix time' });
+  if (!(time > 0)) return send(422, { error: 'timestamp must be the message’s unix time' });
 
   const sock = socketFor(owner);
   if (!sock) return send(409, { error: 'That number is not connected to WhatsApp right now.' });
@@ -137,17 +215,18 @@ async function askHistory(body, send) {
   forget();
   // Two people scrolling the same chat, or a click repeated: one request.
   const same = Array.from(asked).find(function (a) {
-    return a.id && a.owner === owner && a.jid === jid && a.state === 'waiting' && Date.now() - a.at < ASK_AGAIN_MS;
+    return a.id && a.owner === owner && a.chat === jid && a.state === 'waiting' && Date.now() - a.at < ASK_AGAIN_MS;
   });
   if (same) return send(202, { request: same.id });
 
+  const before = reached.get(owner + ' ' + jid);
+  const on = before && before.from === id ? before : { key: { id: id, fromMe: key.fromMe === true }, time: time };
   // Kept before it is sent, so an answer cannot come first.
-  const ask = { id: null, owner: owner, jid: jid, at: Date.now(), state: 'waiting', messages: 0, more: true };
+  const ask = { id: null, session: null, owner: owner, chat: jid, jid: jid, alt: CHAT_JID.test(alt) && alt !== jid ? alt : null,
+                from: id, key: on.key, time: on.time, count: count, hops: 0, at: Date.now(), state: 'waiting', messages: 0, more: true };
   asked.add(ask);
   try {
-    // The time is in milliseconds, whatever Baileys' own type says.
-    ask.id = await sock.fetchMessageHistory(count, { remoteJid: jid, id: id, fromMe: key.fromMe === true }, seconds * 1000);
-    if (!ask.id) throw new Error('no request id');
+    ask.id = await askPhone(sock, ask);
     return send(202, { request: ask.id });
   } catch (e) {
     asked.delete(ask);

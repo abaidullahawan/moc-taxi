@@ -156,11 +156,26 @@ the number.
   6. Cloudflare passes WebSockets by default. If bot protection challenges the gateway's POSTs to
      `/whatsapp-events`, add a rule that skips that path.
 
-  **Sound for new messages:** an incoming message plays a short chime, unless that chat is open
-  on screen and the tab has focus. The bell in the panel's header turns it off for that browser.
-  On the leads page the live connection starts on page load (`GET /whatsapp-chats/live`, the
-  ticket only), so the chime plays even while the panel is closed. That applies only to users who
-  have the whole inbox. Browsers block sound until the user has clicked or typed on the page once.
+  **Sound for new messages:** an incoming message plays a short chime on every page of the app, for
+  any number the user may read, if they have the whole inbox (`whatsapp_chats/_sound.html.erb`,
+  `window.waSound`). Not when that chat is on screen in the focused tab, and once per message
+  however many tabs are open. The inbox also sounds for messages it finds by asking again, so it
+  works (up to 30s late) with the live connection down; other pages need the live connection. The
+  bell in the panel's header turns it off for that browser. A browser that blocks sound allows it
+  after one click or key press on the page.
+
+  **Pins:** a chat pinned to the top of the list, and up to 3 messages pinned in a chat, are the
+  company's own (`whatsapp_pins`, central database): everyone sees them, and they stay until
+  someone unpins them. Up to 20 chats per number. Evolution cannot pin on the phone, so nothing
+  is pinned in WhatsApp itself. The migration brings over the older per-user pins from
+  `storage/whatsapp/pinned/`.
+
+  **Archived chats:** a chat archived in the dock stays under "Archived" for everyone, through new
+  messages and new logins, until someone unarchives it (`whatsapp_archived_chats`, central
+  database). A group is archived on all of the company's numbers, a customer's chat on that number
+  only. Archiving here also archives the chat on the phone. Archiving on the phone does not reach
+  the app, as Evolution drops WhatsApp's archived flag. The migration brings over
+  `storage/whatsapp/archived/`.
 
   Allowed browser origins come from `ACTION_CABLE_ORIGINS`, comma-separated
   (`config/environments/production.rb`); it must hold the address people open the app on.

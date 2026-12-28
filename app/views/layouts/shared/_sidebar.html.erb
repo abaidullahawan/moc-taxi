@@ -23,7 +23,8 @@
     result with Nokogiri and rewrites the DOM — ~110ms, on every request, and
     the single most expensive thing on the dashboard.
 
-    The output varies on exactly five things, all in the key 
+    The output varies on exactly five things, all in the key below:
+
       * the tenant, because visibility and every route helper are per-tenant
       * its pos_settings row, because sys_type and extra_settings gate whole
         sections (Restaurant shows Tables and Kitchen only once it is switched
@@ -43,7 +44,7 @@
     tenant connection changes, so a stale entry cannot survive a tenant switch
     even if the key were wrong. %>
 <% cache([
-     "sidebar/v35",
+     "sidebar/v36",
      RequestStore.store[:company_type],
      @pos_setting&.updated_at&.to_i,
      current_user&.id,
@@ -479,8 +480,9 @@
   end
 
   # ---------------------------------------------------------------------------
-  # 4a. FastFood: a short menu.
+  # 4a. A shorter menu for some business types.
   #
+  # FastFood:
   # A restaurant was handed the whole trading/CRM menu, ~150 rows, most of which
   # it can never use. Only the MENU is trimmed -- every page still exists, and
   # permissions still decide who may open it.
@@ -501,30 +503,56 @@
   # product form requires it, so without the row a new restaurant could not
   # add its first dish.
   #
+  # Taxi (Umrah transport): it books trips on /purchase_sale_details, makes
+  # nothing and sells nothing with a serial number. Gone:
+  #   Contract           property contracts
+  #   Summary            a roll-up of the Summary row every section keeps
+  #   the (Classic) and Invoices sections   duplicates; their rows that were
+  #                      nowhere else (Daily Sale, Investment, Loan, Product
+  #                      Report) are in the main sections, see _v2_sidebar
+  # and the production, raw material, warranty and goods-damage rows.
+  #
   # Matched on labels, like category_of below; a renamed V2 row simply stops
   # being hidden rather than breaking anything.
   # ---------------------------------------------------------------------------
-  if @pos_setting&.sys_type == "FastFood"
-    ff_hidden_sections = ["CRM", "Summaries", "Accounting", "Accounts (Classic)", "Reports (Classic)",
-                          "Report (Classic)", "Invoices"]
-    ff_hidden_rows = {
-      "Sale"             => ["Orders List", "Cancel Orders", "Damage / Settlement"],
-      "Purchase"         => ["Orders List", "Cancel Orders", "Damage / Settlement"],
-      "Products"         => ["Warranties In & Out", "Warranties In", "Warranties Out", "Serial stock-take",
-                             "Stock Detail", "Stock Logs", "Production Block Types"],
-      "Users"            => ["Country", "Department"],
-      "Staffs"           => ["City", "Country"],
-      "Report"           => ["Trial Balance", "Chart of Account", "Stock Statement"],
-      "General Settings" => ["City", "Country", "Department"],
-      "System Settings"  => ["Reports Setting", "Complaints", "Contact"]
+  menu_trims = {
+    "Taxi" => {
+      # "Invoices (Classic)": what it becomes for a developer, whose menu has
+      # the subscription Invoices link too.
+      sections: ["Contract", "Summary", "Invoices", "Invoices (Classic)", "Accounts (Classic)",
+                 "Reports (Classic)", "Report (Classic)"],
+      rows: {
+        "Sales"    => ["Damage / Settlement"],
+        "Purchase" => ["Damage / Settlement"],
+        "Products" => ["Production", "Daily Production", "Raw Material Stock Log", "Warranties In & Out",
+                       "Purchase Warranties", "Sale Warranties", "Serial Adjustments", "Raw Material",
+                       "Production Block Types"]
+      }
+    },
+    "FastFood" => {
+      sections: ["CRM", "Summaries", "Accounting", "Accounts (Classic)", "Reports (Classic)",
+                 "Report (Classic)", "Invoices"],
+      rows: {
+        "Sale"             => ["Orders List", "Cancel Orders", "Damage / Settlement"],
+        "Purchase"         => ["Orders List", "Cancel Orders", "Damage / Settlement"],
+        "Products"         => ["Warranties In & Out", "Warranties In", "Warranties Out", "Serial stock-take",
+                               "Stock Detail", "Stock Logs", "Production Block Types"],
+        "Users"            => ["Country", "Department"],
+        "Staffs"           => ["City", "Country"],
+        "Report"           => ["Trial Balance", "Chart of Account", "Stock Statement"],
+        "General Settings" => ["City", "Country", "Department"],
+        "System Settings"  => ["Reports Setting", "Complaints", "Contact"]
+      }
     }
+  }
+  if (trim = menu_trims[@pos_setting&.sys_type])
     row_label = ->(a) { a.at_css("span.flex-1")&.text.to_s.strip }
 
     entries.reject! do |e|
       next false unless e[:kind] == :section
-      next true if ff_hidden_sections.include?(e[:label])
+      next true if trim[:sections].include?(e[:label])
 
-      hidden = ff_hidden_rows.fetch(e[:label], [])
+      hidden = trim[:rows].fetch(e[:label], [])
       e[:node].css("a").each do |a|
         (a.ancestors("li").first || a).remove if hidden.include?(row_label.call(a))
       end
