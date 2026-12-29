@@ -3422,26 +3422,82 @@
                h: n.getHours(), mi: n.getMinutes() };
     }
 
+    // Same scrolling parents as initSingleSelect's placeFixed: horizontal
+    // overflow on .crm-lineitems-scroll clips an absolutely positioned pop.
+    function inScroller() {
+      var lineScroll = wrap.closest('.crm-lineitems-scroll');
+      if (lineScroll) return lineScroll;
+      var tableWrap = wrap.closest('.crm-table-wrap');
+      if (tableWrap && tableWrap.scrollWidth > tableWrap.clientWidth) return tableWrap;
+      return wrap.closest('.crm-dialog-body');
+    }
+    function placeFixed() {
+      if (!inScroller()) return;
+      var r = trigger.getBoundingClientRect();
+      pop.style.position = 'fixed';
+      pop.style.left = 'auto';
+      pop.style.right = 'auto';
+      pop.style.bottom = 'auto';
+      var h = pop.offsetHeight || 280;
+      var gap = 6;
+      var below = popoverRoomBelow(trigger, r);
+      var top = r.bottom + gap;
+      if (h + gap > below && r.top - h - gap >= 8) top = r.top - h - gap;
+      pop.style.top = top + 'px';
+      var w = pop.offsetWidth || 280;
+      var left = Math.min(r.left, document.documentElement.clientWidth - w - 8);
+      pop.style.left = Math.max(8, left) + 'px';
+      wrap.classList.remove('crm-dtp--flip', 'crm-dtp--drop-up');
+    }
+    function clearFixed() {
+      pop.style.position = '';
+      pop.style.left = '';
+      pop.style.right = '';
+      pop.style.top = '';
+      pop.style.bottom = '';
+    }
+    function reanchorDtp() {
+      if (pop.hidden) return;
+      var r = trigger.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > document.documentElement.clientHeight) {
+        close();
+        return;
+      }
+      placeFixed();
+    }
+    function bindReanchor(on) {
+      var fn = on ? 'addEventListener' : 'removeEventListener';
+      window[fn]('scroll', reanchorDtp, true);
+      window[fn]('resize', reanchorDtp);
+    }
+
     function open() {
       pop.hidden = false;
       trigger.setAttribute('aria-expanded', 'true');
-      // These sit in filter bars that run to the page margin, so a popover
-      // anchored left can hang off the viewport. Measure once it is visible
-      // and flip it to the trigger's right edge instead.
-      var box = trigger.getBoundingClientRect();
-      var room = (window.innerWidth || document.documentElement.clientWidth || 0) - 8;
-      wrap.classList.toggle('crm-dtp--flip', pop.offsetWidth > 0 && box.left + pop.offsetWidth > room);
-      // Open above the field when the calendar would cover the next route row
-      // or run past the card / viewport bottom (same rule as placeFixed).
-      var gap = 6;
-      var h = pop.offsetHeight;
-      var below = popoverRoomBelow(wrap, box);
-      var above = box.top - 8;
-      wrap.classList.toggle('crm-dtp--drop-up', h + gap > below && above >= h + gap);
       syncChrome();
+      var box = trigger.getBoundingClientRect();
+      if (inScroller()) {
+        placeFixed();
+        bindReanchor(true);
+      } else {
+        // These sit in filter bars that run to the page margin, so a popover
+        // anchored left can hang off the viewport. Measure once it is visible
+        // and flip it to the trigger's right edge instead.
+        var room = (window.innerWidth || document.documentElement.clientWidth || 0) - 8;
+        wrap.classList.toggle('crm-dtp--flip', pop.offsetWidth > 0 && box.left + pop.offsetWidth > room);
+        // Open above the field when the calendar would cover the next route row
+        // or run past the card / viewport bottom (same rule as placeFixed).
+        var gap = 6;
+        var h = pop.offsetHeight;
+        var below = popoverRoomBelow(trigger, box);
+        var above = box.top - 8;
+        wrap.classList.toggle('crm-dtp--drop-up', h + gap > below && above >= h + gap);
+      }
     }
     function close() {
       pop.hidden = true;
+      clearFixed();
+      bindReanchor(false);
       trigger.setAttribute('aria-expanded', 'false');
     }
 
