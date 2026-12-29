@@ -58,9 +58,18 @@ module SaleOtherPaymentsForPurchaseSale
     return [] if collection.blank?
 
     if collection.is_a?(ActiveRecord::Relation)
-      collection.ids
+      if collection.klass == PurchaseSaleItem
+        collection.reorder(nil).distinct.pluck(:purchase_sale_detail_id)
+      else
+        collection.ids
+      end
     else
-      Array(collection).map(&:id).uniq
+      arr = Array(collection)
+      if arr.first.is_a?(PurchaseSaleItem)
+        arr.map(&:purchase_sale_detail_id).uniq
+      else
+        arr.map(&:id).uniq
+      end
     end
   end
 

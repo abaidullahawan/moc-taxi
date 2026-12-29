@@ -172,6 +172,15 @@ class PdfExportService
 
     pdf_options = { encoding: 'UTF-8', orientation: settings[:orientation], page_size: settings[:page_size] }
 
+    if settings[:footer_variant].to_s == 'user_ledger_sar'
+      pdf_options[:margin] = {
+        top: pos_setting&.pdf_margin_top.to_f,
+        bottom: pos_setting&.pdf_margin_bottom.to_f,
+        left: pos_setting&.pdf_margin_left.to_f,
+        right: pos_setting&.pdf_margin_right.to_f
+      }
+    end
+
     if settings[:header]
       pdf_header = PdfTemplateElement.find_by(pdf_template_id: nil, title: "pdf_header")
 
@@ -193,12 +202,23 @@ class PdfExportService
     end
 
     if settings[:footer]
-      pdf_options[:footer] = {
-        content: render(inline: '', layout: 'layouts/pdf_footer', assigns: assigns),
-        left: "Total Records #{job['count']}",
-        right: 'Page [page] of [topage]',
-        font_size: 8
-      }
+      pdf_options[:footer] =
+        if settings[:footer_variant].to_s == 'user_ledger_sar'
+          printed = Time.zone.now.strftime('%d %b %Y')
+          {
+            font_size: 9,
+            spacing: 4,
+            left: user_ledger_sar_footer_contact_line(pos_setting),
+            right: "#{printed} | Page [page] of [topage]"
+          }
+        else
+          {
+            content: render(inline: '', layout: 'layouts/pdf_footer', assigns: assigns),
+            left: "Total Records #{job['count']}",
+            right: 'Page [page] of [topage]',
+            font_size: 8
+          }
+        end
     end
 
     [html, pdf_options]
@@ -229,7 +249,9 @@ class PdfExportService
       end
       return if $?&.success?
 
-      raise "#{command.first} failed (exit #{$?&.exitstatus.inspect}). Output was: #{output.join("\n").last(500)}"
+      combined = output.join("\n")
+      snippet = combined.length > 2_000 ? "#{combined.first(1_000)}\n…\n#{combined.last(1_000)}" : combined
+      raise "#{command.first} failed (exit #{$?&.exitstatus.inspect}). Output was: #{snippet}"
     end
   end
 
@@ -238,6 +260,14 @@ class PdfExportService
   # since wkhtmltopdf cannot fetch them.
   def self.render(**options)
     PdfRenderContext.within { ApplicationController.render(**options) }
+  end
+
+  def self.user_ledger_sar_footer_contact_line(pos_setting)
+    bits = []
+    website = pos_setting&.website.to_s.strip.sub(/\Ahttps?:\/\//i, '')
+    bits << website if website.present?
+    pos_setting&.phone.to_s.split(/[,|]/).map(&:strip).reject(&:blank?).each { |p| bits << p }
+    bits.join(' | ')
   end
 
   private

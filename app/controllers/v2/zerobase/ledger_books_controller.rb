@@ -117,6 +117,11 @@ class V2::Zerobase::LedgerBooksController < ApplicationController
     # GET /user_types/1.json
     # GET /user_types/1
     def show
+        if params[:print_receipt].present?
+            render_ledger_book_create_receipt!
+            return
+        end
+
         @versions = PaperTrail::Version
             .where(item_type: @model_name, item_id: @model_object.id)
             .order(created_at: :desc)
@@ -247,33 +252,22 @@ class V2::Zerobase::LedgerBooksController < ApplicationController
                 end
 
                 if params[:commit].to_s == 'Save with Print'
-                    request.format = :pdf
-                    @ledger_book = @model_object
-                    @ledger_receipt_return_url = send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path")
-                    format.pdf do
-                        render pdf: 'Sale-Order',
-                               template: v2_ledger_book_receipt_pdf_template,
-                               layout: 'pdf.html',
-                               page_size: 'A8',
-                               margin_top: '0',
-                               margin_right: '0',
-                               margin_bottom: '0',
-                               margin_left: '0',
-                               encoding: 'UTF-8',
-                               show_as_html: true
-                    end
-                else
-                    notice = "#{@model_name.underscore.humanize} was successfully created."
-                    ledger_index_path = send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path")
-                    after_create_path = get_request_referrer
-                    after_create_path = ledger_index_path if after_create_path.blank?
-                    if @pos_setting_sys_type == 'mobileshop'
-                        format.html { redirect_to send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_url"), notice: notice }
-                    else
-                        format.html { redirect_to after_create_path, notice: notice }
-                    end
-                    format.json { render :show, status: :created, location: @model_object }
+                    receipt_url = v2_route("v2_#{@pos_setting_sys_type_downcase}_ledger_book_path",
+                                           @model_object, print_receipt: 1)
+                    format.html { redirect_to receipt_url }
+                    format.json { redirect_to receipt_url }
+                    return
                 end
+
+                notice = "#{@model_name.underscore.humanize} was successfully created."
+                ledger_index_path = v2_ledger_books_index_path
+                after_create_path = ledger_books_after_create_redirect_path(ledger_index_path)
+                if @pos_setting_sys_type == 'mobileshop'
+                    format.html { redirect_to v2_ledger_books_index_url, notice: notice }
+                else
+                    format.html { redirect_to after_create_path, notice: notice }
+                end
+                format.json { render :show, status: :created, location: @model_object }
             else
                 prepare_ledger_book_form_collections
                 format.html { render :new }
@@ -319,7 +313,7 @@ class V2::Zerobase::LedgerBooksController < ApplicationController
             respond_to do |format|
                 flash.now[:notice] = "#{@model_name.underscore.humanize} was successfully updated."
                 format.html do
-                    redirect_to send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_url"),
+                    redirect_to v2_ledger_books_index_url,
                                 notice: flash.now[:notice]
                 end
                 format.json { render :show, status: :ok, location: @model_object }
@@ -355,7 +349,7 @@ class V2::Zerobase::LedgerBooksController < ApplicationController
             respond_to do |format|
             flash.now[:notice] = "#{@model_name.underscore.humanize} was successfully Deleted."
             format.js
-            format.html { redirect_to send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_url"), notice: "#{@model_name.underscore.humanize} was successfully Deleted." }
+            format.html { redirect_to v2_ledger_books_index_url, notice: "#{@model_name.underscore.humanize} was successfully Deleted." }
             end
         rescue ActiveRecord::RecordInvalid => e
             respond_to do |format|
@@ -392,7 +386,7 @@ class V2::Zerobase::LedgerBooksController < ApplicationController
         respond_to do |format|
             flash.now[:notice] = "#{@model_name.underscore.humanize} was successfully Restored."
             format.js
-            format.html { redirect_to send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_url"), notice: "#{@model_name.underscore.humanize} was successfully Restored." }
+            format.html { redirect_to v2_ledger_books_index_url, notice: "#{@model_name.underscore.humanize} was successfully Restored." }
         end
     end
 
@@ -405,7 +399,7 @@ class V2::Zerobase::LedgerBooksController < ApplicationController
         respond_to do |format|
             flash.now[:notice] = "#{@model_name.underscore.humanize} was deleted permanently."
             format.js
-            format.html { redirect_to send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_url"), notice: "#{@model_name.underscore.humanize} was deleted permanently." }
+            format.html { redirect_to v2_ledger_books_index_url, notice: "#{@model_name.underscore.humanize} was deleted permanently." }
             format.json { render :show, status: :ok, location: @model_object }
         end
     end  
@@ -512,7 +506,7 @@ class V2::Zerobase::LedgerBooksController < ApplicationController
     def create_payment
         create_missing_payment(@model_object,
                                comment: 'User LedgerBook Payment',
-                               fallback: send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path"))
+                               fallback: v2_ledger_books_index_path)
     end
 
     private
@@ -681,8 +675,13 @@ class V2::Zerobase::LedgerBooksController < ApplicationController
     LEDGER_PDF_DEFAULT_TITLE = 'Ledger Books Pdf for index'
     LEDGER_PDF_OPENING_TITLE = 'Ledger Books Pdf for index (Opening Balance)'
     LEDGER_PDF_LAYOUT_OPENING = 'opening_balance'
+    # Rawahel SAR layout in code (not each tenant's pdf_templates row), as leads EXPORT_PDF_TEMPLATE.
+    USER_LEDGER_SAR_PDF_TEMPLATE = Rails.root.join('app/views/pdf_exports/ledger_books_user_ledger_sar.html.erb')
+    USER_LEDGER_SAR_PDF_SETTINGS = '{"header": false, "footer": true, "page_size": "A4", ' \
+                                   '"orientation": "Portrait", "footer_variant": "user_ledger_sar"}'
 
-  private_constant :LEDGER_PDF_DEFAULT_TITLE, :LEDGER_PDF_OPENING_TITLE, :LEDGER_PDF_LAYOUT_OPENING
+  private_constant :LEDGER_PDF_DEFAULT_TITLE, :LEDGER_PDF_OPENING_TITLE, :LEDGER_PDF_LAYOUT_OPENING,
+                   :USER_LEDGER_SAR_PDF_TEMPLATE, :USER_LEDGER_SAR_PDF_SETTINGS
 
     def ledger_opening_balance_pdf?
         params[:pdf_layout].to_s == LEDGER_PDF_LAYOUT_OPENING
@@ -695,15 +694,27 @@ class V2::Zerobase::LedgerBooksController < ApplicationController
 
     def download_ledger_index_pdf!
         prepare_ledger_list_export!
+        export_scope = @sorted_data.presence || @q.result
+        LedgerBook.preload_legacy_vouchers_for_export!(export_scope)
         method_name = ledger_pdf_export_method_name
         record = ledger_index_pdf_template if method_name == 'index'
-        @pdf_export_template_record = record
+        if method_name == 'index' && !ledger_opening_balance_pdf?
+            @pdf_export_template_record = ledger_user_ledger_sar_pdf_settings_record
+            template_body = File.read(USER_LEDGER_SAR_PDF_TEMPLATE)
+        else
+            @pdf_export_template_record = record
+            template_body = record&.content
+        end
         download_pdf_file(
             table_name: @table_name,
             method_name: method_name,
             controller_name: "#{@table_name}_controller",
-            template: record&.content
+            template: template_body
         )
+    end
+
+    def ledger_user_ledger_sar_pdf_settings_record
+        Struct.new(:content, :extra_settings).new('', USER_LEDGER_SAR_PDF_SETTINGS)
     end
 
     # Row-menu ?pdf=show / ?csv=show (crm_row_menu) vs list exports (?pdf=index).
@@ -937,6 +948,39 @@ class V2::Zerobase::LedgerBooksController < ApplicationController
             @model_object.credit = 0 if @model_object.credit.to_i >= pos_credit_value
             @model_object.debit = 0 if @model_object.debit.to_i >= pos_debit_value
         end
+    end
+
+    def render_ledger_book_create_receipt!
+        request.format = :pdf
+        @ledger_book = @model_object
+        @ledger_receipt_return_url = v2_ledger_books_index_path
+        render pdf: 'Sale-Order',
+               template: v2_ledger_book_receipt_pdf_template,
+               layout: 'pdf.html',
+               page_size: 'A8',
+               margin_top: '0',
+               margin_right: '0',
+               margin_bottom: '0',
+               margin_left: '0',
+               encoding: 'UTF-8',
+               show_as_html: true
+    end
+
+    def v2_ledger_books_index_path(*args, **options)
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_path", *args, **options)
+    end
+
+    def v2_ledger_books_index_url(*args, **options)
+        v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_url", *args, **options)
+    end
+
+    # After create, honour the referrer unless it is a legacy /v2/<type>/ledger_books bookmark.
+    def ledger_books_after_create_redirect_path(ledger_index_path)
+        referrer = get_request_referrer
+        return ledger_index_path if referrer.blank?
+        return ledger_index_path if referrer.match?(%r{/v2/})
+
+        referrer
     end
 
     # Balance after all existing ledger rows for this user (opening + sum(credit − debit)).

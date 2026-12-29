@@ -138,6 +138,8 @@ class ApplicationController < ActionController::Base
   # Cookie session store is capped at 4KB; Ransack filter URLs on the sale book
   # list were being stored whole in session[:referrer] / [:redirect_url] and blew
   # past that after PDF export or heavy search.
+  # Store path + query only. Rebuilding scheme://host dropped a non-default
+  # port (localhost:3010) and sent Save to Apache on port 80.
   SESSION_STORED_URL_MAX_BYTES = 900
 
   def shrink_session_stored_urls
@@ -180,6 +182,7 @@ class ApplicationController < ActionController::Base
     return str.byteslice(0, SESSION_STORED_URL_MAX_BYTES)
   else
     path = uri.path.presence || '/'
+    path = "/#{path}" unless path.start_with?('/')
     if uri.query.present?
       qs = Rack::Utils.parse_query(uri.query)
       qs.except!('q')
@@ -195,14 +198,11 @@ class ApplicationController < ActionController::Base
 
       query = qs.to_query
       str = query.present? ? "#{path}?#{query}" : path
-      str = "#{uri.scheme}://#{uri.host}#{str}" if uri.host.present?
+    else
+      str = path
     end
 
-    if str.bytesize > SESSION_STORED_URL_MAX_BYTES
-      path_only = path
-      str = uri.host.present? ? "#{uri.scheme}://#{uri.host}#{path_only}" : path_only
-    end
-
+    str = path if str.bytesize > SESSION_STORED_URL_MAX_BYTES
     str.bytesize > SESSION_STORED_URL_MAX_BYTES ? str.byteslice(0, SESSION_STORED_URL_MAX_BYTES) : str
   end
 
@@ -1106,12 +1106,9 @@ class ApplicationController < ActionController::Base
   end
 
   def set_company_type
-
-    if current_user&.superAdmin&.company_type.present?
-      RequestStore.store[:company_type] = current_user.superAdmin.company_type
-    elsif params[:receivable].present?
-      RequestStore.store[:company_type] = params[:receivable].to_s
-    end
+    tenant = current_user&.superAdmin&.company_type.presence || current_user&.company_type.presence
+    tenant ||= tenant_key_from_receivable(params[:receivable]) if params[:receivable].present?
+    RequestStore.store[:company_type] = tenant if tenant.present?
     ApplicationRecord.set_connection
 
     @pos_setting = PosSetting.last
@@ -1528,6 +1525,32 @@ class ApplicationController < ActionController::Base
   end
 
   private
+
+  # Shared invoice links pass ?receivable= as either the tenant key (taxi) or
+  # PosSetting#company_mask (uts). Only the tenant key is a database.yml suffix.
+  def tenant_key_from_receivable(raw)
+    key = raw.to_s.strip
+    return if key.blank?
+    return key if TenantRegistry.registered?(key)
+
+    prefix = "#{Rails.env}_"
+    CrmToLeadsMigration::ConnectionSwitcher.database_env_names.each do |env_name|
+      next unless env_name.start_with?(prefix)
+
+      company = env_name.delete_prefix(prefix)
+      matched = false
+      begin
+        CrmToLeadsMigration::ConnectionSwitcher.with_env(env_name) do
+          matched = PosSetting.where('LOWER(company_mask) = ?', key.downcase).exists?
+        end
+      rescue StandardError
+        matched = false
+      end
+      return company if matched
+    end
+
+    nil
+  end
 
   # NAVBAR_FOLLOW_UPS: how many follow-ups the bell's popover lists.
   NAVBAR_FOLLOW_UPS = 12

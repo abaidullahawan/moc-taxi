@@ -4325,6 +4325,9 @@
     var hidden = document.getElementById('sar_to_pkr_rate_hidden');
     var input = document.getElementById('sar_to_pkr_rate_input');
     if (hidden && input) hidden.value = input.value || '';
+    var prevHidden = document.getElementById('previous_balance_sar_hidden');
+    var prevInput = document.getElementById('previous_balance_sar_input');
+    if (prevHidden && prevInput) prevHidden.value = prevInput.value || '';
   }
 
   function submitExportProxy(form, proxy, opts) {

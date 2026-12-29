@@ -77,8 +77,20 @@ module V2Route
   end
 
   def self.compute(route_name, verb)
-    return false unless verb == 'GET'
     return true if FLAT_TAXI_GET_ROUTES.include?(route_name)
+
+    if verb == 'POST'
+      # Flat collection creates: POST /ledger_books -> v2#create (flat_member_slugs).
+      route = Rails.application.routes.named_routes[route_name]
+      return false unless route
+
+      path = route.path.spec.to_s.sub('(.:format)', '')
+      return false if path.include?(':')
+
+      return Rails.application.routes.recognize_path(path, method: 'POST')[:controller].to_s.start_with?('v2/')
+    end
+
+    return false unless verb == 'GET'
 
     route = Rails.application.routes.named_routes[route_name]
     return false unless route

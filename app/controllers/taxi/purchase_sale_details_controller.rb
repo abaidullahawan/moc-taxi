@@ -4,6 +4,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
 
   include PrefillsTransactionDate
   include SaleOtherPaymentsForPurchaseSale
+  before_action :ensure_public_show_tenant, only: :show
   before_action :set_purchase_sale_detail, only: %i[pdf_download_for_psd show edit update destroy]
   before_action :check_access, except: [:show]
   before_action :set_user, only: %i[new edit]
@@ -50,9 +51,14 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
     # Full filtered voucher id list (CSV, Company Bill, footer totals).
     purchase_sale_detail_k = @k.result.reorder(nil).distinct.pluck('purchase_sale_details.id')
     @purchase_sale_detail_k = purchase_sale_detail_k
-    # Paginate vouchers, not join rows — multi-route sales no longer hide invoices on later pages.
+    @taxi_sale_index_by_ride = taxi_sale_index_line_by_ride?
     @purchase_sale_details = paginated_taxi_sale_index_details(purchase_sale_detail_k)
-    populate_sale_other_payment_index_vars_if_sale_list!(@purchase_sale_details, purchase_sale_detail_k)
+    @taxi_sale_ride_items =
+      if @taxi_sale_index_by_ride
+        paginated_taxi_sale_ride_items(purchase_sale_detail_k)
+      end
+    page_records = @taxi_sale_index_by_ride ? @taxi_sale_ride_items : @purchase_sale_details
+    populate_sale_other_payment_index_vars_if_sale_list!(page_records, purchase_sale_detail_k)
     @suppliers = SysUser.where(user_group: %i[Supplier Both Own])
     @customers = SysUser.where(user_group: %i[Customer Supplier Both Salesman])
     @staffs = Staff.loader_active_staff
@@ -117,24 +123,42 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
             @pos_setting=PosSetting.first
             if params[:sale_submit].eql?("Company-Bill")
               psd_ids = company_bill_psd_ids(purchase_sale_detail_k)
-              @purchase_sale_details = PurchaseSaleDetail.includes(:purchase_sale_items, :sys_user).where(id: psd_ids).order(:created_at)
+              @purchase_sale_details = taxi_sale_index_ordered_records(
+                psd_ids,
+                includes: [:sys_user, { purchase_sale_items: :product }]
+              )
               populate_sale_other_payment_index_vars!(psd_ids, psd_ids)
               assign_psd_index_totals!(psd_ids)
               @sar_to_pkr_rate = fetch_sar_to_pkr_rate
-            elsif params[:sale_submit].eql?("Simple-Sale-Details") ||
-                  params[:sale_submit] == "Total Sale PDF A4"
+              @previous_balance_sar = fetch_previous_balance_sar
+              @skip_pdf_header = true
+            elsif params[:sale_submit].eql?("Simple-Sale-Details")
+              @purchase_sale_details = taxi_sale_index_ordered_records(
+                purchase_sale_detail_k,
+                includes: [:sys_user, { purchase_sale_items: :product }]
+              )
+              @skip_pdf_header = true
+            elsif params[:sale_submit] == "Total Sale PDF A4"
               assign_sale_export_records!(purchase_sale_detail_k)
             end
-            render pdf: '['+(PurchaseSaleDetail.where(id:purchase_sale_detail_ids_from(@purchase_sale_details)).joins(:sys_user).pluck('name').uniq.join(' '))+']'+@created_at_gteq.to_s+'-'+@created_at_lteq.to_s,
+            pdf_name = params[:sale_submit].eql?("Company-Bill") ? company_bill_pdf_download_name(@purchase_sale_details) : sale_list_pdf_download_name(@purchase_sale_details)
+            rider_details_pdf = params[:sale_submit].eql?("Simple-Sale-Details")
+            company_bill_pdf = params[:sale_submit].eql?("Company-Bill")
+            styled_sale_pdf = rider_details_pdf || company_bill_pdf
+            pdf_margin_opts =
+              if styled_sale_pdf
+                wicked_pdf_margins_from_pos_setting(@pos_setting)
+              else
+                { margin: { top: 0, bottom: 0, left: 0, right: 0 } }
+              end
+            render pdf: pdf_name,
             layout: 'pdf.html',
             page_size: 'A4',
-            margin_top: '0',
-            margin_right: '0',
-            margin_bottom: '0',
-            margin_left: '0',
+            **pdf_margin_opts,
             encoding: "UTF-8",
-            footer:  {             # optional, use 'pdf_plain' for a pdf_plain.html.pdf.erb file, defaults to main layout
-              right: '[page] of [topage]'},
+            footer: styled_sale_pdf ? rider_details_wicked_pdf_footer(@pos_setting) : {
+              right: '[page] of [topage]'
+            },
             show_as_html: (params[:debug].present? || false)
           end
         end
@@ -1209,6 +1233,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       'sale' => params[:sale],
       'return' => params[:return],
       'sar_to_pkr_rate' => params[:sar_to_pkr_rate],
+      'previous_balance_sar' => params[:previous_balance_sar],
       'purchase_sale_detail_ids' => Array(params[:purchase_sale_detail_ids]).map(&:to_s)
     }
     write_export_stash_file(token, payload)
@@ -1271,6 +1296,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       params[:sale] ||= stash[:sale] if stash[:sale].present?
       params[:return] ||= stash[:return] if stash[:return].present?
       params[:sar_to_pkr_rate] ||= stash[:sar_to_pkr_rate] if stash[:sar_to_pkr_rate].present?
+      params[:previous_balance_sar] ||= stash[:previous_balance_sar] if stash.key?(:previous_balance_sar)
       if stash[:purchase_sale_detail_ids].present?
         params[:purchase_sale_detail_ids] = stash[:purchase_sale_detail_ids]
       end
@@ -1310,6 +1336,56 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       Array(params[:purchase_sale_detail_ids]).map(&:to_i) & Array(allowed_ids)
     end
 
+    def sale_list_pdf_download_name(records)
+      party = PurchaseSaleDetail.where(id: purchase_sale_detail_ids_from(records)).joins(:sys_user).pluck('name').uniq.join(' ')
+      "[#{party}]#{@created_at_gteq}-#{@created_at_lteq}"
+    end
+
+    # Shorter wkhtmltopdf title than listing every company name (avoids huge HTML metadata).
+    def company_bill_pdf_download_name(records)
+      names = records.map { |r| r.sys_user&.name }.compact.map(&:squish).uniq
+      party =
+        if names.empty?
+          nil
+        elsif names.one?
+          names.first
+        else
+          shown = names.first(3).join(', ')
+          names.size > 3 ? "#{shown} +#{names.size - 3} more" : shown
+        end
+      ['Company Bill', party].compact.join(' ')
+    end
+
+    # wicked_pdf reads margin: { top, bottom, left, right } (mm), not margin_top keys.
+    def wicked_pdf_margins_from_pos_setting(pos_setting)
+      {
+        margin: {
+          top: pos_setting&.pdf_margin_top.to_f,
+          bottom: pos_setting&.pdf_margin_bottom.to_f,
+          left: pos_setting&.pdf_margin_left.to_f,
+          right: pos_setting&.pdf_margin_right.to_f
+        }
+      }
+    end
+
+    def rider_details_footer_contact_line(pos_setting)
+      bits = []
+      website = pos_setting&.website.to_s.strip.sub(/\Ahttps?:\/\//i, '')
+      bits << website if website.present?
+      pos_setting&.phone.to_s.split(/[,|]/).map(&:strip).reject(&:blank?).each { |p| bits << p }
+      bits.join(' | ')
+    end
+
+    def rider_details_wicked_pdf_footer(pos_setting)
+      printed = Time.zone.now.strftime('%d %b %Y')
+      {
+        font_size: 9,
+        spacing: 4,
+        left: rider_details_footer_contact_line(pos_setting),
+        right: "#{printed} | Page [page] of [topage]"
+      }
+    end
+
     def assign_psd_index_totals!(psd_ids)
       scope = PurchaseSaleDetail.where(id: psd_ids)
       @total_bil = scope.sum(:total_bill)
@@ -1327,8 +1403,19 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       nil
     end
 
-    # Default: voucher Time column (created_at), newest first. When tour-date
-    # filters (or alert) are active, sort by earliest route pickup on each voucher.
+    def fetch_previous_balance_sar
+      raw = params[:previous_balance_sar].to_s.strip.gsub(',', '')
+      return nil if raw.blank?
+
+      val = raw.to_f
+      return nil if val.negative?
+
+      val.round(2)
+    end
+
+    # Sale list default: earliest route pickup on each voucher (asc). Purchase list
+    # or an explicit q[s] sort uses created_at / chosen column. Tour-date filters
+    # and alert always use pickup order.
     def taxi_sale_index_ordered_psd_ids(psd_ids)
       return [] if psd_ids.blank?
 
@@ -1355,11 +1442,49 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       return true if params[:alert].present?
 
       q = params[:q]
-      return false if q.blank?
+      if q.present?
+        q = q.to_unsafe_h if q.respond_to?(:to_unsafe_h)
+        return true if q[:purchase_sale_items_expiry_date_gteq].present? ||
+          q[:purchase_sale_items_expiry_date_lteq].present?
+      end
+
+      params[:sale].present? && taxi_sale_index_sort_param_blank?
+    end
+
+    def taxi_sale_index_sort_param_blank?
+      q = params[:q]
+      return true if q.blank?
 
       q = q.to_unsafe_h if q.respond_to?(:to_unsafe_h)
-      q[:purchase_sale_items_expiry_date_gteq].present? ||
-        q[:purchase_sale_items_expiry_date_lteq].present?
+      q[:s].blank?
+    end
+
+    # Sale list default: one table row per route, pickup time asc (matches Rider details PDF).
+    def taxi_sale_index_line_by_ride?
+      params[:sale].present? && taxi_sale_index_sort_by_tour_time?
+    end
+
+    def taxi_sale_ride_items_scope(psd_ids)
+      scope = PurchaseSaleItem.where(purchase_sale_detail_id: psd_ids)
+      tour_from = params.dig(:q, :purchase_sale_items_expiry_date_gteq).presence
+      tour_to = params.dig(:q, :purchase_sale_items_expiry_date_lteq).presence
+      if tour_from.present? || tour_to.present?
+        from_time = tour_from.present? ? tour_from.to_time : nil
+        to_time = tour_to.present? ? tour_to.to_time : nil
+        scope = scope.where.not(expiry_date: nil)
+        scope = scope.where('purchase_sale_items.expiry_date >= ?', from_time) if from_time
+        scope = scope.where('purchase_sale_items.expiry_date <= ?', to_time) if to_time
+      end
+      scope.order(Arel.sql('purchase_sale_items.expiry_date IS NULL, purchase_sale_items.expiry_date ASC'))
+    end
+
+    def paginated_taxi_sale_ride_items(psd_ids)
+      per = 50
+      return PurchaseSaleItem.none.page(params[:page]).per(per) if psd_ids.blank?
+
+      taxi_sale_ride_items_scope(psd_ids)
+        .includes(:product, purchase_sale_detail: :sys_user)
+        .page(params[:page]).per(per)
     end
 
     def taxi_sale_index_ordered_records(psd_ids, includes:)
@@ -1408,6 +1533,16 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       # Never let the bare created_at attribute reach ransack; it is not a
       # valid predicate and filters out every row.
       q.delete(:created_at)
+    end
+
+    # Show is public for QR invoices, which carry ?receivable=. Print links
+    # from the sales list used to omit it, so a logged-out request looked up
+    # the voucher on the primary database and raised RecordNotFound.
+    def ensure_public_show_tenant
+      return if current_user.present?
+      return if RequestStore.store[:company_type].present?
+
+      authenticate_user!
     end
 
     # Use callbacks to share common setup or constraints between actions.

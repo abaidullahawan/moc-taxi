@@ -27,6 +27,14 @@
 module VoucherQuery
   HEADER_MODELS = %w[Purchase PurchaseReturn Sale SaleReturn].freeze
 
+  # Lines pdf_details reads on each split copy during a ledger PDF export.
+  LEGACY_COPY_INCLUDES = {
+    'Purchase' => { purchase_items: %i[product item] },
+    'PurchaseReturn' => { purchase_return_items: %i[product item] },
+    'Sale' => { sale_items: %i[product item] },
+    'SaleReturn' => { sale_return_items: %i[product item] }
+  }.freeze
+
   TYPES = {
     'Purchase' => 'Purchase', 'InWard' => 'Purchase',
     'PurchaseReturn' => 'PurchaseReturn', 'InwardReturn' => 'PurchaseReturn',
@@ -85,6 +93,29 @@ module VoucherQuery
       return copy if copy
     end
     nil
+  end
+
+  # Fills +into+ (legacy_psd_id => voucher or nil) with at most four queries per
+  # header table, instead of up to four per id (#copy_of in a loop).
+  def preload_legacy_copies(legacy_ids, into:)
+    legacy_ids = Array(legacy_ids).map(&:presence).compact.uniq
+    return into if legacy_ids.empty?
+
+    remaining = legacy_ids.reject { |id| into.key?(id) }
+    HEADER_MODELS.each do |name|
+      break if remaining.empty?
+
+      model = name.constantize
+      next unless model.connection.schema_cache.columns_hash(model.table_name).key?('legacy_psd_id')
+
+      scope = model.where(legacy_psd_id: remaining)
+      includes = LEGACY_COPY_INCLUDES[name]
+      scope = scope.includes(includes) if includes
+      scope.find_each { |copy| into[copy.legacy_psd_id] = copy }
+      remaining = remaining.reject { |id| into.key?(id) }
+    end
+    remaining.each { |id| into[id] = nil }
+    into
   end
 
   def sum(relations, column)

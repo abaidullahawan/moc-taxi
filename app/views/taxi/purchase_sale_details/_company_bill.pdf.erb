@@ -1,146 +1,292 @@
 <style>
+  body.bond_pos_pdf { padding-left: 0; }
+  .cb-wrap {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 12px;
+    color: #111;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+  }
+  .cb-header-box {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0 0 12px;
+    background-color: #DFE8F4;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .cb-header-box td {
+    border: none;
+    font-size: 12px;
+    line-height: 1.45;
+    padding: 12px 10px;
+    vertical-align: top;
+    color: #333;
+  }
+  .cb-header-box .cb-h-title { font-weight: bold; color: #111; }
+  .cb-header-box .cb-h-left { width: 38%; text-align: left; }
+  .cb-header-box .cb-h-mid { width: 34%; text-align: left; }
+  .cb-header-box .cb-h-right { width: 28%; text-align: right; }
+  .cb-logo-area {
+    min-height: 80px;
+    margin: 0 0 12px;
+    text-align: center;
+  }
+  .cb-logo-area img {
+    display: block;
+    margin: 0 auto;
+    max-height: 76px;
+    width: auto;
+    max-width: 240px;
+  }
   .cb-table {
     border-collapse: collapse;
     width: 100%;
+    table-layout: fixed;
+    border: none;
   }
   .cb-table th, .cb-table td {
-    border: 1px solid #000;
-    padding: 6px 8px;
+    border: none;
     font-size: 11px;
+    padding: 8px 5px;
+    vertical-align: middle;
+    word-wrap: break-word;
+    line-height: 1.35;
   }
-  .cb-header {
-    background-color: #86d8d0;
-    text-align: center;
+  .cb-table thead th {
+    background-color: #214D52;
+    color: #fff;
+    font-weight: bold;
+    text-align: left;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    font-size: 11px;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
-  .cb-header2 {
-    background-color: #d6f2ef;
-    text-align: center;
+  .cb-table tbody tr { page-break-inside: avoid; }
+  .cb-table tbody tr.cb-row-a td {
+    background-color: #DFE8F4;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
-  .cb-header-color {
-    color: #2b7366;
-    text-align: center;
+  .cb-table tbody tr.cb-row-b td {
+    background-color: #EFE8DA;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
-  .cb-total-bg {
-    background-color: #dddddd;
+  .cb-num { text-align: right; white-space: nowrap; }
+  .cb-summary-wrap {
+    width: 48%;
+    margin: 14px 0 0 auto;
+    clear: both;
   }
-  .text-center { text-align: center; }
-  .text-right { text-align: right; }
+  .cb-summary-light,
+  .cb-summary-total {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0;
+    font-size: 12px;
+  }
+  .cb-summary-light td {
+    border: none;
+    padding: 7px 10px;
+    vertical-align: middle;
+    background-color: #DFE8F4;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .cb-summary-light .cb-s-label {
+    text-align: left;
+    color: #333;
+    width: 55%;
+  }
+  .cb-summary-light .cb-s-val {
+    text-align: right;
+    font-weight: bold;
+    color: #111;
+    width: 45%;
+  }
+  .cb-summary-total td {
+    border: none;
+    padding: 10px;
+    vertical-align: middle;
+    background-color: #214D52;
+    color: #fff;
+    font-weight: bold;
+    text-transform: uppercase;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .cb-summary-total tr.cb-total-split td {
+    border-top: 1px solid #fff;
+  }
+  .cb-summary-total .cb-s-label { text-align: left; width: 55%; color: #fff; }
+  .cb-summary-total .cb-s-val { text-align: right; width: 45%; color: #fff; }
 </style>
 
-<% company = @purchase_sale_details.first&.sys_user %>
-<% sar_to_pkr_rate = @sar_to_pkr_rate %>
+<%
+  company = @purchase_sale_details.first&.sys_user
+  sar_to_pkr_rate = @sar_to_pkr_rate
 
-<% if @pos_setting&.logo_images&.attached? %>
-  <%= wicked_pdf_image_tag @pos_setting.logo_images&.first&.service_url, style: 'width: 100%; height: 200px' %>
-<% end %>
+  period_from = @created_at_gteq.respond_to?(:to_date) ? @created_at_gteq.to_date : nil
+  period_to = @created_at_lteq.respond_to?(:to_date) ? @created_at_lteq.to_date : nil
+  period_label =
+    if period_from && period_to
+      if period_from.year == period_to.year
+        "#{period_from.strftime('%-d %b')} - #{period_to.strftime('%-d %b %Y')}"
+      else
+        "#{period_from.strftime('%-d %b %Y')} - #{period_to.strftime('%-d %b %Y')}"
+      end
+    else
+      '—'
+    end
 
-<table class="cb-table">
-  <tr>
-    <th class="cb-header" colspan="4">Bill to</th>
-  </tr>
-  <tr>
-    <th style="width: 20%;">Company</th>
-    <td class="text-center" colspan="3"><%= company&.name %></td>
-  </tr>
-  <tr>
-    <th>Office</th>
-    <td class="text-center" colspan="3"><%= company&.occupation %></td>
-  </tr>
-  <tr>
-    <th>Contact</th>
-    <td class="text-center"><%= company&.contact&.mobile %></td>
-    <td class="text-center" colspan="2">Date: <%= Time.zone.now.strftime('%d %B %Y') %></td>
-  </tr>
-  <tr>
-    <th>SAR to PKR Rate</th>
-    <td class="text-center" colspan="3">
-      <% if sar_to_pkr_rate.present? %>
-        1 SAR = <%= sar_to_pkr_rate %> PKR
-      <% else %>
-        —
-      <% end %>
-    </td>
-  </tr>
-</table>
+  issued_on = Time.zone.now.strftime('%-d %b %Y')
+  sar_rate_label = sar_to_pkr_rate.present? ? sar_to_pkr_rate : 'Not provided'
 
-<table class="cb-table" style="margin-top: 10px;">
-  <thead>
-    <tr class="cb-header">
-      <th style="width: 5%;">Sr#</th>
-      <th>Date</th>
-      <th>Customer Name</th>
-      <th>Cell No</th>
-      <th>No. of Trips</th>
-      <th>Invoice #</th>
-      <th>Vehicle</th>
-      <th>Amount in PKR</th>
-      <th>Amount in SAR</th>
-      <th>Paid / Unpaid</th>
-    </tr>
-  </thead>
-  <tbody>
-    <% total_sar = 0.0 %>
-    <% total_pkr = 0.0 %>
-    <% @purchase_sale_details.each_with_index do |purchase_sale_detail, index| %>
-      <% sar = purchase_sale_detail.total_bill.to_f.round(2) %>
-      <% pkr = sar_to_pkr_rate.present? ? (sar * sar_to_pkr_rate.to_f).round(2) : nil %>
-      <% total_sar += sar %>
-      <% total_pkr += pkr if pkr %>
-      <% sale_other = (@sale_other_payment_credit_sum_by_psd_id || {})[purchase_sale_detail.id].to_f %>
-      <% remaining_row = (purchase_sale_detail.total_bill.to_f - purchase_sale_detail.discount_price.to_f - purchase_sale_detail.amount.to_f - sale_other).round(2) %>
-      <% status = remaining_row.positive? ? 'Unpaid' : 'Paid' %>
-      <% vehicles = purchase_sale_detail.purchase_sale_items.map { |i| i.size_13 }.reject(&:blank?).uniq.join(' + ') %>
-      <tr>
-        <td class="text-center"><%= index + 1 %></td>
-        <td class="text-center"><%= purchase_sale_detail.created_at&.strftime('%-d-%b-%y') %></td>
-        <td><%= purchase_sale_detail.l_c %></td>
-        <td><%= purchase_sale_detail.job_no %></td>
-        <td class="text-center"><%= purchase_sale_detail.purchase_sale_items.size %></td>
-        <td class="text-center"><%= "#{purchase_sale_detail.voucher_id}##{purchase_sale_detail.id}" %></td>
-        <td><%= vehicles %></td>
-        <td class="text-right"><%= pkr ? "PKR #{number_with_delimiter(pkr)}" : '' %></td>
-        <td class="text-right">SAR <%= number_with_delimiter(sar) %></td>
-        <td class="text-center"><%= status %></td>
-      </tr>
+  rows = @purchase_sale_details.each_with_index.map do |psd, index|
+    invoice_sar = psd.total_bill.to_f.round(2)
+    sale_other = (@sale_other_payment_credit_sum_by_psd_id || {})[psd.id].to_f
+    remaining_sar = (psd.total_bill.to_f - psd.discount_price.to_f - psd.amount.to_f - sale_other).round(2)
+    paid_sar = (invoice_sar - psd.discount_price.to_f - remaining_sar).round(2)
+    vehicles = psd.purchase_sale_items.map { |i| i.size_13 }.reject(&:blank?).uniq.join(' + ')
+    {
+      index: index + 1,
+      date: psd.created_at&.strftime('%-d %b'),
+      customer: psd.l_c,
+      mobile: psd.job_no,
+      trips: psd.purchase_sale_items.size,
+      invoice_no: "#{psd.voucher_id}##{psd.id}",
+      vehicles: vehicles,
+      invoice_sar: invoice_sar,
+      paid_sar: paid_sar,
+      remaining_sar: remaining_sar
+    }
+  end
+
+  subtotal_sar = rows.sum { |r| r[:invoice_sar] }
+  paid_total_sar = rows.sum { |r| r[:paid_sar] }
+  remaining_total_sar = rows.sum { |r| r[:remaining_sar] }
+  previous_balance_sar = @previous_balance_sar
+  previous_balance_provided = !previous_balance_sar.nil?
+  previous_balance_label =
+    if previous_balance_provided
+      number_with_precision(previous_balance_sar, precision: 2, delimiter: ',')
+    else
+      'Not provided'
+    end
+  total_payable_sar = remaining_total_sar + (previous_balance_provided ? previous_balance_sar : 0)
+  total_payable_pkr = sar_to_pkr_rate.present? ? (total_payable_sar * sar_to_pkr_rate.to_f).round(2) : nil
+%>
+
+<div class="cb-wrap">
+  <div class="cb-logo-area">
+    <% if @pos_setting&.logo_images&.attached? %>
+      <%= wicked_pdf_image_tag @pos_setting.logo_images.first.service_url %>
     <% end %>
-    <tr class="cb-total-bg">
-      <td colspan="7" class="text-right"><b>Total</b></td>
-      <td class="text-right"><b><%= sar_to_pkr_rate.present? ? "PKR #{number_with_delimiter(total_pkr.round(2))}" : '' %></b></td>
-      <td class="text-right"><b>SAR <%= number_with_delimiter(total_sar.round(2)) %></b></td>
-      <td></td>
+  </div>
+
+  <table class="cb-header-box">
+    <tr>
+      <td class="cb-h-left">
+        <span class="cb-h-title">STATEMENT OF ACCOUNT</span><% if company&.name.present? %> | <%= company.name %><% end %>
+      </td>
+      <td class="cb-h-mid">
+        <span class="cb-h-title">Statement period:</span> <%= period_label %>
+      </td>
+      <td class="cb-h-right">
+        <span class="cb-h-title">Issued:</span> <%= issued_on %>
+      </td>
     </tr>
-  </tbody>
-</table>
+    <tr>
+      <td class="cb-h-left">
+        <span class="cb-h-title">Bill to:</span> <%= company&.name.presence || '—' %>
+      </td>
+      <td class="cb-h-mid">
+        <span class="cb-h-title">Previous balance:</span> <%= previous_balance_label %>
+      </td>
+      <td class="cb-h-right">
+        <span class="cb-h-title">SAR to PKR rate:</span> <%= sar_rate_label %>
+      </td>
+    </tr>
+  </table>
 
-<% subtotal = @total_bil.to_f %>
-<% received = @total_am.to_f + @total_dis.to_f %>
-<% remaining = subtotal - received %>
+  <table class="cb-table">
+    <thead>
+      <tr>
+        <th style="width: 4%;">#</th>
+        <th style="width: 8%;">Date</th>
+        <th style="width: 13%;">Customer</th>
+        <th style="width: 11%;">Mobile</th>
+        <th style="width: 5%;">Trips</th>
+        <th style="width: 8%;">Invoice #</th>
+        <th style="width: 16%;">Vehicle</th>
+        <th style="width: 11%;">Invoice SAR</th>
+        <th style="width: 10%;">Paid SAR</th>
+        <th style="width: 14%;">Remaining SAR</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% rows.each_with_index do |row, index| %>
+        <tr class="<%= index.even? ? 'cb-row-a' : 'cb-row-b' %>">
+          <td><%= row[:index] %></td>
+          <td><%= row[:date] %></td>
+          <td><%= row[:customer] %></td>
+          <td><%= row[:mobile] %></td>
+          <td><%= row[:trips] %></td>
+          <td><%= row[:invoice_no] %></td>
+          <td><%= row[:vehicles] %></td>
+          <td class="cb-num"><%= number_with_precision(row[:invoice_sar], precision: 2, delimiter: ',') %></td>
+          <td class="cb-num"><%= number_with_precision(row[:paid_sar], precision: 2, delimiter: ',') %></td>
+          <td class="cb-num"><%= number_with_precision(row[:remaining_sar], precision: 2, delimiter: ',') %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
 
-<table class="cb-table" style="margin-top: 10px;">
-  <tr>
-    <th class="cb-header-color" style="width: 40%;">Subtotal</th>
-    <td class="cb-total-bg text-right"><b>SAR <%= number_with_delimiter(subtotal.round(2)) %></b></td>
-  </tr>
-  <tr>
-    <th class="cb-header-color">Received Amount</th>
-    <td class="text-right">SAR <%= number_with_delimiter(received.round(2)) %></td>
-  </tr>
-  <tr>
-    <th class="cb-header-color">Remaining Balance</th>
-    <td class="cb-total-bg text-right"><b>SAR <%= number_with_delimiter(remaining.round(2)) %></b></td>
-  </tr>
-</table>
+  <div class="cb-summary-wrap">
+    <table class="cb-summary-light">
+      <tr>
+        <td class="cb-s-label">Previous balance (SAR)</td>
+        <td class="cb-s-val"><%= previous_balance_label %></td>
+      </tr>
+      <tr>
+        <td class="cb-s-label">Current invoice subtotal (SAR)</td>
+        <td class="cb-s-val"><%= number_with_precision(subtotal_sar.round(2), precision: 2, delimiter: ',') %></td>
+      </tr>
+      <tr>
+        <td class="cb-s-label">Less: paid amount (SAR)</td>
+        <td class="cb-s-val"><%= number_with_precision(paid_total_sar.round(2), precision: 2, delimiter: ',') %></td>
+      </tr>
+      <tr>
+        <td class="cb-s-label">Current remaining balance (SAR)</td>
+        <td class="cb-s-val"><%= number_with_precision(remaining_total_sar, precision: 2, delimiter: ',') %></td>
+      </tr>
+    </table>
 
-<table class="cb-table" style="margin-top: 10px;">
-  <tr>
-    <th class="text-center" style="width: 50%;">Thank you for Chosing Us!</th>
-    <th class="cb-header">All Rates are in Saudi Riyal</th>
-  </tr>
-</table>
-
-<p style="margin-top: 15px; font-weight: bold; text-align: center;">
-  If you have any questions concerning this invoice, use the following contact information:
-</p>
-<p style="text-align: center; padding: 6px; border-top: 1px solid #000; border-bottom: 1px solid #000;">
-  Nouman Javed, +966 59 543 3891, UmrahTaxiServiceKSA@gmail.com
-</p>
+    <table class="cb-summary-total">
+      <tr>
+        <td class="cb-s-label">TOTAL PAYABLE (SAR)</td>
+        <td class="cb-s-val">
+          <% if previous_balance_provided %>
+            <%= number_with_precision(total_payable_sar, precision: 2, delimiter: ',') %>
+          <% else %>
+            <%= number_with_precision(remaining_total_sar, precision: 2, delimiter: ',') %> + previous balance
+          <% end %>
+        </td>
+      </tr>
+      <tr class="cb-total-split">
+        <td class="cb-s-label">TOTAL PAYABLE (PKR)</td>
+        <td class="cb-s-val">
+          <% if total_payable_pkr %>
+            <%= number_with_precision(total_payable_pkr, precision: 2, delimiter: ',') %>
+          <% else %>
+            Total SAR payable × SAR/PKR rate
+          <% end %>
+        </td>
+      </tr>
+    </table>
+  </div>
+</div>

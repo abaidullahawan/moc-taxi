@@ -1,0 +1,249 @@
+<%#
+  User Ledger list PDF (Rawahel SAR layout). Wired from V2::Zerobase::LedgerBooksController
+  instead of each tenant's pdf_templates row, as leads EXPORT_PDF_TEMPLATE.
+  Locals: data (LedgerBook#as_json rows), extras (from/to), current_user.
+%>
+<style>
+  .ul-wrap {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 11px;
+    color: #111;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+  }
+  .ul-top {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0 0 10px;
+  }
+  .ul-top td {
+    border: none !important;
+    padding: 0 4px 8px;
+    vertical-align: top;
+  }
+  .ul-top-title {
+    font-size: 20px;
+    font-weight: bold;
+    color: #214D52;
+    text-align: center;
+  }
+  .ul-top-report {
+    font-size: 11px;
+    color: #214D52;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .ul-header-box {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0 0 12px;
+    background-color: #DFE8F4;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .ul-header-box td {
+    border: none !important;
+    font-size: 12px;
+    line-height: 1.45;
+    padding: 12px 10px;
+    vertical-align: top;
+    color: #333;
+  }
+  .ul-header-box .ul-h-title { font-weight: bold; color: #111; }
+  .ul-logo-area {
+    min-height: 72px;
+    margin: 0 0 10px;
+    text-align: center;
+  }
+  .ul-logo-area img {
+    display: block;
+    margin: 0 auto;
+    max-height: 68px;
+    width: auto;
+    max-width: 220px;
+  }
+  .ul-table {
+    border-collapse: collapse;
+    width: 100%;
+    table-layout: fixed;
+    border: none !important;
+  }
+  .ul-table th, .ul-table td {
+    border: none !important;
+    font-size: 10px;
+    padding: 7px 4px;
+    vertical-align: top;
+    word-wrap: break-word;
+    line-height: 1.35;
+  }
+  .ul-table thead th {
+    background-color: #214D52;
+    color: #fff;
+    font-weight: bold;
+    text-align: left;
+    padding-top: 9px;
+    padding-bottom: 9px;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .ul-table tbody tr { page-break-inside: avoid; }
+  .ul-table tbody tr.ul-row-a td {
+    background-color: #DFE8F4;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .ul-table tbody tr.ul-row-b td {
+    background-color: #EFE8DA;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .ul-num { text-align: right; white-space: nowrap; }
+  .ul-footnote {
+    margin-top: 14px;
+    font-size: 9px;
+    color: #555;
+    line-height: 1.45;
+  }
+</style>
+
+<%
+  rows = Array(data)
+  report_on = Time.zone.now
+  show_code = rows.any? { |it| it['code'].present? }
+
+  party_ids = rows.map { |it| it['sys_user_id'] }.compact.uniq
+  party_name =
+    if party_ids.size == 1
+      rows.find { |it| it['sys_user_id'] == party_ids.first }&.dig('sys_user', 'name').presence || '—'
+    else
+      'Multiple users'
+    end
+
+  dates = rows.filter_map do |it|
+    next unless it['created_at'].present?
+
+    t = it['created_at']
+    t = Time.zone.parse(t.to_s) if t.is_a?(String)
+    t&.to_date
+  end
+  from = (extras['from'].presence && Time.zone.parse(extras['from'].to_s)&.to_date) || dates.min
+  to = (extras['to'].presence && Time.zone.parse(extras['to'].to_s)&.to_date) || dates.max
+  period_label =
+    if from && to
+      if from.year == to.year
+        "#{from.strftime('%-d %b')} - #{to.strftime('%-d %b %Y')}"
+      else
+        "#{from.strftime('%-d %b %Y')} - #{to.strftime('%-d %b %Y')}"
+      end
+    else
+      '—'
+    end
+
+  fmt_sar = ->(amount) { number_with_precision(amount.to_f, precision: 2, delimiter: ',') }
+  fmt_cell = ->(amount) { amount.blank? ? '' : fmt_sar.call(amount) }
+
+  voucher_label = lambda do |balance|
+    b = balance.to_f
+    if b.positive?
+      'Jama / Payable'
+    elsif b.negative?
+      'Benam / Receivable'
+    else
+      'Nil'
+    end
+  end
+
+  ledger_ref = lambda do |it|
+    if it['purchase_sale_detail_id'].present?
+      "PSD #{it['purchase_sale_detail_id']}"
+    elsif it['order_id'].present?
+      "Order #{it['order_id']}"
+    else
+      ''
+    end
+  end
+
+  row_date = lambda do |it|
+    return '' unless it['created_at'].present?
+
+    t = it['created_at']
+    t = Time.zone.parse(t.to_s) if t.is_a?(String)
+    t.strftime('%d-%b-%y')
+  rescue StandardError
+    ''
+  end
+%>
+
+<div class="ul-wrap">
+  <div class="ul-logo-area">
+    <% if @pos_setting&.logo_images&.attached? %>
+      <%= wicked_pdf_image_tag @pos_setting.logo_images.first.service_url %>
+    <% end %>
+  </div>
+
+  <table class="ul-top">
+    <tr>
+      <td style="width: 25%;"></td>
+      <td style="width: 50%;" class="ul-top-title">User Ledger Book</td>
+      <td style="width: 25%;" class="ul-top-report">
+        Report: <%= report_on.strftime('%-d %b %Y') %> | <%= report_on.strftime('%I:%M %p') %>
+      </td>
+    </tr>
+  </table>
+
+  <table class="ul-header-box">
+    <tr>
+      <td style="width: 42%; text-align: left;"><span class="ul-h-title"><%= party_name %></span></td>
+      <td style="width: 58%; text-align: right;">
+        <span class="ul-h-title">Transaction dates:</span> <%= period_label %> | <%= rows.size %> records
+      </td>
+    </tr>
+  </table>
+
+  <table class="ul-table">
+    <thead>
+      <tr>
+        <th style="width: 6%;">ID</th>
+        <% if show_code %><th style="width: 5%;">Code</th><% end %>
+        <th style="width: 8%;">Date</th>
+        <th style="width: <%= show_code ? '12%' : '14%' %>;">User</th>
+        <th style="width: 11%;">Account</th>
+        <th style="width: 9%;">Debit (SAR)</th>
+        <th style="width: 9%;">Credit (SAR)</th>
+        <th style="width: 10%;">Balance (SAR)</th>
+        <th style="width: 11%;">Voucher</th>
+        <th style="width: 7%;">Ref</th>
+        <th style="width: <%= show_code ? '12%' : '14%' %>;">Comment</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% rows.each_with_index do |it, index| %>
+        <tr class="<%= index.even? ? 'ul-row-a' : 'ul-row-b' %>">
+          <td><%= it['id'] %></td>
+          <% if show_code %><td><%= it['code'].presence || '—' %></td><% end %>
+          <td><%= row_date.call(it) %></td>
+          <td><%= it.dig('sys_user', 'name') %></td>
+          <td><%= it.dig('account', 'title').presence || '—' %></td>
+          <td class="ul-num"><%= fmt_cell.call(it['debit']) %></td>
+          <td class="ul-num"><%= fmt_cell.call(it['credit']) %></td>
+          <td class="ul-num"><%= fmt_sar.call(it['balance']) %></td>
+          <td><%= voucher_label.call(it['balance']) %></td>
+          <td><%= ledger_ref.call(it) %></td>
+          <td><%= it['comment'].to_s %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+
+  <p class="ul-footnote">
+    Financial values and recorded balances are reproduced from the source ledger. Currency is not specified in the source; blank amounts remain blank. Balances have not been reconciled.
+  </p>
+  <p class="ul-footnote" style="margin-top: 6px;">
+    Computer-generated document; valid without signature and seal.<br>
+    Source report by: <%= current_user&.name %> | <%= current_user&.email %>
+  </p>
+  <p class="ul-footnote" style="margin-top: 6px;">
+    All amounts are in Saudi Riyals (SAR).
+  </p>
+</div>

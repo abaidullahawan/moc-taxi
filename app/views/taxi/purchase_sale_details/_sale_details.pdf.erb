@@ -1,140 +1,165 @@
-  <style>
-  .t_bg{
-    background-color: #060F36;
-    padding: 10px;
-    color: white;
-  }
-  .bottom_sign{
-    margin-bottom: 20px !important;
-  }
-  .sign_line{
-    color: #060F36 !important;
-  }
-  .custom-table {
-    border-collapse: collapse;
+<style>
+  body.bond_pos_pdf { padding-left: 0; }
+  .rd-wrap {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 12px;
+    color: #111;
+    margin: 0;
+    padding: 0;
     width: 100%;
   }
-  .custom-table th, .custom-table td {
-    border: 0.5px solid #ccc;
-    padding: 6px;
+  .rd-title { font-size: 22px; font-weight: bold; margin: 0 0 4px; padding: 0; text-align: left; color: #214D52; }
+  .rd-meta { font-size: 12px; margin: 0; padding: 0; color: #214D52; font-weight: normal; text-align: left; }
+  .rd-header { margin: 0 0 10px; }
+  .rd-table {
+    border-collapse: collapse;
+    width: 100%;
+    table-layout: fixed;
+    border: none;
   }
-  .custom-table td {
-    background-color: #fff;
+  .rd-table th, .rd-table td {
+    border: none;
+    font-size: 12px;
+    padding: 8px 6px;
+    vertical-align: middle;
+    word-wrap: break-word;
+    line-height: 1.35;
   }
-  .t_one{
-    background-color: #dddddd;
+  .rd-table tbody tr {
+    page-break-inside: avoid;
   }
-  .change_color{
-    background-color: #f5eee7;
+  .rd-table tbody tr.rd-row-a td {
+    background-color: #DFE8F4;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
-  .danger_color{
-    background-color: #FFEEBA;
+  .rd-table tbody tr.rd-row-b td {
+    background-color: #EFE8DA;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
-  .grey_color{
-    background-color: #9D9DA1;
+  .rd-table thead th {
+    background-color: #214D52;
+    color: #fff;
+    font-weight: bold;
+    text-align: left;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
-  </style>
-<%if @pos_setting&.logo_images&.attached? %>
-  <%= wicked_pdf_image_tag @pos_setting.logo_images&.first&.service_url, style: 'width: 100%; height: 200px'%>
-<% end %>
-  <%@total=0%>
-  <% @date = Date.today  %>
-  <% @time = DateTime.now %>
-  <% @time = Time.zone.now %>
-  <% tour_from = params.dig(:q, :purchase_sale_items_expiry_date_gteq).presence %>
-  <% tour_to = params.dig(:q, :purchase_sale_items_expiry_date_lteq).presence %>
-  <% tour_filtered = tour_from.present? || tour_to.present? %>
-  <% tour_from_time = tour_from.present? ? tour_from.to_time : nil %>
-  <% tour_to_time = tour_to.present? ? tour_to.to_time : nil %>
-  <% details_for_pdf = @purchase_sale_details %>
-  <% ride_rows = details_for_pdf.filter_map do |purchase_sale_detail|
-       items = purchase_sale_detail.purchase_sale_items.to_a
-       if tour_filtered
-         items = items.select do |item|
-           next false if item.expiry_date.blank?
-           (tour_from_time.nil? || item.expiry_date >= tour_from_time) &&
-             (tour_to_time.nil? || item.expiry_date <= tour_to_time)
-         end
-       end
-       items = items.sort_by { |item| item.expiry_date || Time.zone.at(0) }
-       next if tour_filtered && items.blank?
-       [purchase_sale_detail, items]
-     end %>
-  <% header_sale_total = tour_filtered ? ride_rows.sum { |_detail, items| items.sum { |item| item.total_sale_price.to_f } } : @products_sale_total.to_f %>
-  <p style="border-bottom: double 4px;  margin: 0;"></p>
-  <h1 style="text-align: center; margin: 0;" class="t_bg"><%=params[:sale].present? ? "Total Sale" : "Total Purchase"%> => <%= number_with_delimiter(header_sale_total.to_f.round(2))%></h1>
-  <% if params.dig(:q, :sys_user_id_eq).present?%>
-    <h1 style="text-align: center; margin: 0;" class="t_bg"><%=  "Company - #{ride_rows.first&.first&.sys_user&.name || details_for_pdf.first&.sys_user&.name}" %></h1>
-  <% end %>
-  <p style="border-bottom: double 4px;  margin: 0;"></p>
-  <p style="text-align: center;marginy: 1px;">Report by: <%=current_user.name%></p>
-  <div style="width:90vw;">
-    <table>
-      <th></th>
-      <th></th>
-      <tr>
-        <td style="width:67vw;">Printing On: <span><%=Time.zone.now.strftime("%d %b %y")%></span> </td>
-        <td style="">From: <%= tour_filtered ? tour_from&.to_date&.strftime('%Y/%m/%d') : @created_at_gteq %> To: <%= tour_filtered ? tour_to&.to_date&.strftime('%Y/%m/%d') : @created_at_lteq %></td>
-      </tr>
-    </table>
-  </div>
-  <p style="border-bottom: dotted 3px;  margin: 0;"></p>
-  <div >
-  <table data-toggle="table" data-search="true" class="bg-white">
-      <thead>
-        <tr style="font-size: 1.2em;">
-          <th style="text-align: left;">#</th>
-          <th style="text-align: center;">Customer</th>
-          <th style="text-align: right;">Cell No</th>
-        </tr>
-      </thead>
+  .rd-amount { text-align: right; white-space: nowrap; }
+  .rd-logo-area {
+    min-height: 80px;
+    margin: 0 0 12px;
+    text-align: center;
+  }
+  .rd-logo-area img {
+    display: block;
+    margin: 0 auto;
+    max-height: 76px;
+    width: auto;
+    max-width: 240px;
+  }
+</style>
 
-      <tbody>
-        <% ride_rows.each_with_index do |(purchase_sale_detail, items), index| %>
-        <% demo_id = "demo#{index}"%>
-          <tr style="font-size: 1.2em;" >
-            <td style="padding: 10px 0; text-align: left;"><b><%= purchase_sale_detail.voucher_id.to_s+'#'+purchase_sale_detail.id.to_s %></b></td>
-            <td style="padding: 10px 0; text-align: center;"><%= purchase_sale_detail.l_c %></td>
-            <td style="padding: 10px 0; text-align: right;"><%= purchase_sale_detail.job_no %></td>
-          </tr>
-          <td colspan="4" class="hiddenRow" style="margin: 10px 0;">
-            <div class="accordian-body collapse p-3 card border-radius-1 shadow m-4"  id="<%= demo_id %>">
-              <% if purchase_sale_detail.transaction_type == "Sale" && items.present? %>
-                <table>
-                  <tr class = "table-warning danger_color" style="font-size: 1.2em;">
-                    <th style="text-align: left;">Route</th>
-                    <th style="text-align: left;">DateTime</th>
-                    <th style="text-align: left;">Vehicle</th>
-                    <th style="text-align: left;">Amount</th>
-                  </tr>
-                  <% items.each do |item| %>
-                    <tr style="font-size: 1em;" >
-                      <td><%=item.product&.title%></td>
-                      <td><%=item.expiry_date&.strftime("%d/%m/%Y, %I:%M %p")%></td>
-                      <td><%=item&.size_13%></td>
-                      <td><%=item.total_sale_price%></td>
-                    </tr>
-                  <% end %>
-                  <tr class="bg-info text-light grey_color" style="font-size: 1.2em; font-weight: bold">
-                    <td></td>
-                    <td></td>
-                    <td></td>
-                    <td><%= items.sum { |item| item.total_sale_price.to_f } %></td>
-                  </tr>
-                </table>
-              <% end %>
-            </div>
-          </td>
-        <% end %>
-       <tr style="font-size: 1.4em;">
-          <td></td>
-          <td class="table-active" style="text-align: center;"><h5>Total Bill</h5></td>
-          <td class="table-active" style="text-align: right;"><h5>Total Paid</h5></td>
+<%
+  tour_from = params.dig(:q, :purchase_sale_items_expiry_date_gteq).presence
+  tour_to = params.dig(:q, :purchase_sale_items_expiry_date_lteq).presence
+  tour_filtered = tour_from.present? || tour_to.present?
+  tour_from_time = tour_from.present? ? tour_from.to_time : nil
+  tour_to_time = tour_to.present? ? tour_to.to_time : nil
+
+  ride_rows = @purchase_sale_details.flat_map do |purchase_sale_detail|
+    items = purchase_sale_detail.purchase_sale_items.to_a
+    if tour_filtered
+      items = items.select do |item|
+        next false if item.expiry_date.blank?
+
+        (tour_from_time.nil? || item.expiry_date >= tour_from_time) &&
+          (tour_to_time.nil? || item.expiry_date <= tour_to_time)
+      end
+    end
+    items.map { |item| [purchase_sale_detail, item] }
+  end
+  ride_rows.sort_by! do |_purchase_sale_detail, item|
+    pickup = item.expiry_date
+    [pickup.nil? ? 1 : 0, pickup || Time.zone.at(0)]
+  end
+
+  period_from =
+    if tour_filtered && tour_from.present?
+      tour_from.to_date
+    elsif @created_at_gteq.respond_to?(:to_date)
+      @created_at_gteq.to_date
+    else
+      nil
+    end
+  period_to =
+    if tour_filtered && tour_to.present?
+      tour_to.to_date
+    elsif @created_at_lteq.respond_to?(:to_date)
+      @created_at_lteq.to_date
+    else
+      nil
+    end
+
+  period_label =
+    if period_from && period_to
+      "#{period_from.strftime('%d %b %Y')} to #{period_to.strftime('%d %b %Y')}"
+    else
+      '—'
+    end
+
+  printed_on = Time.zone.now.strftime('%d %b %Y')
+  ride_count = ride_rows.size
+  show_company_name =
+    ride_rows.map { |psd, _| psd.sys_user_id }.uniq.compact.many?
+%>
+
+<div class="rd-wrap">
+  <div class="rd-logo-area">
+    <% if @pos_setting&.logo_images&.attached? %>
+      <%= wicked_pdf_image_tag @pos_setting.logo_images.first.service_url %>
+    <% end %>
+  </div>
+  <div class="rd-header">
+    <h1 class="rd-title">Daily Ride Details</h1>
+    <p class="rd-meta">
+      Report period: <%= period_label %>
+      | Printed: <%= printed_on %>
+      | <%= ride_count %> <%= 'ride'.pluralize(ride_count) %>
+    </p>
+  </div>
+  <table class="rd-table">
+    <thead>
+      <tr>
+        <th style="width: 9%;">Booking No.</th>
+        <th style="width: 8%;">Invoice #</th>
+        <th style="width: 14%;">Customer</th>
+        <th style="width: 11%;">Cell No.</th>
+        <th style="width: 11%;">Company Name</th>
+        <th style="width: 22%;">Route</th>
+        <th style="width: 9%;">Pickup time</th>
+        <th style="width: 10%;">Vehicle</th>
+        <th style="width: 6%;">Amount<br>(SAR)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% ride_rows.each_with_index do |(purchase_sale_detail, item), index| %>
+        <% sar = item.total_sale_price.to_f.round(2) %>
+        <tr class="<%= index.even? ? 'rd-row-a' : 'rd-row-b' %>">
+          <td>&nbsp;</td>
+          <td><%= "#{purchase_sale_detail.voucher_id}##{purchase_sale_detail.id}" %></td>
+          <td><%= purchase_sale_detail.l_c %></td>
+          <td><%= purchase_sale_detail.job_no %></td>
+          <td><%= show_company_name ? purchase_sale_detail.sys_user&.name : '' %></td>
+          <td><%= item.product&.title %></td>
+          <td><%= item.expiry_date&.in_time_zone&.strftime('%I:%M %p') %></td>
+          <td><%= item.size_13 %></td>
+          <td class="rd-amount"><%= number_with_precision(sar, precision: 2, delimiter: ',') %></td>
         </tr>
-        <tr style="font-size: 1.4em;">
-          <td class="table-active" style="text-align: left;"><h5>Total</h5></td>
-          <td style="text-align: center;"><h5><%=number_with_delimiter @total_bil.to_f.round(2)%></h5></td>
-          <td style="text-align: right;"><h5><%=number_with_delimiter @total_am.to_f.round(2)%></h5></td>
-        </tr>
-      </tbody>
-    </table>
+      <% end %>
+    </tbody>
+  </table>
+</div>

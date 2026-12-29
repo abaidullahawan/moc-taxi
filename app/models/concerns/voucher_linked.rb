@@ -29,6 +29,27 @@ module VoucherLinked
     def outside_vouchers
       where(voucher_keys.index_with(nil))
     end
+
+    # Ledger list PDF: rows that only name purchase_sale_detail_id resolve the
+    # split copy per row (#legacy_voucher_copy). Warm the thread cache here so
+    # export does a handful of queries, not four per row.
+    def preload_legacy_vouchers_for_export!(scope)
+      return unless connection.schema_cache.columns_hash(table_name).key?('purchase_sale_detail_id')
+
+      rel = scope.is_a?(ActiveRecord::Relation) ? scope : where(id: Array(scope).map(&:id))
+      rel = rel.where.not(purchase_sale_detail_id: nil)
+      split_keys = voucher_keys - ['purchase_sale_detail_id']
+      if split_keys.any?
+        null_checks = split_keys.map { |col| "#{table_name}.#{col} IS NULL" }.join(' AND ')
+        rel = rel.where(null_checks)
+      end
+      psd_ids = rel.reorder(nil).distinct.pluck(:purchase_sale_detail_id)
+      VoucherQuery.preload_legacy_copies(psd_ids, into: legacy_voucher_cache)
+    end
+
+    def legacy_voucher_cache
+      Thread.current[:"#{table_name}_legacy_voucher_cache"] ||= {}
+    end
   end
 
   # The split voucher this row belongs to, nil for none. A legacy row that
@@ -62,6 +83,10 @@ module VoucherLinked
   def legacy_voucher_copy
     return unless has_attribute?('purchase_sale_detail_id') && purchase_sale_detail_id.present?
 
-    VoucherQuery.copy_of(purchase_sale_detail_id)
+    cache = self.class.legacy_voucher_cache
+    id = purchase_sale_detail_id
+    return cache[id] if cache.key?(id)
+
+    cache[id] = VoucherQuery.copy_of(id)
   end
 end

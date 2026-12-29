@@ -89,7 +89,9 @@ Rails.application.routes.draw do
   flat_collection_actions = {
     'payments' => %w[transfer],
     'keepr_accounts' => %w[balance_sheet_keepr cash_flow_keepr profit_and_loss_keepr trial_balance_keepr],
-    'leads' => %w[unassigned_leads lead_killer board board_cards next_code check_duplicate]
+    'leads' => %w[unassigned_leads lead_killer board board_cards next_code check_duplicate],
+    'ledger_books' => %w[only_credit only_debit trial_balance transfer account_payment download_file],
+    'staff_ledger_books' => %w[only_credit only_debit trial_balance transfer account_payment download_file]
   }
   flat_collection_actions.each do |slug, actions|
     actions.each do |action|

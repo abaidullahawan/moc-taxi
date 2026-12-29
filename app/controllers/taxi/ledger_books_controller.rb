@@ -95,11 +95,12 @@ class Taxi::LedgerBooksController < ApplicationController
 
       if params[:desc_email].present?
         @pos_setting = PosSetting.first
-        @ledger_books_pdf = @q.result
+        @ledger_books_pdf = @q.result.includes(:sys_user, :account, :purchase_sale_detail)
         @pdf_index = render_to_string(pdf: 'Desc - Ledger book', template: 'ledger_books/index.pdf.erb',
                                       filename: 'Desc - Ledger book')
       else
-        @ledger_books_pdf = @q.result
+        @ledger_books_pdf = @q.result.includes(:sys_user, :account, :purchase_sale_detail)
+        @skip_pdf_header = true
         request.format = 'pdf'
       end
       # submit_csv_without
@@ -135,11 +136,12 @@ class Taxi::LedgerBooksController < ApplicationController
       @q.sorts = ['created_at asc', 'id asc'] if @q.result.count > 0
       if params[:asc_email].present?
         @pos_setting = PosSetting.first
-        @ledger_books_pdf = @q.result
+        @ledger_books_pdf = @q.result.includes(:sys_user, :account, :purchase_sale_detail)
         @pdf_index = render_to_string(pdf: 'Asc - Ledger book', template: 'ledger_books/index.pdf.erb',
                                       filename: 'Asc - Ledger book')
       else
-        @ledger_books_pdf = @q.result
+        @ledger_books_pdf = @q.result.includes(:sys_user, :account, :purchase_sale_detail)
+        @skip_pdf_header = true
         request.format = 'pdf'
       end
       # pdf and csv
@@ -722,7 +724,59 @@ class Taxi::LedgerBooksController < ApplicationController
     ).group(:title).sum('purchase_sale_items.quantity')
   end
 
+  def print_pdf(pdf_title, pdf_layout, page_size, html = false, orientation = 'Portrait')
+    if @skip_pdf_header
+      @pos_setting ||= PosSetting.first
+      request.format = 'pdf'
+      respond_to do |format|
+        format.html
+        format.pdf do
+          render pdf: pdf_title,
+                 template: print_pdf_template,
+                 layout: pdf_layout,
+                 page_size: page_size,
+                 orientation: orientation,
+                 **user_ledger_wicked_pdf_margins(@pos_setting),
+                 encoding: 'UTF-8',
+                 footer: user_ledger_wicked_pdf_footer(@pos_setting),
+                 show_as_html: (params[:debug].present? || html)
+        end
+      end
+    else
+      super
+    end
+  end
+
   private
+
+  def user_ledger_wicked_pdf_margins(pos_setting)
+    {
+      margin: {
+        top: pos_setting&.pdf_margin_top.to_f,
+        bottom: pos_setting&.pdf_margin_bottom.to_f,
+        left: pos_setting&.pdf_margin_left.to_f,
+        right: pos_setting&.pdf_margin_right.to_f
+      }
+    }
+  end
+
+  def user_ledger_footer_contact_line(pos_setting)
+    bits = []
+    website = pos_setting&.website.to_s.strip.sub(/\Ahttps?:\/\//i, '')
+    bits << website if website.present?
+    pos_setting&.phone.to_s.split(/[,|]/).map(&:strip).reject(&:blank?).each { |p| bits << p }
+    bits.join(' | ')
+  end
+
+  def user_ledger_wicked_pdf_footer(pos_setting)
+    printed = Time.zone.now.strftime('%d %b %Y')
+    {
+      font_size: 9,
+      spacing: 4,
+      left: user_ledger_footer_contact_line(pos_setting),
+      right: "#{printed} | Page [page] of [topage]"
+    }
+  end
 
   # Use callbacks to share common setup or constraints between actions.
   def set_ledger_book
