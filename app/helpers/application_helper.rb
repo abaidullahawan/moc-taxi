@@ -358,9 +358,10 @@ module ApplicationHelper
     return body unless PosBrandingWickedPdf.render_footer_in_body?(ps)
 
     min_mm = PosBrandingWickedPdf.printable_body_min_height_mm(ps)
+    footer_px = PosBrandingWickedPdf.footer_branding_height_px(ps)
     render partial: 'layouts/pos_branding_pdf_section',
            formats: [:html],
-           locals: { content: body, min_mm: min_mm, fill_page: fill_page }
+           locals: { content: body, min_mm: min_mm, fill_page: fill_page, footer_px: footer_px }
   end
 
   def pos_branding_pdf_root_html_class
