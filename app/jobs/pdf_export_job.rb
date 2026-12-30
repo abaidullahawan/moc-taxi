@@ -64,6 +64,7 @@ class PdfExportJob < ApplicationJob
   # with string keys, and wicked_pdf reads symbols.
   def render_html_job(job, progress)
     options = job['options'].to_h.deep_symbolize_keys
+    repair_pos_branding_footer!(job, options)
     # 310 of the 335 PDF templates carry no script; for those wkhtmltopdf can
     # skip its JavaScript pass and the 200ms it waits for scripts by default.
     options[:disable_javascript] = true unless scripted?(job['html'], options)
@@ -77,5 +78,30 @@ class PdfExportJob < ApplicationJob
 
   def scripted?(html, options)
     [html, options.dig(:header, :content), options.dig(:footer, :content)].any? { |part| part.to_s.match?(/<script/i) }
+  end
+
+  # BackgroundPdf queues HTML in the request; the footer must arrive as wicked
+  # `content:` with embedded images. When that payload is missing or empty,
+  # render it here on the correct tenant (same path as PdfExportService jobs).
+  def repair_pos_branding_footer!(job, options)
+    content = options.dig(:footer, :content).to_s
+    return if content.bytesize > 500 && content.include?('data:image')
+
+    tenant = job['tenant'].presence
+    return if tenant.blank?
+
+    ActiveJobTenantLock::LOCK.synchronize do
+      ActiveRecord::Base.establish_connection(tenant.to_sym)
+      ps = PosSetting.first
+      return unless ps&.footer.present?
+      return unless PosBrandingWickedPdf.footer_branding_height_mm(ps).positive?
+
+      rendered = PosBrandingWickedPdf.footer_rendered(ps)
+      return unless rendered
+
+      options[:footer] = rendered
+      options.merge!(PosBrandingWickedPdf.margins(ps))
+      Rails.logger.info("[PdfExportJob] #{job['company']} footer repaired bytes=#{rendered[:content].to_s.bytesize}")
+    end
   end
 end

@@ -229,7 +229,7 @@ module BackgroundPdf
     return if simple_wicked_page_footer?(footer)
 
     content = footer[:content] || footer['content']
-    return if content.to_s.bytesize > 500
+    return if pos_branding_footer_content?(content)
 
     pos_setting = pos_setting_for_background_footer(footer) || @pos_setting
     return unless pos_setting
@@ -238,6 +238,11 @@ module BackgroundPdf
     return unless rendered
 
     wkhtml_options[:footer] = rendered
+  end
+
+  def pos_branding_footer_content?(content)
+    text = content.to_s
+    text.bytesize > 500 && text.include?('data:image')
   end
 
   def simple_wicked_page_footer?(footer)
@@ -351,6 +356,9 @@ module BackgroundPdf
     wkhtmltopdf_options = wkhtmltopdf_options.to_h.deep_symbolize_keys
     finalize_background_pdf_footer!(wkhtmltopdf_options)
     wkhtmltopdf_options[:title] = display if wkhtmltopdf_options[:title].blank?
+
+    bytes = wkhtmltopdf_options.dig(:footer, :content).to_s.bytesize
+    Rails.logger.info("[BackgroundPdf] #{token} footer_html_bytes=#{bytes}")
 
     ExportStore.write_job(token, with_whatsapp_delivery({
       'kind' => 'html',
