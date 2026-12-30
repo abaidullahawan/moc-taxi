@@ -93,6 +93,7 @@ module BackgroundPdf
       with_legacy_pdf_rendering do
         html = render_to_string(wicked_render_opts(options))
         %i[header footer].each { |hf| prerender_background_hf(options, hf) }
+        finalize_background_pdf_footer!(options)
       end
       token = queue_background_pdf(pdf_name.to_s, html, options.except(*RENDER_KEYS))
     end
@@ -117,6 +118,7 @@ module BackgroundPdf
     with_legacy_pdf_rendering do
       html = render_to_string(wicked_render_opts(options))
       %i[header footer].each { |hf| prerender_background_hf(options, hf) }
+      finalize_background_pdf_footer!(options)
     end
     PendingPdf.queue(html, options.except(*RENDER_KEYS).as_json)
   end
@@ -197,20 +199,60 @@ module BackgroundPdf
   # `content:`, which wicked_pdf's option parser writes to its own tempfile
   # wherever wkhtmltopdf actually runs.
   def prerender_background_hf(options, hf)
-    html_opts = options.dig(hf, :html)
-    return unless html_opts.is_a?(Hash) && html_opts[:template]
+    hf_opts = options[hf] || options[hf.to_s]
+    return unless hf_opts.is_a?(Hash)
+
+    html_opts = hf_opts[:html] || hf_opts['html']
+    return unless html_opts.is_a?(Hash) && (html_opts[:template] || html_opts['template'])
 
     render_opts = {
-      template: html_opts[:template],
+      template: html_opts[:template] || html_opts['template'],
       # `false` is a valid layout (no layout); do not fall through to the
       # body's pdf.html layout.
       layout: html_opts.fetch(:layout) { options[:layout] },
-      formats: html_opts[:formats],
-      handlers: html_opts[:handlers],
-      assigns: html_opts[:assigns]
+      formats: html_opts[:formats] || html_opts['formats'],
+      handlers: html_opts[:handlers] || html_opts['handlers'],
+      assigns: html_opts[:assigns] || html_opts['assigns']
     }
-    render_opts[:locals] = html_opts[:locals] if html_opts[:locals]
-    options[hf] = options[hf].except(:html).merge(content: render_to_string(render_opts))
+    render_opts[:locals] = html_opts[:locals] || html_opts['locals'] if html_opts[:locals] || html_opts['locals']
+    merged = hf_opts.except(:html, 'html').merge(content: render_to_string(render_opts))
+    options[hf] = merged
+    options.delete(hf.to_s) if options.key?(hf.to_s)
+  end
+
+  # Sidekiq only understands wicked footer `content:` (plus margin opts). Ensure
+  # POS branding footers are fully rendered here in PdfRenderContext, not only
+  # when wicked `render pdf:` built the options hash.
+  def finalize_background_pdf_footer!(wkhtml_options)
+    footer = wkhtml_options[:footer]
+    return unless footer.is_a?(Hash)
+    return if simple_wicked_page_footer?(footer)
+
+    content = footer[:content] || footer['content']
+    return if content.to_s.bytesize > 500
+
+    pos_setting = pos_setting_for_background_footer(footer) || @pos_setting
+    return unless pos_setting
+
+    rendered = PosBrandingWickedPdf.footer_rendered(pos_setting)
+    return unless rendered
+
+    wkhtml_options[:footer] = rendered
+  end
+
+  def simple_wicked_page_footer?(footer)
+    keys = footer.keys.map(&:to_sym)
+    keys.all? { |k| %i[right left center font_size spacing line].include?(k) }
+  end
+
+  def pos_setting_for_background_footer(footer)
+    html = footer[:html] || footer['html']
+    return unless html.is_a?(Hash)
+
+    assigns = html[:assigns] || html['assigns']
+    return unless assigns.is_a?(Hash)
+
+    assigns[:pos_setting] || assigns['pos_setting']
   end
 
   # What the PDF is called: "<party> <from> to <to>" when the page was filtered
@@ -306,7 +348,8 @@ module BackgroundPdf
     # The PDF's own title, which the browser's viewer shows and offers as the
     # file name on Print > Save as PDF. Without it the layouts' <title> wins
     # (empty, or "POS"), and the viewer falls back to "download.pdf".
-    wkhtmltopdf_options = wkhtmltopdf_options.to_h.symbolize_keys
+    wkhtmltopdf_options = wkhtmltopdf_options.to_h.deep_symbolize_keys
+    finalize_background_pdf_footer!(wkhtmltopdf_options)
     wkhtmltopdf_options[:title] = display if wkhtmltopdf_options[:title].blank?
 
     ExportStore.write_job(token, with_whatsapp_delivery({
