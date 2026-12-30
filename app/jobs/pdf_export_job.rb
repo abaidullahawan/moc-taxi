@@ -84,6 +84,8 @@ class PdfExportJob < ApplicationJob
   # `content:` with embedded images. When that payload is missing or empty,
   # render it here on the correct tenant (same path as PdfExportService jobs).
   def repair_pos_branding_footer!(job, options)
+    return unless PosBrandingWickedPdf.wkhtml_footer_html_supported?
+
     content = options.dig(:footer, :content).to_s
     return if content.bytesize > 500 && content.include?('data:image')
 

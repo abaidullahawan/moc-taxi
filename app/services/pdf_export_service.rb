@@ -198,7 +198,7 @@ class PdfExportService
 
     if settings[:footer]
       pdf_options[:footer] =
-        if settings[:footer_variant].to_s == 'user_ledger_sar'
+        if settings[:footer_variant].to_s == 'user_ledger_sar' && PosBrandingWickedPdf.wkhtml_footer_html_supported?
           PosBrandingWickedPdf.footer_rendered(pos_setting) || {
             content: render(inline: '', layout: 'layouts/pdf_footer', assigns: assigns),
             left: "Total Records #{job['count']}",

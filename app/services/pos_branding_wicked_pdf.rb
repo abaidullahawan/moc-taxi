@@ -6,6 +6,19 @@ class PosBrandingWickedPdf
   FOOTER_TEMPLATE = 'layouts/pos_branding_wicked_footer'
 
   class << self
+    # Ubuntu's wkhtmltopdf package is built without patched Qt: it prints
+    # "footer-html is not support using unpatched qt" and skips the footer.
+    # POS branding then belongs in the PDF body (see ApplicationHelper).
+    def wkhtml_footer_html_supported?
+      return @wkhtml_footer_html_supported unless @wkhtml_footer_html_supported.nil?
+
+      @wkhtml_footer_html_supported = probe_wkhtml_footer_html_support
+    end
+
+    def render_footer_in_body?(pos_setting)
+      footer_branding_height_mm(pos_setting).positive? && !wkhtml_footer_html_supported?
+    end
+
     def margins(pos_setting)
       {
         margin: {
@@ -19,6 +32,8 @@ class PosBrandingWickedPdf
 
     # WickedPdf footer for `render pdf:` (BackgroundPdf queues the job).
     def footer_for_pdf(pos_setting)
+      return { right: '[page] of [topage]' } if render_footer_in_body?(pos_setting)
+
       footer_rendered(pos_setting) || { right: '[page] of [topage]' }
     end
 
@@ -44,7 +59,7 @@ class PosBrandingWickedPdf
     def bottom_margin_mm(pos_setting)
       base = pos_setting&.pdf_margin_bottom.to_f
       branding_mm = footer_branding_height_mm(pos_setting)
-      return base.positive? ? base : 10.0 if branding_mm <= 0
+      return base.positive? ? base : 10.0 if branding_mm <= 0 || !wkhtml_footer_html_supported?
 
       (branding_mm + 4.0).clamp(14.0, 48.0)
     end
@@ -60,6 +75,26 @@ class PosBrandingWickedPdf
       else
         0
       end
+    end
+
+    def probe_wkhtml_footer_html_support
+      return true if ActiveModel::Type::Boolean.new.cast(ENV['WKHTML_FOOTER_HTML_SUPPORTED'])
+
+      exe = WickedPdf.config[:exe_path].presence
+      return true if exe.blank? || !File.executable?(exe)
+
+      body = Tempfile.new(['wkhtml_probe_body', '.html'])
+      body.write('<!DOCTYPE html><html><body>x</body></html>')
+      body.flush
+      out = Tempfile.new(['wkhtml_probe_out', '.pdf'])
+      err = IO.popen([exe, '--footer-html', body.path, body.path, out.path], err: [:child, :out], &:read)
+      !err.to_s.include?('unpatched qt')
+    rescue StandardError => e
+      Rails.logger.warn("[PosBrandingWickedPdf] wkhtml footer probe failed: #{e.class}: #{e.message}")
+      true
+    ensure
+      body&.close!
+      out&.close!
     end
   end
 end

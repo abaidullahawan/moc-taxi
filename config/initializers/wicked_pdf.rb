@@ -11,6 +11,11 @@ WickedPdf.config ||= {}
 #
 # Falls back to the old default when neither exists, so the error still names
 # the path it expected.
+#
+# The Ubuntu/apt wkhtmltopdf (often /usr/bin only) is built without patched Qt:
+# --footer-html / --header-html are ignored. POS footer images are rendered in
+# the PDF body instead (PosBrandingWickedPdf). Install the official 0.12.6
+# build with patched Qt under /usr/local/bin when footer-html is required.
 WKHTMLTOPDF_CANDIDATES = %w[/usr/local/bin/wkhtmltopdf /usr/bin/wkhtmltopdf].freeze
 
 WKHTMLTOPDF_LOAD_POLICY = %w[

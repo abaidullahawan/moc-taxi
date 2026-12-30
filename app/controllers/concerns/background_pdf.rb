@@ -224,6 +224,8 @@ module BackgroundPdf
   # POS branding footers are fully rendered here in PdfRenderContext, not only
   # when wicked `render pdf:` built the options hash.
   def finalize_background_pdf_footer!(wkhtml_options)
+    return unless PosBrandingWickedPdf.wkhtml_footer_html_supported?
+
     footer = wkhtml_options[:footer]
     return unless footer.is_a?(Hash)
     return if simple_wicked_page_footer?(footer)
