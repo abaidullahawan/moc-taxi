@@ -350,6 +350,24 @@ module ApplicationHelper
       PosSetting.first
   end
 
+  # Wrap PDF body so POS footer sits at the bottom of the printable area (unpatched wkhtml).
+  def pos_branding_pdf_section(&block)
+    ps = pos_setting_record
+    body = capture(&block)
+    return body unless PosBrandingWickedPdf.render_footer_in_body?(ps)
+
+    min_mm = PosBrandingWickedPdf.printable_body_min_height_mm(ps)
+    render partial: 'layouts/pos_branding_pdf_section',
+           formats: [:html],
+           locals: { content: body, min_mm: min_mm }
+  end
+
+  def pos_branding_pdf_root_html_class
+    return unless PosBrandingWickedPdf.render_footer_in_body?(pos_setting_record)
+
+    'pos-branding-pdf-root'
+  end
+
   def edit_pos_setting_nav_path(**options)
     ps = pos_setting_record
     return if ps.blank?
