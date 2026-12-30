@@ -738,7 +738,7 @@ class Taxi::LedgerBooksController < ApplicationController
                  orientation: orientation,
                  **PosBrandingWickedPdf.margins(@pos_setting),
                  encoding: 'UTF-8',
-                 footer: PosBrandingWickedPdf.footer(@pos_setting),
+                 footer: PosBrandingWickedPdf.footer_for_pdf(@pos_setting),
                  show_as_html: (params[:debug].present? || html)
         end
       end

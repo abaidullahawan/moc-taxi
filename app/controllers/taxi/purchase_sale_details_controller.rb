@@ -158,7 +158,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
             encoding: "UTF-8",
             footer:
               if styled_sale_pdf
-                PosBrandingWickedPdf.footer(@pos_setting)
+                PosBrandingWickedPdf.footer_for_pdf(@pos_setting)
               else
                 { right: '[page] of [topage]' }
               end,
@@ -1580,7 +1580,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
                  page_size: page_size,
                  **PosBrandingWickedPdf.margins(@pos_setting),
                  encoding: 'UTF-8',
-                 footer: PosBrandingWickedPdf.footer(@pos_setting),
+                 footer: PosBrandingWickedPdf.footer_for_pdf(@pos_setting),
                  show_as_html: params[:debug].present?
         end
       end

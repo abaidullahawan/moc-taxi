@@ -199,7 +199,12 @@ class PdfExportService
     if settings[:footer]
       pdf_options[:footer] =
         if settings[:footer_variant].to_s == 'user_ledger_sar'
-          PosBrandingWickedPdf.footer(pos_setting)
+          PosBrandingWickedPdf.footer_rendered(pos_setting) || {
+            content: render(inline: '', layout: 'layouts/pdf_footer', assigns: assigns),
+            left: "Total Records #{job['count']}",
+            right: 'Page [page] of [topage]',
+            font_size: 8
+          }
         else
           {
             content: render(inline: '', layout: 'layouts/pdf_footer', assigns: assigns),

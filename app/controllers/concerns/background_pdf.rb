@@ -202,7 +202,9 @@ module BackgroundPdf
 
     render_opts = {
       template: html_opts[:template],
-      layout: html_opts[:layout] || options[:layout],
+      # `false` is a valid layout (no layout); do not fall through to the
+      # body's pdf.html layout.
+      layout: html_opts.fetch(:layout) { options[:layout] },
       formats: html_opts[:formats],
       handlers: html_opts[:handlers],
       assigns: html_opts[:assigns]
