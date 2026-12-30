@@ -350,13 +350,11 @@ module ApplicationHelper
       PosSetting.first
   end
 
-  # POS footer image/text in the PDF body when wkhtmltopdf cannot render --footer-html.
-  def pos_branding_pdf_body_footer(margin_top: '14px')
-    return unless PosBrandingWickedPdf.render_footer_in_body?(pos_setting_record)
+  def pos_branding_pdf_fixed_footer_body_class
+    ps = pos_setting_record
+    return unless PosBrandingWickedPdf.render_footer_in_body?(ps)
 
-    content_tag(:div, class: 'pos-branding-pdf-body-footer', style: "margin-top: #{margin_top};") do
-      render partial: 'layouts/pos_setting_pdf_footer', formats: [:html]
-    end
+    'pos-branding-pdf-fixed-footer-page'
   end
 
   def edit_pos_setting_nav_path(**options)

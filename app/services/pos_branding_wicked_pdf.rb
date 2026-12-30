@@ -58,10 +58,24 @@ class PosBrandingWickedPdf
 
     def bottom_margin_mm(pos_setting)
       base = pos_setting&.pdf_margin_bottom.to_f
+      base = 10.0 unless base.positive?
       branding_mm = footer_branding_height_mm(pos_setting)
-      return base.positive? ? base : 10.0 if branding_mm <= 0 || !wkhtml_footer_html_supported?
+      return base if branding_mm <= 0
 
-      (branding_mm + 4.0).clamp(14.0, 48.0)
+      reserved = (branding_mm + 4.0).clamp(14.0, 48.0)
+      [base, reserved].max
+    end
+
+    # Space reserved in the HTML body so content clears a fixed in-body footer.
+    def footer_branding_height_px(pos_setting)
+      return 0 if footer_branding_height_mm(pos_setting) <= 0
+
+      if pos_setting.footer_images.attached?
+        h_px = pos_setting.logo_hieght.to_i.positive? ? pos_setting.logo_hieght.to_i : 72
+        h_px + 24
+      else
+        52
+      end
     end
 
     def footer_branding_height_mm(pos_setting)
@@ -78,20 +92,28 @@ class PosBrandingWickedPdf
     end
 
     def probe_wkhtml_footer_html_support
-      return true if ActiveModel::Type::Boolean.new.cast(ENV['WKHTML_FOOTER_HTML_SUPPORTED'])
+      if ENV.key?('WKHTML_FOOTER_HTML_SUPPORTED')
+        return ActiveModel::Type::Boolean.new.cast(ENV['WKHTML_FOOTER_HTML_SUPPORTED'])
+      end
 
       exe = WickedPdf.config[:exe_path].presence
-      return true if exe.blank? || !File.executable?(exe)
+      return false if exe.blank? || !File.executable?(exe)
 
       body = Tempfile.new(['wkhtml_probe_body', '.html'])
       body.write('<!DOCTYPE html><html><body>x</body></html>')
       body.flush
       out = Tempfile.new(['wkhtml_probe_out', '.pdf'])
-      err = IO.popen([exe, '--footer-html', body.path, body.path, out.path], err: [:child, :out], &:read)
+      err = nil
+      Timeout.timeout(8) do
+        err = IO.popen([exe, '--footer-html', body.path, body.path, out.path], err: [:child, :out], &:read)
+      end
       !err.to_s.include?('unpatched qt')
+    rescue Timeout::Error
+      Rails.logger.warn('[PosBrandingWickedPdf] wkhtml footer probe timed out; using in-body footer')
+      false
     rescue StandardError => e
       Rails.logger.warn("[PosBrandingWickedPdf] wkhtml footer probe failed: #{e.class}: #{e.message}")
-      true
+      false
     ensure
       body&.close!
       out&.close!
