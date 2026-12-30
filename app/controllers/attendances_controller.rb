@@ -1,11 +1,11 @@
 # frozen_string_literal: true
 
-# Attendances Controller — Mobile Shop staff register only. FastFood uses
+# Attendances Controller — Mobile Shop and Taxi staff register. FastFood uses
 # Restaurant → Staff check-in for the live tap screen.
 class AttendancesController < ApplicationController
   include PdfCsvGeneralMethod
 
-  before_action :ensure_mobile_shop
+  before_action :ensure_attendance_sys_type
   before_action :check_access
   before_action :set_attendance, only: %i[show edit update destroy]
   before_action :set_staff, only: %i[edit new index show_staff]
@@ -134,8 +134,8 @@ class AttendancesController < ApplicationController
 
   private
 
-  def ensure_mobile_shop
-    return if @pos_setting&.sys_type == 'MobileShop'
+  def ensure_attendance_sys_type
+    return if %w[MobileShop Taxi].include?(@pos_setting&.sys_type.to_s)
 
     redirect_to dashboard_path, alert: 'Your system does not have this module'
   end

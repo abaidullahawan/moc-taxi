@@ -55,4 +55,13 @@ module PurchaseSaleDetailsHelper
       taxi_tour_copy_block(purchase_sale_detail, item)
     end.join("\n\n")
   end
+
+  # Sale book index: all route names on one voucher row (pickup order).
+  def purchase_sale_route_titles_joined(purchase_sale_detail)
+    purchase_sale_items_for_tour_copy(purchase_sale_detail)
+      .map { |item| item.product&.title }
+      .compact
+      .join(' · ')
+      .presence || '—'
+  end
 end

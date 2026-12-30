@@ -1,6 +1,7 @@
 class PosSetting < ApplicationRecord
   belongs_to :account
   has_many_attached :logo_images
+  has_many_attached :footer_images
   has_many_attached :images
   validates :name, presence: true, uniqueness: { case_sensitive: false }
   enum sys_type: %i[POS batamega batha industry MobileShop HousingScheme FastFood Draw CustomClear Factory ColdStorage Dealer SaleMan Tower Taxi PhoneShop OilStation]
@@ -26,11 +27,13 @@ class PosSetting < ApplicationRecord
   # edits these keys; the Advanced textarea shows extra_settings WITHOUT them
   # (extra_settings_without_brand) so the two editors never fight.
   BRAND_KEYS = %w[brand_color brand_tagline].freeze
+  PDF_FOOTER_LINE_KEYS = %w[pdf_footer_left pdf_footer_center pdf_footer_right].freeze
+  PDF_FOOTER_LINE_MAX = 240
   # Keys only their own screens edit, left out of the Advanced textarea and
   # kept on its save: the brand keys, and the sales / purchase history limits
   # (HistoryLimits::KEY), which only a super admin may change -- an admin can
   # save System Settings, and must not lift their own limit through the box.
-  MANAGED_KEYS = (BRAND_KEYS + %w[history_limits]).freeze
+  MANAGED_KEYS = (BRAND_KEYS + PDF_FOOTER_LINE_KEYS + %w[history_limits]).freeze
   BRAND_COLOR_FORMAT = /\A#\h{6}\z/
   BRAND_TAGLINE_MAX = 80
 
@@ -160,6 +163,22 @@ class PosSetting < ApplicationRecord
     extra_settings.is_a?(Hash) ? extra_settings.slice(*BRAND_KEYS) : {}
   end
 
+  def pdf_footer_left
+    footer_line_from_extra('pdf_footer_left')
+  end
+
+  def pdf_footer_center
+    footer_line_from_extra('pdf_footer_center')
+  end
+
+  def pdf_footer_right
+    footer_line_from_extra('pdf_footer_right')
+  end
+
+  def pdf_footer_three_column?
+    pdf_footer_left.present? || pdf_footer_center.present? || pdf_footer_right.present?
+  end
+
   # Returns the next DS (Delivery Slip) reference_no based on ds_prefix.
   # e.g. with ds_prefix "DS-DM" and last reference_no "DS-DM-0002" => "DS-DM-0003".
   # Returns nil when ds_prefix is blank.
@@ -272,4 +291,11 @@ class PosSetting < ApplicationRecord
     la, lb = luminance(a), luminance(b)
     (([la, lb].max + 0.05) / ([la, lb].min + 0.05))
   end
+
+  def footer_line_from_extra(key)
+    return '' unless extra_settings.is_a?(Hash)
+
+    extra_settings[key].to_s.strip
+  end
+  private :footer_line_from_extra
 end

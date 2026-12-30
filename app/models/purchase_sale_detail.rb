@@ -51,6 +51,7 @@ class PurchaseSaleDetail < ApplicationRecord
                                 reject_if: proc { |attrs| attrs["details"].blank? }
   accepts_nested_attributes_for :sys_user
 
+  before_validation :prune_blank_hotel_detail_rows
   before_validation :sync_legacy_hotel_columns_from_details
   before_validation :assign_hotel_detail_positions
 
@@ -289,6 +290,19 @@ class PurchaseSaleDetail < ApplicationRecord
   def assign_hotel_detail_positions
     purchase_sale_hotel_details.reject(&:marked_for_destruction?).each_with_index do |row, index|
       row.position = index
+    end
+  end
+
+  def prune_blank_hotel_detail_rows
+    purchase_sale_hotel_details.each do |row|
+      next if row.marked_for_destruction?
+      next if row.details.present?
+
+      if row.persisted?
+        row.mark_for_destruction
+      else
+        purchase_sale_hotel_details.delete(row)
+      end
     end
   end
 end

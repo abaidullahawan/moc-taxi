@@ -456,7 +456,12 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
     if params[:pdf]
       request.format = 'pdf'
       name = taxi_sale_invoice_pdf_name
-      print_pdf(name,nil,'A4')
+      if params[:rawahel].present?
+        @skip_pdf_header = true
+        rawahel_nusuk_print_pdf(name)
+      else
+        print_pdf(name, 'pdf.html', 'A4')
+      end
     elsif @pos_setting.sys_type=="FastFood"
       render :partial => "/purchase_sale_details/fast_food/create"
     else
@@ -871,13 +876,8 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
           AccountPaymentJob.perform_later(current_user.superAdmin.company_type,@purchase_sale_detail.account_id)
           SalaryDetailJob.perform_later(current_user.superAdmin.company_type,@purchase_sale_detail.staff_id)
 
-          if save_with_print? && @purchase_sale_detail.with_gst.present?
-            return redirect_to taxi_purchase_sale_detail_path(@purchase_sale_detail, with_gst: true, format: :pdf)
-          elsif save_with_print?
-            return redirect_to taxi_purchase_sale_detail_path(@purchase_sale_detail, format: :pdf)
-          end
-          if @pos_setting.sys_type!="FastFood"
-            format.html { redirect_to session.delete(:redirect_url) || request.referer, notice: 'Sale was successfully created.' }
+          if save_with_print?
+            render_voucher_create_pdf!(format)
           else
             format.html { redirect_to session.delete(:redirect_url) || request.referer, notice: 'Sale detail was successfully updated.' }
           end
@@ -924,13 +924,11 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
           AccountPaymentJob.perform_later(current_user.superAdmin.company_type,@purchase_sale_detail.account_id)
           SalaryDetailJob.perform_later(current_user.superAdmin.company_type,@purchase_sale_detail.staff_id)
 
-          if save_with_print? && @purchase_sale_detail.with_gst.present?
-            return redirect_to taxi_purchase_sale_detail_path(@purchase_sale_detail, with_gst: true, format: :pdf)
-          elsif save_with_print?
-            return redirect_to taxi_purchase_sale_detail_path(@purchase_sale_detail, format: :pdf)
+          if save_with_print?
+            render_voucher_create_pdf!(format)
+          else
+            format.html { redirect_to taxi_purchase_sale_details_path, notice: 'Purchase detail was successfully updated.' }
           end
-
-          format.html { redirect_to taxi_purchase_sale_details_path, notice: 'Purchase detail was successfully updated.' }
         end
         format.json { render :show, status: :ok, location: @purchase_sale_detail }
       else
@@ -1106,7 +1104,9 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
 
     tour_from = params.dig(:q, :purchase_sale_items_expiry_date_gteq).presence
     tour_to = params.dig(:q, :purchase_sale_items_expiry_date_lteq).presence
-    if tour_from.present? || tour_to.present?
+    ride_level_csv =
+      tour_from.present? || tour_to.present? || taxi_sale_index_line_by_ride?
+    if ride_level_csv
       send_data csv_sale_day_by_tour_date(tour_from, tour_to),
                 filename: "sale-invoices-tour-#{Date.today}.csv",
                 disposition: :attachment
@@ -1167,20 +1167,13 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
 
   # Tour-date CSV: one row per route (matches shared CVS Format.xlsx layout).
   def csv_sale_day_by_tour_date(tour_from, tour_to)
-    tour_from_time = tour_from.present? ? tour_from.to_time : nil
-    tour_to_time = tour_to.present? ? tour_to.to_time : nil
     psd_ids = @purchase_sale_detail_k || @k.result.distinct.pluck('purchase_sale_details.id')
-    records = taxi_sale_index_ordered_records(psd_ids, includes: { purchase_sale_items: :product })
-    # Same voucher order as the index table; routes within each voucher by tour time.
-    line_items = records.flat_map do |psd|
-      items = psd.purchase_sale_items.select do |item|
-        next false if item.expiry_date.blank?
-
-        (tour_from_time.nil? || item.expiry_date >= tour_from_time) &&
-          (tour_to_time.nil? || item.expiry_date <= tour_to_time)
-      end
-      items.sort_by(&:expiry_date).map { |item| [psd, item] }
-    end
+    line_items = taxi_sale_sorted_ride_rows(
+      psd_ids,
+      tour_from: tour_from,
+      tour_to: tour_to,
+      includes_product: true
+    )
 
     daily_sr_by_date = Hash.new(0)
     total_sar = 0.0
@@ -1459,9 +1452,50 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       q[:s].blank?
     end
 
-    # Sale list default: one table row per route, pickup time asc (matches Rider details PDF).
+    # One row per invoice on the sale book; per-route rows only for pickup alerts
+    # or tour-date filters (operations views). Rider details PDF still uses
+    # taxi_sale_sorted_ride_rows.
     def taxi_sale_index_line_by_ride?
-      params[:sale].present? && taxi_sale_index_sort_by_tour_time?
+      return false unless params[:sale].present?
+
+      params[:alert].present? ||
+        params.dig(:q, :purchase_sale_items_expiry_date_gteq).present? ||
+        params.dig(:q, :purchase_sale_items_expiry_date_lteq).present?
+    end
+
+    # Same pickup-time order as the sale index (by ride) and Rider details PDF.
+    def taxi_sale_sorted_ride_rows(psd_ids, tour_from:, tour_to:, includes_product: false)
+      return [] if psd_ids.blank?
+
+      tour_filtered = tour_from.present? || tour_to.present?
+      tour_from_time = tour_from.present? ? tour_from.to_time : nil
+      tour_to_time = tour_to.present? ? tour_to.to_time : nil
+
+      includes = includes_product ? { purchase_sale_items: :product } : :purchase_sale_items
+      records_by_id =
+        PurchaseSaleDetail.includes(includes).where(id: psd_ids).index_by(&:id)
+
+      rows = psd_ids.flat_map do |psd_id|
+        psd = records_by_id[psd_id]
+        next [] unless psd
+
+        items = psd.purchase_sale_items.to_a
+        if tour_filtered
+          items = items.select do |item|
+            next false if item.expiry_date.blank?
+
+            (tour_from_time.nil? || item.expiry_date >= tour_from_time) &&
+              (tour_to_time.nil? || item.expiry_date <= tour_to_time)
+          end
+        end
+        items.map { |item| [psd, item] }
+      end
+
+      rows.sort_by! do |_psd, item|
+        pickup = item.expiry_date
+        [pickup.nil? ? 1 : 0, pickup || Time.zone.at(0)]
+      end
+      rows
     end
 
     def taxi_sale_ride_items_scope(psd_ids)
@@ -1548,6 +1582,30 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
     # Use callbacks to share common setup or constraints between actions.
     def set_purchase_sale_detail
       @purchase_sale_detail = PurchaseSaleDetail.find(params[:id])
+    end
+
+    def rawahel_nusuk_print_pdf(pdf_title)
+      request.format = 'pdf'
+      respond_to do |format|
+        format.pdf do
+          page_size = @pos_setting.purchase_sale_detail_show_page_size.presence || 'A4'
+          render pdf: pdf_title,
+                 template: print_pdf_template,
+                 layout: 'pdf.html',
+                 page_size: page_size,
+                 margin: {
+                   top: @pos_setting&.pdf_margin_top.to_f,
+                   bottom: @pos_setting&.pdf_margin_bottom.to_f,
+                   left: @pos_setting&.pdf_margin_left.to_f,
+                   right: @pos_setting&.pdf_margin_right.to_f
+                 },
+                 encoding: 'UTF-8',
+                 footer: {
+                   right: '[page] of [topage]'
+                 },
+                 show_as_html: params[:debug].present?
+        end
+      end
     end
 
     def taxi_sale_invoice_pdf_name

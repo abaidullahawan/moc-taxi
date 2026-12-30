@@ -15,6 +15,12 @@ module OrdersRoutingHelper
     public_send(order_route_helper(sale, :index), **params)
   end
 
+  # Flat /sale_orders and /purchase_orders are index-only (GET). Creates POST
+  # to the tenant collection (/taxi/sale_orders, etc.).
+  def orders_create_path(sale:, **params)
+    public_send(order_route_helper(sale, :create), **params)
+  end
+
   def new_order_record_path(sale:, **params)
     public_send(order_route_helper(sale, :new), **params)
   end
@@ -91,7 +97,7 @@ module OrdersRoutingHelper
     collection = sale ? 'sale_orders' : 'purchase_orders'
 
     name = case action
-           when :index then "#{ns}_#{collection}_path"
+           when :index, :create then "#{ns}_#{collection}_path"
            when :new then "new_#{ns}_#{base}_path"
            when :show then "#{ns}_#{base}_path"
            when :edit then "edit_#{ns}_#{base}_path"

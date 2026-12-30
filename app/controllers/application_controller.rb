@@ -432,8 +432,8 @@ class ApplicationController < ActionController::Base
     # ---- Expenses, payroll, money ledgers and users, from moc-pos ----
     'expense_entries' => %w[index],
     'expense_entry_vouchers' => %w[index],
-    'loans' => %w[index],
-    'investments' => %w[index],
+    'loans' => %w[index new edit],
+    'investments' => %w[index new edit],
     'salaries' => %w[loan advance index advance_all new create],
     'salary_details' => %w[index edit_bulk advance_all new create edit update],
     'staffs' => %w[dasti payable receiveable],
@@ -520,6 +520,8 @@ class ApplicationController < ActionController::Base
     # The legacy CRM contacts index (SysUser records) — a different table from
     # v2 leads, converted in place.
     'crms' => %w[index],
+    # Daily sales / cash out register (v1 DailySalesController).
+    'daily_sales' => %w[index],
   }.freeze
 
   # CRM index pages, matched by CONTROLLER CLASS rather than by path.

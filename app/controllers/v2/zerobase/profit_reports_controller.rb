@@ -86,7 +86,7 @@ class V2::Zerobase::ProfitReportsController < ApplicationController
       end
     rescue ActiveRecord::RecordInvalid
       respond_to do |format|
-        format.html { redirect_to send("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path"), alert: @model_object.errors.full_messages.join(", ") }
+        format.html { redirect_to v2_route("new_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path"), alert: @model_object.errors.full_messages.join(", ") }
         format.json { render json: @model_object.errors, status: :unprocessable_entity }
       end
     end
@@ -103,7 +103,7 @@ class V2::Zerobase::ProfitReportsController < ApplicationController
       end
     rescue ActiveRecord::RecordInvalid
       respond_to do |format|
-        format.html { redirect_to send("edit_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", @model_object), alert: @model_object.errors.full_messages.join(", ") }
+        format.html { redirect_to v2_route("edit_v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_path", @model_object), alert: @model_object.errors.full_messages.join(", ") }
         format.json { render json: @model_object.errors, status: :unprocessable_entity }
       end
     end
@@ -124,7 +124,7 @@ class V2::Zerobase::ProfitReportsController < ApplicationController
     respond_to do |format|
       flash.now[:notice] = "#{@model_name.underscore.humanize} was successfully Deleted."
       format.js
-      format.html { redirect_to send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_url"), notice: "#{@model_name.underscore.humanize} was successfully Deleted." }
+      format.html { redirect_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_url"), notice: "#{@model_name.underscore.humanize} was successfully Deleted." }
       format.json { render :show, status: :ok, location: @model_object }
     end
   end
@@ -135,7 +135,7 @@ class V2::Zerobase::ProfitReportsController < ApplicationController
     respond_to do |format|
       flash.now[:notice] = "#{@model_name.underscore.humanize} was successfully Restored."
       format.js
-      format.html { redirect_to send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_url"), notice: "#{@model_name.underscore.humanize} was successfully Restored." }
+      format.html { redirect_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_url"), notice: "#{@model_name.underscore.humanize} was successfully Restored." }
     end
   end
 
@@ -145,7 +145,7 @@ class V2::Zerobase::ProfitReportsController < ApplicationController
     respond_to do |format|
       flash.now[:notice] = "#{@model_name.underscore.humanize} was deleted permanently."
       format.js
-      format.html { redirect_to send("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_url"), notice: "#{@model_name.underscore.humanize} was deleted permanently." }
+      format.html { redirect_to v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@table_name}_url"), notice: "#{@model_name.underscore.humanize} was deleted permanently." }
     end
   end
 
@@ -192,6 +192,6 @@ class V2::Zerobase::ProfitReportsController < ApplicationController
   end
 
   def model_object_show_url
-    send("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_url", @model_object)
+    v2_route("v2_#{@pos_setting_sys_type_downcase}_#{@object_name}_url", @model_object)
   end
 end

@@ -842,6 +842,12 @@ class PosSettingsController < ApplicationController
       if posted.key?(:brand_tagline)
         brand['brand_tagline'] = posted[:brand_tagline].to_s.squish.first(PosSetting::BRAND_TAGLINE_MAX)
       end
+      PosSetting::PDF_FOOTER_LINE_KEYS.each do |key|
+        sym = key.to_sym
+        next unless posted.key?(sym)
+
+        brand[key] = posted[sym].to_s.squish.first(PosSetting::PDF_FOOTER_LINE_MAX).presence
+      end
 
       merged = result.merge(brand.compact_blank)
       # A blank textarea with no branding stays nil, as it was stored before.
@@ -898,6 +904,7 @@ class PosSettingsController < ApplicationController
         :ds_prefix,
         voucher_prefixes: PosSetting::VOUCHER_CODE_DOCUMENTS.keys,
         logo_images: [],
+        footer_images: [],
         images: []
       )
     end

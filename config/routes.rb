@@ -99,10 +99,12 @@ Rails.application.routes.draw do
     end
   end
 
-  # GET /expenses/new and /expense_vouchers/new -> the v2 forms. POST to the
-  # plain paths stays v1, so those forms keep posting to their /v2 create.
+  # GET /expenses/new, /expense_vouchers/new, and /payments/new -> the v2 forms.
+  # POST to the plain paths stays v1 (or falls through), so those forms keep
+  # posting to their /v2 create.
   get '/expenses/new', to: 'v2/zerobase/expenses#new', as: :new_flattened_expense
   get '/expense_vouchers/new', to: 'v2/zerobase/expense_vouchers#new', as: :new_flattened_expense_voucher
+  get '/payments/new', to: 'v2/zerobase/payments#new', as: :new_flattened_payment
 
   # sys_users member pages -> v2. A v1 `resources :sys_users` still exists, so
   # :id is limited to digits: its collection actions (/sys_users/payable,
@@ -126,8 +128,8 @@ Rails.application.routes.draw do
     cities client_statuses csv_templates deal_types keepr_accounts
     keepr_journals lead_projects lead_sources lead_statuses leads
     account_types call_logs complaints contract_types contracts pools
-    task_types analytics records remarks maintenances
-    ledger_books staff_ledger_books
+    task_types analytics records remarks maintenances profit_reports
+    expense_types products product_stocks staffs ledger_books staff_ledger_books
   ]
   scope constraints: { id: /\d+/ } do
     flat_member_slugs.each do |slug|
@@ -1228,6 +1230,8 @@ Rails.application.routes.draw do
   end
   get '/taxi/sale_orders', to: redirect(tenant_orders_flat_redirect.call('/sale_orders'))
   get '/taxi/purchase_orders', to: redirect(tenant_orders_flat_redirect.call('/purchase_orders'))
+  get '/taxi/attendances/show_staff', to: redirect(tenant_orders_flat_redirect.call('/attendances/show_staff'))
+  get '/pos/attendances/show_staff', to: redirect(tenant_orders_flat_redirect.call('/attendances/show_staff'))
 
   # Shared tenant routes: /taxi/... is canonical; /pos/... serves the same
   # Taxi:: controllers for moc-pos views and path helpers (pos_products_path).
@@ -1529,7 +1533,7 @@ Rails.application.routes.draw do
       get "/v2/:type/#{slug}/#{action}", to: to_flat.call("/#{slug}/#{action}"), constraints: old_v2_type
     end
   end
-  %w[expenses expense_vouchers].each do |slug|
+  %w[expenses expense_vouchers payments].each do |slug|
     get "/v2/:type/#{slug}/new", to: to_flat.call("/#{slug}/new"), constraints: old_v2_type
   end
   (flat_member_slugs + %w[sys_users]).each do |slug|
