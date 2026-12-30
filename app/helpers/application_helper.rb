@@ -350,13 +350,6 @@ module ApplicationHelper
       PosSetting.first
   end
 
-  def pos_branding_pdf_fixed_footer_body_class
-    ps = pos_setting_record
-    return unless PosBrandingWickedPdf.render_footer_in_body?(ps)
-
-    'pos-branding-pdf-fixed-footer-page'
-  end
-
   def edit_pos_setting_nav_path(**options)
     ps = pos_setting_record
     return if ps.blank?

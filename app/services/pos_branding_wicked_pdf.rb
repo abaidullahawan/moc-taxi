@@ -66,7 +66,17 @@ class PosBrandingWickedPdf
       [base, reserved].max
     end
 
-    # Space reserved in the HTML body so content clears a fixed in-body footer.
+    # Printable area height (mm) inside wkhtml page margins — fills a short page.
+    def printable_body_min_height_mm(pos_setting, page_size: 'A4')
+      page_heights = { 'A4' => 297.0, 'LETTER' => 279.4, 'LEGAL' => 355.6 }
+      page_h = page_heights[page_size.to_s.upcase] || 297.0
+      top = pos_setting&.pdf_margin_top.to_f
+      top = 10.0 unless top.positive?
+      bottom = bottom_margin_mm(pos_setting)
+      (page_h - top - bottom).clamp(160.0, 285.0)
+    end
+
+    # Space reserved in the HTML body so content clears the in-body footer.
     def footer_branding_height_px(pos_setting)
       return 0 if footer_branding_height_mm(pos_setting) <= 0
 
