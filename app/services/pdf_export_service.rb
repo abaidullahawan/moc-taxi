@@ -173,12 +173,7 @@ class PdfExportService
     pdf_options = { encoding: 'UTF-8', orientation: settings[:orientation], page_size: settings[:page_size] }
 
     if settings[:footer_variant].to_s == 'user_ledger_sar'
-      pdf_options[:margin] = {
-        top: pos_setting&.pdf_margin_top.to_f,
-        bottom: pos_setting&.pdf_margin_bottom.to_f,
-        left: pos_setting&.pdf_margin_left.to_f,
-        right: pos_setting&.pdf_margin_right.to_f
-      }
+      pdf_options.merge!(PosBrandingWickedPdf.margins(pos_setting))
     end
 
     if settings[:header]
@@ -204,13 +199,7 @@ class PdfExportService
     if settings[:footer]
       pdf_options[:footer] =
         if settings[:footer_variant].to_s == 'user_ledger_sar'
-          printed = Time.zone.now.strftime('%d %b %Y')
-          {
-            font_size: 9,
-            spacing: 4,
-            left: user_ledger_sar_footer_contact_line(pos_setting),
-            right: "#{printed} | Page [page] of [topage]"
-          }
+          PosBrandingWickedPdf.footer(pos_setting)
         else
           {
             content: render(inline: '', layout: 'layouts/pdf_footer', assigns: assigns),
@@ -260,14 +249,6 @@ class PdfExportService
   # since wkhtmltopdf cannot fetch them.
   def self.render(**options)
     PdfRenderContext.within { ApplicationController.render(**options) }
-  end
-
-  def self.user_ledger_sar_footer_contact_line(pos_setting)
-    bits = []
-    website = pos_setting&.website.to_s.strip.sub(/\Ahttps?:\/\//i, '')
-    bits << website if website.present?
-    pos_setting&.phone.to_s.split(/[,|]/).map(&:strip).reject(&:blank?).each { |p| bits << p }
-    bits.join(' | ')
   end
 
   private

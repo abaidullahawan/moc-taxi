@@ -147,7 +147,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
             styled_sale_pdf = rider_details_pdf || company_bill_pdf
             pdf_margin_opts =
               if styled_sale_pdf
-                wicked_pdf_margins_from_pos_setting(@pos_setting)
+                PosBrandingWickedPdf.margins(@pos_setting)
               else
                 { margin: { top: 0, bottom: 0, left: 0, right: 0 } }
               end
@@ -156,9 +156,12 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
             page_size: 'A4',
             **pdf_margin_opts,
             encoding: "UTF-8",
-            footer: styled_sale_pdf ? rider_details_wicked_pdf_footer(@pos_setting) : {
-              right: '[page] of [topage]'
-            },
+            footer:
+              if styled_sale_pdf
+                PosBrandingWickedPdf.footer(@pos_setting)
+              else
+                { right: '[page] of [topage]' }
+              end,
             show_as_html: (params[:debug].present? || false)
           end
         end
@@ -1361,24 +1364,6 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       }
     end
 
-    def rider_details_footer_contact_line(pos_setting)
-      bits = []
-      website = pos_setting&.website.to_s.strip.sub(/\Ahttps?:\/\//i, '')
-      bits << website if website.present?
-      pos_setting&.phone.to_s.split(/[,|]/).map(&:strip).reject(&:blank?).each { |p| bits << p }
-      bits.join(' | ')
-    end
-
-    def rider_details_wicked_pdf_footer(pos_setting)
-      printed = Time.zone.now.strftime('%d %b %Y')
-      {
-        font_size: 9,
-        spacing: 4,
-        left: rider_details_footer_contact_line(pos_setting),
-        right: "#{printed} | Page [page] of [topage]"
-      }
-    end
-
     def assign_psd_index_totals!(psd_ids)
       scope = PurchaseSaleDetail.where(id: psd_ids)
       @total_bil = scope.sum(:total_bill)
@@ -1593,16 +1578,9 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
                  template: print_pdf_template,
                  layout: 'pdf.html',
                  page_size: page_size,
-                 margin: {
-                   top: @pos_setting&.pdf_margin_top.to_f,
-                   bottom: @pos_setting&.pdf_margin_bottom.to_f,
-                   left: @pos_setting&.pdf_margin_left.to_f,
-                   right: @pos_setting&.pdf_margin_right.to_f
-                 },
+                 **PosBrandingWickedPdf.margins(@pos_setting),
                  encoding: 'UTF-8',
-                 footer: {
-                   right: '[page] of [topage]'
-                 },
+                 footer: PosBrandingWickedPdf.footer(@pos_setting),
                  show_as_html: params[:debug].present?
         end
       end

@@ -736,9 +736,9 @@ class Taxi::LedgerBooksController < ApplicationController
                  layout: pdf_layout,
                  page_size: page_size,
                  orientation: orientation,
-                 **user_ledger_wicked_pdf_margins(@pos_setting),
+                 **PosBrandingWickedPdf.margins(@pos_setting),
                  encoding: 'UTF-8',
-                 footer: user_ledger_wicked_pdf_footer(@pos_setting),
+                 footer: PosBrandingWickedPdf.footer(@pos_setting),
                  show_as_html: (params[:debug].present? || html)
         end
       end
@@ -748,35 +748,6 @@ class Taxi::LedgerBooksController < ApplicationController
   end
 
   private
-
-  def user_ledger_wicked_pdf_margins(pos_setting)
-    {
-      margin: {
-        top: pos_setting&.pdf_margin_top.to_f,
-        bottom: pos_setting&.pdf_margin_bottom.to_f,
-        left: pos_setting&.pdf_margin_left.to_f,
-        right: pos_setting&.pdf_margin_right.to_f
-      }
-    }
-  end
-
-  def user_ledger_footer_contact_line(pos_setting)
-    bits = []
-    website = pos_setting&.website.to_s.strip.sub(/\Ahttps?:\/\//i, '')
-    bits << website if website.present?
-    pos_setting&.phone.to_s.split(/[,|]/).map(&:strip).reject(&:blank?).each { |p| bits << p }
-    bits.join(' | ')
-  end
-
-  def user_ledger_wicked_pdf_footer(pos_setting)
-    printed = Time.zone.now.strftime('%d %b %Y')
-    {
-      font_size: 9,
-      spacing: 4,
-      left: user_ledger_footer_contact_line(pos_setting),
-      right: "#{printed} | Page [page] of [topage]"
-    }
-  end
 
   # Use callbacks to share common setup or constraints between actions.
   def set_ledger_book
