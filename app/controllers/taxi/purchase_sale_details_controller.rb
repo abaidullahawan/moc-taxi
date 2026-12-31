@@ -44,7 +44,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
     sale_index_scope = PurchaseSaleDetail.includes(:purchase_sale_items).joins(:purchase_sale_items).where(transaction_type: transaction_type)
     @q = sale_index_scope.ransack(params[:q])
     if @q.result.count > 0 && @q.sorts.empty?
-      @q.sorts = 'created_at desc'
+      @q.sorts = 'id desc'
     end
 
     @k = sale_index_scope.ransack(params[:q])
@@ -1391,9 +1391,8 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       val.round(2)
     end
 
-    # Sale list default: earliest route pickup on each voucher (asc). Purchase list
-    # or an explicit q[s] sort uses created_at / chosen column. Tour-date filters
-    # and alert always use pickup order.
+    # Default: voucher # (id) large to small. Alert and tour-date filters use
+    # earliest pickup on each voucher. Explicit q[s] uses the chosen column.
     def taxi_sale_index_ordered_psd_ids(psd_ids)
       return [] if psd_ids.blank?
 
@@ -1410,7 +1409,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
           sorts.each { |sort| relation = relation.order(sort.name => sort.dir) }
           relation = relation.order(id: :desc) unless sorts.any? { |s| s.name.to_s == 'id' }
         else
-          relation = relation.order(created_at: :desc, id: :desc)
+          relation = relation.order(id: :desc)
         end
         relation.pluck(:id)
       end
@@ -1426,15 +1425,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
           q[:purchase_sale_items_expiry_date_lteq].present?
       end
 
-      params[:sale].present? && taxi_sale_index_sort_param_blank?
-    end
-
-    def taxi_sale_index_sort_param_blank?
-      q = params[:q]
-      return true if q.blank?
-
-      q = q.to_unsafe_h if q.respond_to?(:to_unsafe_h)
-      q[:s].blank?
+      false
     end
 
     # One row per invoice on the sale book; per-route rows only for pickup alerts
