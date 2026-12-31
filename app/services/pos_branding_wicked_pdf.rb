@@ -61,19 +61,11 @@ class PosBrandingWickedPdf
       base = 10.0 unless base.positive?
       branding_mm = footer_branding_height_mm(pos_setting)
       return base if branding_mm <= 0
+      # An in-body footer takes its room from the page itself, not the margin.
+      return base unless wkhtml_footer_html_supported?
 
       reserved = (branding_mm + 4.0).clamp(14.0, 48.0)
       [base, reserved].max
-    end
-
-    # Printable area height (mm) inside wkhtml page margins — fills a short page.
-    def printable_body_min_height_mm(pos_setting, page_size: 'A4')
-      page_heights = { 'A4' => 297.0, 'LETTER' => 279.4, 'LEGAL' => 355.6 }
-      page_h = page_heights[page_size.to_s.upcase] || 297.0
-      top = pos_setting&.pdf_margin_top.to_f
-      top = 10.0 unless top.positive?
-      bottom = bottom_margin_mm(pos_setting)
-      (page_h - top - bottom).clamp(160.0, 285.0)
     end
 
     # Space reserved in the HTML body so content clears the in-body footer.
@@ -82,7 +74,8 @@ class PosBrandingWickedPdf
 
       if pos_setting.footer_images.attached?
         h_px = pos_setting.logo_hieght.to_i.positive? ? pos_setting.logo_hieght.to_i : 72
-        h_px + 24
+        # The images are stacked, each up to h_px tall.
+        h_px * pos_setting.footer_images.count + 24
       else
         52
       end
