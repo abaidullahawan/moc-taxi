@@ -36,12 +36,26 @@
 //                                messages: how many the chat can show; more: false
 //                                only once the phone says it has none left.
 //
+// And it passes on what the phone tells its linked devices and Evolution drops
+// (WhatsappPhoneCalls), as Evolution's own CALL webhook event, so it needs no
+// address or key of the app. "status" is "moc" in these, which neither Baileys
+// nor Evolution acts on:
+//
+//   { status: "moc", kind: "calls", records: [{ id:, from_me:, video:, group:,
+//     jid:, phone:, result:, duration:, at: }] }
+//       the phone's call log: each call as it ends (made or answered on any
+//       device), and those from before when the number is linked
+//   { status: "moc", kind: "elsewhere", id:, reason: "accepted_elsewhere" }
+//       a ringing call was taken or declined on another device; Baileys says
+//       only that it ended
+//
 // If this file fails in any way, Evolution starts and runs as before; only
-// saving to the phone and asking it for older messages are unavailable.
+// these additions are unavailable.
 
 const Module = require('module');
 const http = require('http');
 const crypto = require('crypto');
+const { AsyncLocalStorage } = require('async_hooks');
 
 const PORT = Number(process.env.PHONE_CONTACTS_PORT || 8091);
 const MAX_BODY = 8 * 1024;
@@ -86,10 +100,140 @@ function track(sock) {
     sock.ev.on('messaging-history.set', function (data) {
       try { historyArrived(sock, data || {}); } catch (e) { log('history not read: ' + e.message); }
     });
+    sock.ws.on('CB:call', function (node) {
+      try { callElsewhere(sock, node); } catch (e) { log('call not read: ' + e.message); }
+    });
   } catch (e) {
     // A socket without events is still found while it says it is open.
   }
   return sock;
+}
+
+// ── calls ───────────────────────────────────────────────────────────────
+const CALLS_A_TIME = 100;
+const CALLS_WAIT_MS = 400;
+// Which socket the history being read belongs to: Baileys decodes it with
+// nothing at hand that says.
+const reading = new AsyncLocalStorage();
+const callsWaiting = new Map(); // socket => call log records to send on
+
+function tell(sock, data) {
+  sock.ev.emit('call', [Object.assign({ id: 'moc', status: 'moc' }, data)]);
+}
+
+function callElsewhere(sock, node) {
+  const info = Array.isArray(node && node.content) ? node.content[0] : null;
+  const attrs = (info && info.attrs) || {};
+  if (!info || info.tag !== 'terminate' || !/elsewhere/.test(String(attrs.reason || '')) || !attrs['call-id']) return;
+  tell(sock, { kind: 'elsewhere', id: String(attrs['call-id']), reason: String(attrs.reason) });
+}
+
+// Baileys reads the phone's call log and only logs that it has no use for it,
+// so its logger is where a linked number's calls can be heard.
+function onLog(sock, data, message) {
+  if (message === 'got history notification') {
+    reading.enterWith(sock);
+  } else if (message === 'processing sync action' && data && data.syncAction) {
+    const value = data.syncAction.syncAction && data.syncAction.syncAction.value;
+    const record = value && value.callLogAction && value.callLogAction.callLogRecord;
+    if (record) keepCalls(sock, [record], data.syncAction.index);
+  }
+}
+
+function listenTo(logger, heard) {
+  return new Proxy(logger, {
+    get: function (target, name) {
+      const value = target[name];
+      if (typeof value !== 'function') return value;
+      if (name !== 'trace' && name !== 'info') return value.bind(target);
+      return function (data, message) {
+        try { heard(data, message); } catch (e) { log('calls not read: ' + e.message); }
+        return value.apply(target, arguments);
+      };
+    }
+  });
+}
+
+// The history a phone sends when it is linked carries its past calls, which
+// Baileys leaves out of what it hands on.
+function watchHistory(real) {
+  const history = real.proto && real.proto.HistorySync;
+  if (!history || typeof history.decode !== 'function') return;
+  const decode = history.decode;
+  history.decode = function () {
+    const data = decode.apply(this, arguments);
+    try {
+      const sock = reading.getStore();
+      if (sock && data && data.callLogRecords && data.callLogRecords.length) keepCalls(sock, data.callLogRecords);
+    } catch (e) {
+      log('past calls not read: ' + e.message);
+    }
+    return data;
+  };
+}
+
+// Sent on a little later and together: an app state sync brings many at once.
+function keepCalls(sock, records, index) {
+  let waiting = callsWaiting.get(sock);
+  if (!waiting) {
+    waiting = [];
+    callsWaiting.set(sock, waiting);
+    setTimeout(function () {
+      callsWaiting.delete(sock);
+      sendCalls(sock, waiting).catch(function (e) { log('calls not sent: ' + e.message); });
+    }, CALLS_WAIT_MS);
+  }
+  records.forEach(function (record) { waiting.push({ record: record, index: index }); });
+}
+
+async function sendCalls(sock, waiting) {
+  const calls = [];
+  for (const one of waiting) {
+    const call = await callOf(sock, one.record, one.index);
+    if (call) calls.push(call);
+  }
+  if (calls.length) log('the phone of ' + ownerOf(sock) + ' told of ' + calls.length + ' call(s)');
+  for (let i = 0; i < calls.length; i += CALLS_A_TIME) tell(sock, { kind: 'calls', records: calls.slice(i, i + CALLS_A_TIME) });
+}
+
+// "9230…:7@s.whatsapp.net" → "9230…@s.whatsapp.net"; '' for anything else.
+function bareJid(jid) {
+  const bare = String(jid || '').replace(/:\d+@/, '@');
+  return CHAT_JID.test(bare) ? bare : '';
+}
+
+async function phoneOf(sock, jid) {
+  if (PHONE_JID.test(jid)) return jid.split('@')[0];
+  if (!/@lid$/.test(jid)) return null;
+  try {
+    const found = bareJid(await sock.signalRepository.lidMapping.getPNForLID(jid));
+    return PHONE_JID.test(found) ? found.split('@')[0] : null;
+  } catch (e) {
+    return null; // not known: the app may find it another way
+  }
+}
+
+// One CallLogRecord as the app keeps it. Who called is worked out from who
+// started the call: the record's own isIncoming is false on some missed calls.
+async function callOf(sock, record, index) {
+  const id = String(record.callId || '');
+  if (!MESSAGE_ID.test(id)) return null;
+  const owner = ownerOf(sock);
+  const ownLid = bareJid(sock.user && sock.user.lid);
+  const isOwn = async function (jid) { return !!jid && (jid === ownLid || (await phoneOf(sock, jid)) === owner); };
+
+  const creator = bareJid(record.callCreatorJid);
+  const fromMe = creator ? await isOwn(creator) : !record.isIncoming;
+  const group = bareJid(record.groupJid);
+  let jid = group || (fromMe ? '' : creator);
+  const others = (record.participants || []).map(function (p) { return bareJid(p && p.userJid); })
+    .concat(bareJid(index && index[1]));
+  for (const other of others) if (!jid && other && !(await isOwn(other))) jid = other;
+  return {
+    id: id, from_me: fromMe, video: record.isVideo === true, group: !!group, jid: jid || null,
+    phone: group ? null : await phoneOf(sock, jid), result: Number(record.callResult) || 0,
+    duration: seconds(record.duration), at: seconds(record.startTime)
+  };
 }
 
 // ── older messages ──────────────────────────────────────────────────────
@@ -252,7 +396,18 @@ function wrap(real) {
   const make = typeof real.default === 'function' ? real.default : real.makeWASocket;
   if (typeof make !== 'function') return real;
 
-  const patched = function () { return track(make.apply(this, arguments)); };
+  const patched = function (config) {
+    const args = Array.from(arguments);
+    let sock = null;
+    if (config && config.logger) {
+      args[0] = Object.assign({}, config, {
+        logger: listenTo(config.logger, function (data, message) { if (sock) onLog(sock, data, message); })
+      });
+    }
+    sock = track(make.apply(this, args));
+    return sock;
+  };
+  try { watchHistory(real); } catch (e) { log('past calls not watched: ' + e.message); }
   const out = {};
   Object.getOwnPropertyNames(real).forEach(function (key) {
     if (key === 'default' || key === 'makeWASocket' || key === '__esModule') return;

@@ -81,7 +81,14 @@ class WhatsappSignupFlowTest < ActionDispatch::IntegrationTest
     assert_equal "/settings/whatsapp#wa-number-#{number.id}", response.parsed_body['redirect']
     assert number.is_default?
     assert_equal 'Signup Shop', number.label
-    assert_match(/is connected/, flash[:notice])
+    assert number.registration_pending?
+    assert_empty FakeMetaWhatsapp.calls.select { |c| c[:path].end_with?('/register') }, 'the page is not kept waiting for this'
+
+    post response.parsed_body['finish'], headers: JSON_ACCEPT
+    assert_response :success
+    assert_equal "/settings/whatsapp#wa-number-#{number.id}", response.parsed_body['redirect']
+    refute number.reload.registration_pending?
+    assert_match(/is connected\. Messages to it now arrive/, flash[:notice])
   end
 
   test 'a refusal comes back as JSON for the page to show' do
@@ -166,7 +173,9 @@ class WhatsappSignupFlowTest < ActionDispatch::IntegrationTest
     post '/settings/whatsapp/numbers/signup', headers: JSON_ACCEPT, as: :json,
                                               params: { code: 'one-time-code', waba_id: WABA, phone_number_id: PNID }
     number = WhatsappNumber.find_by!(phone_number_id: PNID)
-    assert number.registration_pending?
+    post response.parsed_body['finish'], headers: JSON_ACCEPT
+    assert_match(/one step is left: The number already has a two-step/, flash[:notice])
+    assert number.reload.registration_pending?
 
     get '/settings/whatsapp', headers: HTML
     assert_select "#wa-number-#{number.id} .crm-badge", 'Setup not finished'

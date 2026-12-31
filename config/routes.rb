@@ -749,6 +749,8 @@ Rails.application.routes.draw do
   # Voice calls on an official number (WhatsappCall); the browser carries the audio.
   get  'whatsapp-chats/calls/ringing', to: 'whatsapp_chats#ringing_calls', as: :whatsapp_chat_ringing_calls
   post 'whatsapp-chats/calls',         to: 'whatsapp_chats#start_call',    as: :whatsapp_chat_calls
+  # The dock's Calls tab (WhatsappCallLog).
+  get  'whatsapp-chats/calls',         to: 'whatsapp_chats#call_log'
   # Meta's call ids hold dots ("wacid.HBg…"), so no format suffix is read off them.
   scope 'whatsapp-chats/calls/:call_id', constraints: { call_id: %r{[^/]+} }, format: false do
     post 'answer', to: 'whatsapp_chats#answer_call', as: :whatsapp_chat_call_answer

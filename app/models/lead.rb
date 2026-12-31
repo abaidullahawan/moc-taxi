@@ -97,7 +97,7 @@ class Lead < ApplicationRecord
 
   def after_assignment_commit
     track_assignment
-    push_assignment_notification
+    notify_assignee
   ensure
     self.assignment_source = nil
     @response_due_at = nil
@@ -143,24 +143,30 @@ class Lead < ApplicationRecord
     Rails.logger.error("New lead alert not scheduled for lead ##{id}: #{e.class} - #{e.message}")
   end
 
-  # Push-notify the agent a lead was just given to (LeadAssignmentPushJob).
+  # Tell the agent a lead was just given to: a push notification
+  # (LeadAssignmentPushJob) and, for companies with it on, a WhatsApp message
+  # (LeadAgentAlertJob).
   # On create this covers both an assignee passed in and the pool's pick:
   # auto_assign_from_pool's update_columns skips dirty tracking, but the lead
   # is new either way. Leads back-dated on creation (the CRM migrator) are
   # history, as in NewLeadAlertJob, and assigning a lead to yourself is not
-  # news. Best-effort, like the email alert.
-  def push_assignment_notification
+  # news. Best-effort, like the email alert, and one failing does not stop the
+  # other.
+  def notify_assignee
     return if assigned_to_id.blank? || deleted_at.present?
     return unless previously_new_record? || saved_change_to_assigned_to_id?
     return if previously_new_record? && created_at && created_at < NewLeadAlertJob::MAX_AGE.ago
     return if PaperTrail.request.whodunnit.to_s == assigned_to_id.to_s
 
     tenant = NewLeadAlertJob.tenant_for_database(self.class.connection_db_config.database)
-    return if tenant.nil?
-
-    LeadAssignmentPushJob.enqueue(tenant, assigned_to_id, self)
+    begin
+      LeadAssignmentPushJob.enqueue(tenant, assigned_to_id, self) if tenant
+    rescue StandardError => e
+      Rails.logger.error("Lead assignment push not queued for lead ##{id}: #{e.class} - #{e.message}")
+    end
+    LeadAgentAlertJob.enqueue(tenant, assigned_to_id, self)
   rescue StandardError => e
-    Rails.logger.error("Lead assignment push not queued for lead ##{id}: #{e.class} - #{e.message}")
+    Rails.logger.error("Lead assignee not told on WhatsApp of lead ##{id}: #{e.class} - #{e.message}")
   end
 
   # A lead saved without a code (the API, Lead Automations, or a form left

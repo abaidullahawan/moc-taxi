@@ -20,9 +20,11 @@ class WhatsappInboxTest < ActionDispatch::IntegrationTest
     FakeEvolution.start!
     @super = User.create!(name: 'Inbox Admin', email: "wa-inbox-#{SecureRandom.hex(3)}@example.com",
                           password: 'secret-pass-1', roles: [:super_admin], company_type: 'testing')
-    @admin = User.create!(name: 'Inbox Seller', email: "wa-inbox-s-#{SecureRandom.hex(3)}@example.com",
+    @admin = User.create!(name: 'Inbox Manager', email: "wa-inbox-a-#{SecureRandom.hex(3)}@example.com",
                           password: 'secret-pass-1', roles: [:admin], company_type: 'testing', created_by_id: @super.id)
-    UserPermission.where(user_id: [@super.id, @admin.id]).update_all(can_accessed: true, is_hidden: false)
+    @staff = User.create!(name: 'Inbox Seller', email: "wa-inbox-s-#{SecureRandom.hex(3)}@example.com",
+                          password: 'secret-pass-1', roles: [:staff], company_type: 'testing', created_by_id: @super.id)
+    UserPermission.where(user_id: [@super.id, @admin.id, @staff.id]).update_all(can_accessed: true, is_hidden: false)
   end
 
   teardown do
@@ -67,7 +69,7 @@ class WhatsappInboxTest < ActionDispatch::IntegrationTest
   end
 
   test 'only users with the whole inbox may open it' do
-    sign_in @admin
+    sign_in @staff
 
     get '/inbox/whatsapp', headers: HTML
 
@@ -89,11 +91,19 @@ class WhatsappInboxTest < ActionDispatch::IntegrationTest
       assert inbox['open'], 'Inbox is not open on its own page'
     end
 
-    sign_out @super
+    refute WhatsappChatsController.inbox?(@staff)
+  end
+
+  # Messenger shows to every admin; WhatsApp used to need a super admin, an
+  # assigned number or "Everyone sees every chat".
+  test 'an admin on no number has WhatsApp in the sidebar and opens the inbox' do
     sign_in @admin
     get '/settings/whatsapp', headers: HTML
-
     assert_response :success
-    assert_select 'a[href="/inbox/whatsapp"]', 0
+    assert_select 'a[href="/inbox/whatsapp"]', { minimum: 1 }
+    assert_select 'a[href="/inbox/messenger"]', { minimum: 1 }
+
+    get '/inbox/whatsapp', headers: HTML
+    assert_response :success
   end
 end

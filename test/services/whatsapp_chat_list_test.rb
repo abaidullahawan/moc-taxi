@@ -99,6 +99,97 @@ class WhatsappChatListTest < ActiveSupport::TestCase
     end
   end
 
+  # ── glance: the dock's list, never waited for ─────────────────────────────
+
+  test 'a dock asking on its own is shown the kept list, read again behind it once for all of them' do
+    WhatsappChatList.glance(@gateway)
+    late = '923001230002@s.whatsapp.net'
+    FakeEvolution.chats[INSTANCE] << late
+    travel 2.minutes do
+      assert_enqueued_jobs 1, only: WhatsappLatestChatsJob do
+        5.times do
+          list = WhatsappChatList.glance(@gateway, check: true)
+          assert_equal [[CUSTOMER], nil], [jids(list), list[:wanted]]
+        end
+      end
+      assert_equal 1, find_chats_calls, 'no request waited for findChats'
+
+      WhatsappLatestChatsJob.perform_now(INSTANCE)
+      assert_equal 2, find_chats_calls
+      assert_no_enqueued_jobs(only: WhatsappLatestChatsJob) do
+        assert_equal [CUSTOMER, late], jids(WhatsappChatList.glance(@gateway, check: true))
+      end
+    end
+  end
+
+  test 'news does not make a check read a list under a minute old again; opening the dock does' do
+    WhatsappChatList.glance(@gateway)
+    sleep 0.01
+    WhatsappChatList.changed(INSTANCE, { 'event' => 'messages.upsert' })
+    assert_no_enqueued_jobs(only: WhatsappLatestChatsJob) { WhatsappChatList.glance(@gateway, check: true) }
+
+    list = nil
+    assert_enqueued_with(job: WhatsappLatestChatsJob, args: [INSTANCE], queue: 'whatsapp') { list = WhatsappChatList.glance(@gateway) }
+    assert_operator list[:wanted], :>, list[:at]
+    assert_equal 1, find_chats_calls
+  end
+
+  test 'the docks are told when the list is in, with a time that satisfies the one that asked' do
+    WhatsappChatList.glance(@gateway)
+    sleep 0.01
+    WhatsappChatList.changed(INSTANCE, { 'event' => 'messages.upsert' })
+    wanted = WhatsappChatList.glance(@gateway)[:wanted]
+    told = announced { WhatsappLatestChatsJob.perform_now(INSTANCE) }
+    assert_equal [[INSTANCE, 'list']], told.map { |instance, event| [instance, event[:type]] }
+    assert_operator told.first.last[:at], :>=, wanted
+  end
+
+  test 'a dock that asks while a reading runs gets another after it' do
+    WhatsappChatList.glance(@gateway)
+    sleep 0.01
+    WhatsappChatList.changed(INSTANCE, { 'event' => 'messages.upsert' })
+    WhatsappChatList.glance(@gateway)
+    original = EvolutionApi.instance_method(:chats)
+    test = self
+    gateway = EvolutionApi.new(INSTANCE)
+    gateway.define_singleton_method(:chats) do |**options|
+      WhatsappChatList.glance(test.instance_variable_get(:@gateway))
+      original.bind_call(self, **options)
+    end
+    assert_enqueued_jobs(1, only: WhatsappLatestChatsJob) { WhatsappChatList.read_behind(gateway) }
+    assert_no_enqueued_jobs(only: WhatsappLatestChatsJob) { WhatsappChatList.read_behind(@gateway) }
+  end
+
+  test 'nothing kept, or only an hour-old list: the gateway is asked at once' do
+    assert_no_enqueued_jobs(only: WhatsappLatestChatsJob) do
+      assert_equal [CUSTOMER], jids(WhatsappChatList.glance(@gateway, check: true))
+      travel(61.minutes) { WhatsappChatList.glance(@gateway, check: true) }
+    end
+    assert_equal 2, find_chats_calls
+  end
+
+  test 'a reading Sidekiq never got to is done by one request, and only one' do
+    WhatsappChatList.glance(@gateway)
+    travel(2.minutes) { WhatsappChatList.glance(@gateway, check: true) } # queued, never run
+    travel 5.minutes do
+      3.times { assert_nil WhatsappChatList.glance(@gateway, check: true)[:wanted] }
+      assert_equal 2, find_chats_calls
+    end
+  end
+
+  test 'a reading the gateway fails leaves the kept list, and the next check asks again' do
+    WhatsappChatList.glance(@gateway)
+    travel 2.minutes do
+      WhatsappChatList.glance(@gateway, check: true)
+      failing = EvolutionApi.new(INSTANCE)
+      failing.define_singleton_method(:chats) { |**| raise EvolutionApi::Error, 'timed out' }
+      assert_raises(EvolutionApi::Error) { WhatsappChatList.read_behind(failing) }
+      assert_enqueued_jobs(1, only: WhatsappLatestChatsJob) do
+        assert_equal [CUSTOMER], jids(WhatsappChatList.glance(@gateway, check: true))
+      end
+    end
+  end
+
   test 'without the webhook nothing would say the list moved: never kept' do
     ENV.delete('EVOLUTION_WEBHOOK_URL')
     2.times { WhatsappChatList.fetch(@gateway) }
@@ -111,9 +202,25 @@ class WhatsappChatListTest < ActiveSupport::TestCase
     FakeEvolution.calls.count { |verb, path| verb == :post && path == "/chat/findChats/#{INSTANCE}" }
   end
 
+  def jids(list)
+    list[:chats].pluck('remoteJid')
+  end
+
+  # [[instance, event], …] sent to the docks during the block.
+  def announced
+    told = []
+    original = WhatsappLive.method(:announce)
+    WhatsappLive.define_singleton_method(:announce) { |instance, event| told << [instance, event] }
+    yield
+    told
+  ensure
+    WhatsappLive.define_singleton_method(:announce, original)
+  end
+
   # The test cache is the shared tmp/cache: only this test's keys go.
   def forget
     WhatsappCache.store.delete(WhatsappChatList.key(INSTANCE))
     WhatsappCache.store.delete(WhatsappChatList.news_key(INSTANCE))
+    WhatsappCache.store.delete(WhatsappChatList.asked_key(INSTANCE))
   end
 end

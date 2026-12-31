@@ -70,6 +70,27 @@ class LeadIntake
     lead.save
   end
 
+  # The last 10 digits of a phone's first number, or nil when it has fewer:
+  # "0300-1234567", "+92 300 1234567" and Facebook's "p:+923001234567" are one
+  # person, "3001234567".
+  def self.phone_tail(phone)
+    tail = WhatsappShare.normalize_phone(phone).to_s.last(10)
+    tail if tail.length == 10
+  end
+
+  # Contacts of `type` ('Lead', 'SysUser') holding this number, newest first.
+  # Mobiles are saved in every format, some with several numbers in one field
+  # ("03001234567/03217654321"), so they are matched on the number's last 10
+  # digits; a number too short for that only matches itself.
+  def self.contacts_with_phone(type, phone)
+    scope = Contact.where(contactable_type: type).order(id: :desc)
+    exact = 'contacts.mobile = :phone OR contacts.home = :phone OR contacts.office = :phone'
+    tail = phone_tail(phone)
+    return scope.where(exact, phone: phone.to_s) unless tail
+
+    scope.where("#{WhatsappInbox::CRM_DIGITS_SQL} LIKE :tail OR #{exact}", tail: "%#{tail}%", phone: phone.to_s)
+  end
+
   def initialize(lead_data, with_sys_user: true, count_repeat: true, pool: true)
     @lead_data = lead_data.to_h.with_indifferent_access
     @with_sys_user = with_sys_user
@@ -78,6 +99,12 @@ class LeadIntake
   end
 
   def call
+    LeadPhoneLock.hold(extract_contact_info(@lead_data)[:phone]) { find_or_create }
+  end
+
+  private
+
+  def find_or_create
     lead_data = @lead_data
     sys_user = nil
     pos_lead = nil
@@ -111,8 +138,6 @@ class LeadIntake
     errors = ok ? [] : ((failed || sys_user || pos_lead)&.errors&.full_messages.presence || ['Unknown error'])
     Result.new(sys_user: sys_user, lead: pos_lead, lead_created: ok && created, errors: errors)
   end
-
-  private
 
   def find_or_create_lead(lead_data)
     # Extract contact information
@@ -165,7 +190,10 @@ class LeadIntake
     find_existing_contactable('Lead', contact_info)
   end
 
-  # The record of `type` whose contact has this email, else this phone.
+  # The record of `type` whose contact has this email, else this phone in any
+  # format (.contacts_with_phone). The phone used to be compared as written,
+  # so a WhatsApp lead ("+923001234567") who then sent a website form
+  # ("03001234567") became a second lead.
   #
   # The lookup is filtered on contactable_type. It used to take the first
   # Contact with the phone of ANY type and give up unless it was the wanted
@@ -181,9 +209,8 @@ class LeadIntake
     end
 
     if contact_info[:phone].present?
-      phone = contact_info[:phone]
-      record = scope.where('mobile = ? OR home = ? OR office = ?', phone, phone, phone)
-                    .limit(5).map(&:contactable).compact.first
+      record = self.class.contacts_with_phone(type, contact_info[:phone])
+                   .limit(5).map(&:contactable).compact.first
       return record if record
     end
 

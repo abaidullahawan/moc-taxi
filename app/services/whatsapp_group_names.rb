@@ -66,7 +66,7 @@ module WhatsappGroupNames
   end
 
   # From WhatsappEventsEndpoint, for every webhook body: a group renamed or
-  # joined (WhatsappLive::EVENTS has GROUPS_UPDATE / GROUPS_UPSERT).
+  # joined (WhatsappLive::EVENTS has GROUP_UPDATE / GROUPS_UPSERT).
   def changed(instance, body)
     return unless EVENTS.include?(body['event'].to_s)
 

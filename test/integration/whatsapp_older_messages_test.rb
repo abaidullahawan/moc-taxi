@@ -52,7 +52,7 @@ class WhatsappOlderMessagesTest < ActionDispatch::IntegrationTest
 
   def ask(page)
     asked = []
-    WhatsappPhoneHistory.stub(:ask!, ->(number, message) { asked << [number.id, message.dig('key', 'id')] && 'REQ1' }) do
+    WhatsappPhoneHistory.stub(:ask!, ->(number, message, alt: nil) { asked << [number.id, message.dig('key', 'id'), alt].compact && 'REQ1' }) do
       post '/whatsapp-chats/older', params: { jid: JID, page: page }, headers: JSON_ACCEPT
     end
     asked
@@ -83,9 +83,18 @@ class WhatsappOlderMessagesTest < ActionDispatch::IntegrationTest
     assert_equal [[@number.id, 'M39']], ask(2)
   end
 
+  test 'the chat’s other address goes along, for a phone that knows it by that one' do
+    add(1)
+    asked = []
+    WhatsappPhoneHistory.stub(:ask!, ->(_number, _message, alt: nil) { asked << alt && 'REQ1' }) do
+      post '/whatsapp-chats/older', params: { jid: JID, alt: ['180055512345678@lid'] }, headers: JSON_ACCEPT
+    end
+    assert_equal ['180055512345678@lid'], asked
+  end
+
   test 'a refusal is shown, and without the add-on it is not offered' do
     add(1)
-    WhatsappPhoneHistory.stub(:ask!, ->(*) { raise WhatsappPhoneHistory::Error, 'The phone is off.' }) do
+    WhatsappPhoneHistory.stub(:ask!, ->(*, **) { raise WhatsappPhoneHistory::Error, 'The phone is off.' }) do
       post '/whatsapp-chats/older', params: { jid: JID }, headers: JSON_ACCEPT
     end
     assert_response :service_unavailable

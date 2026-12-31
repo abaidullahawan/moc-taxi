@@ -42,16 +42,18 @@ class WhatsappConnectionsController < ApplicationController
   # the numbers whose new chats become leads automatically,
   # WhatsappNumber#auto_leads), "Welcome message"
   # (welcome_enabled, welcome_message), "Who sees the chats"
-  # (share_all_chats), "Record calls" (call_recording), or, for the developer
-  # login only, the official WhatsApp pilot switch (cloud_api_enabled).
+  # (share_all_chats), "Record calls" (call_recording), "Agent alerts"
+  # (agent_alert_number_id), or, for the developer login only, the official
+  # WhatsApp pilot switch (cloud_api_enabled).
   def update
     setting = WhatsappSetting.for(whatsapp_delivery_company)
-    permitted = %i[lead_mode lead_source_id welcome_enabled welcome_message share_all_chats call_recording]
+    permitted = %i[lead_mode lead_source_id welcome_enabled welcome_message share_all_chats call_recording agent_alert_number_id]
     permitted << :cloud_api_enabled if current_user.developer?
     attrs = params.require(:whatsapp_setting).permit(*permitted)
     return update_cloud_pilot(setting, attrs[:cloud_api_enabled]) if attrs.key?(:cloud_api_enabled)
     return update_share_all(setting, attrs[:share_all_chats]) if attrs.key?(:share_all_chats)
     return update_call_recording(setting, attrs[:call_recording]) if attrs.key?(:call_recording)
+    return update_agent_alerts(setting, attrs[:agent_alert_number_id]) if attrs.key?(:agent_alert_number_id)
 
     welcome = attrs.key?(:welcome_enabled) || attrs.key?(:welcome_message)
 
@@ -131,6 +133,25 @@ class WhatsappConnectionsController < ApplicationController
                   notice: setting.call_recording? ? 'WhatsApp calls are now recorded.' : 'WhatsApp calls are no longer recorded.'
     else
       redirect_to whatsapp_connection_path(anchor: 'wa-calls'), alert: setting.errors.full_messages.to_sentence
+    end
+  end
+
+  # "Agent alerts" (LeadAgentAlertJob): the number they go out from, blank = off.
+  def update_agent_alerts(setting, value)
+    page = whatsapp_connection_path(anchor: 'wa-agent-alerts')
+    unless setting.has_attribute?(:agent_alert_number_id)
+      return redirect_to page, alert: 'Agent alerts need a database update first (migration 20261228142637).'
+    end
+
+    number = whatsapp_numbers.reject(&:cloud?).find { |n| n.id == value.to_i } if value.present?
+    return redirect_to page, alert: 'Pick one of your QR-linked WhatsApp numbers.' if value.present? && number.nil?
+
+    setting.agent_alert_number_id = number&.id
+    setting.updated_by_id = current_user.id
+    if setting.save
+      redirect_to page, notice: number ? "Agents are now messaged about their new leads from “#{number.label}”." : 'Agents are no longer messaged about new leads.'
+    else
+      redirect_to page, alert: setting.errors.full_messages.to_sentence
     end
   end
 

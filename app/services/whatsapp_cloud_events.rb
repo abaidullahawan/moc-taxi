@@ -83,7 +83,7 @@ module WhatsappCloudEvents
     return 0 if sdp.blank?
 
     phone = customer_phone(number, call, value)
-    record = WhatsappCall.create_or_find_by!(call_id: call['id'].to_s) do |r|
+    record = WhatsappCall.create_or_find_by!(call_id: call['id'].to_s, instance: number.instance) do |r|
       r.assign_attributes(company: number.company, instance: number.instance, whatsapp_number_id: number.id,
                           direction: 'inbound', phone: phone, push_name: names[phone].presence,
                           status: 'ringing', offer_sdp: sdp)

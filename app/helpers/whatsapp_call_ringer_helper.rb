@@ -6,7 +6,7 @@
 # (WhatsappNumber#voice?, WaVoice; engine 'voice', whose calls only the ringer
 # carries, also on pages with the chat box, and which it also places: dial).
 #
-# Super admins and developers (WhatsappChatsController.allowed?), and
+# Super admins, admins and developers (WhatsappChatsController.allowed?), and
 # everyone when Settings → WhatsApp has "Everyone sees every chat" on, hear
 # every such number; a user assigned to one hears that one. Everyone else
 # hears official numbers' calls in the chat box on their leads, as before.

@@ -27,7 +27,7 @@
 # share_all_chats: "Everyone sees every chat". With it on, every member of
 # the company has the whole inbox of every number, as super admins do
 # (WhatsappChatsController.allowed?): the switcher, "All numbers", sending
-# from any number and the call ringer. Off: super admins and developers see
+# from any number and the call ringer. Off: super admins, admins and developers see
 # every number, others their assigned number or their own leads' chats.
 #
 # call_recording: "Record calls". With it on, WhatsApp calls carried by the
@@ -35,6 +35,11 @@
 # kept on that server (WaVoice#ticket asks for it when the call starts); the
 # team plays them on the call log and Settings → WhatsApp → Calls. Off: no
 # call is recorded. Calls on official (Cloud API) numbers are not recorded.
+#
+# agent_alert_number_id: "Agent alerts". The company number that messages an
+# agent on WhatsApp when a lead is given to them (LeadAgentAlertJob); nil is
+# off. QR-linked numbers only: an official (Cloud API) number may not write
+# first to someone without a template Meta has approved.
 #
 # Central database, like WhatsappNumber: the webhook reads it without
 # switching tenant. `company` is the tenant's connection key.
@@ -92,6 +97,15 @@ class WhatsappSetting < ApplicationRecord
   # "Record calls", read without making a row; asked as each call starts.
   def self.call_recording?(company)
     column_names.include?('call_recording') && where(company: company.to_s, call_recording: true).exists?
+  end
+
+  # The number agent alerts go out from, or nil when they are off, the number
+  # was removed, or the database is not migrated yet. Asked as leads are saved.
+  def self.agent_alert_number(company)
+    return unless column_names.include?('agent_alert_number_id')
+
+    id = where(company: company.to_s).pick(:agent_alert_number_id)
+    WhatsappNumber.find_by(id: id, company: company.to_s, provider: 'evolution') if id
   end
 
   def leads_on?

@@ -23,7 +23,7 @@ class WhatsappCallRingerTest < ActionDispatch::IntegrationTest
     @admin = User.create!(name: 'Ring Admin', email: "ring-admin-#{SecureRandom.hex(3)}@example.com",
                           password: 'secret-pass-1', roles: [:super_admin], company_type: 'testing')
     @seller = User.create!(name: 'Ring Seller', email: "ring-seller-#{SecureRandom.hex(3)}@example.com",
-                           password: 'secret-pass-1', roles: [:admin], company_type: 'testing', created_by_id: @admin.id)
+                           password: 'secret-pass-1', roles: [:staff], company_type: 'testing', created_by_id: @admin.id)
     UserPermission.where(user_id: [@admin.id, @seller.id]).update_all(can_accessed: true, is_hidden: false)
     @setting = WhatsappSetting.create!(company: COMPANY, cloud_api_enabled: true)
     @number = WhatsappNumber.create!(company: COMPANY, label: 'Official', provider: 'cloud', phone_number_id: PNID,

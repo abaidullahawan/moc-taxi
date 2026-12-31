@@ -13,7 +13,8 @@
 # either side in the app's copy (WhatsappMessage) or the gateway's own store,
 # older than the burst the new message belongs to. So someone the company
 # wrote to first (a PDF, a chat from the dock) is never welcomed, and a
-# customer sending three messages in a row gets one welcome, not three.
+# customer sending three messages in a row gets one welcome, not three. The
+# company's own people and numbers are not welcomed (WhatsappTeamPhones).
 #
 # The webhook part never touches a tenant database and never fails the
 # request.
@@ -46,6 +47,9 @@ module WhatsappWelcome
       # Cheap and indexed; the job asks the gateway too.
       next if earlier_saved?(number, jid, nil, raw['key']['id'], ts)
       next unless claim(instance, jid)
+
+      phone = WhatsappAutoLead.phone_of(number, raw)
+      next if phone && WhatsappTeamPhones.include?(number.company, phone)
 
       WhatsappWelcomeJob.perform_later(instance, jid, raw['key']['id'].to_s, ts)
     end

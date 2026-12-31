@@ -42,12 +42,17 @@ class WhatsappSignupTest < ActiveSupport::TestCase
     WhatsappSignup.new(company: company, user: nil)
   end
 
+  # Both steps the page takes: save the number, then register it.
+  def complete(service = signup, **args)
+    service.connect(**args).tap { |number| service.finish(number) }
+  end
+
   def calls_to(pattern)
     FakeMetaWhatsapp.calls.select { |c| c[:path].match?(pattern) }
   end
 
   test 'the popup code and ids become a saved, registered official number' do
-    number = signup.complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID, make_default: true)
+    number = complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID, make_default: true)
 
     assert number.persisted?
     assert number.cloud?
@@ -78,9 +83,21 @@ class WhatsappSignupTest < ActiveSupport::TestCase
 
   test 'a number Meta will not give calling yet is still connected' do
     FakeMetaWhatsapp.answer(%r{/#{PNID}/settings\z}, [400, { 'error' => { 'code' => 138_015, 'message' => 'tier too low' } }])
-    number = signup.complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID)
+    number = complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID)
     assert number.persisted?
     refute number.registration_pending?
+  end
+
+  test 'connect saves the number without waiting for Meta to register it' do
+    number = signup.connect(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID)
+
+    assert_empty calls_to(%r{/register\z|/settings\z})
+    assert number.reload.registration_pending?, 'a page closed here leaves Finish setup on the card'
+    assert signup.finish(number)
+    refute number.reload.registration_pending?
+
+    signup.connect(code: 'second-code', waba_id: WABA, phone_number_id: PNID)
+    refute number.reload.registration_pending?, 'a registered number connected again is not shown as unfinished'
   end
 
   test 'when the popup message is lost, the one account and number the token reaches are used' do
@@ -90,7 +107,7 @@ class WhatsappSignupTest < ActiveSupport::TestCase
       { 'scope' => 'business_management', 'target_ids' => ['123'] }
     ] } })
 
-    number = signup.complete(code: 'one-time-code')
+    number = complete(code: 'one-time-code')
 
     assert_equal PNID, number.phone_number_id
     assert_equal WABA, number.waba_id
@@ -99,7 +116,7 @@ class WhatsappSignupTest < ActiveSupport::TestCase
 
   test 'a number outside the shared account is refused and nothing is saved' do
     error = assert_raises(WhatsappSignup::Error) do
-      signup.complete(code: 'one-time-code', waba_id: WABA, phone_number_id: '111111111')
+      complete(code: 'one-time-code', waba_id: WABA, phone_number_id: '111111111')
     end
     assert_match(/not in the WhatsApp account/, error.message)
     assert_equal 0, WhatsappNumber.where(company: COMPANY).count
@@ -109,7 +126,7 @@ class WhatsappSignupTest < ActiveSupport::TestCase
   test 'a refused code reads as a sentence and saves nothing' do
     FakeMetaWhatsapp.answer(%r{/oauth/access_token\z}, [400, { 'error' => { 'code' => 100, 'message' => 'This authorization code has expired.' } }])
 
-    error = assert_raises(WhatsappCloudApi::Error) { signup.complete(code: 'old-code', waba_id: WABA, phone_number_id: PNID) }
+    error = assert_raises(WhatsappCloudApi::Error) { complete(code: 'old-code', waba_id: WABA, phone_number_id: PNID) }
     assert_match(/expired/, error.message)
     assert_equal 0, WhatsappNumber.where(company: COMPANY).count
   end
@@ -117,7 +134,7 @@ class WhatsappSignupTest < ActiveSupport::TestCase
   test 'a number with its own PIN is saved with setup left to finish, then registered with that PIN' do
     FakeMetaWhatsapp.answer(%r{/#{PNID}/register\z}, [400, { 'error' => { 'code' => 133_005, 'message' => 'Two step verification PIN Mismatch' } }])
 
-    number = signup.complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID)
+    number = complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID)
     assert number.registration_pending?
     assert_match(/already has a two-step verification PIN/, number.registration_error)
 
@@ -131,30 +148,30 @@ class WhatsappSignupTest < ActiveSupport::TestCase
   end
 
   test 'connecting again refreshes the token; another company cannot take the number' do
-    first = signup.complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID)
+    first = complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID)
     first.update!(label: 'Sales line')
     FakeMetaWhatsapp.answer(%r{/oauth/access_token\z}, { 'access_token' => 'fresh-token' })
 
-    again = signup.complete(code: 'second-code', waba_id: WABA, phone_number_id: PNID)
+    again = complete(code: 'second-code', waba_id: WABA, phone_number_id: PNID)
     assert_equal first.id, again.id
     assert_equal 'fresh-token', again.reload.access_token
     assert_equal 'Sales line', again.label
     assert_equal first.pin, calls_to(%r{/#{PNID}/register\z}).last[:body]['pin'], 'the saved PIN is reused'
 
-    error = assert_raises(WhatsappSignup::Error) { signup(OTHER).complete(code: 'x', waba_id: WABA, phone_number_id: PNID) }
+    error = assert_raises(WhatsappSignup::Error) { complete(signup(OTHER), code: 'x', waba_id: WABA, phone_number_id: PNID) }
     assert_match(/another company/, error.message)
     assert_equal 1, WhatsappNumber.where(phone_number_id: PNID).count
   end
 
   test 'a token that never expires is saved without an end date' do
     FakeMetaWhatsapp.answer(%r{/debug_token\z}, { 'data' => { 'is_valid' => true, 'expires_at' => 0 } })
-    number = signup.complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID)
+    number = complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID)
     assert_nil number.reload.token_expires_at
     refute number.token_expiring?
   end
 
   test 'the daily job renews tokens ending within 15 days, and only those' do
-    soon = signup.complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID)
+    soon = complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID)
     soon.update!(token_expires_at: 5.days.from_now)
     later = WhatsappNumber.create!(company: OTHER, label: 'Later', provider: 'cloud', phone_number_id: '990000999',
                                    waba_id: WABA, instance: 'cloud-990000999', access_token: 'later-token',
@@ -173,7 +190,7 @@ class WhatsappSignupTest < ActiveSupport::TestCase
   end
 
   test 'a renewal Meta refuses keeps the old token, and the number warns near its end' do
-    number = signup.complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID)
+    number = complete(code: 'one-time-code', waba_id: WABA, phone_number_id: PNID)
     number.update!(token_expires_at: 3.days.from_now)
     FakeMetaWhatsapp.answer(%r{/oauth/access_token\z}, [400, { 'error' => { 'code' => 190, 'message' => 'Session has expired' } }])
 

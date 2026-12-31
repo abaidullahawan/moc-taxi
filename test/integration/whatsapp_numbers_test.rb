@@ -27,7 +27,7 @@ class WhatsappNumbersTest < ActionDispatch::IntegrationTest
     @admin = User.create!(name: 'Wa Admin', email: "wa-admin-#{SecureRandom.hex(3)}@example.com",
                           password: 'secret-pass-1', roles: [:super_admin], company_type: 'testing')
     @seller = User.create!(name: 'Wa Seller', email: "wa-seller-#{SecureRandom.hex(3)}@example.com",
-                           password: 'secret-pass-1', roles: [:admin], company_type: 'testing', created_by_id: @admin.id)
+                           password: 'secret-pass-1', roles: [:staff], company_type: 'testing', created_by_id: @admin.id)
     @outsider = User.create!(name: 'Elsewhere', email: "wa-out-#{SecureRandom.hex(3)}@example.com",
                              password: 'secret-pass-1', roles: [:admin], company_type: 'some_other_company')
     UserPermission.where(user_id: [@admin.id, @seller.id]).update_all(can_accessed: true, is_hidden: false)

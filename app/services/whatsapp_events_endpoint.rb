@@ -58,6 +58,8 @@ class WhatsappEventsEndpoint
     WhatsappChatList.changed(instance, body)
     # A chat label put on or off on the phone (WhatsappLabels).
     WhatsappLabels.changed(instance, body) if body['event'].to_s.start_with?('labels.')
+    # A call to the phone, or the phone's call log (WhatsappPhoneCalls).
+    WhatsappPhoneCalls.process(instance, body)
     # A group renamed on any member's phone: its new subject (WhatsappGroupNames).
     WhatsappGroupNames.changed(instance, body)
     # A new number's first message becomes a lead, for companies with that on.

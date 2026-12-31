@@ -30,6 +30,7 @@ const look = async function (id, owner) {
   const r = await fetch(base + '?owner=' + (owner || '923001112222') + '&request=' + id, { headers: headers });
   return [r.status, await r.json()];
 };
+const text = function (jid, id, ago) { return { key: { remoteJid: jid, id: id }, messageTimestamp: 1789200000 - ago, message: { conversation: 'x' } }; };
 const phone = '923004445555@s.whatsapp.net', lid = '180055512345678@lid';
 const body = function (jid) { return { owner: '923001112222', key: { remoteJid: jid, id: 'OLD1', fromMe: false }, timestamp: 1789200000, count: 500 }; };
 
@@ -48,12 +49,44 @@ const body = function (jid) { return { owner: '923001112222', key: { remoteJid: 
   out.waiting = await look('REQ1');
   // Answered under the private LID, naming the request.
   sock.ev.emit('messaging-history.set', { syncType: 6, peerDataRequestSessionId: 'REQ1',
-    chats: [{ id: lid, endOfHistoryTransferType: 2 }], messages: [{ key: { remoteJid: lid } }, { key: { remoteJid: lid } }] });
+    chats: [{ id: lid, endOfHistoryTransferType: 2 }], messages: [text(lid, 'A1', 10), text(lid, 'A2', 20)] });
   out.arrived = await look('REQ1');
   out.other_number = (await look('REQ1', '923009999999'))[0];
   out.asked_next = await ask(body(lid));
-  sock.ev.emit('messaging-history.set', { syncType: 6, chats: [{ id: lid, endOfHistoryTransferType: 1 }], messages: [{ key: { remoteJid: lid } }] });
+  sock.ev.emit('messaging-history.set', { syncType: 6, chats: [{ id: lid, endOfHistoryTransferType: 1 }], messages: [text(lid, 'B1', 30)] });
   out.last = await look('REQ2');
+
+  // Only a system notice, and more left: goes on back from the notice, and a
+  // later request (Evolution still holds nothing older) starts from there.
+  const stuck = '923007778888@s.whatsapp.net';
+  const answer = async function (messages, type) {
+    sock.ev.emit('messaging-history.set', { syncType: 6, chats: [{ id: stuck, endOfHistoryTransferType: type }], messages: messages });
+    await new Promise(function (r) { setTimeout(r, 20); });
+  };
+  const notice = { key: { remoteJid: stuck, id: 'N1', fromMe: false }, messageTimestamp: { toNumber: function () { return 1789199900; } }, messageStubType: 39 };
+  sent.length = 0;
+  await ask(body(stuck));
+  await answer([notice], 0);
+  out.notice_waits = (await look('REQ3'))[1];
+  await answer([], 0);
+  out.notice_then_none = (await look('REQ3'))[1];
+  await ask(body(stuck));
+  await answer([text(stuck, 'C1', 200)], 0);
+  out.past_notice = (await look('REQ5'))[1];
+  out.hops = sent.map(function (s) { return [s[1].id, s[2]]; });
+
+  // The same message back, so nothing older: the chat's other address next.
+  sent.length = 0;
+  await ask(Object.assign(body(stuck), { key: { remoteJid: stuck, id: 'OLD2', fromMe: true }, alt: lid }));
+  await answer([text(stuck, 'OLD2', 0)], 0);
+  await answer([text(lid, 'D1', 5)], 1);
+  out.other_address = [sent.map(function (s) { return [s[1].remoteJid, s[1].id, s[1].fromMe]; }), (await look('REQ6'))[1]];
+
+  // Nothing but notices, for ever: a few requests, never "none left".
+  sent.length = 0;
+  await ask({ owner: '923001112222', key: { remoteJid: stuck, id: 'OLD3' }, timestamp: 1789200000 });
+  for (let i = 1; i <= 8; i += 1) await answer([Object.assign({}, notice, { key: { id: 'X' + i }, messageTimestamp: 1789200000 - i })], 0);
+  out.only_notices = [sent.length, (await look('REQ8'))[1]];
   sock.ev.emit('connection.update', { connection: 'close' });
   out.closed = (await ask(body(phone)))[0];
   process.stdout.write(JSON.stringify(out));

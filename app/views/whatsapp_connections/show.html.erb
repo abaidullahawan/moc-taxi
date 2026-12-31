@@ -6,7 +6,7 @@
 
     Layout: a section list on the left (sticky; a row of chips on a phone),
     an overview strip, then the sections in groups: Numbers, Calls,
-    Automation (leads, welcome, reply templates), Team (access, activity),
+    Automation (leads, agent alerts, welcome, reply templates), Team (access, activity),
     Storage (saved media) and, for the developer login, the official API pilot.
     Every card keeps its id (#wa-leads, #wa-access …): the controllers
     redirect back to them.
@@ -25,10 +25,13 @@
 <% linked_count = infos.count { |_, info| info && info[:state] == 'open' } %>
 <% calls_section = ready && (WaVoice.enabled? || @calls.present?) %>
 <% recording_on = @setting.has_attribute?(:call_recording) && @setting.call_recording? %>
+<% alerts_ready = @setting.has_attribute?(:agent_alert_number_id) %>
+<% alert_number = @numbers.find { |n| !n.cloud? && n.id == @setting.agent_alert_number_id } if alerts_ready %>
 <% sections = [['wa-numbers', 'fab fa-whatsapp', 'Numbers', "#{linked_count}/#{@numbers.size}"]] %>
 <% if ready %>
   <% sections << ['wa-calls', 'fas fa-phone', 'Calls', (recording_on ? 'Recording' : nil)] if calls_section %>
   <% sections << ['wa-leads', 'fas fa-user-plus', 'New leads', { 'off' => 'Off', 'manual' => 'Button', 'auto' => 'Auto' }[@setting.lead_mode]] %>
+  <% sections << ['wa-agent-alerts', 'fas fa-bell', 'Agent alerts', (alert_number ? 'On' : 'Off')] if alerts_ready %>
   <% sections << ['wa-welcome', 'fas fa-hand-sparkles', 'Welcome', (@setting.welcome? ? 'On' : 'Off')] %>
   <% sections << ['wa-templates', 'fas fa-bolt', 'Reply templates', @templates.size.to_s] %>
   <% sections << ['wa-access', 'fas fa-users', 'Chat access', (@setting.share_all_chats? ? 'Everyone' : 'Assigned')] %>
@@ -220,6 +223,58 @@
             </div>
           </section>
 
+          <%# Agent alerts (WhatsappSetting#agent_alert_number_id, saved by #update;
+              sent by LeadAgentAlertJob). %>
+          <% if alerts_ready %>
+            <% no_phone = @users.reject { |u| WhatsappShare.normalize_phone(u.phone) } %>
+            <% can_edit_users = current_user.super_admin? || current_user.developer? %>
+            <section class="crm-card" id="wa-agent-alerts">
+              <header class="crm-card-head wa-num-head">
+                <span class="wa-num-icon <%= 'is-linked' if alert_number %>" aria-hidden="true"><i class="fas fa-bell"></i></span>
+                <span class="wa-num-title">
+                  <h3 class="crm-card-title">Agent alerts</h3>
+                  <span class="wa-num-phone">Messages an agent on WhatsApp when a new lead is given to them</span>
+                </span>
+                <span class="wa-num-badges">
+                  <span class="crm-badge <%= 'crm-badge--success' if alert_number %>"><%= alert_number ? 'On' : 'Off' %></span>
+                </span>
+              </header>
+              <div class="crm-card-body">
+                <%= form_with model: @setting, url: whatsapp_connection_path, method: :patch, local: true,
+                              class: 'wa-lead-form' do |f| %>
+                  <div class="crm-field">
+                    <%= f.label :agent_alert_number_id, 'Company number to send from', class: 'crm-label' %>
+                    <%= f.select :agent_alert_number_id, @numbers.reject(&:cloud?).map { |n| [n.display_name, n.id] },
+                                 { include_blank: 'Off: agents are not messaged', selected: alert_number&.id },
+                                 class: 'crm-input' %>
+                  </div>
+
+                  <% if alert_number && !@gateway_error && infos.dig(alert_number.id, :state) != 'open' %>
+                    <p class="wa-form-hint" data-wa-alert-unlinked>
+                      <strong>“<%= alert_number.label %>” is not linked right now.</strong> Alerts wait up to an hour for it, then are dropped.
+                    </p>
+                  <% end %>
+
+                  <p class="wa-form-hint">
+                    The message has the lead’s name, phone, project, source and a link to open it. It goes to the phone
+                    on the agent’s user account. Leads given to one agent at the same time come as one message, and
+                    nobody is messaged about a lead they took themselves.
+                    <% if @numbers.any?(&:cloud?) %>Official (Cloud API) numbers cannot send these.<% end %>
+                  </p>
+
+                  <% if no_phone.any? %>
+                    <details class="wa-form-hint" data-wa-no-phone>
+                      <summary><%= pluralize(no_phone.size, 'team member') %> without a phone number will not get alerts</summary>
+                      <% no_phone.each_with_index do |user, i| %><%= ', ' if i.positive? %><%= link_to_if can_edit_users, user.name.presence || user.email, edit_user_path(user), class: "crm-link" %><% end %>
+                    </details>
+                  <% end %>
+
+                  <div class="wa-form-foot"><button type="submit" class="crm-btn crm-btn--primary">Save</button></div>
+                <% end %>
+              </div>
+            </section>
+          <% end %>
+
           <%# Welcome message (WhatsappSetting, saved by #update; sent by WhatsappWelcome). %>
           <section class="crm-card" id="wa-welcome">
             <header class="crm-card-head wa-num-head">
@@ -370,12 +425,12 @@
                   <span>
                     <strong>Everyone sees every chat</strong>
                     <small>Every member of the company gets every number’s chats, the switcher between numbers and
-                      “All numbers”, and can reply from any number, as super admins do.</small>
+                      “All numbers”, and can reply from any number, as admins do.</small>
                   </span>
                 </label>
 
                 <p class="wa-form-hint">
-                  When this is off, super admins see every number. Someone assigned to a number sees that number’s
+                  When this is off, admins and super admins see every number. Anyone else assigned to a number sees that number’s
                   chats, and everyone else only sees the chats of their own leads. Assignments are kept while it is on.
                 </p>
 
@@ -495,7 +550,7 @@
               <fieldset class="wa-num-pick">
                 <legend class="crm-label">Users who send from this number</legend>
                 <p class="crm-dialog-hint">
-                  Ticked users see all of this number's chats under Inbox → WhatsApp, and no other number's.
+                  Ticked users see all of this number's chats under Inbox → WhatsApp, and no other number's (admins see every number).
                   A user is on one number at a time; ticking someone moves them here. Users left unticked everywhere
                   use the default number and see only their own leads' chats.
                 </p>

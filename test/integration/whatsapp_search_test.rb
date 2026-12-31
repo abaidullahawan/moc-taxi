@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'test_helper'
+require 'minitest/mock'
 
 # The chat dock's search box, as WhatsApp's: messages by their text
 # (#search_messages) and contacts with no chat (#search's contacts:), and

@@ -11,9 +11,10 @@
 #                 # supplier has the number), :invalid, :failed
 #   result.lead result.error
 #
-# A number counts as known when a lead's or party's mobile ends in the same
-# last 10 digits: mobiles are saved in every format ("0300-1234567",
-# "+92 300…"), the same match the chat list's names use (WhatsappInbox.crm_names).
+# A number counts as known when a lead or party has it in any format, the match
+# every other way in uses too (LeadIntake.contacts_with_phone). Looking it up
+# and making the lead happen under LeadPhoneLock, so the button and the
+# automatic job cannot both make one.
 class WhatsappLeadMaker
   Result = Struct.new(:status, :lead, :error, keyword_init: true) do
     def created?
@@ -29,13 +30,10 @@ class WhatsappLeadMaker
 
   # The lead or party whose mobile is this number, leads first.
   def self.known(phone)
-    tail = phone.to_s.gsub(/\D/, '').last(10)
-    return if tail.length < 10
+    return unless LeadIntake.phone_tail(phone)
 
     %w[Lead SysUser].each do |type|
-      record = Contact.where(contactable_type: type)
-                      .where("#{WhatsappInbox::CRM_DIGITS_SQL} LIKE ?", "%#{tail}%")
-                      .order(id: :desc).limit(5).map(&:contactable).compact.first
+      record = LeadIntake.contacts_with_phone(type, phone).limit(5).map(&:contactable).compact.first
       return record if record
     end
     nil
@@ -52,15 +50,7 @@ class WhatsappLeadMaker
   def call
     return Result.new(status: :invalid, error: 'That chat has no phone number.') if @phone.blank? || @phone.length < 10
 
-    existing = self.class.known(@phone)
-    return Result.new(status: :lead, lead: existing) if existing.is_a?(Lead)
-    return Result.new(status: :party, error: "+#{@phone} is already a customer or supplier in the CRM.") if existing && @parties
-
-    result = LeadIntake.call(lead_data, with_sys_user: false)
-    return Result.new(status: :failed, error: result.errors.to_sentence) unless result.success?
-
-    WhatsappLeadMaker.crm_changed!(@setting&.company)
-    Result.new(status: result.lead_created? ? :created : :lead, lead: result.lead)
+    LeadPhoneLock.hold(@phone) { find_or_create }
   end
 
   # The chat list caches which numbers are in the CRM (WhatsappChatsController#crm_names);
@@ -84,6 +74,18 @@ class WhatsappLeadMaker
   end
 
   private
+
+  def find_or_create
+    existing = self.class.known(@phone)
+    return Result.new(status: :lead, lead: existing) if existing.is_a?(Lead)
+    return Result.new(status: :party, error: "+#{@phone} is already a customer or supplier in the CRM.") if existing && @parties
+
+    result = LeadIntake.call(lead_data, with_sys_user: false)
+    return Result.new(status: :failed, error: result.errors.to_sentence) unless result.success?
+
+    WhatsappLeadMaker.crm_changed!(@setting&.company)
+    Result.new(status: result.lead_created? ? :created : :lead, lead: result.lead)
+  end
 
   def lead_data
     data = {

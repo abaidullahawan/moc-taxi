@@ -25,7 +25,7 @@ class WhatsappStickersTest < ActionDispatch::IntegrationTest
     @admin = User.create!(name: 'Wa Admin', email: "wa-st-#{SecureRandom.hex(3)}@example.com",
                           password: 'secret-pass-1', roles: [:super_admin], company_type: 'testing')
     @seller = User.create!(name: 'Wa Seller', email: "wa-st-s-#{SecureRandom.hex(3)}@example.com",
-                           password: 'secret-pass-1', roles: [:admin], company_type: 'testing', created_by_id: @admin.id)
+                           password: 'secret-pass-1', roles: [:staff], company_type: 'testing', created_by_id: @admin.id)
     UserPermission.where(user_id: [@admin.id, @seller.id]).update_all(can_accessed: true, is_hidden: false)
     @number = WhatsappNumber.for_company(COMPANY).first
     FakeEvolution.link(@number.instance, phone: '923001112222')

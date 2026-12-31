@@ -65,7 +65,7 @@ files it as **Main number**, the default.
   This decides the number used for "Send PDF on WhatsApp", ledgers, and the leads a user reads in the chat dock.
 - **An assigned number that is not linked** is reported by name ("“Sales” is not linked"). The send is never
   moved to the default number, so a customer never hears from a number they don't expect.
-- **The chat dock** shows a number picker to super admins and developers when there is more than one.
+- **The chat dock** shows a number picker to super admins, admins and developers when there is more than one.
   Everyone else sees their own number's chats.
 - **Remove** unlinks the phone, deletes the instance on the gateway, and moves its users to the default.
   A company always keeps at least one number. Removing the default makes the next number the default.
@@ -113,6 +113,12 @@ the number.
 - **Sending files**: the paperclip, or pasting a photo, sends one JPG, PNG or WebP photo or one PDF, up
   to 16 MB, with the message box as its caption (`POST /whatsapp-chats/media`). On production,
   nginx's `client_max_body_size` must allow at least 17m, or larger files fail before reaching Rails.
+- **The list is never waited for**: Evolution sorts every message a number ever had to list its chats
+  (10 s on a busy number), so the panel gets the list the app kept, up to an hour old, and
+  `WhatsappLatestChatsJob` reads it again on Sidekiq (queue `whatsapp`), once per number however many
+  panels are open. A panel that needs the newer one is told over ActionCable when it is in. Only a
+  number with no kept list is waited for, or one whose job has not run for two minutes: **if Sidekiq
+  is down, or is started without the `whatsapp` queue, pages get slow again**.
 - **Live updates (no polling)**: the panel fetches the chat list and the open chat once, when
   it opens. After that, new messages, ticks and connection changes are pushed over ActionCable:
 
@@ -204,7 +210,7 @@ Numbers are matched on their last 10 digits, so `0300-1234567` and `+92 300 1234
 same number.
 
 - **Off** (default): nothing happens.
-- **With a button**: in the WhatsApp inbox (super admins and developers), a chat with such a
+- **With a button**: in the WhatsApp inbox (super admins, admins and developers), a chat with such a
   number shows a bar with **Create lead** (`POST /whatsapp-chats/lead`,
   `WhatsappChatsController#make_lead`). Once the lead exists, the bar links to it.
 - **Automatically**: the button, plus the first incoming message from such a number creates the
@@ -334,6 +340,29 @@ docker logs evolution-evolution-api-1 2>&1 | grep phone-contacts | tail -3
 - "The WhatsApp gateway needs its add-on updated": the old copy of the file is still running.
 - What has been fetched is also saved in `whatsapp_messages`, so search and the lead page find it
   (one-to-one chats). The lead page's card shows the last 12 months, at most 1,000 messages.
+
+### The phone's own calls (same add-on)
+
+The dock's **Calls** tab lists every call of a number, newest first: incoming, outgoing and missed,
+voice and video, with the length, who took it in the CRM, and its recording. Calls also show in the
+chat and, for the last day's, in the CRM's call log. For a QR-linked number that includes calls made
+or answered on the phone itself (`WhatsappPhoneCalls`):
+
+- Evolution's `CALL` webhook event says when an incoming call rings and stops. The app adds that event
+  to each number's webhook by itself.
+- It says nothing of outgoing calls or of how long a call lasted. The phone shares its call log with
+  linked devices, but Baileys throws it away, so `phone-contacts.cjs` passes it on. Copy the new file
+  and restart the gateway as above. Without it, only incoming calls show, with no length.
+- Calls from before the new add-on runs come only when a number is linked again (**Sync chat
+  history**). They are listed in the tab only.
+
+```sh
+docker logs evolution-evolution-api-1 2>&1 | grep "told of" | tail -3
+#   [phone-contacts] the phone of 923001112222 told of 1 call(s)
+```
+
+Deploy: run migration `20261228145827` and `20261228161241` on the central DB (both guarded), then
+restart Puma and Sidekiq.
 
 ### Old photos, voice notes and documents (media-reupload add-on)
 

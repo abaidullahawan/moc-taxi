@@ -52,6 +52,7 @@
 #   POST lead      "Create lead" for a chat whose number is not in the CRM
 #                  (#make_lead; Settings → WhatsApp turns it on)
 #   GET/POST/PATCH/DELETE scheduled  messages to send later (WhatsappScheduling)
+#   GET  calls     the Calls tab: the number's calls, newest first (WhatsappCallLog)
 #   GET  templates the composer's saved replies (WhatsappTemplate)
 #   GET  cloud_templates      an official number's approved Meta templates
 #   POST send_cloud_template  sends one (the only way past the 24-hour window)
@@ -63,7 +64,7 @@
 # go out or a template is needed.
 #
 # Who sees which chats:
-#   * super admins and developers (.allowed?): every chat on every one of the
+#   * super admins, admins and developers (.allowed?): every chat on every one of the
 #     company's numbers, a switcher between them and "All numbers"; everyone
 #     too, once Settings → WhatsApp has "Everyone sees every chat" on
 #   * a user assigned to a number on Settings → WhatsApp (.own_number): every
@@ -82,6 +83,7 @@ class WhatsappChatsController < ApplicationController
   include WhatsappMessageSearch
   include WhatsappOlderMessages
   include WhatsappPinning
+  include WhatsappCallLog
 
   before_action :require_jid, only: %i[messages ask_older older_answer read archive pin pin_message label participants]
   before_action :require_lead_chat, only: %i[messages ask_older older_answer read pin_message], unless: :inbox_user?
@@ -135,8 +137,11 @@ class WhatsappChatsController < ApplicationController
   # the dock's list is scrolled down: { state:, page:, more:, chats: } only.
   # more: whether there may be older chats still; page 1 says it too.
   #
-  # ?check=1: from a dock asking again on its own (its liveCheck); the list is
-  # then never more than a minute old (#list_age).
+  # ?check=1: from a dock asking again on its own (its liveCheck).
+  #
+  # The newest chats are the kept ones, read again behind the request
+  # (WhatsappChatList.glance). lists: says of each number's list when it was
+  # read (at:), and wanted: when a newer one is on its way.
   MAX_LIST_PAGE = 100
 
   def index
@@ -153,7 +158,8 @@ class WhatsappChatsController < ApplicationController
     return render json: older_chats if !number && list_page > 1
 
     # The whole inbox's list also has the pinned chats, however old.
-    raw = WhatsappChatList.page(gateway, 1, max_age: list_age)
+    list = WhatsappChatList.glance(gateway, check: checking?)
+    raw = list[:chats]
     WhatsappChatList.warm(gateway) unless number
     chats = number ? dock_chats(raw) : dock_chats(with_pinned_raw(raw))
     if number
@@ -164,7 +170,7 @@ class WhatsappChatsController < ApplicationController
     # Labels are for the whole inbox's list; a lead-only dock has none.
     chats = with_labels(chats) unless number
     render json: { state: state, live: live(number), chats: chats, quiet: quiet_notice,
-                   labels: (number ? [] : label_catalog), page: 1,
+                   labels: (number ? [] : label_catalog), page: 1, lists: { gateway.instance => list.slice(:at, :wanted) },
                    more: !number && WhatsappChatList.more?(raw, 1), **number_choice }
   rescue EvolutionApi::Error => e
     render_error(e.message, :service_unavailable)
@@ -201,7 +207,8 @@ class WhatsappChatsController < ApplicationController
     # messages filed under any of them.
     reply = { jid: @jid, jids: jids, page: page, more: pages.any? { |list| list.size >= full },
               phone_history: WhatsappPhoneHistory.available?(dock_number), pins: message_pins(@jids | jids),
-              messages: mark_late(with_own_changes(with_senders(WhatsappInbox.messages(raw, own_jids: own_jids,
+              messages: mark_late(with_own_changes(with_senders(WhatsappInbox.messages(raw + thread_calls(raw, jids, pages.any? { |list| list.size >= full }),
+                                                                                              own_jids: own_jids,
                                                                                               people: people_labels(raw))))) }
     # An official number: { window_open: } (see cloud_window).
     reply[:cloud] = { window_open: cloud_window(@jids) } if dock_number.cloud?
@@ -1551,13 +1558,16 @@ class WhatsappChatsController < ApplicationController
     labels = []
     errors = []
     more = false
+    lists = {}
     older = list_page > 1
-    raws = merged_raw_chats(numbers, list_page)
+    read = merged_raw_chats(numbers, list_page)
     numbers.each do |n|
       with_dock_number(n) do
-        raw = raws.key?(n.id) ? raws[n.id] : WhatsappChatList.page(gateway, list_page, max_age: list_age)
-        raise raw if raw.is_a?(Exception)
+        list = read.key?(n.id) ? read[n.id] : list_of(gateway, list_page)
+        raise list if list.is_a?(Exception)
 
+        lists[n.instance] = list.slice(:at, :wanted)
+        raw = list[:chats]
         more ||= WhatsappChatList.more?(raw, list_page)
         WhatsappChatList.warm(gateway) unless older
         raw = with_pinned_raw(raw) unless older
@@ -1575,7 +1585,7 @@ class WhatsappChatsController < ApplicationController
     return render json: { state: 'open', all: true, page: list_page, more: more, chats: chats, errors: errors } if older
 
     render json: { state: 'open', all: true, live: merged_live(numbers), labels: labels, page: 1, more: more,
-                   chats: chats, errors: errors, **number_choice }
+                   lists: lists, chats: chats, errors: errors, **number_choice }
   end
 
   # ?page= of the list, 1 (the newest) unless asked.
@@ -1583,9 +1593,16 @@ class WhatsappChatsController < ApplicationController
     @list_page ||= params[:page].to_i.clamp(1, MAX_LIST_PAGE)
   end
 
-  # How old a list kept for lack of news may be (WhatsappChatList.fetch).
-  def list_age
-    params[:check].present? ? WhatsappChatList::CHECK_AGE : WhatsappChatList::TTL
+  def checking?
+    params[:check].present?
+  end
+
+  # One number's list for #merged_index, as WhatsappChatList.glance gives it;
+  # an older page is asked of the gateway each time.
+  def list_of(gateway, page)
+    return WhatsappChatList.glance(gateway, check: checking?) if page <= 1
+
+    { chats: WhatsappChatList.page(gateway, page) }
   end
 
   # #index's older page for one number (its pinned chats are on page 1).
@@ -1595,7 +1612,7 @@ class WhatsappChatsController < ApplicationController
     { state: 'open', page: list_page, more: WhatsappChatList.more?(raw, list_page), chats: chats }
   end
 
-  # { number id => its findChats (WhatsappChatList), or the error it ended in },
+  # { number id => its list (#list_of), or the error it ended in },
   # every Evolution number asked at once: each costs seconds on a number with
   # a long history, and in turn they added up. Their contacts are warmed in
   # the same threads (#contacts, cached). An official number is left out:
@@ -1605,18 +1622,17 @@ class WhatsappChatsController < ApplicationController
     gateways = numbers.reject(&:cloud?).to_h { |n| [n.id, n.gateway] }
     return {} if gateways.size < 2
 
-    age = list_age
     threads = gateways.map do |id, g|
       Thread.new do
         Thread.current.report_on_exception = false
         begin
-          raw = WhatsappChatList.page(g, page, max_age: age)
+          list = list_of(g, page)
           begin
             self.class.cached_contacts(g)
           rescue EvolutionApi::Error
             nil # names only: #contacts asks again in turn
           end
-          [id, raw]
+          [id, list]
         rescue EvolutionApi::Error => e
           [id, e]
         end
@@ -2057,40 +2073,9 @@ class WhatsappChatsController < ApplicationController
     { remoteJid: jid, fromMe: false, id: message.dig('key', 'id') }
   end
 
-  # Evolution's unread counts, corrected for what the dock has read
-  # (WhatsappReadMarks): a chat read up to its last message has none; one with
-  # messages since has only those, counted from its latest messages (a few
-  # chats per load at most, as each costs a gateway call).
-  RECOUNT_LIMIT = 5
-
+  # Evolution's unread counts, corrected for what the dock has read.
   def apply_read_marks(chats)
-    marks = WhatsappReadMarks.for(gateway.instance)
-    return chats if marks.empty?
-
-    recount = [] # [chat, read until]
-    chats.each do |chat|
-      next unless chat[:unread].to_i.positive?
-
-      read_until = WhatsappReadMarks.read_until(marks, chat[:jids])
-      next unless read_until
-
-      last_at = Time.zone.parse(chat[:at].to_s)&.to_i
-      if last_at && last_at <= read_until
-        chat[:unread] = 0
-      elsif recount.size < RECOUNT_LIMIT
-        recount << [chat, read_until]
-      end
-    end
-    return chats if recount.empty?
-
-    # The recounted chats' latest messages, all asked of the gateway at once.
-    latest = each_jid(recount.flat_map { |chat, _| chat[:jids] }.uniq) { |jid| gateway.messages(jid, per: 20) }
-    recount.each do |chat, read_until|
-      newer = chat[:jids].flat_map { |jid| latest[jid] }.uniq { |m| m.dig('key', 'id') }
-                         .count { |m| m.dig('key', 'fromMe') != true && m['messageTimestamp'].to_i > read_until }
-      chat[:unread] = [chat[:unread], newer].min
-    end
-    chats
+    WhatsappUnread.correct(gateway, chats)
   end
 
   # A lead's WhatsApp numbers in international digits, from every phone field
@@ -2334,12 +2319,12 @@ class WhatsappChatsController < ApplicationController
     render json: { error: message }, status: status
   end
 
-  # Every number's chats: super admins and developers, and everyone in a
+  # Every number's chats: super admins, admins and developers, and everyone in a
   # company that turned on "Everyone sees every chat" on Settings → WhatsApp
   # (WhatsappSetting#share_all_chats).
   def self.allowed?(user)
     return false if user.blank?
-    return true if user.super_admin? || user.developer?
+    return true if user.super_admin? || user.admin? || user.developer?
 
     WhatsappSetting.share_all_chats?(Thread.current[:ar_connection_key].to_s.presence || Rails.env)
   rescue ActiveRecord::ActiveRecordError => e

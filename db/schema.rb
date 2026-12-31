@@ -3782,8 +3782,12 @@ ActiveRecord::Schema[7.1].define(version: 202511291154151111) do
     t.datetime "updated_at", null: false
     t.string "recording_format", limit: 4
     t.bigint "recording_size"
-    t.index ["call_id"], name: "index_whatsapp_calls_on_call_id", unique: true
+    t.boolean "video", default: false, null: false
+    t.string "remote_jid", limit: 80
+    t.index ["call_id"], name: "index_whatsapp_calls_on_call_id"
     t.index ["company", "phone", "created_at"], name: "index_whatsapp_calls_on_company_and_phone_and_created_at"
+    t.index ["instance", "call_id"], name: "index_whatsapp_calls_on_instance_and_call_id", unique: true
+    t.index ["instance", "created_at"], name: "index_whatsapp_calls_on_instance_and_created_at"
     t.index ["instance", "status"], name: "index_whatsapp_calls_on_instance_and_status"
   end
 
@@ -3949,6 +3953,7 @@ ActiveRecord::Schema[7.1].define(version: 202511291154151111) do
     t.boolean "cloud_api_enabled", default: false, null: false
     t.boolean "share_all_chats", default: false, null: false
     t.boolean "call_recording", default: false, null: false
+    t.bigint "agent_alert_number_id"
     t.index ["company"], name: "index_whatsapp_settings_on_company", unique: true
   end
 

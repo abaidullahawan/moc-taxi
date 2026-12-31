@@ -202,7 +202,7 @@
         <header class="wa-pane-head">
           <span class="wa-pane-head-icon" aria-hidden="true"><i class="fab fa-whatsapp"></i></span>
           <span class="wa-dock-head-text">
-            <span class="wa-dock-title">Chats<%= live_dot %></span>
+            <span class="wa-dock-title"><span data-wa-list-title>Chats</span><%= live_dot %></span>
             <span class="wa-dock-sub" data-wa-list-sub>Loading…</span>
           </span>
           <button type="button" class="wa-pane-btn" data-wa-sound aria-pressed="true"
@@ -213,6 +213,18 @@
             <i class="fas fa-sync-alt" aria-hidden="true"></i>
           </button>
         </header>
+      <% end %>
+      <%# As on WhatsApp: the chats, and the calls (WhatsappCallLog). The whole inbox only. %>
+      <% unless local_assigns[:lead_only] %>
+        <div class="wa-tabs" data-wa-tabs role="tablist" aria-label="WhatsApp">
+          <button type="button" class="wa-tab" role="tab" id="wa-tab-chats" data-wa-tab="chats" aria-controls="wa-tabpane-chats" aria-selected="true">
+            <i class="fas fa-comment" aria-hidden="true"></i> Chats
+          </button>
+          <button type="button" class="wa-tab" role="tab" id="wa-tab-calls" data-wa-tab="calls" aria-controls="wa-tabpane-calls" aria-selected="false" tabindex="-1">
+            <i class="fas fa-phone" aria-hidden="true"></i> Calls
+            <span class="wa-tab-count" data-wa-calls-count hidden></span>
+          </button>
+        </div>
       <% end %>
       <%# Which of the company's numbers the list shows (WhatsappNumber), for the
           whole inbox when there is more than one. Filled from index's numbers. %>
@@ -225,6 +237,7 @@
       <%# "Not receiving" (index's quiet, WhatsappHealth): the number shows
           Linked but nothing has come in for a day. %>
       <p class="wa-dock-quiet" data-wa-quiet role="status" hidden></p>
+      <div class="wa-tabpane" id="wa-tabpane-chats" data-wa-tabpane="chats" <%= 'role=tabpanel aria-labelledby=wa-tab-chats' unless local_assigns[:lead_only] %>>
       <div class="wa-dock-search">
         <i class="fas fa-search" aria-hidden="true"></i>
         <input type="search" data-wa-search autocomplete="off"
@@ -246,6 +259,20 @@
         </button>
       </div>
       <ul class="wa-dock-list" data-wa-list aria-live="polite"></ul>
+      </div>
+      <% unless local_assigns[:lead_only] %>
+        <div class="wa-tabpane" id="wa-tabpane-calls" data-wa-tabpane="calls" role="tabpanel" aria-labelledby="wa-tab-calls" hidden>
+          <div class="wa-dock-search">
+            <i class="fas fa-search" aria-hidden="true"></i>
+            <input type="search" data-wa-calls-search autocomplete="off" placeholder="Search calls by name or number" aria-label="Search calls by name or number">
+          </div>
+          <div class="wa-filters" role="group" aria-label="Show">
+            <button type="button" class="wa-filter" data-wa-calls-filter="all" aria-pressed="true">All</button>
+            <button type="button" class="wa-filter" data-wa-calls-filter="missed" aria-pressed="false">Missed</button>
+          </div>
+          <ul class="wa-dock-list" data-wa-calls-list></ul>
+        </div>
+      <% end %>
     </section>
 
     <% if page %>
@@ -893,6 +920,14 @@
         if (state.current && chatMatches(state.current, ev)) setMessagePins(state.current, ev.pins);
       } else if (ev.type === 'call') {
         onCallEvent(ev);
+        if (ev.event === 'ended') callsNews();
+      } else if (ev.type === 'calls') {
+        callsNews();
+      } else if (ev.type === 'list') {
+        // The number's list was read again (WhatsappChatList.read_behind):
+        // loaded if this dock was shown one from before what it asked for.
+        listsIn[ev.instance] = ev.at;
+        loadWanted();
       } else if (ev.type === 'connection') {
         // Acted on once the state has held for 3s: a gateway stuck in a
         // reconnect loop reports open/close every second, and reloading the
@@ -1029,6 +1064,7 @@
       cable.ever = false;
       setLive('off');
       showList();
+      tabsReset();
       loadChats();
     });
 
@@ -1064,14 +1100,15 @@
       if (page) {
         // The list's own header; the tab title carries the unread count too.
         var total = listed.length;
-        el.listSub.textContent = !state.chats ? 'Loading…' : !state.linked ? 'Not linked'
+        el.listSub.textContent = tabs.on !== 'chats' ? (isAll() ? 'All numbers' : (state.own && state.own.label) || '')
+          : !state.chats ? 'Loading…' : !state.linked ? 'Not linked'
           : unread ? unread + ' unread chat' + (unread === 1 ? '' : 's')
           : total + ' chat' + (total === 1 ? '' : 's');
         document.title = (unread ? '(' + unread + ') ' : '') + pageTitle;
         return;
       }
       if (!el.threadView.hidden) return;
-      el.sub.textContent = !state.chats ? 'Loading…' : unread ? unread + ' unread chat' + (unread === 1 ? '' : 's') : 'Chats';
+      el.sub.textContent = !state.chats ? 'Loading…' : unread ? unread + ' unread chat' + (unread === 1 ? '' : 's') : TAB_NAMES[tabs.on];
     }
     // The page's address follows the open chat (?number=), so a refresh or a
     // copied link lands on it. Groups have no number and keep the bare page.
@@ -1216,12 +1253,16 @@
         // The newest chats afresh; older ones loaded by scrolling stay under
         // them (those that moved up are in the new list already).
         var newest = data.chats || [];
+        var lists = data.lists || {};
+        var moved = state.linkedNumber === asked && keepLater(newest, lists);
+        // A newer list is on its way: loaded when the 'list' event says so.
+        if (!alone) wantedLists = wantedOf(lists);
         if (state.chats && state.linkedNumber === asked && !leadOnly) soundNews(state.chats, newest);
         state.linkedNumber = asked;
         var kept = (state.chats || []).filter(function (c) {
           return c.listedOlder && !newest.some(function (f) { return sameChat(f, c); });
         });
-        state.chats = kept.length ? byNewest(newest.concat(kept)) : newest;
+        state.chats = kept.length || moved ? byNewest(newest.concat(kept)) : newest;
         if (!kept.length) state.listPage = 1;
         if (state.listPage === 1) state.olderMore = !leadOnly && !!data.more;
         state.labels = data.labels || [];
@@ -1258,7 +1299,9 @@
         }
         updateListSub();
         renderChats();
+        if (!alone) loadWanted(); // it may have come in before this answer did
         schedLoadAll();
+        tabsFirst();
         if (data.live) {
           var fresh = !state.live || state.live.ticket !== data.live.ticket;
           state.live = data.live;
@@ -1289,6 +1332,40 @@
 
     // A lead's chat opened by number, completed from its chat-list entry: the
     // LID it may also be filed under, its picture and unread count.
+    // The server answers with the list it has and reads it again behind
+    // (WhatsappChatList.glance), so a message the live connection has shown
+    // may be newer than that list (lists: { instance: { at: } }, when each was
+    // read): its chat keeps it. Compared with a little room, as WhatsApp's
+    // times are whole seconds of another clock. True when any chat did.
+    var LIST_ROOM = 15000;
+    function keepLater(newest, lists) {
+      var only = Object.keys(lists).length === 1 ? lists[Object.keys(lists)[0]] : null;
+      var moved = false;
+      newest.forEach(function (c) {
+        var list = lists[c.instance] || only;
+        var had = list && (state.chats || []).find(function (b) { return sameChat(b, c); });
+        var at = had ? Date.parse(had.at) : NaN;
+        if (!(at > (Date.parse(c.at) || 0)) || at < list.at * 1000 - LIST_ROOM) return;
+        ['preview', 'from_me', 'last_id', 'status', 'at', 'unread'].forEach(function (k) { c[k] = had[k]; });
+        moved = true;
+      });
+      return moved;
+    }
+    // { instance: the time its next list must have been read at or after }.
+    function wantedOf(lists) {
+      var wanted = {};
+      Object.keys(lists).forEach(function (i) { if (lists[i].wanted) wanted[i] = lists[i].wanted; });
+      return wanted;
+    }
+
+    // The newer list is in: loaded, once.
+    var wantedLists = {}, listsIn = {};
+    function loadWanted() {
+      var ready = Object.keys(wantedLists).filter(function (i) { return listsIn[i] >= wantedLists[i]; });
+      ready.forEach(function (i) { delete wantedLists[i]; });
+      if (ready.length) loadChats('check');
+    }
+
     function mergeLeadChat(lead, found) {
       if (!found) return;
       var before = (lead.jids || [lead.jid]).join(',');
@@ -2513,6 +2590,15 @@
                          title: (m.placed ? 'Shown after the message it replies to.' : 'Sent from the phone earlier.') +
                                 arrived + ' Its real time is not known.' });
     }
+    // A call in the thread (WhatsappCall#chat_line: "📞 Incoming voice call · 2:31").
+    function callLine(m) {
+      var words = String(m.text || '').replace(/^\S+ /, '').split(' · ');
+      var missed = /^(Missed|Declined)/.test(words[0]);
+      return h('span', { class: 'wa-msg-call' + (missed ? ' is-missed' : '') }, [
+        h('span', { class: 'wa-msg-call-icon' }, [icon(/video call/i.test(words[0]) ? 'fas fa-video' : 'fas fa-phone')]),
+        h('span', {}, [h('strong', { text: words[0] }), words[1] ? h('span', { text: words[1] }) : null])
+      ]);
+    }
     function bubble(m) {
       var meta = h('span', { class: 'wa-msg-meta' }, [
         // Who on the team sent it from the app (WhatsappChatsController#with_senders).
@@ -2621,6 +2707,8 @@
       var body = null, file = null;
       if (m.location || (m.contacts && m.contacts.length) || sticker) {
         body = null; // the card (or the sticker) says it all
+      } else if (m.kind === 'call') {
+        body = callLine(m);
       } else if (!photo && !sound && m.kind === 'document') {
         file = docCard(m);
         caption = docParts(m).caption;
@@ -2648,7 +2736,7 @@
         m.reactions && m.reactions.length ? reactionsRow(m) : null
       ]);
       if (m.id) li.setAttribute('data-id', m.id);
-      if (stored(m)) {
+      if (stored(m) && m.kind !== 'call') { // a call is no message: nothing to reply to or delete
         var more = h('button', { type: 'button', class: 'wa-msg-more', 'aria-label': 'Message options', 'aria-haspopup': 'menu' },
                      [icon('fas fa-chevron-down')]);
         more.addEventListener('click', function (e) { e.stopPropagation(); openMenu(m, more); });
@@ -5563,6 +5651,7 @@
         el.refresh.classList.add('is-spinning');
         var done = function () { el.refresh.classList.remove('is-spinning'); };
         loadChats().then(done, done);
+        if (tabs.on !== 'chats') tabLoad();
         if (state.current && state.current.jid) loadThread(false);
       });
     }
@@ -5727,6 +5816,266 @@
         openChat(chat);
         if (leadOnly) loadChats(); // this lead's entry and live ticket, on its number
       });
+    }
+
+    // ── tabs: Chats, Calls ───────────────────────────────────────
+    // Which one is open, and which number's missed calls were last asked for.
+    // A lead-only dock has no tabs.
+    var TAB_NAMES = { chats: 'Chats', calls: 'Calls' };
+    var tabs = { on: 'chats', first: null };
+    var tabButtons = Array.prototype.slice.call(dock.querySelectorAll('[data-wa-tab]'));
+    function tabShow(name) {
+      tabs.on = name;
+      tabButtons.forEach(function (b) {
+        var on = b.getAttribute('data-wa-tab') === name;
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+        b.tabIndex = on ? 0 : -1;
+      });
+      dock.querySelectorAll('[data-wa-tabpane]').forEach(function (p) { p.hidden = p.getAttribute('data-wa-tabpane') !== name; });
+      var title = q('[data-wa-list-title]');
+      if (title) title.textContent = TAB_NAMES[name];
+      updateListSub();
+      if (name !== 'chats') tabLoad();
+    }
+    function tabLoad() { if (tabs.on === 'calls') callsLoad(); }
+    // The first chat list of a number: its missed calls, for the tab's badge.
+    function tabsFirst() {
+      var key = String(state.numberId || '');
+      if (!tabButtons.length || tabs.first === key) return;
+      tabs.first = key;
+      callsMissed();
+    }
+    // Another number was picked.
+    function tabsReset() {
+      if (!tabButtons.length) return;
+      tabs.first = null;
+      clog.rows = null; clog.next = null; clog.opened = {};
+      renderMissed(0);
+      tabLoad();
+    }
+    tabButtons.forEach(function (b, i) {
+      b.addEventListener('click', function () { tabShow(b.getAttribute('data-wa-tab')); });
+      b.addEventListener('keydown', function (e) {
+        var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        var to = tabButtons[(i + step + tabButtons.length) % tabButtons.length];
+        to.focus();
+        tabShow(to.getAttribute('data-wa-tab'));
+      });
+    });
+    function remembered(key) { try { return window.localStorage.getItem(key); } catch (e) { return null; } }
+    function remember(key, value) { try { window.localStorage.setItem(key, value); } catch (e) {} }
+    // The chat a call is with: as the list has it when it is listed.
+    function chatOf(who) {
+      return (state.chats || []).find(function (c) { return sameChat(c, who); }) || Object.assign({ unread: 0 }, who);
+    }
+    // A row's own error, with a way to ask again.
+    function tabError(list, title, message, again) {
+      var retry = h('button', { type: 'button', class: 'crm-btn crm-btn--ghost crm-btn--sm', text: 'Try again' });
+      retry.addEventListener('click', again);
+      note(list, title, message, retry);
+    }
+
+    // ── Calls (WhatsappCallLog) ──────────────────────────────────────────
+    var CALLS_SEEN = 'waDockCallsSeen'; // when the Calls tab was last looked at, in this browser
+    var clog = { rows: null, next: null, busy: false, job: 0, filter: 'all', opened: {}, timer: null, search: null,
+                 list: q('[data-wa-calls-list]'), box: q('[data-wa-calls-search]'), count: q('[data-wa-calls-count]') };
+    if (tabButtons.length && !remembered(CALLS_SEEN)) remember(CALLS_SEEN, new Date().toISOString());
+
+    // more: the page after the ones shown.
+    function callsLoad(more) {
+      if (more && (clog.busy || !clog.next)) return;
+      var job = ++clog.job;
+      clog.busy = true;
+      if (!clog.rows) note(clog.list, 'Loading calls…'); else if (more) callsRender();
+      var query = ['filter=' + clog.filter, 'q=' + encodeURIComponent(clog.box.value.trim())];
+      if (more) query.push('before=' + clog.next);
+      api(urls.callsUrl + '?' + query.join('&'), { number: state.numberId }).then(function (data) {
+        if (job !== clog.job) return; // another search, filter or number since
+        clog.busy = false;
+        clog.rows = more ? clog.rows.concat(data.calls) : data.calls;
+        clog.next = data.next;
+        callsRender();
+        if (!more) callsSeen();
+      }).catch(function (err) {
+        if (job !== clog.job) return;
+        clog.busy = false;
+        if (clog.rows && clog.rows.length) {
+          callsRender();
+          if (more && window.crmToast) window.crmToast('Couldn’t load older calls. ' + err.message, 'bad');
+        } else tabError(clog.list, 'Couldn’t load calls', err.message, function () { callsLoad(); });
+      });
+    }
+    // A call began, ended or was told of by the phone.
+    function callsNews() {
+      if (!tabButtons.length || (!state.chats && dock.hidden)) return;
+      clearTimeout(clog.timer);
+      clog.timer = setTimeout(function () {
+        if (tabs.on === 'calls' && !dock.hidden) callsLoad(); else callsMissed();
+      }, 500);
+    }
+    // The badge: calls missed since the tab was last looked at.
+    function callsMissed() {
+      var asked = state.numberId;
+      api(urls.callsUrl + '?filter=missed', { number: asked }).then(function (data) {
+        if (asked !== state.numberId || tabs.on === 'calls') return;
+        var since = new Date(remembered(CALLS_SEEN) || 0);
+        renderMissed(data.calls.filter(function (c) { return new Date(c.at) > since; }).length);
+      }).catch(function () {});
+    }
+    function renderMissed(n) {
+      clog.count.hidden = !n;
+      clog.count.textContent = n > 49 ? '50+' : String(n || '');
+      clog.count.setAttribute('aria-label', n + ' missed');
+    }
+    function callsSeen() {
+      if (tabs.on !== 'calls' || dock.hidden || document.hidden) return;
+      remember(CALLS_SEEN, new Date().toISOString());
+      renderMissed(0);
+    }
+
+    function callLength(seconds) {
+      var s = seconds % 60, m = Math.floor(seconds / 60) % 60, hrs = Math.floor(seconds / 3600);
+      return (hrs ? hrs + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s;
+    }
+    function callWords(c) {
+      var out = c.direction === 'outbound';
+      if (c.outcome === 'ongoing') return 'In progress';
+      if (c.outcome === 'missed') return 'Missed';
+      if (c.outcome === 'declined') return 'Declined';
+      if (c.outcome === 'failed') return 'Failed';
+      if (c.outcome === 'unanswered') return 'No answer';
+      return (out ? 'Outgoing' : 'Incoming') + (c.duration ? ' · ' + callLength(c.duration) : '');
+    }
+    function callArrow(c) {
+      return h('span', { class: 'wa-clog-arrow' + (c.direction === 'outbound' ? ' is-out' : '') + (c.outcome === 'missed' ? ' is-missed' : ''),
+                         role: 'img', 'aria-label': c.direction === 'outbound' ? 'Outgoing' : 'Incoming' }, [icon('fas fa-arrow-up')]);
+    }
+    // Calls in a row with one person, on one day, missed or not alike, are one line: "Bilal (3)".
+    function callGroups(rows) {
+      var groups = [];
+      rows.forEach(function (c) {
+        var last = groups[groups.length - 1];
+        var first = last && last[0];
+        if (first && c.chat.jid && first.chat.jid === c.chat.jid && first.number_id === c.number_id &&
+            first.direction === c.direction && (first.outcome === 'missed') === (c.outcome === 'missed') &&
+            sameDay(new Date(first.at), new Date(c.at))) last.push(c);
+        else groups.push([c]);
+      });
+      return groups;
+    }
+    function callsRender() {
+      if (!clog.rows) return;
+      if (!clog.rows.length) {
+        var term = clog.box.value.trim();
+        note(clog.list, term ? 'No calls for “' + term + '”' : clog.filter === 'missed' ? 'No missed calls' : 'No calls yet',
+             term || clog.filter === 'missed' ? '' : 'Calls on this number show here, also those made or answered on the phone.');
+        return;
+      }
+      var rows = [], day = null;
+      callGroups(clog.rows).forEach(function (g) {
+        var label = dayLabel(new Date(g[0].at));
+        if (label !== day) { rows.push(sectionHead(label)); day = label; }
+        rows.push(callRow(g));
+      });
+      if (clog.next) {
+        if (clog.busy) rows.push(loadingNote('Loading older calls…'));
+        else {
+          var btn = h('button', { type: 'button', class: 'crm-btn crm-btn--ghost crm-btn--sm', text: 'Load older calls' });
+          btn.addEventListener('click', function () { callsLoad(true); });
+          rows.push(h('li', { class: 'wa-list-note' }, [btn]));
+        }
+      }
+      // A redraw keeps the keyboard's place.
+      var at = clog.list.contains(document.activeElement) && document.activeElement.getAttribute('data-key');
+      clog.list.replaceChildren.apply(clog.list, rows);
+      if (at) {
+        var again = Array.prototype.find.call(clog.list.querySelectorAll('[data-key]'), function (n) { return n.getAttribute('data-key') === at; });
+        if (again) again.focus({ preventScroll: true });
+      }
+    }
+    function callRow(group) {
+      var c = group[0], chat = c.chat, missed = c.outcome === 'missed';
+      var key = group[group.length - 1].id + '/' + c.number_id; // the oldest: a new call joining keeps it open
+      var opened = !!clog.opened[key];
+      var main = h('button', { type: 'button', class: 'wa-chat wa-clog-main', 'aria-expanded': opened ? 'true' : 'false', 'data-key': key }, [
+        avatar(chat),
+        h('span', { class: 'wa-chat-main' }, [
+          h('span', { class: 'wa-chat-row' }, [
+            h('span', { class: 'wa-chat-name' + (missed ? ' is-missed' : ''), text: chat.name + (group.length > 1 ? ' (' + group.length + ')' : '') }),
+            isAll() ? h('span', { class: 'wa-chat-num', text: c.number_label, title: 'On ' + c.number_label }) : null,
+            h('span', { class: 'wa-chat-time', text: clock(new Date(c.at)) })
+          ]),
+          h('span', { class: 'wa-chat-row' }, [
+            h('span', { class: 'wa-chat-preview' }, [callArrow(c), document.createTextNode((c.video ? 'Video · ' : '') + callWords(c) +
+              (c.by ? ' · ' + c.by : c.on_phone ? ' · on the phone' : ''))])
+          ])
+        ])
+      ]);
+      main.addEventListener('click', function () {
+        if (clog.opened[key]) delete clog.opened[key]; else clog.opened[key] = true;
+        callsRender();
+      });
+      var line = h('div', { class: 'wa-clog-line' }, [main]);
+      if (callable(chat)) {
+        var back = h('button', { type: 'button', class: 'wa-clog-call', title: 'Call', 'aria-label': 'Call ' + chat.name }, [icon('fas fa-phone')]);
+        back.addEventListener('click', function () { callBack(chat); });
+        line.appendChild(back);
+      }
+      return h('li', { class: 'wa-clog' + (opened ? ' is-open' : '') }, [line, opened ? callDetails(group, chat) : null]);
+    }
+    function callDetails(group, chat) {
+      var rows = group.map(function (c) {
+        return h('li', {}, [
+          h('span', { class: 'wa-clog-when' }, [callArrow(c), document.createTextNode(clock(new Date(c.at)))]),
+          h('span', { text: (c.video ? 'Video call' : 'Voice call') + ' · ' + callWords(c) }),
+          c.by || c.on_phone ? h('span', { class: 'wa-clog-by', text: c.by || (c.direction === 'outbound' ? 'Made on the phone' : 'Answered on the phone') }) : null,
+          c.recording_url ? h('audio', { controls: '', preload: 'none', src: c.recording_url, 'aria-label': 'Call recording' }) : null
+        ]);
+      });
+      var acts = null;
+      if (chat.jid) {
+        var go = h('button', { type: 'button', class: 'crm-btn crm-btn--ghost crm-btn--sm' }, [icon('far fa-comment'), document.createTextNode(' Open chat')]);
+        go.addEventListener('click', function () { openChat(chatOf(chat)); });
+        acts = h('div', { class: 'wa-clog-acts' }, [chat.phone && chat.name !== '+' + chat.phone ? h('span', { text: '+' + chat.phone }) : null, go]);
+      }
+      return h('div', { class: 'wa-clog-more' }, [h('ul', {}, rows), acts]);
+    }
+    // As the button over an open chat (showThread).
+    function callable(chat) {
+      return !!chat.phone && !chat.group && (chat.cloud ? !!window.RTCPeerConnection : voiceDialable(chat));
+    }
+    function callBack(chat) {
+      if (!chat.cloud) {
+        window.__waCallRinger.dial({ numberId: voiceNumberId(chat), jid: chat.jid, phone: chat.phone, name: chat.name });
+        return;
+      }
+      openChat(chatOf(chat));
+      callChat();
+    }
+    if (tabButtons.length) {
+      clog.box.addEventListener('input', function () {
+        clearTimeout(clog.search);
+        clog.search = setTimeout(function () { callsLoad(); }, 300);
+      });
+      clog.box.addEventListener('keydown', function (e) {
+        if (e.key !== 'Escape' || !clog.box.value) return;
+        e.preventDefault(); e.stopPropagation();
+        clog.box.value = '';
+        callsLoad();
+      });
+      dock.querySelectorAll('[data-wa-calls-filter]').forEach(function (b, i, all) {
+        b.addEventListener('click', function () {
+          clog.filter = b.getAttribute('data-wa-calls-filter');
+          all.forEach(function (o) { o.setAttribute('aria-pressed', o === b ? 'true' : 'false'); });
+          clog.rows = null;
+          callsLoad();
+        });
+      });
+      clog.list.addEventListener('scroll', function () {
+        if (clog.list.scrollHeight - clog.list.scrollTop - clog.list.clientHeight < 160) callsLoad(true);
+      }, { passive: true });
     }
 
     // For other buttons on the page.

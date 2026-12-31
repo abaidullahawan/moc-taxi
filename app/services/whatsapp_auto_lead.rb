@@ -10,7 +10,8 @@
 # Runs in the webhook, so it never touches a tenant database and never fails
 # the request. A number is queued at most once a day per company (a Redis
 # claim): a chatty customer does not queue a job per message, and the job
-# itself never makes a second lead for a number that has one.
+# itself never makes a second lead for a number that has one. The company's
+# own people and numbers never become leads (WhatsappTeamPhones).
 module WhatsappAutoLead
   # Messages older than this are history (Evolution replaying after a
   # reconnect), not a new contact.
@@ -31,6 +32,7 @@ module WhatsappAutoLead
     raws.each do |raw|
       phone = phone_of(number, raw)
       next unless phone && claim(number.company, phone)
+      next if WhatsappTeamPhones.include?(number.company, phone)
 
       WhatsappLeadJob.perform_later(number.company, phone, raw['pushName'].to_s.first(100), number.id)
     end

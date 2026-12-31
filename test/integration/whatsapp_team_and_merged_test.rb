@@ -17,6 +17,7 @@ require 'minitest/mock'
 # same reason as WhatsappNumbersTest: User and UserPermission open their own pools.
 class WhatsappTeamAndMergedTest < ActionDispatch::IntegrationTest
   include Devise::Test::IntegrationHelpers
+  include ActiveJob::TestHelper
 
   self.use_transactional_tests = false
 
@@ -31,7 +32,7 @@ class WhatsappTeamAndMergedTest < ActionDispatch::IntegrationTest
     @admin = User.create!(name: 'Wa Admin', email: "wa-tm-#{SecureRandom.hex(3)}@example.com",
                           password: 'secret-pass-1', roles: [:super_admin], company_type: 'testing')
     @seller = User.create!(name: 'Wa Seller', email: "wa-tm-s-#{SecureRandom.hex(3)}@example.com",
-                           password: 'secret-pass-1', roles: [:admin], company_type: 'testing', created_by_id: @admin.id)
+                           password: 'secret-pass-1', roles: [:staff], company_type: 'testing', created_by_id: @admin.id)
     UserPermission.where(user_id: [@admin.id, @seller.id]).update_all(can_accessed: true, is_hidden: false)
     @primary = WhatsappNumber.for_company(COMPANY).first
     @phone = "92300#{rand(1_000_000..9_999_999)}"
@@ -229,6 +230,59 @@ class WhatsappTeamAndMergedTest < ActionDispatch::IntegrationTest
     assert_equal [true, 2, false], second.values_at('all', 'page', 'more')
     assert_equal Array.new(15) { |i| format('923001250%03d', 55 + i) }, second['chats'].map { |c| c['phone'] }.sort
     assert second['chats'].all? { |c| c['number_id'] == @primary.id }
+  end
+
+  test 'an open dock is never kept waiting: the kept list at once, the gateway asked behind it' do
+    sales = add_number('Sales')
+    linked = [@primary, sales].each do |n|
+      FakeEvolution.link(n.instance, phone: '923001112222')
+      FakeEvolution.chats[n.instance] << '923001230001@s.whatsapp.net'
+      WhatsappCache.forget(n.instance)
+    end
+    sign_in @admin
+    with_webhook do
+      [{ wa_number: 'all' }, { wa_number: @primary.id }].each { |which| get '/whatsapp-chats', params: which, headers: JSON_ACCEPT }
+      linked.each { |n| FakeEvolution.chats[n.instance] << '923001230002@s.whatsapp.net' }
+      asked = find_chats_calls
+
+      travel 2.minutes do
+        assert_enqueued_jobs 2, only: WhatsappLatestChatsJob do
+          [{ wa_number: 'all' }, { wa_number: @primary.id }, { wa_number: 'all' }].each do |which|
+            get '/whatsapp-chats', params: { check: 1, **which }, headers: JSON_ACCEPT
+            assert_equal ['923001230001'], response.parsed_body['chats'].pluck('phone').uniq
+            assert response.parsed_body['lists'].values.all? { |list| list['at'].positive? && list['wanted'].nil? }
+          end
+        end
+        assert_equal asked, find_chats_calls
+
+        linked.each { |n| WhatsappLatestChatsJob.perform_now(n.instance) }
+        get '/whatsapp-chats', params: { check: 1, wa_number: 'all' }, headers: JSON_ACCEPT
+        assert_equal 4, response.parsed_body['chats'].size
+        assert_equal linked.map(&:instance).sort, response.parsed_body['lists'].keys.sort
+
+        # Opened after a message came in: told a newer list is on its way.
+        travel 5.seconds
+        WhatsappChatList.changed(@primary.instance, { 'event' => 'messages.upsert' })
+        get '/whatsapp-chats', params: { wa_number: 'all' }, headers: JSON_ACCEPT
+        lists = response.parsed_body['lists']
+        assert_operator lists[@primary.instance]['wanted'], :>, lists[@primary.instance]['at']
+        assert_nil lists[sales.instance]['wanted']
+      end
+    end
+  ensure
+    linked&.each { |n| WhatsappCache.forget(n.instance) }
+  end
+
+  def with_webhook
+    saved = ENV['EVOLUTION_WEBHOOK_URL']
+    ENV['EVOLUTION_WEBHOOK_URL'] = 'https://crm.example.test/whatsapp-events'
+    WhatsappLive.stub(:ensure_webhook, nil) { yield }
+  ensure
+    saved ? ENV['EVOLUTION_WEBHOOK_URL'] = saved : ENV.delete('EVOLUTION_WEBHOOK_URL')
+  end
+
+  def find_chats_calls
+    FakeEvolution.calls.count { |verb, path| verb == :post && path.start_with?('/chat/findChats/') }
   end
 
   # Evolution's answer for a phone jid matches key.remoteJid or remoteJidAlt;

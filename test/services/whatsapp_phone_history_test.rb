@@ -37,7 +37,9 @@ class WhatsappPhoneHistoryTest < ActiveSupport::TestCase
     calls = []
     HTTParty.stub(:post, ->(url, **opts) { calls << [url, opts] && Response.new(202, { 'request' => '3EB0AA' }) }) do
       assert_equal '3EB0AA', WhatsappPhoneHistory.ask!(@number, OLDEST)
+      WhatsappPhoneHistory.ask!(@number, OLDEST, alt: '923004445555@s.whatsapp.net')
     end
+    assert_equal '923004445555@s.whatsapp.net', JSON.parse(calls.last.last[:body])['alt']
     url, opts = calls.first
     assert_equal ['http://contacts.test/chat-history', 'k-test'], [url, opts[:headers]['apikey']]
     assert_equal({ 'owner' => '923001112222', 'count' => 50, 'timestamp' => 1_789_200_000,

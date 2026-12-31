@@ -4,7 +4,7 @@ require 'test_helper'
 
 # Two things the chat list gained on 2026-12-14, asked for from the phone app:
 #
-#   * Archive (WhatsappChatsController#archive, WhatsappArchive): a chat moves
+#   * Archive (WhatsappChatsController#archive, WhatsappArchivedChat): a chat moves
 #     under "Archived" in the dock, and is archived on the phone too;
 #   * the "Groups" filter (#groups): every group the number is in, not only
 #     the groups among the latest chats;
@@ -30,7 +30,7 @@ class WhatsappArchiveAndGroupsTest < ActionDispatch::IntegrationTest
     @admin = User.create!(name: 'Wa Admin', email: "wa-ag-#{SecureRandom.hex(3)}@example.com",
                           password: 'secret-pass-1', roles: [:super_admin], company_type: 'testing')
     @seller = User.create!(name: 'Wa Seller', email: "wa-ag-s-#{SecureRandom.hex(3)}@example.com",
-                           password: 'secret-pass-1', roles: [:admin], company_type: 'testing', created_by_id: @admin.id)
+                           password: 'secret-pass-1', roles: [:staff], company_type: 'testing', created_by_id: @admin.id)
     UserPermission.where(user_id: [@admin.id, @seller.id]).update_all(can_accessed: true, is_hidden: false)
     @number = WhatsappNumber.for_company(COMPANY).first
     FakeEvolution.link(@number.instance, phone: '923001112222')
@@ -42,8 +42,6 @@ class WhatsappArchiveAndGroupsTest < ActionDispatch::IntegrationTest
   teardown do
     FakeEvolution.stop!
     if @number
-      FileUtils.rm_f(WhatsappArchive.path(@number.instance))
-      FileUtils.rm_f(WhatsappPins.path(@number.instance))
       forget_cache
     end
     WhatsappNumber.where(company: COMPANY).delete_all
@@ -88,7 +86,82 @@ class WhatsappArchiveAndGroupsTest < ActionDispatch::IntegrationTest
     assert_equal({ CUSTOMER => false, GROUP => false }, listed)
   end
 
-  # ── pins (#pin): the dock's own, per user ──────────────────────────────
+  def archive(jid, archived: true, **more)
+    post '/whatsapp-chats/archive', params: { jid: jid, archived: archived, **more }, as: :json, headers: JSON_ACCEPT
+    assert_response :success
+  end
+
+  def second_number
+    WhatsappNumber.create!(company: COMPANY, label: 'Second', instance: WhatsappNumber.new_instance_name(COMPANY)).tap do |n|
+      FakeEvolution.link(n.instance, phone: '923004445555')
+      FakeEvolution.chats[n.instance] << CUSTOMER << GROUP
+    end
+  end
+
+  test 'an archived chat is still archived on every later login, for everyone' do
+    sign_in @admin
+    archive GROUP
+    archive CUSTOMER
+    WhatsappCache.store.delete(WhatsappChatList.key(@number.instance))
+
+    [@admin, create_colleague].each do |user|
+      reset!
+      sign_in user
+      assert_equal({ CUSTOMER => true, GROUP => true }, listed)
+    end
+  end
+
+  def create_colleague
+    User.create!(name: 'Wa Two', email: "wa-ag-2-#{SecureRandom.hex(3)}@example.com",
+                 password: 'secret-pass-1', roles: [:super_admin], company_type: 'testing').tap do |user|
+      UserPermission.where(user_id: user.id).update_all(can_accessed: true, is_hidden: false)
+    end
+  end
+
+  test 'a group is archived on every number, a customer only on the one' do
+    other = second_number
+    sign_in @admin
+    archive GROUP
+    archive CUSTOMER
+
+    get '/whatsapp-chats', params: { wa_number: other.id }, headers: JSON_ACCEPT
+    assert_equal({ CUSTOMER => false, GROUP => true }, response.parsed_body['chats'].to_h { |c| [c['jid'], c['archived']] })
+
+    # And back, from either.
+    archive GROUP, archived: false, wa_number: other.id
+    assert_equal({ CUSTOMER => true, GROUP => false }, listed)
+  end
+
+  test 'a chat WhatsApp files under another address later stays archived' do
+    lid = '180012345678901@lid'
+    WhatsappArchivedChat.set!(@number, [CUSTOMER], archived: true)
+    mark = ->(jids) { WhatsappArchivedChat.mark(@number, [{ jids: jids }]).first[:archived] }
+
+    assert_not mark.([lid]), 'nothing says yet whose address it is'
+    assert mark.([CUSTOMER, lid])
+    assert mark.([lid]), 'learned from the chat that had both'
+
+    WhatsappArchivedChat.set!(@number, [lid], archived: false)
+    assert_not mark.([CUSTOMER, lid])
+    assert_equal 0, WhatsappArchivedChat.count
+  end
+
+  test 'chats archived in files before are brought over' do
+    file = Rails.root.join('storage/whatsapp/archived', "#{@number.instance}.json")
+    FileUtils.mkdir_p(file.dirname)
+    File.write(file, { GROUP => 1_798_000_000, CUSTOMER => 1_798_000_500 }.to_json)
+    require Rails.root.join('db/migrate/20261225211539_create_whatsapp_archived_chats.rb')
+    ActiveRecord::Migration.suppress_messages { CreateWhatsappArchivedChats.new.send(:bring_over_files) }
+
+    sign_in @admin
+    assert_equal({ CUSTOMER => true, GROUP => true }, listed)
+    archive GROUP, archived: false
+    assert_equal({ CUSTOMER => true, GROUP => false }, listed)
+  ensure
+    FileUtils.rm_f(file) if file
+  end
+
+  # ── pins (#pin): the dock's own, shared by everyone ────────────────────
   def pin(jid, pinned: true)
     post '/whatsapp-chats/pin', params: { jid: jid, pinned: pinned }, as: :json, headers: JSON_ACCEPT
   end
@@ -99,7 +172,7 @@ class WhatsappArchiveAndGroupsTest < ActionDispatch::IntegrationTest
     response.parsed_body['chats'].to_h { |c| [c['jid'], c['pinned']] }
   end
 
-  test 'a pinned chat is marked for the user who pinned it, and unpins' do
+  test 'a pinned chat is marked, and unpins' do
     sign_in @admin
     freeze_time do
       pin GROUP
@@ -115,7 +188,7 @@ class WhatsappArchiveAndGroupsTest < ActionDispatch::IntegrationTest
     assert_equal({ CUSTOMER => nil, GROUP => nil }, pins)
   end
 
-  test 'pins are each user’s own' do
+  test 'a pin stays for everyone, in every later session' do
     sign_in @admin
     pin CUSTOMER
     other = User.create!(name: 'Wa Admin 2', email: "wa-ag-2-#{SecureRandom.hex(3)}@example.com",
@@ -123,18 +196,25 @@ class WhatsappArchiveAndGroupsTest < ActionDispatch::IntegrationTest
     UserPermission.where(user_id: other.id).update_all(can_accessed: true, is_hidden: false)
     sign_out @admin
     sign_in other
+    assert pins[CUSTOMER], 'pinned by a colleague'
 
+    reset!
+    sign_in @admin
+    assert pins[CUSTOMER], 'and still there on the next login'
+
+    pin CUSTOMER, pinned: false
     assert_nil pins[CUSTOMER]
+    assert_equal 0, WhatsappPin.count
   end
 
-  test 'at most three chats are pinned, as on WhatsApp' do
+  test 'a number has room for a limited number of pinned chats' do
     sign_in @admin
-    jids = 4.times.map { |i| format('9230012320%02d@s.whatsapp.net', i) }
-    jids.first(3).each { |jid| pin jid; assert_response :success }
+    jids = Array.new(WhatsappPin::MAX_CHATS + 1) { |i| format('9230012320%02d@s.whatsapp.net', i) }
+    jids[0..-2].each { |jid| WhatsappPin.set_chat!(@number, [jid], pinned: true) }
 
     pin jids.last
     assert_response :unprocessable_entity
-    assert_match 'up to 3', response.parsed_body['error'].to_s
+    assert_match "Up to #{WhatsappPin::MAX_CHATS}", response.parsed_body['error'].to_s
     pin jids.first
     assert_response :success, 'pinning a pinned chat again is fine'
   end
@@ -221,7 +301,7 @@ class WhatsappArchiveAndGroupsTest < ActionDispatch::IntegrationTest
       { 'id' => GROUP, 'subject' => 'Drivers Group', 'size' => 14 },
       { 'id' => '120363000000000002@g.us', 'subject' => 'Adil Trip Medinah', 'size' => 3 }
     )
-    WhatsappArchive.set!(@number.instance, [GROUP], archived: true)
+    WhatsappArchivedChat.set!(@number, [GROUP], archived: true)
     sign_in @admin
 
     get '/whatsapp-chats/groups', headers: JSON_ACCEPT

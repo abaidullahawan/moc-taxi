@@ -10,7 +10,7 @@
 # That number sends their "Send PDF on WhatsApp" documents and ledgers, and is
 # the one their leads' chats are read from in the chat dock. A user assigned
 # to a number sees all of its chats (Inbox → WhatsApp) and no other number's;
-# super admins (WhatsappChatsController.allowed?) can switch to any number.
+# super admins and admins (WhatsappChatsController.allowed?) can switch to any number.
 #
 # A user is on at most one number: assigning them to one takes them off the
 # others.

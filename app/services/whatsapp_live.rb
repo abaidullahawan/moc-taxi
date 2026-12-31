@@ -27,10 +27,14 @@ module WhatsappLive
   HEADER = 'X-Whatsapp-Token'
   # LABELS_*: the WhatsApp Business app's chat labels changing on the phone
   # (WhatsappLabels.changed); the dock then reloads its list.
-  # GROUPS_*: a group renamed or joined (WhatsappGroupNames.changed).
+  # GROUPS_UPSERT, GROUP_UPDATE: a group joined or renamed (WhatsappGroupNames).
+  # Evolution's own spelling: one name it does not know and it refuses the
+  # whole webhook (GROUPS_UPDATE did, 2026-12-17 to 12-31, so numbers linked
+  # then had no live updates).
   # CONTACTS_UPSERT: the names saved in the phone (WhatsappPhonebook).
+  # CALL: calls to the phone, and its call log (WhatsappPhoneCalls).
   EVENTS = %w[MESSAGES_UPSERT MESSAGES_UPDATE MESSAGES_DELETE SEND_MESSAGE CONNECTION_UPDATE LABELS_EDIT
-              LABELS_ASSOCIATION GROUPS_UPDATE GROUPS_UPSERT CONTACTS_UPSERT].freeze
+              LABELS_ASSOCIATION GROUP_UPDATE GROUPS_UPSERT CONTACTS_UPSERT CALL].freeze
   TICKET_TTL = 24.hours
 
   module_function

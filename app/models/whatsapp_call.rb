@@ -24,6 +24,10 @@
 #   { type: 'call', event:, call: #as_event } (+ sdp: for the outbound answer)
 # and an ended call leaves a line in the chat ("📞 Voice call · 2:31").
 #
+# Calls made or answered on a QR-linked number's own phone are here too, from
+# the phone's call log (WhatsappPhoneCalls): no user on them, and remote_jid
+# when the other side is a group or a private LID with no known phone.
+#
 # Central database over utf8mb4, like WhatsappMessage (push names carry emoji).
 class WhatsappCall < ApplicationRecord
   establish_connection(
@@ -35,6 +39,8 @@ class WhatsappCall < ApplicationRecord
   OPEN = %w[calling ringing answering answered].freeze
   # Meta gives up on an unanswered call after about a minute.
   RING_FOR = 75.seconds
+  # An answered call still open after this has ended without the app hearing.
+  LONGEST = 4.hours
   # The error of an incoming call picked up on the phone itself (or another
   # linked device) rather than in the CRM (WaVoiceEvents#outcome): it ended
   # 'ended', but nobody here knows who talked or for how long.
@@ -58,7 +64,27 @@ class WhatsappCall < ApplicationRecord
   end
 
   def jid
-    "#{phone}@s.whatsapp.net" if phone.present?
+    phone.present? ? "#{phone}@s.whatsapp.net" : self[:remote_jid].presence
+  end
+
+  # False on a database not migrated yet.
+  def video?
+    has_attribute?(:video) && self[:video] == true
+  end
+
+  def group?
+    jid.to_s.end_with?('@g.us')
+  end
+
+  # The phone behind an address: its own digits, or for a private LID the one
+  # the dock has learnt for it (WhatsappMentions.remember) or a saved message
+  # names. nil when unknown. No tenant database, no gateway: the webhook asks.
+  def self.phone_for(instance, jid)
+    phone = WhatsappInbox.phone_of(jid)
+    return phone if phone || !jid.to_s.end_with?('@lid')
+
+    WhatsappCache.store.read(WhatsappMentions.cache_key(instance, jid)).presence ||
+      WhatsappMessage.where(instance: instance, remote_jid: jid).where.not(phone: nil).pick(:phone)
   end
 
   # Incoming calls still ringing for number, newest first: what a dock opened
@@ -102,9 +128,15 @@ class WhatsappCall < ApplicationRecord
     duration ||= (Time.current - answered_at).round if final == 'ended' && answered_at
     update!(status: final, ended_at: Time.current, duration: duration, error: error.presence&.first(255))
     broadcast('ended')
-    log_in_chat
-    log_in_call_log
+    log
     true
+  end
+
+  # The call's line in the chat and in the company's call log. again: both are
+  # there already and get what has been learnt since (WhatsappPhoneCalls.settle).
+  def log(again: false)
+    log_in_chat(again: again)
+    log_in_call_log
   end
 
   # The company's call log (CallLog) gets the call too, on its own database.
@@ -163,23 +195,15 @@ class WhatsappCall < ApplicationRecord
 
   # "📞 Voice call · 2:31" / "📞 Missed voice call" in the chat, as a message
   # (WhatsappMessage, kind 'call') so the dock and the lead card show it.
-  def log_in_chat
+  def log_in_chat(again: false)
     return if phone.blank?
 
     number = whatsapp_number || WhatsappNumber.find_by(instance: instance)
     return unless number
 
-    text = chat_line
-    at = (ended_at || Time.current).to_i
-    raw = {
-      'key' => { 'id' => "call-#{call_id}".first(100), 'remoteJid' => jid, 'fromMe' => !inbound? },
-      'pushName' => (push_name if inbound?), 'messageTimestamp' => at,
-      'stored' => { id: "call-#{call_id}".first(100), from_me: !inbound?, author: nil, text: text, media: false,
-                    kind: 'call', file_name: nil, thumb: nil, ts: at, at: Time.zone.at(at).iso8601,
-                    status: (inbound? ? nil : 'read') }
-    }
+    raw = as_message_record
     WhatsappMessage.store(number, raw, sent_by: (started_by_user_id || answered_by_user_id))
-    event = WhatsappLive.message_event(raw)
+    event = again ? { type: 'changed', jids: [jid], id: raw['key']['id'] } : WhatsappLive.message_event(raw)
     if event
       ActionCable.server.broadcast(WhatsappLive.stream(instance), event)
       ActionCable.server.broadcast(WhatsappLive.stream(instance, phone), event)
@@ -188,17 +212,47 @@ class WhatsappCall < ApplicationRecord
     Rails.logger.warn("[WhatsappCall] #{call_id} not logged in the chat: #{e.class}: #{e.message}")
   end
 
+  # The call as a message record, for the store and the thread. Evolution keeps
+  # no calls, so a QR-linked number's thread takes them from here
+  # (WhatsappCallLog#thread_calls).
+  def as_message_record
+    id = "call-#{call_id}".first(100)
+    at = (ended_at || created_at || Time.current).to_i
+    {
+      'key' => { 'id' => id, 'remoteJid' => jid, 'fromMe' => !inbound? },
+      'pushName' => (push_name if inbound?), 'messageTimestamp' => at,
+      'stored' => { id: id, from_me: !inbound?, author: nil, text: chat_line, media: false,
+                    kind: 'call', file_name: nil, thumb: nil, ts: at, at: Time.zone.at(at).iso8601,
+                    status: (inbound? ? nil : 'read') }
+    }
+  end
+
   def chat_line
     way = inbound? ? 'Incoming' : 'Outgoing'
-    case status
-    when 'ended'
-      if duration.to_i.positive? then "📞 #{way} voice call · #{format('%d:%02d', duration / 60, duration % 60)}"
-      elsif answered_on_phone? then "📞 #{way} voice call · answered on the phone"
-      else "📞 #{way} voice call"
+    icon, call = video? ? ['🎥', 'video call'] : ['📞', 'voice call']
+    case outcome
+    when 'answered'
+      if duration.to_i.positive? then "#{icon} #{way} #{call} · #{format('%d:%02d', duration / 60, duration % 60)}"
+      elsif answered_on_phone? then "#{icon} #{way} #{call} · answered on the phone"
+      else "#{icon} #{way} #{call}"
       end
-    when 'rejected' then inbound? ? '📞 Declined voice call' : '📞 Voice call declined'
-    when 'failed' then "📞 #{way} voice call failed"
-    else inbound? ? '📞 Missed voice call' : '📞 Voice call not answered'
+    when 'declined' then inbound? ? "#{icon} Declined #{call}" : "#{icon} #{call.capitalize} declined"
+    when 'failed' then "#{icon} #{way} #{call} failed"
+    else inbound? ? "#{icon} Missed #{call}" : "#{icon} #{call.capitalize} not answered"
+    end
+  end
+
+  # How the call reads in a list: 'ongoing', 'answered', 'declined', 'failed',
+  # 'missed' (incoming) or 'unanswered' (outgoing). One still "ringing" long
+  # after it started ended without anyone telling the app.
+  def outcome
+    return 'ongoing' if open? && created_at && created_at > (answered_at ? LONGEST : RING_FOR).ago
+
+    case status
+    when 'ended', 'answered' then 'answered'
+    when 'rejected' then 'declined'
+    when 'failed' then 'failed'
+    else inbound? ? 'missed' : 'unanswered'
     end
   end
 end
