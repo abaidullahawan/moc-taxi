@@ -38,6 +38,11 @@ Rails.application.routes.draw do
       to: 'taxi/purchase_sale_details#new',
       as: :new_flattened_purchase_sale_detail
 
+  # Ride-level sale book (one row per purchase_sale_item / route).
+  get '/purchase_sale_items',
+      to: 'taxi/purchase_sale_items#index',
+      as: :flattened_purchase_sale_items
+
   # Bookmarks to /sales_invoices land on the flat sale book.
   flattened_sales_invoices_redirect = lambda do |_params, req|
     qs = Rack::Utils.parse_query(req.query_string)
@@ -130,6 +135,7 @@ Rails.application.routes.draw do
     account_types call_logs complaints contract_types contracts pools
     task_types analytics records remarks maintenances profit_reports
     expense_types products product_stocks staffs ledger_books staff_ledger_books
+    departments
   ]
   scope constraints: { id: /\d+/ } do
     flat_member_slugs.each do |slug|
@@ -1225,6 +1231,14 @@ Rails.application.routes.draw do
       to: redirect(legacy_taxi_psd_new_redirect),
       constraints: ->(req) { req.path == '/taxi/purchase_sale_details/new' }
 
+  legacy_taxi_psi_redirect = lambda do |_params, req|
+    target = '/purchase_sale_items'
+    req.query_string.present? ? "#{target}?#{req.query_string}" : "#{target}?sale=true"
+  end
+  get '/taxi/purchase_sale_items',
+      to: redirect(legacy_taxi_psi_redirect),
+      constraints: ->(req) { req.path == '/taxi/purchase_sale_items' }
+
   tenant_orders_flat_redirect = lambda do |target|
     lambda do |_params, req|
       req.query_string.present? ? "#{target}?#{req.query_string}" : target
@@ -1373,6 +1387,8 @@ Rails.application.routes.draw do
           get :analytics
           get :dynamic_pdf, to: 'purchase_sale_details#dynamic_pdf'
           post :change_background_color
+          post :assign_taxi_route_driver
+          post :update_taxi_route_payment_status
         end
       end
 
@@ -1527,6 +1543,8 @@ Rails.application.routes.draw do
   get '/v2/:type/purchases', to: to_flat.call('/purchases'), constraints: old_v2_type
   get '/v2/taxi/sales_invoices', to: redirect(flattened_sales_invoices_redirect)
   get '/v2/taxi/sales_invoices/new', to: redirect(new_flattened_sales_invoice_redirect)
+  get '/v2/taxi/purchase_sale_items', to: redirect(legacy_taxi_psi_redirect)
+  get '/v2/:type/purchase_sale_items', to: to_flat.call('/purchase_sale_items'), constraints: old_v2_type
   %w[sale_returns sale_settlements purchase_returns purchase_settlements].each do |slug|
     get "/v2/taxi/#{slug}", to: to_flat.call("/#{slug}")
   end

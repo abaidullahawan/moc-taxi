@@ -314,6 +314,12 @@ module ApplicationHelper
     flattened_purchase_sale_details_path({ sale: true }.merge(options))
   end
 
+  # Taxi ride-level sale book at /purchase_sale_items?sale=true (one row per route).
+  def taxi_sale_routes_index_path(options = {}, **kwargs)
+    options = options.to_h.merge(kwargs)
+    flattened_purchase_sale_items_path({ sale: true }.merge(options))
+  end
+
   # Collection list links only — POST/create and member routes stay on /taxi/...
   def taxi_purchase_sale_details_path(options = {}, **kwargs)
     options = options.to_h.merge(kwargs)

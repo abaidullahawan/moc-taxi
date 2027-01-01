@@ -71,8 +71,20 @@ class PurchaseSaleDetail < ApplicationRecord
     end
   }
 
+  # Routes list: lines store driver name/phone on purchase_sale_items.size_2 / size_3.
+  scope :taxi_driver_staff_id_eq, lambda { |staff_id|
+    staff = Staff.driver_active_staff.find_by(id: staff_id)
+    next none unless staff
+
+    rel = joins(:purchase_sale_items).where(purchase_sale_items: { size_2: staff.name })
+    if staff.phone.present?
+      rel = rel.where(purchase_sale_items: { size_3: staff.phone })
+    end
+    rel.distinct
+  }
+
   def self.ransackable_scopes(_auth_object = nil)
-    [:commission_status_eq]
+    [:commission_status_eq, :taxi_driver_staff_id_eq]
   end
 
   def check_rejectable?(attributes)

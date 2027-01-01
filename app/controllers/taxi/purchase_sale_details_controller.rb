@@ -2,6 +2,7 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
   # Taxi still books and lists on purchase_sale_details (legacy table), unlike
   # POS tenants that moved to Sale / v2 sales_invoices (RetiredLegacyScreen).
 
+  include TaxiRouteLineFields
   include PrefillsTransactionDate
   include SaleOtherPaymentsForPurchaseSale
   before_action :ensure_public_show_tenant, only: :show
@@ -62,6 +63,8 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
     @suppliers = SysUser.where(user_group: %i[Supplier Both Own])
     @customers = SysUser.where(user_group: %i[Customer Supplier Both Salesman])
     @staffs = Staff.loader_active_staff
+    @taxi_driver_staffs = Staff.driver_active_staff if @taxi_sale_routes_list
+    populate_taxi_routes_footer_totals!(purchase_sale_detail_k) if @taxi_sale_routes_list
     @total_bil = PurchaseSaleDetail.where(id: purchase_sale_detail_k).sum(:total_bill)
     @total_am = PurchaseSaleDetail.where(id: purchase_sale_detail_k).sum(:amount)
     @total_dis =PurchaseSaleDetail.where(id: purchase_sale_detail_k).sum(:discount_price)
@@ -1220,6 +1223,82 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
     render json: { success: item.present?, id: item&.id }
   end
 
+  def assign_taxi_route_driver
+    item = PurchaseSaleItem
+           .joins(:purchase_sale_detail)
+           .merge(PurchaseSaleDetail.where(transaction_type: :Sale))
+           .find_by(id: params[:id])
+    staff = Staff.driver_active_staff.find_by(id: params[:staff_id])
+    amount = params[:driver_pay_amount].to_s.strip
+
+    if item.blank? || staff.blank? || amount.blank?
+      return render json: { success: false, error: 'Driver and amount are required.' },
+                    status: :unprocessable_entity
+    end
+
+    pay = amount.to_f
+    if pay.negative?
+      return render json: { success: false, error: 'Amount cannot be negative.' },
+                    status: :unprocessable_entity
+    end
+
+    bill = item.total_sale_price.to_f
+    attrs = {
+      DRIVER_NAME_ATTR => staff.name.to_s,
+      DRIVER_PHONE_ATTR => staff.phone.to_s,
+      DRIVER_PAY_ATTR => pay.round(2).to_s,
+      DRIVER_STAFF_ID_ATTR => staff.id.to_s
+    }
+    unless item.update(attrs)
+      return render json: { success: false, error: item.errors.full_messages.to_sentence },
+                    status: :unprocessable_entity
+    end
+
+    remaining = (bill - pay).round(2)
+    render json: {
+      success: true,
+      id: item.id,
+      driver_name: staff.name,
+      driver_phone: staff.phone,
+      driver_pay: pay.round(2),
+      total_bill: bill.round(2),
+      remaining: remaining
+    }
+  end
+
+  def update_taxi_route_payment_status
+    item = PurchaseSaleItem
+           .joins(:purchase_sale_detail)
+           .merge(PurchaseSaleDetail.where(transaction_type: :Sale))
+           .find_by(id: params[:id])
+    status = params[:payment_status].to_s.strip
+
+    if item.blank?
+      return render json: { success: false, error: 'Route not found.' }, status: :not_found
+    end
+
+    if status.present? && !PAYMENT_STATUSES.include?(status)
+      return render json: { success: false, error: 'Invalid payment status.' },
+                    status: :unprocessable_entity
+    end
+
+    attrs = if status.blank?
+              { PAYMENT_STATUS_ATTR => '0' }
+            else
+              row = { PAYMENT_STATUS_ATTR => status }
+              payment_type = status.start_with?('Cash') ? 'Cash' : (status.start_with?('Voucher') ? 'Voucher' : nil)
+              row[PAYMENT_TYPE_ATTR] = payment_type if payment_type
+              row
+            end
+
+    unless item.update(attrs)
+      return render json: { success: false, error: item.errors.full_messages.to_sentence },
+                    status: :unprocessable_entity
+    end
+
+    render json: { success: true, id: item.id, payment_status: status.presence }
+  end
+
   # POST /purchase_sale_details/export_stash
   # Holds Ransack filters + Company Bill ids server-side; PDF opens via short GET.
   def stash_index_export
@@ -1474,6 +1553,19 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
       rows
     end
 
+    def populate_taxi_routes_footer_totals!(psd_ids)
+      bill = 0.0
+      driver_pay = 0.0
+      taxi_sale_ride_items_scope(psd_ids).pluck(:total_sale_price, :size_4).each do |line_bill, pay_raw|
+        bill += line_bill.to_f
+        pay = pay_raw.to_s.strip
+        driver_pay += pay.blank? || pay == '0' ? 0.0 : pay.to_f
+      end
+      @taxi_routes_total_bill = bill.round(2)
+      @taxi_routes_total_driver_pay = driver_pay.round(2)
+      @taxi_routes_total_company_remaining = (bill - driver_pay).round(2)
+    end
+
     def taxi_sale_ride_items_scope(psd_ids)
       scope = PurchaseSaleItem.where(purchase_sale_detail_id: psd_ids)
       tour_from = params.dig(:q, :purchase_sale_items_expiry_date_gteq).presence
@@ -1485,7 +1577,36 @@ class Taxi::PurchaseSaleDetailsController < ApplicationController
         scope = scope.where('purchase_sale_items.expiry_date >= ?', from_time) if from_time
         scope = scope.where('purchase_sale_items.expiry_date <= ?', to_time) if to_time
       end
+      scope = apply_taxi_route_line_filters_to_items(scope)
       scope.order(Arel.sql('purchase_sale_items.expiry_date IS NULL, purchase_sale_items.expiry_date ASC'))
+    end
+
+    def apply_taxi_route_line_filters_to_items(scope)
+      q = params[:q]
+      return scope if q.blank?
+
+      q = q.to_unsafe_h.stringify_keys if q.respond_to?(:to_unsafe_h)
+      q = q.stringify_keys
+
+      if (v = q[RANSACK_PAYMENT_TYPE].presence)
+        scope = scope.where(size_1: v)
+      end
+
+      if (staff_id = q[RANSACK_DRIVER_STAFF].presence)
+        staff = Staff.driver_active_staff.find_by(id: staff_id)
+        if staff
+          scope = scope.where(size_2: staff.name)
+          scope = scope.where(size_3: staff.phone) if staff.phone.present?
+        else
+          scope = scope.none
+        end
+      end
+
+      if (v = q[RANSACK_PAYMENT_STATUS].presence)
+        scope = scope.where(size_7: v)
+      end
+
+      scope
     end
 
     def paginated_taxi_sale_ride_items(psd_ids)

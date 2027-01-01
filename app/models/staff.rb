@@ -49,6 +49,18 @@ class Staff < ApplicationRecord
   def self.loader_active_staff
     Staff.where(department_id:Department.fourth,staff_type: :active)
   end
+
+  # Active staff in a department whose title is Driver / Drivers (Umrah taxi).
+  def self.driver_active_staff
+    dept_ids = driver_department_ids
+    return none if dept_ids.empty?
+
+    with_active.where(department_id: dept_ids).order(:name)
+  end
+
+  def self.driver_department_ids
+    Department.where('LOWER(TRIM(title)) IN (?)', %w[driver drivers drive]).pluck(:id)
+  end
   def self.active_staff(department)
     Staff.where(department_id:department,staff_type: :active)
   end

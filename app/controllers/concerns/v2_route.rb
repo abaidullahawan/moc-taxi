@@ -45,6 +45,7 @@ module V2Route
   FLAT_TAXI_GET_ROUTES = %w[
     flattened_purchase_sale_details
     new_flattened_purchase_sale_detail
+    flattened_purchase_sale_items
     flattened_sale_orders
     flattened_purchase_orders
   ].freeze

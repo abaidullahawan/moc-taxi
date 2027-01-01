@@ -44,8 +44,9 @@
       </div>
     </div>
     <%# chevron, bill select, deposit, id, company, customer, cell, ref, routes,
-        bill, discount, paid, other pay, remaining, time, action = 16 %>
-    <% book_cols = 16 %>
+        bill, discount/pay cols, remaining, time, action — 16 (15 on Routes list) %>
+    <% routes_ride_book = @taxi_sale_routes_list && @taxi_sale_index_by_ride %>
+    <% book_cols = routes_ride_book ? 16 : 16 %>
     <div class="crm-table-wrap">
     <table class="crm-table crm-table--wide psd-book" data-crm-table>
       <thead>
@@ -54,7 +55,7 @@
           <th class="crm-t-center" scope="col" style="width: 36px;">
             <input type="checkbox" id="master-company-bill" class="select-all-company-bill" title="Select rows for Company Bill only">
           </th>
-          <th scope="col">Add deposit</th>
+          <th scope="col" class="crm-t-center psd-col-add-deposit"><span class="crm-sr">Add deposit</span><i class="fa fa-coins psd-add-deposit-col-icon" aria-hidden="true"></i></th>
           <th scope="col"><%= sort_link(@q, :id, '#') %></th>
           <th scope="col">Company</th>
           <th scope="col">Customer</th>
@@ -62,10 +63,15 @@
           <th scope="col">Reference</th>
           <th class="<%= @taxi_sale_index_by_ride ? '' : 'crm-t-right' %> psd-col-num" scope="col"><%= @taxi_sale_index_by_ride ? 'Route' : 'Routes' %></th>
           <th class="crm-t-right psd-col-num" scope="col">Total bill</th>
-          <th class="crm-t-right psd-col-num" scope="col">Discount</th>
-          <th class="crm-t-right psd-col-num" scope="col">Paid</th>
-          <th class="crm-t-right psd-col-num" scope="col">Sale other pay</th>
-          <th class="crm-t-right psd-col-num" scope="col">Remaining</th>
+          <th class="crm-t-right psd-col-num" scope="col"><%= routes_ride_book ? 'Driver pay' : 'Discount' %></th>
+          <th class="crm-t-right psd-col-num" scope="col"><%= routes_ride_book ? 'Driver' : 'Paid' %></th>
+          <% unless routes_ride_book %>
+            <th class="crm-t-right psd-col-num" scope="col">Sale other pay</th>
+          <% end %>
+          <th class="crm-t-right psd-col-num" scope="col"><%= routes_ride_book ? 'Company remaining' : 'Remaining' %></th>
+          <% if routes_ride_book %>
+            <th scope="col" class="crm-t-nowrap psd-col-payment-status">Payment status</th>
+          <% end %>
           <th scope="col" class="crm-t-nowrap psd-col-time">
             <% if @taxi_sale_index_by_ride %>
               Pickup time
@@ -96,8 +102,24 @@
           <% row_dis = purchase_sale_detail.discount_price.to_f.round(2) %>
           <% row_paid = purchase_sale_detail.amount.to_f.round(2) %>
           <% row_rem = (row_tb - row_dis - row_paid - sale_other_pay_row).round(2) %>
-        <tr<%= ' class="taxi-psd-ride-row"'.html_safe if ride_item %>>
-            <td class="accordion-toggle acc-pointer" style='position: relative;' data-bs-toggle="collapse" data-bs-target="#<%= demo_id %>">
+        <%
+          if ride_item
+            _ride_bill = ride_item.total_sale_price.to_f.round(2)
+            if routes_ride_book
+              _ride_driver_pay = taxi_route_line_driver_pay(ride_item)
+              _ride_company_rem = (_ride_bill - _ride_driver_pay.round(2)).round(2)
+              _ride_driver_name = taxi_route_line_driver_name(ride_item)
+            end
+          end
+        %>
+        <tr<%= ride_item ? " id=\"taxi_ride_item_#{ride_item.id}\" class=\"taxi-psd-ride-row\"".html_safe : '' %>>
+            <%
+              expand_cell_classes = ['accordion-toggle', 'acc-pointer', 'taxi-psd-expand-cell']
+              if routes_ride_book && ride_item
+                expand_cell_classes << taxi_route_payment_status_expand_class(ride_item)
+              end
+            %>
+            <td class="<%= expand_cell_classes.join(' ') %>" style="position: relative;" data-bs-toggle="collapse" data-bs-target="#<%= demo_id %>">
               <i class="fas fa-chevron-down" aria-hidden="true"></i>
               <% alert = false%>
               <% if ride_item %>
@@ -116,7 +138,7 @@
                     class: 'company-bill-select',
                     id: "company_bill_#{purchase_sale_detail.id}" %>
             </td>
-            <td class="align-middle text-nowrap">
+            <td class="align-middle text-center psd-col-add-deposit">
               <% if check_can_create(@module_permission) && purchase_sale_detail.sys_user_id.present? %>
                 <% ledger_deposit_params = {
                   sys_user_id: purchase_sale_detail.sys_user_id,
@@ -124,9 +146,12 @@
                   sale_other_payment: purchase_sale_detail.id,
                   Sjama: true
                 } %>
-                <%= link_to 'Add Deposit',
-                      send("new_v2_#{@pos_setting_sys_type_downcase}_ledger_book_path", ledger_deposit_params),
-                      class: 'crm-btn crm-btn--sm psd-add-deposit-btn' %>
+                <%= link_to send("new_v2_#{@pos_setting_sys_type_downcase}_ledger_book_path", ledger_deposit_params),
+                      class: 'psd-add-deposit-btn psd-add-deposit-btn--icon',
+                      title: 'Add deposit',
+                      aria: { label: 'Add deposit' } do %>
+                  <i class="fa fa-coins" aria-hidden="true"></i>
+                <% end %>
               <% end %>
             </td>
             <td><b><%= purchase_sale_detail.voucher_id.to_s+'#'+purchase_sale_detail.id.to_s %></b></td>
@@ -140,10 +165,15 @@
             <td><%= purchase_sale_detail.reference_no %></td>
             <% if ride_item %>
               <td class="psd-col-num"><%= ride_item.product&.title %></td>
-              <td class="crm-t-num crm-t-right psd-col-num"><b><%= number_with_delimiter ride_item.total_sale_price.to_f.round(2) %></b></td>
-              <td class="crm-t-num crm-t-right psd-col-num">—</td>
-              <td class="crm-t-num crm-t-right psd-col-num">—</td>
-              <td class="crm-t-num crm-t-right psd-col-num">—</td>
+              <td class="crm-t-num crm-t-right psd-col-num taxi-ride-total-bill"><b><%= number_with_delimiter _ride_bill %></b></td>
+              <% if routes_ride_book %>
+                <td class="crm-t-num crm-t-right psd-col-num taxi-ride-driver-pay"><b><%= _ride_driver_pay.positive? ? number_with_delimiter(_ride_driver_pay.round(2)) : '—' %></b></td>
+                <td class="crm-t-nowrap psd-col-num taxi-ride-driver-name"><%= _ride_driver_name.presence || '—' %></td>
+              <% else %>
+                <td class="crm-t-num crm-t-right psd-col-num">—</td>
+                <td class="crm-t-num crm-t-right psd-col-num">—</td>
+                <td class="crm-t-num crm-t-right psd-col-num">—</td>
+              <% end %>
             <% else %>
               <td class="psd-col-route"><%= purchase_sale_route_titles_joined(purchase_sale_detail) %></td>
               <td class="crm-t-num crm-t-right psd-col-num"><b><%= number_with_delimiter purchase_sale_detail.total_bill.to_f.round(2) rescue 0 %></b></td>
@@ -153,7 +183,9 @@
             <% end %>
             <td class="crm-t-num crm-t-right psd-col-num taxi-psd-pay-cell">
               <div class="taxi-pay-row">
-                <% if ride_item %>
+                <% if ride_item && routes_ride_book %>
+                  <b class="taxi-pay-amount taxi-ride-company-remaining"><%= number_with_delimiter _ride_company_rem %></b>
+                <% elsif ride_item %>
                   <b class="taxi-pay-amount">—</b>
                 <% else %>
                 <b class="taxi-pay-amount"><%= number_with_delimiter(row_rem.round(2)) rescue 0 %></b>
@@ -186,6 +218,24 @@
                 <% end %>
               </div>
             </td>
+            <% if routes_ride_book %>
+              <td class="psd-col-payment-status taxi-route-payment-status-cell">
+                <% if ride_item %>
+                  <% _ride_payment_status = taxi_route_line_payment_status(ride_item) %>
+                  <% if check_can_update(@module_permission) %>
+                    <%= select_tag nil,
+                          taxi_route_payment_status_select_options(_ride_payment_status),
+                          include_blank: 'Select status',
+                          class: 'crm-input crm-input--select taxi-route-payment-status-select',
+                          data: { item_id: ride_item.id, crm_select: true } %>
+                  <% else %>
+                    <%= _ride_payment_status.presence || '—' %>
+                  <% end %>
+                <% else %>
+                  —
+                <% end %>
+              </td>
+            <% end %>
             <td class="crm-t-nowrap">
               <% if ride_item %>
                 <%= ride_item.expiry_date&.in_time_zone&.strftime('%d/%m/%Y, %I:%M %p') %>
@@ -200,6 +250,18 @@
             </td>
             <td class="taxi-psd-actions-cell">
               <div class="taxi-row-actions">
+              <% if ride_item && routes_ride_book && check_can_update(@module_permission) %>
+                <button type="button"
+                        class="taxi-assign-driver-btn<%= _ride_driver_name.present? ? ' taxi-assign-driver-btn--assigned' : '' %>"
+                        data-item-id="<%= ride_item.id %>"
+                        data-route-bill="<%= _ride_bill %>"
+                        data-staff-id="<%= ride_item.size_5.presence %>"
+                        data-driver-pay="<%= _ride_driver_pay %>"
+                        title="<%= _ride_driver_name.present? ? 'Change driver' : 'Assign driver' %>"
+                        aria-label="<%= _ride_driver_name.present? ? 'Change driver' : 'Assign driver' %>">
+                  <i class="fa <%= _ride_driver_name.present? ? 'fa-user-check' : 'fa-user-plus' %>" aria-hidden="true"></i>
+                </button>
+              <% end %>
               <div class="hoverable-item">
                 <button type="button" class="taxi-detail-btn crm-btn crm-btn--ghost crm-btn--sm" tabindex="0">Detail</button>
                 <div class="hover-link taxi-detail-panel" role="tooltip">
@@ -471,6 +533,32 @@
       </tbody>
       <% pending_total = (@total_bil.to_f - @total_am.to_f - @total_dis.to_f - @total_sale_other_pay.to_f).round(2) %>
       <tfoot>
+        <% if routes_ride_book %>
+          <tr class="psd-totals psd-book-summary-head">
+            <td colspan="9"></td>
+            <td class="crm-t-right psd-col-num"><span class="psd-totals-key">Total bill</span></td>
+            <td class="crm-t-right psd-col-num"><span class="psd-totals-key">Total driver pay</span></td>
+            <td class="psd-col-num"></td>
+            <td class="crm-t-right psd-col-num"><span class="psd-totals-key">Total company remaining</span></td>
+            <td class="psd-col-payment-status"></td>
+            <td class="psd-col-time"></td>
+            <td class="crm-col-action"></td>
+          </tr>
+          <tr class="psd-totals psd-book-summary-values">
+            <td colspan="9" class="psd-totals-label">
+              Totals
+              <span class="psd-totals-scope">all matching routes</span>
+            </td>
+            <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter(@taxi_routes_total_bill.to_f) %></td>
+            <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter(@taxi_routes_total_driver_pay.to_f) %></td>
+            <td class="psd-col-num"></td>
+            <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter(@taxi_routes_total_company_remaining.to_f) %></td>
+            <td class="psd-col-payment-status"></td>
+            <td class="psd-col-time"></td>
+            <td class="crm-col-action"></td>
+          </tr>
+        <% else %>
+        <%# Invoice list: money totals under columns 10–14; profit in last column. %>
         <tr class="psd-totals psd-book-summary-head">
           <td colspan="9"></td>
           <td class="crm-t-right psd-col-num"><span class="psd-totals-key">Total Bill</span></td>
@@ -478,24 +566,23 @@
           <td class="crm-t-right psd-col-num"><span class="psd-totals-key">Total Paid</span></td>
           <td class="crm-t-right psd-col-num"><span class="psd-totals-key">Sale other pay</span></td>
           <td class="crm-t-right psd-col-num"><span class="psd-totals-key">Pending</span></td>
-          <td></td>
+          <td class="psd-col-time"></td>
           <td class="crm-t-right psd-col-num"><span class="psd-totals-key">Profit</span></td>
         </tr>
         <tr class="psd-totals psd-book-summary-values">
-          <td></td>
-          <td colspan="2" class="psd-totals-label">
+          <td colspan="9" class="psd-totals-label">
             Totals
             <span class="psd-totals-scope">all matching vouchers</span>
           </td>
-          <td colspan="6"></td>
           <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter @total_bil.to_f.round(2) %></td>
           <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter @total_dis.to_f.round(2) %></td>
           <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter @total_am.to_f.round(2) %></td>
           <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter @total_sale_other_pay.to_f.round(2) %></td>
           <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter pending_total %></td>
-          <td></td>
+          <td class="psd-col-time"></td>
           <td class="crm-t-num crm-t-right psd-book-total-value"><%= number_with_delimiter @total_profit.to_f.round(2) %></td>
         </tr>
+        <% end %>
       </tfoot>
     </table>
     </div>

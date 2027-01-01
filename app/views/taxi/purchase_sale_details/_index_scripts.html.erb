@@ -1,5 +1,35 @@
 <script>
   $(document).ready(function() {
+    (function syncTaxiDriverStaffFilters() {
+      var $form = $('.admin-controls');
+      if (!$form.length || !$form.find('.taxi-driver-staff-name-select').length) return;
+
+      var $hidden = $form.find('.taxi-driver-staff-id-hidden');
+      var $name = $form.find('.taxi-driver-staff-name-select');
+      var $phone = $form.find('.taxi-driver-staff-phone-select');
+      var syncing = false;
+
+      function setDriverStaffId(id) {
+        syncing = true;
+        $hidden.val(id || '');
+        $name.val(id || '');
+        $phone.val(id || '');
+        $name.trigger('change.select2');
+        $phone.trigger('change.select2');
+        syncing = false;
+      }
+
+      $name.on('change', function () {
+        if (syncing) return;
+        setDriverStaffId($(this).val());
+      });
+
+      $phone.on('change', function () {
+        if (syncing) return;
+        setDriverStaffId($(this).val());
+      });
+    })();
+
     $('.purchase-sale-logs-tab').on('click', function(){
       $('#purchase-sale-logs').click();
     });
@@ -22,6 +52,217 @@
       });
     });
   });
+
+  (function taxiAssignDriverDialog() {
+    var dialog = document.getElementById('taxiAssignDriverDialog');
+    if (!dialog) return;
+
+    var form = document.getElementById('taxiAssignDriverForm');
+    var itemInput = document.getElementById('taxi_assign_driver_item_id');
+    var staffSelect = document.getElementById('taxi_assign_driver_staff_id');
+    var amountInput = document.getElementById('taxi_assign_driver_pay_amount');
+    var routeBillInput = document.getElementById('taxi_assign_driver_route_bill');
+    var totalBillEl = document.getElementById('taxi_assign_driver_total_bill');
+    var toDriverEl = document.getElementById('taxi_assign_driver_to_driver');
+    var remainingEl = document.getElementById('taxi_assign_driver_remaining');
+    var assignUrl = '<%= assign_taxi_route_driver_taxi_purchase_sale_details_path %>';
+
+    function csrfToken() {
+      var meta = document.querySelector('meta[name="csrf-token"]');
+      return meta && meta.content ? meta.content : '';
+    }
+
+    function closeDialog() {
+      if (dialog.open) dialog.close();
+    }
+
+    dialog.querySelectorAll('.taxi-assign-driver-cancel').forEach(function (btn) {
+      btn.addEventListener('click', closeDialog);
+    });
+
+    function formatNum(n) {
+      var x = parseFloat(n);
+      if (isNaN(x)) return '—';
+      return x.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+    }
+
+    function formatSar(n) {
+      var f = formatNum(n);
+      return f === '—' ? '—' : f + ' SAR';
+    }
+
+    function readRouteBill() {
+      var raw = routeBillInput && routeBillInput.value;
+      var bill = parseFloat(raw);
+      return isNaN(bill) ? NaN : bill;
+    }
+
+    function syncAssignDriverSummary() {
+      var bill = readRouteBill();
+      var pay = parseFloat(amountInput.value);
+      if (totalBillEl) totalBillEl.textContent = formatSar(bill);
+      if (toDriverEl) toDriverEl.textContent = isNaN(pay) || pay === 0 ? '—' : formatSar(pay);
+      if (remainingEl) {
+        if (isNaN(bill)) {
+          remainingEl.textContent = '—';
+        } else {
+          var rem = isNaN(pay) ? bill : bill - pay;
+          remainingEl.textContent = formatSar(rem);
+        }
+      }
+    }
+
+    function updateRow(data) {
+      var row = document.getElementById('taxi_ride_item_' + data.id);
+      if (!row) return;
+      var payCell = row.querySelector('.taxi-ride-driver-pay');
+      var nameCell = row.querySelector('.taxi-ride-driver-name');
+      var remCell = row.querySelector('.taxi-ride-company-remaining');
+      if (payCell) payCell.innerHTML = '<b>' + formatNum(data.driver_pay) + '</b>';
+      if (nameCell) nameCell.textContent = data.driver_name || '—';
+      if (remCell) remCell.textContent = formatNum(data.remaining);
+      var btn = row.querySelector('.taxi-assign-driver-btn');
+      if (btn) {
+        btn.setAttribute('aria-label', 'Change driver');
+        btn.setAttribute('title', 'Change driver');
+        btn.classList.add('taxi-assign-driver-btn--assigned');
+        var icon = btn.querySelector('i');
+        if (icon) icon.className = 'fa fa-user-check';
+        btn.setAttribute('data-staff-id', staffSelect.value);
+        btn.setAttribute('data-driver-pay', data.driver_pay);
+      }
+    }
+
+    amountInput.addEventListener('input', syncAssignDriverSummary);
+
+    $(document).on('click', '.taxi-assign-driver-btn', function () {
+      var btn = this;
+      itemInput.value = btn.getAttribute('data-item-id') || '';
+      staffSelect.value = btn.getAttribute('data-staff-id') || '';
+      var existingPay = btn.getAttribute('data-driver-pay') || '';
+      amountInput.value = existingPay && parseFloat(existingPay) > 0 ? existingPay : '';
+      var bill = parseFloat(btn.getAttribute('data-route-bill'));
+      if (routeBillInput) routeBillInput.value = isNaN(bill) ? '' : String(bill);
+      amountInput.max = isNaN(bill) ? '' : bill;
+      syncAssignDriverSummary();
+      if (typeof $ !== 'undefined' && $(staffSelect).trigger) {
+        $(staffSelect).trigger('change');
+      }
+      dialog.showModal();
+      amountInput.focus();
+    });
+
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var itemId = itemInput.value;
+      var staffId = staffSelect.value;
+      var amount = amountInput.value;
+      if (!itemId || !staffId || amount === '') return;
+
+      var saveBtn = document.getElementById('taxiAssignDriverSave');
+      if (saveBtn) saveBtn.disabled = true;
+
+      fetch(assignUrl, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'X-CSRF-Token': csrfToken()
+        },
+        body: JSON.stringify({ id: itemId, staff_id: staffId, driver_pay_amount: amount })
+      })
+        .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+        .then(function (result) {
+          if (!result.ok || !result.body.success) {
+            alert(result.body.error || 'Could not assign driver.');
+            return;
+          }
+          updateRow(result.body);
+          closeDialog();
+        })
+        .catch(function () { alert('Could not assign driver.'); })
+        .finally(function () {
+          if (saveBtn) saveBtn.disabled = false;
+        });
+    });
+  })();
+
+  (function taxiRoutePaymentStatus() {
+    var updateUrl = '<%= update_taxi_route_payment_status_taxi_purchase_sale_details_path %>';
+
+    function csrfToken() {
+      var meta = document.querySelector('meta[name="csrf-token"]');
+      return meta && meta.content ? meta.content : '';
+    }
+
+    function taxiExpandClassForPaymentStatus(status) {
+      switch (status) {
+        case 'Cancel': return 'taxi-psd-expand--cancel';
+        case 'Cash Paid':
+        case 'Voucher Paid': return 'taxi-psd-expand--paid';
+        case 'Cash Unpaid':
+        case 'Voucher Unpaid': return 'taxi-psd-expand--unpaid';
+        default: return 'taxi-psd-expand--neutral';
+      }
+    }
+
+    function applyTaxiExpandPaymentStatusClass(itemId, status) {
+      var row = document.getElementById('taxi_ride_item_' + itemId);
+      if (!row) return;
+      var cell = row.querySelector('.taxi-psd-expand-cell');
+      if (!cell) return;
+      cell.classList.remove(
+        'taxi-psd-expand--cancel',
+        'taxi-psd-expand--paid',
+        'taxi-psd-expand--unpaid',
+        'taxi-psd-expand--neutral'
+      );
+      cell.classList.add(taxiExpandClassForPaymentStatus(status));
+    }
+
+    $(document).on('change', '.taxi-route-payment-status-select', function () {
+      var select = this;
+      var itemId = select.getAttribute('data-item-id');
+      if (!itemId) return;
+
+      var previous = select.getAttribute('data-last-value');
+      if (previous === null) previous = select.value;
+      select.disabled = true;
+
+      fetch(updateUrl, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'X-CSRF-Token': csrfToken()
+        },
+        body: JSON.stringify({ id: itemId, payment_status: select.value })
+      })
+        .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+        .then(function (result) {
+          if (!result.ok || !result.body.success) {
+            if (previous !== null) select.value = previous;
+            alert(result.body.error || 'Could not save payment status.');
+            return;
+          }
+          select.setAttribute('data-last-value', select.value);
+          applyTaxiExpandPaymentStatusClass(itemId, select.value);
+        })
+        .catch(function () {
+          if (previous !== null) select.value = previous;
+          alert('Could not save payment status.');
+        })
+        .finally(function () {
+          select.disabled = false;
+        });
+    });
+
+    document.querySelectorAll('.taxi-route-payment-status-select').forEach(function (select) {
+      select.setAttribute('data-last-value', select.value);
+    });
+  })();
 
   $(document).on('click', '.routeAssignBtn', function() {
     $.ajax({

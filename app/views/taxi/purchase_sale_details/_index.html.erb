@@ -1,23 +1,31 @@
 <%@total_pro=0%>
 <%@total_discont=0%>
 <% sale_view = params[:sale].present? %>
+<% routes_list = @taxi_sale_routes_list %>
 <%# Ruby treats `sale_index_path(...)` as a method call, not a string local, so
     chip links need a callable — not the bare path string the search form uses. %>
 <% sale_index_path_for = ->(opts = {}) {
      query = opts.respond_to?(:to_unsafe_h) ? opts.to_unsafe_h : opts.to_h
-     sale_view ? taxi_sale_invoices_index_path(query) : taxi_purchase_sale_details_path(query.except('sale', :sale))
+     if sale_view
+       routes_list ? taxi_sale_routes_index_path(query) : taxi_sale_invoices_index_path(query)
+     else
+       taxi_purchase_sale_details_path(query.except('sale', :sale))
+     end
    } %>
-<% page_title = sale_view ? "List" : "Purchases" %>
+<% page_title = sale_view ? (routes_list ? 'Routes' : 'List') : 'Purchases' %>
 <div class="crm-page crm-index-page" id="purchase_sale_detail_list" data-crm-scaffold
      data-psd-export-stash-url="<%= flattened_purchase_sale_details_export_stash_path %>">
   <% head_actions = capture do %>
     <% if check_can_create(@module_permission) && sale_view %>
-      <%= link_to taxi_sale_invoices_index_path(
-            alert: true,
-            q: {
-              purchase_sale_items_expiry_date_gteq: (Time.now - 4.hours).strftime("%Y-%m-%d %H:%M:%S"),
-              purchase_sale_items_expiry_date_lteq: Time.now.strftime("%Y-%m-%d %H:%M:%S")
-            }), class: "crm-btn crm-btn--ghost crm-btn--danger" do %>
+      <% alert_list_opts = {
+           alert: true,
+           q: {
+             purchase_sale_items_expiry_date_gteq: (Time.now - 4.hours).strftime('%Y-%m-%d %H:%M:%S'),
+             purchase_sale_items_expiry_date_lteq: Time.now.strftime('%Y-%m-%d %H:%M:%S')
+           }
+         } %>
+      <%= link_to (routes_list ? taxi_sale_routes_index_path(alert_list_opts) : taxi_sale_invoices_index_path(alert_list_opts)),
+            class: 'crm-btn crm-btn--ghost crm-btn--danger' do %>
         <i class="fa fa-bell" aria-hidden="true"></i>Alert
       <% end %>
       <%= link_to new_taxi_sale_invoice_path, class: "crm-btn crm-btn--primary" do %>
@@ -132,6 +140,40 @@
               <label class="crm-label">Tour to</label>
               <%= f.date_field :purchase_sale_items_expiry_date_lteq, class: "crm-input" %>
             </div>
+            <% if routes_list %>
+              <div class="crm-field">
+                <label class="crm-label">Payment type</label>
+                <%= f.select :purchase_sale_items_size_1_eq,
+                      options_for_select(TaxiRouteLineFields::PAYMENT_TYPES, f.object.purchase_sale_items_size_1_eq),
+                      { include_blank: 'Any payment type' },
+                      class: 'crm-input crm-input--select', data: { crm_select: true } %>
+              </div>
+              <% selected_driver_id = f.object.taxi_driver_staff_id_eq %>
+              <%= f.hidden_field :taxi_driver_staff_id_eq, class: 'taxi-driver-staff-id-hidden' %>
+              <div class="crm-field">
+                <label class="crm-label">Driver name</label>
+                <%= select_tag nil,
+                      options_from_collection_for_select(@taxi_driver_staffs, 'id', 'name', selected_driver_id),
+                      include_blank: 'Any driver',
+                      class: 'crm-input crm-input--select taxi-driver-staff-name-select',
+                      data: { crm_select: true } %>
+              </div>
+              <div class="crm-field">
+                <label class="crm-label">Driver phone</label>
+                <%= select_tag nil,
+                      options_for_select(taxi_driver_staff_phone_options(@taxi_driver_staffs), selected_driver_id),
+                      include_blank: 'Any phone',
+                      class: 'crm-input crm-input--select taxi-driver-staff-phone-select',
+                      data: { crm_select: true } %>
+              </div>
+              <div class="crm-field">
+                <label class="crm-label">Payment status</label>
+                <%= f.select :purchase_sale_items_size_7_eq,
+                      options_for_select(TaxiRouteLineFields::PAYMENT_STATUSES, f.object.purchase_sale_items_size_7_eq),
+                      { include_blank: 'Any status' },
+                      class: 'crm-input crm-input--select', data: { crm_select: true } %>
+              </div>
+            <% end %>
             <div class="crm-field crm-field--narrow">
               <label class="crm-label" for="pagination-limit">Per page</label>
               <%= select_tag :limit, options_for_select([25, 50, 100, 250, 500], selected: @custom_pagination),
@@ -145,7 +187,7 @@
           </div>
         <% end %>
 
-        <% active = sale_of_day_taxi_active_filters(params[:q]) %>
+        <% active = sale_of_day_taxi_active_filters(params[:q], routes_list: routes_list) %>
         <% if active.any? %>
           <% view_params = params.permit(:sale, :return, :date, :limit, :alert).to_h.compact_blank %>
           <div class="psd-active">
@@ -206,6 +248,10 @@
       </div>
     </div>
   </div>
+
+  <% if routes_list %>
+    <%= render 'assign_driver_dialog' %>
+  <% end %>
 
   <%= render "index_scripts" %>
 </div>

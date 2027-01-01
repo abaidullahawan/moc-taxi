@@ -192,7 +192,7 @@ class ApplicationController < ActionController::Base
       qs.reject! { |k, _| k.match?(/\Asale_submit\z|\Apurchase_submit\z|\Acsv\z/) }
 
       # Sale/purchase book: never keep filter params in session — only flags.
-      if path.include?('purchase_sale_details')
+      if path.include?('purchase_sale_details') || path.include?('purchase_sale_items')
         qs = qs.slice('sale', 'return', 'date', 'alert')
       end
 
@@ -453,6 +453,7 @@ class ApplicationController < ActionController::Base
     'pos/sys_users' => %w[customer supplier show edit payable receiveable],
     'taxi/sys_users' => %w[customer supplier show edit payable receiveable],
     'taxi/purchase_sale_details' => %w[index new edit],
+    'taxi/purchase_sale_items' => %w[index],
     # Production Block Types: :index plus the .js.erb dialogs it opens and the
     # lazily-fetched analytics pane (listed for the HTML case only).
     'production_block_types' => %w[index show new edit analytics],
@@ -822,7 +823,7 @@ class ApplicationController < ActionController::Base
   def crm_scaffold_shell?
     return true if tailwind_shell?
 
-    controller_path == 'taxi/purchase_sale_details' && action_name == 'index'
+    controller_path.in?(%w[taxi/purchase_sale_details taxi/purchase_sale_items]) && action_name == 'index'
   end
 
   # True when this action is one of TAILWIND_CRM_EXTRA_ACTIONS for this
@@ -1371,6 +1372,8 @@ class ApplicationController < ActionController::Base
                           "contracts"
                         elsif controller_name == "notes"
                           "crms"
+                        elsif controller_path == 'taxi/purchase_sale_items'
+                          'purchase_sale_details'
                         else
                           controller_name
                         end
